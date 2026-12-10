@@ -55,6 +55,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.accounts.users` | `resolve`, `get`, `list`, `set_roles`, `disable`, `enable`, `revoke_sessions` |
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
+| `t.beautygo` (aperçu) | BeautyGo dans vos propres écrans : `as_user(jeton)` puis `me` (`get`, `update`, `unlink`), `link` (`request`, `confirm`), `bookings` (`create`, `list`, `get`, `cancel`, `reschedule`, `pay_deposit`), `api` (tout le compte par les routes que les apps BeautyGo appellent, dans le catalogue fermé `BEAUTYGO_ROUTES`) ; `verify_webhook`. Les routes sont spécifiées, pas encore ouvertes : un appel répond `not_found` |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-python#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-python/blob/main/README.fr.md). La

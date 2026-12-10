@@ -53,6 +53,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.users` | `resolve`, `get`, `list`, `set_roles`, `disable`, `enable`, `revoke_sessions` |
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | What your app plugs in to sign users in |
+| `t.beautygo` (preview) | BeautyGo behind your own screens: `as_user(token)` then `me` (`get`, `update`, `unlink`), `link` (`request`, `confirm`), `bookings` (`create`, `list`, `get`, `cancel`, `reschedule`, `pay_deposit`), `api` (the whole account by the routes the BeautyGo apps call, inside the closed catalogue `BEAUTYGO_ROUTES`); `verify_webhook`. The routes are specified, not open yet: a call answers `not_found` |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-python#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-python#readme). The full API

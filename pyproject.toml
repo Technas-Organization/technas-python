@@ -12,6 +12,7 @@ requires-python = ">=3.9"
 authors = [{ name = "Technas" }]
 # The full package depends on the thin ones, never the reverse.
 dependencies = [
+  "httpx>=0.24,<1",
   "technas-pay @ git+https://github.com/Technas-Organization/technas-pay-python@v0.7.1",
   "technas-accounts @ git+https://github.com/Technas-Organization/technas-accounts-python@v0.1.0",
 ]

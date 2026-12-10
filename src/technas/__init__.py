@@ -40,6 +40,7 @@ class Technas:
             self._options["http_client"] = http_client
         self._pay: Any = None
         self._accounts: Any = None
+        self._beautygo: Any = None
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -66,6 +67,21 @@ class Technas:
 
             self._accounts = TechnasAccounts(self._resolved_secret(), **self._options)
         return self._accounts
+
+    @property
+    def beautygo(self) -> Any:
+        """BeautyGo behind your own screens (preview): ``as_user(token)`` then ``me``, ``link``,
+        ``bookings``, ``api``; ``verify_webhook``."""
+        if self._beautygo is None:
+            from .beautygo import Beautygo
+
+            options = {}
+            if "base_url" in self._options:
+                options["base_url"] = self._options["base_url"]
+            if "http_client" in self._options:
+                options["client"] = self._options["http_client"]
+            self._beautygo = Beautygo(self._resolved_secret(), **options)
+        return self._beautygo
 
     def close(self) -> None:
         for product in (self._pay, self._accounts):
