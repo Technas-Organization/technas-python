@@ -5,19 +5,25 @@
     payment = t.pay.payments.create(amount=5000, reference="order-42",
                                     customer={"email": "awa@example.com"}, return_url="https://shop.example/thanks")
     user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
+    t.whatsapp.flows.put("1234567890", flow)        # the conversation a WhatsApp number plays
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
-adds nothing but this entry point. A product module is imported the first time you touch it:
-using ``t.accounts`` only never loads the payment code. If you want one product and nothing else,
+adds this entry point, plus ``t.whatsapp`` (``technas.whatsapp``, no thin package yet). A product
+module is imported the first time you touch it: using ``t.accounts`` only never loads the payment
+code. If you want one product and nothing else,
 install its thin package instead.
 """
 
 from __future__ import annotations
 
 import os
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
+
+if TYPE_CHECKING:
+    from .pay import Pay
+    from .whatsapp import WhatsApp
 
 __all__ = ["Technas", "__version__"]
 
@@ -25,7 +31,7 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay`` and ``t.accounts`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts`` and ``t.whatsapp`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
                  http_client: Any = None) -> None:
@@ -40,6 +46,7 @@ class Technas:
             self._options["http_client"] = http_client
         self._pay: Any = None
         self._accounts: Any = None
+        self._whatsapp: Any = None
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -67,8 +74,17 @@ class Technas:
             self._accounts = TechnasAccounts(self._resolved_secret(), **self._options)
         return self._accounts
 
+    @property
+    def whatsapp(self) -> "WhatsApp":
+        """WhatsApp: ``lines`` (your numbers) and ``flows`` (the conversation each one plays)."""
+        if self._whatsapp is None:
+            from .whatsapp import WhatsApp  # imported here: loads neither payments nor accounts
+
+            self._whatsapp = WhatsApp(self._resolved_secret(), **self._options)
+        return self._whatsapp
+
     def close(self) -> None:
-        for product in (self._pay, self._accounts):
+        for product in (self._pay, self._accounts, self._whatsapp):
             if product is not None:
                 product.close()
 

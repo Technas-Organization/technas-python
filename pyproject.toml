@@ -14,8 +14,10 @@ authors = [{ name = "Technas" }]
 dependencies = [
   "technas-pay @ git+https://github.com/Technas-Organization/technas-pay-python@v0.7.1",
   "technas-accounts @ git+https://github.com/Technas-Organization/technas-accounts-python@v0.1.0",
+  # technas.whatsapp speaks HTTP itself (no thin package yet).
+  "httpx>=0.24,<1",
 ]
-keywords = ["technas", "payments", "mobile money", "accounts", "users", "sign-in"]
+keywords = ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot"]
 classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
 
 [project.optional-dependencies]

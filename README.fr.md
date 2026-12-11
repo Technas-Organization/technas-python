@@ -55,10 +55,68 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.accounts.users` | `resolve`, `get`, `list`, `set_roles`, `disable`, `enable`, `revoke_sessions` |
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
+| `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (la conversation que joue chaque numéro WhatsApp) |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-python#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-python/blob/main/README.fr.md). La
 référence complète de l'API est dans la console (**Développeurs › Référence**).
+
+## WhatsApp : la conversation que joue votre numéro
+
+Un parcours est du JSON simple (clés en français, le même document que la console modifie) :
+des étapes, les `actions` que chacune envoie, et où mène une réponse (`suite` ; `"*"` = n'importe
+quel texte). Celui-ci accueille avec un menu, donne les horaires, et laisse l'IA répondre aux
+questions libres (`{"type": "ia"}`, à partir des informations réglées dans la console ; quand
+elle ne sait pas, une personne prend le relais). Écrire `menu` ramène au début, de n'importe où.
+
+```python
+from technas import Technas
+from technas.whatsapp import Flow, WhatsAppError
+
+t = Technas()                                    # lit TECHNAS_SECRET
+
+accueil: Flow = {
+    "depart": "accueil",
+    "mots": {"menu": "accueil"},
+    "etapes": {
+        "accueil": {
+            "actions": [{"type": "choix", "texte": "Bonjour {prenom} ! Que voulez-vous ?",
+                         "choix": [{"id": "horaires", "titre": "Nos horaires"},
+                                   {"id": "question", "titre": "Une autre question"}]}],
+            "suite": {"horaires": "horaires", "question": "poser", "*": "reponse_ia"},
+        },
+        "horaires": {"actions": [{"type": "texte", "texte": "Lun-sam, 8 h - 19 h."}], "puis": "accueil"},
+        "poser": {"actions": [{"type": "texte", "texte": "Posez votre question."}], "suite": {"*": "reponse_ia"}},
+        "reponse_ia": {"actions": [{"type": "ia"}], "suite": {"*": "reponse_ia"}},
+    },
+}
+
+bilan = t.whatsapp.flows.validate(accueil)       # ne range rien
+if not bilan.valid:
+    raise SystemExit("\n".join(bilan.defects))
+
+numeros = t.whatsapp.lines.list()
+pilote = next(n for n in numeros.lines if n.pilot)   # mode test : le numéro pilote de Technas
+try:
+    t.whatsapp.flows.put(pilote.phone_number_id, accueil, not_understood="Tapez menu pour revenir au début.")
+except WhatsAppError as e:
+    print(e.code, e.defects)                     # invalid_flow : ce qu'il faut corriger
+print(f"Sur WhatsApp, écrivez  test {numeros.pilot_join_code}  au {pilote.display_number}, puis  menu")
+```
+
+- **L'essayer sur le numéro pilote.** Avec un secret `tps_test_`, `lines.list()` renvoie aussi
+  le numéro pilote partagé de Technas (`pilot=True`). Chaque app y range son propre parcours :
+  depuis votre téléphone, écrivez `test <pilot_join_code>` à ce numéro et, pendant 24 heures, il
+  joue VOTRE parcours.
+- **Actions** : `texte`, `choix`, `media`, `lien`, `paiement`, `humain` et `ia`
+  (`{"type": "ia", "consigne": "Réponds en deux phrases."}`, `consigne` facultative, 500 signes
+  au plus). Une `ia` ne va que dans une étape qui attend un texte libre, jamais celle de départ.
+  IA éteinte ou sans crédits : le message de renvoi part, jamais de silence. `modele` (un modèle
+  de message WhatsApp facturé par Meta) est refusé aux clés d'API.
+- **Erreurs** : `WhatsAppError` (`code`, `message`, `status`, `retryable`) : `not_found` (numéro
+  hors de votre app, ou rien de rangé pour `remove`), `line_taken`, `too_large` (plus de 192 Ko),
+  `invalid_flow` (lisez `defects`), `invalid_request` (lisez `errors`), `rate_limited`,
+  `unavailable`. Un `phone_number_id` qui n'a pas 5 à 30 chiffres lève `not_found` avant tout appel.
 
 ## Tests
 
