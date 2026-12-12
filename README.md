@@ -35,7 +35,7 @@ alone never loads the payment code).
 ## Install
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.1.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.2.0"
 ```
 
 Python 3.9+. Your secret comes from the [console](https://console.technas.fr) (**Developers ›

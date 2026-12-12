@@ -37,7 +37,7 @@ autre produit. Dans `technas`, un produit n'est importé qu'au moment où vous y
 ## Installer
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.1.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.2.0"
 ```
 
 Python 3.9 ou plus. Votre secret vient de la [console](https://console.technas.fr)
