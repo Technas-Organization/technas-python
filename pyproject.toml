@@ -14,14 +14,16 @@ authors = [{ name = "Technas" }]
 dependencies = [
   "technas-pay @ git+https://github.com/Technas-Organization/technas-pay-python@v0.7.1",
   "technas-accounts @ git+https://github.com/Technas-Organization/technas-accounts-python@v0.1.0",
-  # technas.whatsapp speaks HTTP itself (no thin package yet).
+  # technas.whatsapp, technas.llm and technas.speech speak HTTP themselves (no thin package yet).
   "httpx>=0.24,<1",
 ]
-keywords = ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot"]
+keywords = ["technas", "payments", "mobile money", "accounts", "users", "sign-in", "whatsapp", "chatbot", "llm", "ai", "speech-to-text", "text-to-speech", "voice"]
 classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
+# t.speech.realtime() (voice to voice) opens a WebSocket.
+realtime = ["websockets>=13"]
 
 [project.urls]
 Homepage = "https://github.com/Technas-Organization/technas-python"

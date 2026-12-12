@@ -118,6 +118,35 @@ print(f"Sur WhatsApp, écrivez  test {numeros.pilot_join_code}  au {pilote.displ
   `invalid_flow` (lisez `defects`), `invalid_request` (lisez `errors`), `rate_limited`,
   `unavailable`. Un `phone_number_id` qui n'a pas 5 à 30 chiffres lève `not_found` avant tout appel.
 
+## IA : réponses, voix et voix à voix
+
+`t.llm` et `t.speech` appellent l'IA de Technas avec le même secret. Aucune clé de fournisseur, rien
+à configurer. Vous payez en crédits IA prépayés (un solde par app et par mode, commun avec l'IA des
+parcours WhatsApp) : pour 1 000 jetons de texte, par minute d'audio écoutée, pour 1 000 caractères
+dits, pour 1 000 jetons d'un tour de voix à voix. Solde trop bas : `AIError` `insufficient_credits`,
+rien n'est appelé ni débité.
+
+```python
+from technas import Technas
+t = Technas()
+
+reponse = t.llm.chat(model=t.llm.models()[0], messages=[{"role": "user", "content": "Bonjour"}])
+for morceau in t.llm.stream(model="claude-haiku-4-5", messages=[{"role": "user", "content": "Bonjour"}]):
+    print(morceau.content, end="")          # le dernier morceau porte usage et credits_charged
+
+entendu = t.speech.transcribe(open("note.ogg", "rb"), language="fr")    # 25 Mo et 10 minutes au plus
+dit = t.speech.synthesize("Bonjour et bienvenue.", voice=t.speech.voices().default)
+```
+
+Le voix à voix (appels en direct) parle les événements OpenAI Realtime, tels quels
+(`pip install "technas[realtime]"`) : `with t.speech.realtime() as session: …`. Un outil qui parle
+déjà OpenAI Realtime (LiveKit, Pipecat…) se branche avec `t.speech.realtime_endpoint()`
+(`base_url` et `api_key`). Côté serveur seulement.
+
+La passerelle de Technas est le choix par défaut. Pour répondre avec votre propre fournisseur :
+`Technas(llm=MonLlm(), speech=MaVoix())` (voir `technas.llm.LlmProvider` et
+`technas.speech.SpeechProvider`) ; les demandes sont vérifiées de la même façon, puis lui sont remises.
+
 ## Tests
 
 ```bash

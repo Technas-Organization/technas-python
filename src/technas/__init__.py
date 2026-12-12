@@ -6,9 +6,11 @@
                                     customer={"email": "awa@example.com"}, return_url="https://shop.example/thanks")
     user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
     t.whatsapp.flows.put("1234567890", flow)        # the conversation a WhatsApp number plays
+    answer = t.llm.chat(model=t.llm.models()[0], messages=[{"role": "user", "content": "Bonjour"}])
+    heard = t.speech.transcribe(open("note.ogg", "rb"))  # speech-to-text, text-to-speech, voice-to-voice
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
-adds this entry point, plus ``t.whatsapp`` (``technas.whatsapp``, no thin package yet). A product
+adds this entry point, plus ``t.whatsapp``, ``t.llm`` and ``t.speech`` (no thin package yet). A product
 module is imported the first time you touch it: using ``t.accounts`` only never loads the payment
 code. If you want one product and nothing else,
 install its thin package instead.
@@ -22,7 +24,9 @@ from typing import TYPE_CHECKING, Any, Optional
 from ._version import __version__
 
 if TYPE_CHECKING:
+    from .llm import Llm, LlmProvider
     from .pay import Pay
+    from .speech import Speech, SpeechProvider
     from .whatsapp import WhatsApp
 
 __all__ = ["Technas", "__version__"]
@@ -31,11 +35,16 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay``, ``t.accounts`` and ``t.whatsapp`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.llm`` and ``t.speech`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
-                 http_client: Any = None) -> None:
-        """``http_client``: your own ``httpx.Client`` (proxy, tests), shared by every product."""
+                 http_client: Any = None, llm: Optional["LlmProvider"] = None,
+                 speech: Optional["SpeechProvider"] = None) -> None:
+        """``http_client``: your own ``httpx.Client`` (proxy, tests), shared by every product.
+
+        ``llm`` and ``speech``: your own AI provider instead of the Technas gateway (the default, with
+        no setting). See ``technas.llm.LlmProvider`` and ``technas.speech.SpeechProvider``.
+        """
         self.__secret = secret
         self._options: dict[str, Any] = {}
         if base_url is not None:
@@ -47,6 +56,10 @@ class Technas:
         self._pay: Any = None
         self._accounts: Any = None
         self._whatsapp: Any = None
+        self._llm: Any = None
+        self._speech: Any = None
+        self._llm_provider = llm
+        self._speech_provider = speech
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -83,8 +96,26 @@ class Technas:
             self._whatsapp = WhatsApp(self._resolved_secret(), **self._options)
         return self._whatsapp
 
+    @property
+    def llm(self) -> "Llm":
+        """AI answers paid in AI credits: ``models()``, ``balance()``, ``chat()``, ``stream()``."""
+        if self._llm is None:
+            from .llm import Llm  # imported here: loads neither payments nor accounts
+
+            self._llm = Llm(self._resolved_secret(), provider=self._llm_provider, **self._options)
+        return self._llm
+
+    @property
+    def speech(self) -> "Speech":
+        """Voice: ``transcribe()``, ``synthesize()``, ``voices()`` and ``realtime()`` (voice to voice)."""
+        if self._speech is None:
+            from .speech import Speech  # imported here: loads neither payments nor accounts
+
+            self._speech = Speech(self._resolved_secret(), provider=self._speech_provider, **self._options)
+        return self._speech
+
     def close(self) -> None:
-        for product in (self._pay, self._accounts, self._whatsapp):
+        for product in (self._pay, self._accounts, self._whatsapp, self._llm, self._speech):
             if product is not None:
                 product.close()
 
