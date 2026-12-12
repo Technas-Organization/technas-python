@@ -115,6 +115,42 @@ print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_numbe
   192 KB), `invalid_flow` (read `defects`), `invalid_request` (read `errors`), `rate_limited`,
   `unavailable`. A `phone_number_id` that is not 5 to 30 digits raises `not_found` before any call.
 
+## AI: answers, speech and voice to voice
+
+`t.llm` and `t.speech` call the AI of Technas with the same secret. No provider key, nothing to
+configure. You pay in prepaid AI credits (one balance per app and per mode, shared with the AI of
+WhatsApp flows): per 1,000 tokens of text, per minute of audio heard, per 1,000 characters said, per
+1,000 tokens of a voice-to-voice turn. Too few credits: `AIError` `insufficient_credits`, nothing is
+called nor charged.
+
+```python
+from technas import Technas
+t = Technas()
+
+answer = t.llm.chat(model=t.llm.models()[0], messages=[{"role": "user", "content": "Bonjour"}])
+print(answer.content, answer.credits_charged, t.llm.balance().balance)
+
+for chunk in t.llm.stream(model="claude-haiku-4-5", messages=[{"role": "user", "content": "Bonjour"}]):
+    print(chunk.content, end="")            # the last chunk has usage and credits_charged
+
+heard = t.speech.transcribe(open("note.ogg", "rb"), language="fr")      # 25 MB, 10 minutes at most
+said = t.speech.synthesize("Bonjour et bienvenue.", voice=t.speech.voices().default, format="mp3")
+open("bonjour.mp3", "wb").write(said.audio)
+```
+
+Voice to voice (live calls) speaks the OpenAI Realtime events, unchanged. Install the extra:
+`pip install "technas[realtime]"`.
+
+```python
+with t.speech.realtime() as session:
+    session.send({"type": "session.update", "session": {"instructions": "Sois bref."}})
+    for event in session:                   # each turn is charged when response.done arrives
+        ...
+```
+
+A tool that already speaks OpenAI Realtime (LiveKit, Pipecat…) connects with
+`t.speech.realtime_endpoint()`: give it `base_url` and `api_key`. Server side only.
+
 ## Tests
 
 ```bash
