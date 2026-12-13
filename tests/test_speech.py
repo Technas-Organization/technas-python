@@ -177,3 +177,27 @@ def test_the_realtime_endpoint_is_what_an_openai_realtime_tool_needs():
         "wss://pay-api.technas.fr/v1/speech/realtime", "wss://pay-api.technas.fr/v1/speech", "pk_demo12345678")
     assert "pk_demo" not in repr(where)
     assert Speech(SECRET, base_url="http://localhost:8080/").realtime_endpoint().url == "ws://localhost:8080/v1/speech/realtime"
+
+
+# ── The names of Technas: Voice ───────────────────────────────────────────────────────────────
+
+def test_the_voice_constants_are_the_names_of_technas_and_are_sent_as_names():
+    from technas import Voice
+    from technas.speech import Voice as SameVoice
+    assert Voice is SameVoice
+    assert [v.value for v in Voice] == ["alba", "eliott", "flore", "nina", "oscar", "sophie"]
+    assert str(Voice.NINA) == "nina" and Voice.OSCAR == "oscar"
+    seen: List[httpx.Request] = []
+    t = _client(lambda _r: httpx.Response(200, content=b"x"), seen)
+    t.speech.synthesize("Bonjour", voice=Voice.NINA)
+    t.speech.synthesize("Bonjour", voice="oscar")
+    assert [json.loads(r.content).get("voice") for r in seen] == ["nina", "oscar"]
+
+
+@pytest.mark.parametrize("voice", [3, ["alba"], b"alba"])
+def test_a_wrong_voice_is_refused_before_any_call(voice):
+    seen: List[httpx.Request] = []
+    t = _client(lambda _r: httpx.Response(200, content=b"x"), seen)
+    with pytest.raises(AIError) as refused:
+        t.speech.synthesize("Bonjour", voice=voice)
+    assert refused.value.code == "invalid_request" and "Voice.ALBA" in str(refused.value) and seen == []

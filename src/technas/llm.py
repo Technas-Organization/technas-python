@@ -2,11 +2,13 @@
 
     from technas import Technas
     t = Technas()                                   # reads TECHNAS_SECRET
-    model = t.llm.models()[0]
-    answer = t.llm.chat(model=model, messages=[{"role": "user", "content": "Bonjour"}])
+    answer = t.llm.chat(messages=[{"role": "user", "content": "Bonjour"}])          # Model.FAST
     print(answer.content, answer.credits_charged)
-    for chunk in t.llm.stream(model=model, messages=[{"role": "user", "content": "Bonjour"}]):
+    for chunk in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "content": "Bonjour"}]):
         print(chunk.content, end="")
+
+``Model.FAST``, ``Model.BALANCED`` and ``Model.EXPERT`` are Technas names: the model behind one can
+change, your code does not. The price in credits belongs to the name: ``t.llm.catalog()``.
 
 Server side only: the secret never goes to a browser or a mobile app. Too few credits: ``AIError``
 ``insufficient_credits`` (402), nothing is called nor charged. A request is checked here before any
@@ -18,13 +20,15 @@ This module needs neither ``technas-pay`` nor ``technas-accounts``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequence, TypedDict, Union
 
 import httpx
 
 from ._ai import DEFAULT_BASE_URL, AIError, Transport, number, refuse
+from .names import Model
 
-__all__ = ["Llm", "AIError", "Message", "ChatRequest", "ChatResult", "ChatChunk",
+__all__ = ["Llm", "AIError", "Model", "ModelPrice", "Message", "ChatRequest", "ChatResult", "ChatChunk",
            "Usage", "Balance"]
 
 _ROLES = ("system", "user", "assistant")
@@ -39,13 +43,13 @@ class Message(TypedDict):
 
 
 class _ChatRequestBase(TypedDict):
-    model: str
     messages: List[Message]
 
 
 class ChatRequest(_ChatRequestBase, total=False):
-    """The checked request, as sent to the Technas API."""
+    """The checked request, as sent to the Technas API. No ``model``: Technas uses its default."""
 
+    model: str
     max_tokens: int
     temperature: float
     response_format: Dict[str, str]
@@ -87,6 +91,17 @@ class ChatChunk:
 
 
 @dataclass(frozen=True)
+class ModelPrice:
+    """A model your key may use and what it costs, in AI credits per 1,000 tokens. Credits are not money."""
+
+    id: str
+    credits_per_1k_input: float = 0.0
+    credits_per_1k_output: float = 0.0
+    #: True for the model Technas uses when you leave ``model`` out.
+    default: bool = False
+
+
+@dataclass(frozen=True)
 class Balance:
     """Your app's AI credits for this mode. ``balance`` can be negative."""
 
@@ -97,8 +112,10 @@ class Balance:
 def chat_request(model: Any, messages: Any, max_tokens: Any = None, temperature: Any = None,
                  response_format: Any = None) -> ChatRequest:
     """The checked request. Everything is verified here, before any call."""
-    if not isinstance(model, str) or not model.strip():
-        raise refuse("model", "is a model id from llm.models()")
+    if isinstance(model, Enum):
+        model = model.value
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        raise refuse("model", "is a Model (Model.FAST, Model.BALANCED, Model.EXPERT) or an id from llm.models()")
     if isinstance(messages, (str, bytes, Mapping)) or not isinstance(messages, Sequence) \
             or not 1 <= len(messages) <= MAX_MESSAGES:
         raise refuse("messages", f"is a list of 1 to {MAX_MESSAGES} messages")
@@ -111,7 +128,9 @@ def chat_request(model: Any, messages: Any, max_tokens: Any = None, temperature:
         if not isinstance(message.get("content"), str):
             raise refuse(f"messages[{i}].content", "is a string")
         sent.append({"role": message["role"], "content": message["content"]})
-    request: ChatRequest = {"model": model, "messages": sent}
+    request: ChatRequest = {"messages": sent}
+    if model is not None:
+        request["model"] = model
     if max_tokens is not None:
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= MAX_TOKENS:
             raise refuse("max_tokens", f"is an integer from 1 to {MAX_TOKENS}")
@@ -142,7 +161,7 @@ class _Gateway:
         message = choice.get("message") if isinstance(choice.get("message"), Mapping) else {}
         content = message.get("content")
         return ChatResult(content=content if isinstance(content, str) else "",
-                          model=str(data.get("model") or request["model"]), id=data.get("id"),
+                          model=str(data.get("model") or request.get("model") or ""), id=data.get("id"),
                           finish_reason=choice.get("finish_reason"), usage=Usage.parse(data.get("usage")),
                           credits_charged=int(number(data.get("credits_charged"))), raw=data)
 
@@ -182,22 +201,30 @@ class Llm:
         return self._transport.mode == "test"
 
     def models(self) -> List[str]:
-        """The model ids your key may use on the Technas gateway. Pass one to ``chat``."""
+        """The model ids your key may use. They are the values of ``Model``: prefer the constants."""
+        return [m.id for m in self.catalog()]
+
+    def catalog(self) -> List[ModelPrice]:
+        """The models your key may use, with the price of each in AI credits per 1,000 tokens."""
         data = self._transport.json("GET", "/v1/llm/models")
-        return [str(m["id"]) for m in data.get("models") or [] if isinstance(m, Mapping) and "id" in m]
+        default = data.get("default")
+        return [ModelPrice(id=str(m["id"]), credits_per_1k_input=number(m.get("credits_per_1k_input")),
+                           credits_per_1k_output=number(m.get("credits_per_1k_output")), default=m["id"] == default)
+                for m in data.get("models") or [] if isinstance(m, Mapping) and "id" in m]
 
     def balance(self) -> Balance:
         """Your app's AI credits (shared by ``llm``, ``speech`` and the AI of WhatsApp flows)."""
         data = self._transport.json("GET", "/v1/llm/balance")
         return Balance(balance=number(data.get("balance")), unit=str(data.get("unit") or "ai_tokens"))
 
-    def chat(self, *, model: str, messages: Sequence[Union[Message, Mapping[str, Any]]], max_tokens: Optional[int] = None,
-             temperature: Optional[float] = None, response_format: Union[str, Mapping[str, str], None] = None) -> ChatResult:
-        """One answer from the model."""
+    def chat(self, *, messages: Sequence[Union[Message, Mapping[str, Any]]], model: Union[Model, str, None] = None,
+             max_tokens: Optional[int] = None, temperature: Optional[float] = None,
+             response_format: Union[str, Mapping[str, str], None] = None) -> ChatResult:
+        """One answer from the model. ``model``: a ``Model``; left out, Technas uses ``Model.FAST``."""
         return self._gateway.chat(chat_request(model, messages, max_tokens, temperature, response_format))
 
-    def stream(self, *, model: str, messages: Sequence[Union[Message, Mapping[str, Any]]], max_tokens: Optional[int] = None,
-               temperature: Optional[float] = None,
+    def stream(self, *, messages: Sequence[Union[Message, Mapping[str, Any]]], model: Union[Model, str, None] = None,
+               max_tokens: Optional[int] = None, temperature: Optional[float] = None,
                response_format: Union[str, Mapping[str, str], None] = None) -> Iterator[ChatChunk]:
         """The answer piece by piece. Credits are charged at the end; the last chunk says how many.
 

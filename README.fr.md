@@ -37,7 +37,7 @@ autre produit. Dans `technas`, un produit n'est importé qu'au moment où vous y
 ## Installer
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.2.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"
 ```
 
 Python 3.9 ou plus. Votre secret vient de la [console](https://console.technas.fr)
@@ -127,16 +127,30 @@ dits, pour 1 000 jetons d'un tour de voix à voix. Solde trop bas : `AIError` `i
 rien n'est appelé ni débité.
 
 ```python
-from technas import Technas
+from technas import Technas, Model, Voice
 t = Technas()
 
-reponse = t.llm.chat(model=t.llm.models()[0], messages=[{"role": "user", "content": "Bonjour"}])
-for morceau in t.llm.stream(model="claude-haiku-4-5", messages=[{"role": "user", "content": "Bonjour"}]):
+reponse = t.llm.chat(messages=[{"role": "user", "content": "Bonjour"}])   # sans modèle : Model.FAST
+for morceau in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "content": "Bonjour"}]):
     print(morceau.content, end="")          # le dernier morceau porte usage et credits_charged
 
 entendu = t.speech.transcribe(open("note.ogg", "rb"), language="fr")    # 25 Mo et 10 minutes au plus
-dit = t.speech.synthesize("Bonjour et bienvenue.", voice=t.speech.voices().default)
+dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # sans voix : Voice.ALBA
 ```
+
+Les modèles et les voix portent des noms Technas, en constantes. Vous n'écrivez jamais l'identifiant
+d'un fournisseur : Technas résout le nom, et le modèle derrière peut changer sans toucher à votre code.
+
+| Constante | Nom | Pour |
+|---|---|---|
+| `Model.FAST` (défaut) | `technas-fast` | réponses courtes, tri, extraction |
+| `Model.BALANCED` | `technas-balanced` | rédaction, résumés, conversations qui demandent du jugement |
+| `Model.EXPERT` | `technas-expert` | raisonnement difficile, travail long et soigné |
+
+Voix : `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE` ;
+elles valent aussi pour la `voice` d'une session de voix à voix. Le prix en crédits est attaché au nom,
+pas au modèle derrière : `t.llm.catalog()` le donne, pour 1 000 jetons lus et pour 1 000 jetons écrits.
+La chaîne simple (`model="technas-fast"`) marche aussi.
 
 Le voix à voix (appels en direct) parle les événements OpenAI Realtime, tels quels
 (`pip install "technas[realtime]"`) : `with t.speech.realtime() as session: …`. Un outil qui parle

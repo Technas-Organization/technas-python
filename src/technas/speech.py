@@ -4,7 +4,7 @@
     t = Technas()                                   # reads TECHNAS_SECRET
     heard = t.speech.transcribe(open("note.ogg", "rb"), language="fr")
     print(heard.text, heard.duration_seconds, heard.credits_charged)
-    said = t.speech.synthesize("Bonjour et bienvenue.", voice=t.speech.voices().default)
+    said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)        # left out: Voice.ALBA
     open("bonjour.mp3", "wb").write(said.audio)
 
 Voice to voice (live calls) speaks the OpenAI Realtime events, unchanged:
@@ -27,13 +27,15 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Union
 
 import httpx
 
 from ._ai import DEFAULT_BASE_URL, USER_AGENT, AIError, Transport, number, refuse
+from .names import Voice
 
-__all__ = ["Speech", "AIError", "Transcription", "SpokenAudio", "Voices",
+__all__ = ["Speech", "AIError", "Voice", "Transcription", "SpokenAudio", "Voices",
            "RealtimeSession", "RealtimeEndpoint", "Audio"]
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
@@ -223,7 +225,7 @@ class Speech:
         return self._transport.mode == "test"
 
     def voices(self) -> Voices:
-        """The voices of the Technas gateway. Pass one to ``synthesize``."""
+        """The voice names your key may use. They are the values of ``Voice``: prefer the constants."""
         data = self._transport.json("GET", "/v1/speech/voices")
         return Voices(voices=[str(v["id"]) for v in data.get("voices") or [] if isinstance(v, Mapping) and "id" in v],
                       default=data.get("default") if isinstance(data.get("default"), str) else None)
@@ -240,15 +242,20 @@ class Speech:
         return self._gateway.transcribe(data, filename=name, content_type=content_type or "application/octet-stream",
                                          language=language, prompt=prompt)
 
-    def synthesize(self, text: str, *, voice: Optional[str] = None, format: str = "mp3",
+    def synthesize(self, text: str, *, voice: Union[Voice, str, None] = None, format: str = "mp3",
                    instructions: Optional[str] = None) -> SpokenAudio:
-        """The audio of a text (4,000 characters at most). ``format``: mp3, wav, opus or pcm."""
+        """The audio of a text (4,000 characters at most). ``voice``: a ``Voice``; left out, ``Voice.ALBA``.
+
+        ``format``: mp3, wav, opus or pcm.
+        """
+        if isinstance(voice, Enum):
+            voice = voice.value
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise refuse("text", f"is a string of 1 to {MAX_TEXT} characters")
         if format not in FORMATS:
             raise refuse("format", "is mp3, wav, opus or pcm")
         if voice is not None and not (isinstance(voice, str) and voice):
-            raise refuse("voice", "is a voice id from speech.voices()")
+            raise refuse("voice", "is a Voice (Voice.ALBA, Voice.NINA, …) or an id from speech.voices()")
         if instructions is not None and not (isinstance(instructions, str) and len(instructions) <= 500):
             raise refuse("instructions", "is a string of at most 500 characters")
         return self._gateway.synthesize(text, voice=voice, format=format, instructions=instructions)

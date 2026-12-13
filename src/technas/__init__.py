@@ -6,7 +6,7 @@
                                     customer={"email": "awa@example.com"}, return_url="https://shop.example/thanks")
     user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
     t.whatsapp.flows.put("1234567890", flow)        # the conversation a WhatsApp number plays
-    answer = t.llm.chat(model=t.llm.models()[0], messages=[{"role": "user", "content": "Bonjour"}])
+    answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
     heard = t.speech.transcribe(open("note.ogg", "rb"))  # speech-to-text, text-to-speech, voice-to-voice
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
@@ -22,6 +22,7 @@ import os
 from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
+from .names import Model, Voice
 
 if TYPE_CHECKING:
     from .llm import Llm
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from .speech import Speech
     from .whatsapp import WhatsApp
 
-__all__ = ["Technas", "__version__"]
+__all__ = ["Technas", "Model", "Voice", "__version__"]
 
 _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 

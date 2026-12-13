@@ -35,7 +35,7 @@ alone never loads the payment code).
 ## Install
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.2.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"
 ```
 
 Python 3.9+. Your secret comes from the [console](https://console.technas.fr) (**Developers ›
@@ -124,19 +124,33 @@ WhatsApp flows): per 1,000 tokens of text, per minute of audio heard, per 1,000 
 called nor charged.
 
 ```python
-from technas import Technas
+from technas import Technas, Model, Voice
 t = Technas()
 
-answer = t.llm.chat(model=t.llm.models()[0], messages=[{"role": "user", "content": "Bonjour"}])
+answer = t.llm.chat(messages=[{"role": "user", "content": "Bonjour"}])   # no model: Model.FAST
 print(answer.content, answer.credits_charged, t.llm.balance().balance)
 
-for chunk in t.llm.stream(model="claude-haiku-4-5", messages=[{"role": "user", "content": "Bonjour"}]):
+for chunk in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "content": "Bonjour"}]):
     print(chunk.content, end="")            # the last chunk has usage and credits_charged
 
 heard = t.speech.transcribe(open("note.ogg", "rb"), language="fr")      # 25 MB, 10 minutes at most
-said = t.speech.synthesize("Bonjour et bienvenue.", voice=t.speech.voices().default, format="mp3")
+said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA, format="mp3")   # no voice: Voice.ALBA
 open("bonjour.mp3", "wb").write(said.audio)
 ```
+
+Models and voices have Technas names, as constants. You never write a provider's identifier: Technas
+resolves the name, so the model behind it can change without a change in your code.
+
+| Constant | Name | For |
+|---|---|---|
+| `Model.FAST` (default) | `technas-fast` | short answers, classification, extraction |
+| `Model.BALANCED` | `technas-balanced` | writing, summaries, conversations that need judgement |
+| `Model.EXPERT` | `technas-expert` | hard reasoning, long and careful work |
+
+Voices: `Voice.ALBA` (default), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE`;
+they also work in the `voice` of a voice-to-voice session. The price in credits belongs to the name,
+not to the model behind it: `t.llm.catalog()` gives it, per 1,000 tokens read and per 1,000 tokens
+written. The plain string (`model="technas-fast"`) works too.
 
 Voice to voice (live calls) speaks the OpenAI Realtime events, unchanged. Install the extra:
 `pip install "technas[realtime]"`.

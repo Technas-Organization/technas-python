@@ -157,3 +157,53 @@ def test_no_provider_of_your_own_in_the_public_package():
         speech_module.Speech(SECRET, provider=object())  # type: ignore[call-arg]
     for module in (llm_module, speech_module):
         assert not [name for name in dir(module) if "provider" in name.lower()]
+
+
+# ── The names of Technas: Model ───────────────────────────────────────────────────────────────
+
+def _answer(_request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json={"id": "c", "model": "technas-fast", "choices": [], "credits_charged": 1})
+
+
+def test_the_model_constants_are_the_names_of_technas_never_a_provider():
+    from technas import Model
+    from technas.llm import Model as SameModel
+    assert Model is SameModel
+    assert {m.name: m.value for m in Model} == {"FAST": "technas-fast", "BALANCED": "technas-balanced",
+                                                "EXPERT": "technas-expert"}
+    assert str(Model.FAST) == "technas-fast" and Model.FAST == "technas-fast" and f"{Model.EXPERT}" == "technas-expert"
+    assert json.dumps({"model": Model.BALANCED}) == '{"model": "technas-balanced"}'
+
+
+def test_a_model_constant_is_sent_as_its_name_and_no_model_sends_none():
+    seen: List[httpx.Request] = []
+    from technas import Model
+    t = _client(_answer, seen)
+    t.llm.chat(model=Model.BALANCED, messages=MESSAGES)
+    out = t.llm.chat(messages=MESSAGES)
+    list(t.llm.stream(messages=MESSAGES))
+    list(t.llm.stream(model=Model.EXPERT, messages=MESSAGES))
+    bodies = [json.loads(r.content) for r in seen]
+    assert bodies[0] == {"model": "technas-balanced", "messages": MESSAGES}
+    assert bodies[1] == {"messages": MESSAGES} and out.model == "technas-fast"   # the default is Technas' choice
+    assert bodies[2] == {"messages": MESSAGES, "stream": True}
+    assert bodies[3] == {"model": "technas-expert", "messages": MESSAGES, "stream": True}
+
+
+@pytest.mark.parametrize("model", ["", "  ", 3, ["technas-fast"]])
+def test_a_wrong_model_is_refused_before_any_call(model):
+    seen: List[httpx.Request] = []
+    t = _client(_answer, seen)
+    with pytest.raises(AIError) as refused:
+        t.llm.chat(model=model, messages=MESSAGES)
+    assert refused.value.code == "invalid_request" and "Model.FAST" in str(refused.value) and seen == []
+
+
+def test_the_catalog_gives_the_price_of_each_name_in_credits():
+    from technas.llm import ModelPrice
+    t = _client(lambda _r: httpx.Response(200, json={"default": "technas-fast", "models": [
+        {"id": "technas-fast", "credits_per_1k_input": 2, "credits_per_1k_output": 10},
+        {"id": "technas-expert", "credits_per_1k_input": 10.0, "credits_per_1k_output": 50.0}, {"id": "old"}]}), [])
+    assert t.llm.catalog() == [ModelPrice("technas-fast", 2.0, 10.0, True), ModelPrice("technas-expert", 10.0, 50.0, False),
+                               ModelPrice("old", 0.0, 0.0, False)]
+    assert t.llm.models() == ["technas-fast", "technas-expert", "old"]
