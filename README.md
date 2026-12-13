@@ -109,8 +109,10 @@ try:
     t.whatsapp.flows.put(line.phone_number_id, welcome, not_understood="Tapez menu pour revenir au début.")
 except WhatsAppError as e:
     print(e.code, e.defects)                     # invalid_flow: what to fix
-print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_number}, then  menu")
+print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_number}")
 ```
+
+> On the shared pilot number, `menu`, `retour`, `quitter`, `sortir` and `recommencer` belong to Technas's front desk: they take the tester out of your flow (send `test <code>` again to come back). While testing, use another word for your way back (`debut`); on your own number, these words are yours.
 
 - **Test it on the pilot number.** With a `tps_test_` secret, `lines.list()` also returns the
   shared Technas pilot number (`pilot=True`). Each app stores its own flow there: from your
