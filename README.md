@@ -1,9 +1,10 @@
 # Technas for Python
 
-Payments and user accounts behind **one client and one secret**. [Lire en français](README.fr.md).
+Payments, user accounts, WhatsApp flows, AI and voice behind **one client and one secret**.
+[Lire en français](README.fr.md). What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```python
-from technas import Technas
+from technas import Technas, Model, Voice
 
 t = Technas()                                    # reads TECHNAS_SECRET
 
@@ -16,6 +17,12 @@ print(payment.checkout_url)
 
 user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
 check = t.accounts.tokens.verify(access_token)
+
+t.whatsapp.flows.put(t.whatsapp.lines.list().lines[0].phone_number_id, flow)   # the conversation a WhatsApp number plays
+
+answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
+heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
+said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text to speech
 ```
 
 ## Pick your package
@@ -54,6 +61,9 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
+| `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
+| `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
+| `Model` / `Voice` | The names of the models and of the voices, as constants |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-python#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-python#readme). The full API

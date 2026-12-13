@@ -1,10 +1,11 @@
 # Technas pour Python
 
-Les paiements et les comptes de vos utilisateurs derrière **un seul client et un seul secret**.
-[Read in English](README.md).
+Les paiements, les comptes de vos utilisateurs, les parcours WhatsApp, l'IA et la voix derrière
+**un seul client et un seul secret**. [Read in English](README.md). Ce qu'on construit avec :
+[technas.fr/sdk](https://technas.fr/sdk).
 
 ```python
-from technas import Technas
+from technas import Technas, Model, Voice
 
 t = Technas()                                    # lit TECHNAS_SECRET
 
@@ -17,6 +18,12 @@ print(payment.checkout_url)
 
 user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
 check = t.accounts.tokens.verify(jeton_d_acces)
+
+t.whatsapp.flows.put(t.whatsapp.lines.list().lines[0].phone_number_id, parcours)   # la conversation que joue un numéro WhatsApp
+
+reponse = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
+entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # de la voix au texte
+dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # du texte à la voix
 ```
 
 ## Choisir son paquet
@@ -56,6 +63,9 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (la conversation que joue chaque numéro WhatsApp) |
+| `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
+| `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
+| `Model` / `Voice` | Les noms des modèles et des voix, en constantes |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-python#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-python/blob/main/README.fr.md). La
