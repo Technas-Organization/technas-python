@@ -22,7 +22,7 @@ import os
 from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
-from .names import Model, Voice
+from .names import Key, Model, Voice
 
 if TYPE_CHECKING:
     from .llm import Llm
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .speech import Speech
     from .whatsapp import WhatsApp
 
-__all__ = ["Technas", "Model", "Voice", "__version__"]
+__all__ = ["Technas", "Model", "Voice", "Key", "__version__"]
 
 _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
@@ -83,7 +83,7 @@ class Technas:
 
     @property
     def whatsapp(self) -> "WhatsApp":
-        """WhatsApp: ``lines`` (your numbers) and ``flows`` (the conversation each one plays)."""
+        """WhatsApp: ``lines`` (your numbers), ``flows`` (the conversation each one plays) and ``calls`` (the voice that answers)."""
         if self._whatsapp is None:
             from .whatsapp import WhatsApp  # imported here: loads neither payments nor accounts
 

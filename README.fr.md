@@ -65,7 +65,8 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (la conversation que joue chaque numéro WhatsApp) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
-| `Model` / `Voice` | Les noms des modèles et des voix, en constantes |
+| `t.whatsapp.calls` | `get`, `put`, `remove`, `keys_pressed` (la voix qui décroche les appels WhatsApp d'un numéro, et son pavé numérique) |
+| `Model` / `Voice` / `Key` | Les noms des modèles, des voix et des douze touches d'un pavé, en constantes |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-python#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-python/blob/main/README.fr.md). La
@@ -127,6 +128,53 @@ print(f"Sur WhatsApp, écrivez  test {numeros.pilot_join_code}  au {pilote.displ
   hors de votre app, ou rien de rangé pour `remove`), `line_taken`, `too_large` (plus de 192 Ko),
   `invalid_flow` (lisez `defects`), `invalid_request` (lisez `errors`), `rate_limited`,
   `unavailable`. Un `phone_number_id` qui n'a pas 5 à 30 chiffres lève `not_found` avant tout appel.
+
+## Appels WhatsApp : la voix qui décroche, et le pavé numérique
+
+Un numéro peut répondre à ses appels WhatsApp par une voix. Vous lui donnez sa consigne, sa
+première phrase et une `Voice`. Pendant l'appel, l'appelant peut ouvrir le pavé numérique de son
+téléphone : `keypad` dit ce que deviennent les touches, un choix parmi trois.
+
+```python
+from technas import Technas, Key, Voice
+from technas.whatsapp import Keypad
+
+t = Technas()
+t.whatsapp.calls.put(
+    "1234567890",
+    instructions="Tu réponds pour le Salon Awa. Touche 1 : les horaires (lun-sam, 8 h - 19 h). Touche 2 : l'adresse.",
+    greeting="Salon Awa, bonjour !",
+    voice=Voice.NINA,
+    keypad=Keypad.to_voice(accept=[Key.ONE, Key.TWO]),
+)
+```
+
+| Choix | La voix | Votre serveur |
+|---|---|---|
+| `Keypad.to_voice()` | apprend chaque touche et y répond, selon `instructions` | ne reçoit rien |
+| `Keypad.to_voice_and_app(url)` | apprend les touches, avec ce que votre serveur a répondu | reçoit les touches |
+| `Keypad.to_app(url)` | ne voit jamais les touches : le choix pour un code | reçoit les touches |
+
+`accept` ne garde que certaines touches (`Key.ZERO` à `Key.NINE`, `Key.STAR`, `Key.HASH` ; les
+douze par défaut). Sans `keypad`, les touches sont ignorées. Des touches composées d'un trait (un
+code, puis `#`) arrivent ensemble.
+
+Votre serveur reçoit les touches par un POST signé sur `url` (HTTPS). Lisez-le avec le corps BRUT :
+
+```python
+@app.post("/technas/keys")
+async def touches(request):
+    try:
+        evenement = t.whatsapp.calls.keys_pressed(await request.body(), request.headers.get("X-Technas-Signature"))
+    except WhatsAppError:
+        return JSONResponse({}, status_code=400)
+    commande = trouver_la_commande(evenement.digits)   # « 42# » : ne le journalisez jamais, ce peut être un code
+    return JSONResponse(KeysPressed.reply(f"La commande {commande.numero} est prête." if commande else "Aucune commande sous ce numéro."))
+```
+
+`reply(note)` est ce que la voix doit savoir de ces touches (ignoré avec `Keypad.to_app`).
+`calls.get(numero)` relit le réglage, `calls.remove(numero)` arrête de décrocher. Les appels
+s'ouvrent numéro par numéro, par Technas : d'ici là le serveur répond `calls_not_available`.
 
 ## IA : réponses, voix et voix à voix
 

@@ -63,7 +63,8 @@ Put it in `TECHNAS_SECRET`.
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
-| `Model` / `Voice` | The names of the models and of the voices, as constants |
+| `t.whatsapp.calls` | `get`, `put`, `remove`, `keys_pressed` (the voice that answers a number's WhatsApp calls, and its keypad) |
+| `Model` / `Voice` / `Key` | The names of the models, of the voices and of the twelve keys of a keypad, as constants |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-python#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-python#readme). The full API
@@ -126,6 +127,52 @@ print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_numbe
   number is not your app's, or nothing stored for `remove`), `line_taken`, `too_large` (over
   192 KB), `invalid_flow` (read `defects`), `invalid_request` (read `errors`), `rate_limited`,
   `unavailable`. A `phone_number_id` that is not 5 to 30 digits raises `not_found` before any call.
+
+## WhatsApp calls: the voice that answers, and the keypad
+
+A number can answer its WhatsApp calls with a voice. You give it its instructions, its first
+sentence and a `Voice`. During the call, the caller can open the keypad of the phone: `keypad`
+says what happens to the keys, one of three choices.
+
+```python
+from technas import Technas, Key, Voice
+from technas.whatsapp import Keypad
+
+t = Technas()
+t.whatsapp.calls.put(
+    "1234567890",
+    instructions="You answer for Salon Awa. Key 1: opening hours (Mon-Sat, 8 am to 7 pm). Key 2: the address.",
+    greeting="Salon Awa, bonjour !",
+    voice=Voice.NINA,
+    keypad=Keypad.to_voice(accept=[Key.ONE, Key.TWO]),
+)
+```
+
+| Choice | The voice | Your server |
+|---|---|---|
+| `Keypad.to_voice()` | learns each key and answers it, following `instructions` | receives nothing |
+| `Keypad.to_voice_and_app(url)` | learns the keys, with what your server answered | receives the keys |
+| `Keypad.to_app(url)` | never sees the keys: the choice for a code | receives the keys |
+
+`accept` keeps some keys only (`Key.ZERO` to `Key.NINE`, `Key.STAR`, `Key.HASH`; the twelve by
+default). Without `keypad`, keys are ignored. Keys entered in one go (a code, then `#`) arrive together.
+
+Your server receives the keys as a signed POST on `url` (HTTPS). Read it with the RAW body:
+
+```python
+@app.post("/technas/keys")
+async def keys(request):
+    try:
+        event = t.whatsapp.calls.keys_pressed(await request.body(), request.headers.get("X-Technas-Signature"))
+    except WhatsAppError:
+        return JSONResponse({}, status_code=400)
+    order = find_order(event.digits)             # "42#": never log it, it can be a code
+    return JSONResponse(KeysPressed.reply(f"Order {order.number} is ready." if order else "No order under this number."))
+```
+
+`reply(note)` is what the voice should know about these keys (ignored with `Keypad.to_app`).
+`calls.get(line)` reads the setting, `calls.remove(line)` stops answering. Calls are opened number
+by number by Technas: until then the server answers `calls_not_available`.
 
 ## AI: answers, speech and voice to voice
 

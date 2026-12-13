@@ -1,4 +1,5 @@
-"""The names Technas gives to its models and voices. Write these, never a provider's identifier.
+"""The names Technas gives to its models, its voices and the keys of a phone keypad. Write these,
+never a provider's identifier.
 
     from technas import Model, Voice
     t.llm.chat(model=Model.BALANCED, messages=[...])
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-__all__ = ["Model", "Voice"]
+__all__ = ["Model", "Voice", "Key"]
 
 
 class _Name(str, Enum):
@@ -42,3 +43,24 @@ class Voice(_Name):
     NINA = "nina"
     OSCAR = "oscar"
     SOPHIE = "sophie"
+
+
+class Key(_Name):
+    """A key of the phone keypad a caller can press during a WhatsApp call (``t.whatsapp.calls``).
+
+    The value is the sign itself: ``Key.ONE == "1"``, ``Key.STAR == "*"``, ``Key.HASH == "#"``.
+    There are twelve, and no other (``A`` to ``D`` exist on no phone keypad).
+    """
+
+    ZERO = "0"
+    ONE = "1"
+    TWO = "2"
+    THREE = "3"
+    FOUR = "4"
+    FIVE = "5"
+    SIX = "6"
+    SEVEN = "7"
+    EIGHT = "8"
+    NINE = "9"
+    STAR = "*"
+    HASH = "#"

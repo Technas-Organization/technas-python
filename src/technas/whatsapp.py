@@ -23,13 +23,16 @@ from typing import Any, Callable, Dict, Generic, List, Literal, Mapping, Optiona
 
 import httpx
 
+from ._calls import ALL_KEYS, CallAnswering, Keypad, KeysPressed, _Calls
 from ._version import __version__
+from .names import Key
 
 __all__ = [
     "WhatsApp", "WhatsAppError",
     "Line", "Lines", "Validation", "FlowState",
     "Flow", "Step", "Action", "TextAction", "ChoiceAction", "Choice", "MediaAction", "LinkAction",
     "PaymentAction", "HumanAction", "AIAction",
+    "Key", "ALL_KEYS", "Keypad", "CallAnswering", "KeysPressed",
 ]
 
 DEFAULT_BASE_URL = "https://pay-api.technas.fr"
@@ -235,11 +238,15 @@ def _result(status: int, text: str, parse_json: Callable[[], Any]) -> Any:
     return data
 
 
-def _line_path(phone_number_id: Any) -> str:
+def _line_id(phone_number_id: Any) -> str:
     # Refused before any call, as the server would (404): the value never reaches a URL.
     if not isinstance(phone_number_id, str) or not _PHONE_NUMBER_ID_RE.fullmatch(phone_number_id):
         raise WhatsAppError("not_found", "phone_number_id is 5 to 30 digits")
-    return f"/v1/whatsapp/lines/{phone_number_id}/flow"
+    return phone_number_id
+
+
+def _line_path(phone_number_id: Any) -> str:
+    return f"/v1/whatsapp/lines/{_line_id(phone_number_id)}/flow"
 
 
 def _flow(flow: Any) -> Dict[str, Any]:
@@ -296,7 +303,7 @@ class _Flows:
 
 
 class WhatsApp:
-    """``lines`` and ``flows``. Created by ``Technas().whatsapp``, or on its own with the same options."""
+    """``lines``, ``flows`` and ``calls``. Created by ``Technas().whatsapp``, or on its own with the same options."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: str = DEFAULT_BASE_URL, timeout: float = 30.0,
                  http_client: Optional[httpx.Client] = None) -> None:
@@ -304,11 +311,13 @@ class WhatsApp:
         self.__raw = secret
         self.__api_key: Optional[str] = None
         self.__mode: Optional[str] = None
+        self.__webhook: Optional[str] = None
         self._base_url = base_url.rstrip("/")
         self._http = http_client or httpx.Client(timeout=timeout)
         self._owns_http = http_client is None
         self.lines = _Lines(self._send)
         self.flows = _Flows(self._send)
+        self.calls = _Calls(self._send, _Call, _line_id, self._webhook_secret, WhatsAppError)
 
     def __repr__(self) -> str:
         return f"WhatsApp(base_url={self._base_url!r})"
@@ -322,8 +331,12 @@ class WhatsApp:
             if not match:
                 # Never quote the value received: it would end up in logs.
                 raise WhatsAppError("invalid_secret", f"Technas secret missing or malformed. Check the {SECRET_ENVS[0]} variable.")
-            self.__mode, self.__api_key = match.group(1), match.group(2)
+            self.__mode, self.__api_key, self.__webhook = match.group(1), match.group(2), match.group(3)
         return self.__api_key
+
+    def _webhook_secret(self) -> str:
+        self._key()
+        return self.__webhook or ""
 
     @property
     def test_mode(self) -> bool:
