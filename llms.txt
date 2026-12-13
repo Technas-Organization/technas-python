@@ -1,0 +1,19 @@
+# technas (Python)
+
+> SDK Python (côté serveur) de Technas : un client, un secret (`TECHNAS_SECRET`), cinq produits. `t.pay` encaisse du mobile money en Afrique et des paiements par carte ; `t.accounts` retrouve ou crée les comptes des utilisateurs et vérifie leurs jetons ; `t.whatsapp` range sur les numéros WhatsApp de l'app des parcours (des bots décrits en JSON, joués par Technas) ; `t.llm` fait répondre l'IA de Technas ; `t.speech` transcrit un audio, dit un texte et converse à la voix. L'IA et la voix se paient en crédits IA.
+
+Agents de code : lisez d'abord AGENTS.md (installation, sécurité du secret, parcours WhatsApp, IA, voix, erreurs, recettes par besoin).
+
+Installer : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"`. `Technas()` lit `TECHNAS_SECRET` ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Côté serveur seulement.
+
+Paiements : `t.pay.payments.create(amount=…, reference=…, customer={…}, return_url=…)` rend `checkout_url` ; la commande n'est payée que sur le webhook `on_completed` (`t.pay.webhooks.handle(raw_body, signature_header, handlers)`). Comptes : `t.accounts.users.resolve(phone=…, proof=…)`, `t.accounts.tokens.verify(token)`.
+
+WhatsApp : `t.whatsapp.lines.list()` rend `.lines` (`phone_number_id`, `display_number`, `pilot`) et `.pilot_join_code` ; `t.whatsapp.flows.validate(flow)` rend `.valid` et `.defects` sans rien enregistrer ; `flows.put(phone_number_id, flow, not_understood=…)` range le parcours ; `flows.get`, `flows.remove`. Un parcours : `{"depart", "mots"?, "etapes": {nom: {"actions", "suite"?, "puis"?, "retenir"?}}}`. Actions : `texte`, `choix`, `media`, `lien`, `paiement` (jamais d'`url`), `humain`, `ia`. En test, rangez le parcours sur le numéro pilote, puis le testeur écrit `test <pilot_join_code>` au numéro pilote.
+
+IA : `from technas import Model, Voice`. `t.llm.chat(messages=[…], model=Model.FAST)` (`Model.BALANCED`, `Model.EXPERT` ; jamais l'identifiant d'un fournisseur), `t.llm.stream(…)`, `t.llm.catalog()` (prix en crédits IA), `t.llm.models()`, `t.llm.balance()`. Voix : `t.speech.transcribe(audio)`, `t.speech.synthesize(texte, voice=Voice.ALBA)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()`. `insufficient_credits` (402) se dit à l'utilisateur et ne se réessaie pas.
+
+Recettes par besoin (AGENTS.md, « Recettes ») : encaisser, connecter par numéro, accueil WhatsApp, vendre dans la conversation, IA, notes vocales, automatiser un process d'entreprise (parcours WhatsApp + IA + paiement). Les appels téléphoniques ne sont pas dans le SDK.
+
+- [AGENTS.md](AGENTS.md) : règles pour un agent de code, recettes par besoin, exemple complet « accueil et questions fréquentes »
+- [README.md](README.md) : guide (anglais) ; [README.fr.md](README.fr.md) : guide (français)
+- [src/technas/whatsapp.py](src/technas/whatsapp.py), [src/technas/llm.py](src/technas/llm.py), [src/technas/speech.py](src/technas/speech.py), [src/technas/names.py](src/technas/names.py) : types et docstrings

@@ -1,0 +1,289 @@
+# technas (Python) : règles pour un agent de code
+
+Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les docstrings et les types (`src/technas/*.py`) commentent chaque fonction.
+
+Un seul client, un seul secret, cinq produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+
+## Avant de commencer
+
+1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
+2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
+3. Installez : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"` (ajoutez l'extra `[realtime]` pour le voix à voix).
+
+```python
+# technas_client.py
+from technas import Technas
+
+t = Technas()   # lit TECHNAS_SECRET
+```
+
+## Quel produit pour quoi
+
+| Besoin | Appel | Règles détaillées |
+|---|---|---|
+| Faire payer, rembourser, recevoir les webhooks | `t.pay.payments.create(...)`, `t.pay.webhooks.handle(...)` | README de [`technas-pay-python`](https://github.com/Technas-Organization/technas-pay-python#readme) |
+| Suivre, annuler, rembourser un paiement ; lire le solde | `t.pay.payments.get(id)`, `payments.get_by_reference(ref)`, `payments.list()`, `payments.cancel(id)`, `payments.refund(id)`, `t.pay.refunds.get(id)`, `t.pay.webhooks.verify(...)`, `t.pay.balance.get()`, `balance.top_up(...)` | même README |
+| Retrouver ou créer le compte d'un utilisateur, vérifier un jeton | `t.accounts.users.resolve(...)`, `t.accounts.tokens.verify(token)` | README de [`technas-accounts-python`](https://github.com/Technas-Organization/technas-accounts-python#readme) |
+| Gérer les comptes et les rôles | `t.accounts.users.list()`, `users.get`, `users.disable`, `users.enable`, `users.revoke_sessions`, `users.set_roles`, `t.accounts.roles.declare([...])`, `roles.list()`, `t.accounts.config()` | même README |
+| Lister les numéros WhatsApp de l'app | `t.whatsapp.lines.list()` | ci-dessous |
+| Vérifier un parcours sans rien enregistrer | `t.whatsapp.flows.validate(flow)` | ci-dessous |
+| Mettre un parcours sur un numéro (remplace l'ancien) | `t.whatsapp.flows.put(phone_number_id, flow, not_understood=...)` | ci-dessous |
+| Lire ou retirer le parcours d'un numéro | `t.whatsapp.flows.get(phone_number_id)`, `t.whatsapp.flows.remove(phone_number_id)` | ci-dessous |
+| Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
+| Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
+| Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
+
+## WhatsApp : ce qu'est un parcours
+
+Un parcours est un bot décrit en **données** : un objet JSON aux clés **en français**, joué par Technas sur le numéro WhatsApp de l'app. Aucun serveur à héberger, aucun webhook à recevoir. Le SDK l'envoie tel quel.
+
+```python
+{
+    "depart": "accueil",                  # la première étape
+    "mots": {"menu": "accueil"},          # un mot qui ramène à une étape, d'où qu'on soit
+    "etapes": {
+        "accueil": {
+            "actions": [...],             # ce que le bot envoie, 5 au plus
+            "suite": {"horaires": "horaires", "*": "reponse_ia"},   # réponse -> étape suivante
+        },
+    },
+}
+```
+
+Une étape :
+
+- `actions` : la liste de ce que le bot envoie, **5 au plus**.
+- `suite` : où aller selon la réponse. La clé est l'`id` d'un choix de l'étape, ou `"*"` pour un texte libre.
+- `puis` : enchaîne tout de suite sur une autre étape, sans attendre de réponse. Jamais avec `suite`, jamais après des choix.
+- `retenir` : range la réponse sous ce nom ; `{nom}` la ressort dans les textes suivants. Exige une `suite`.
+- Sans `suite` ni `puis`, l'étape **termine** la conversation.
+
+`{prenom}` insère le prénom de la personne. 200 étapes au plus ; un parcours fait au plus 192 Ko.
+
+### Les actions
+
+| `type` | Champs | Règles |
+|---|---|---|
+| `texte` | `texte` | 4 096 signes au plus |
+| `choix` | `texte`, `choix: [{"id", "titre", "description"?}]`, `bouton?` | 3 choix sans description = des boutons ; au-delà, ou avec une description, une liste (ouverte par `bouton`). `id` : lettres, chiffres, `_ . -`, 64 au plus, uniques. Chaque `id` a sa `suite` (ou l'étape a `"*"`) |
+| `media` | `genre` (`image`, `document`, `video`, `audio`), `url`, `legende?` | `url` en `https://` ; pas de légende sur un audio |
+| `lien` | `texte`, `bouton`, `url` | Un bouton qui ouvre une page `https://` |
+| `paiement` | `texte`, `bouton`, `montant`, `devise` | **Jamais d'`url`** : Technas crée lui-même le lien de paiement. `montant` : entier positif, dans la plus petite unité de la devise (XOF : `5000` = 5 000 F). `devise` : `XOF`, `EUR`… |
+| `humain` | `texte?` | Passe la conversation à une personne de l'équipe |
+| `ia` | `consigne?` | Voir ci-dessous |
+
+**N'utilisez jamais `modele`** : c'est un modèle de message facturé par Meta, refusé aux clients (`invalid_flow`). Ce n'est pas une IA.
+
+### L'action `ia`
+
+`{"type": "ia"}` ou `{"type": "ia", "consigne": "Réponds en deux phrases."}` (`consigne` facultative, 500 signes au plus).
+
+- L'IA répond au **dernier message texte** de la personne, à partir des informations que le client a saisies dans la console (réglage IA de WhatsApp). Ce réglage et le plafond quotidien ne passent **pas** par le SDK : renvoyez l'utilisateur vers la console. Le solde de crédits IA (partagé avec `t.llm`) se lit par `t.llm.balance()`.
+- Si elle ne sait pas, elle passe la main à un humain (message de renvoi du réglage).
+- **Une seule `ia` par étape.**
+- Atteinte par un bouton (aucune question tapée), elle invite la personne à poser sa question.
+- IA désactivée ou crédits épuisés : le message de renvoi part. Jamais de silence.
+- Pour enchaîner plusieurs questions, l'étape `ia` revient sur elle-même (`"suite": {"*": "reponse_ia"}`) ; prévoyez un mot (`menu`) pour en sortir, et dites-le dans un texte.
+
+## WhatsApp : étapes
+
+1. `lu = t.whatsapp.lines.list()` rend `lu.lines` et `lu.pilot_join_code`. Chaque ligne : `phone_number_id` (des chiffres, en **chaîne**), `display_number`, `pilot`. Ne codez jamais un `phone_number_id` en dur : lisez-le ici, ou dans une variable d'environnement que l'utilisateur fournit.
+2. Écrivez le parcours (un `dict` dans `whatsapp/flow.py`, ou un `.json`, versionné avec l'app).
+3. `check = t.whatsapp.flows.validate(flow)`. Si `check.valid` est faux, **corrigez chaque ligne de `check.defects`** puis revalidez. `validate` ne lève jamais pour un parcours faux.
+4. `t.whatsapp.flows.put(phone_number_id, flow, not_understood="Je n'ai pas compris. Écrivez menu pour revenir.")`. `not_understood` (facultatif) : la réponse à un message que le parcours n'attendait pas. `put` remplace le parcours précédent ; un parcours faux est refusé **en entier** (`invalid_flow`, avec `error.defects`), l'ancien reste en place.
+5. Testez sur le numéro pilote (ci-dessous) avant tout numéro réel.
+
+Placez ces appels dans un script de déploiement ou une commande d'administration, **jamais** dans une route publique : `put` change ce que reçoivent les clients de l'utilisateur.
+
+## Tester sur le numéro pilote
+
+Avec un secret `tps_test_`, `lines.list()` rend en plus le **numéro pilote** de Technas (`pilot` vrai). Il est partagé : chaque app y range son propre parcours, sans gêner les autres.
+
+1. `pilot = next(l for l in lu.lines if l.pilot)`
+2. `validate`, puis `put(pilot.phone_number_id, flow)`.
+3. Depuis un téléphone, le testeur écrit **`test <pilot_join_code>`** (par exemple `test AB12CD`) sur WhatsApp au `pilot.display_number`. Il est rattaché au parcours de CETTE app pendant 24 h.
+4. Il écrit ensuite comme un client (`bonjour`, une question, `menu`…).
+
+Donnez à l'utilisateur le numéro et la phrase exacte à envoyer. Ne prétendez pas avoir testé sur WhatsApp vous-même.
+
+Si `lines.list()` ne rend aucun numéro pilote avec un secret de test, ou si `validate` lève `not_found`, WhatsApp n'est pas encore ouvert pour cette app : demandez à l'utilisateur de l'ouvrir dans la Console (section WhatsApp de l'app), n'essayez pas de contourner.
+
+## Exemple complet : accueil et questions fréquentes
+
+Un menu de trois choix, deux réponses fixes, puis l'IA pour les questions libres ; `menu` ramène à l'accueil.
+
+```python
+# scripts/whatsapp_flow.py : python scripts/whatsapp_flow.py
+import sys
+
+from technas import Technas
+
+t = Technas()
+
+flow = {
+    "depart": "accueil",
+    "mots": {"menu": "accueil"},
+    "etapes": {
+        "accueil": {
+            "actions": [{
+                "type": "choix",
+                "texte": "Bonjour {prenom} ! Que voulez-vous savoir ?",
+                "choix": [
+                    {"id": "horaires", "titre": "Nos horaires"},
+                    {"id": "adresse", "titre": "Notre adresse"},
+                    {"id": "question", "titre": "Une autre question"},
+                ],
+            }],
+            # Une question tapée au lieu d'un bouton va directement à l'IA.
+            "suite": {"horaires": "horaires", "adresse": "adresse", "question": "poser", "*": "reponse_ia"},
+        },
+        "horaires": {"actions": [{"type": "texte", "texte": "Du lundi au samedi, de 8 h à 19 h."}], "puis": "accueil"},
+        "adresse": {"actions": [{"type": "texte", "texte": "Rue des Cocotiers, à Lomé."}], "puis": "accueil"},
+        "poser": {
+            "actions": [{"type": "texte", "texte": "Posez votre question. Écrivez menu pour revenir au début."}],
+            "suite": {"*": "reponse_ia"},
+        },
+        "reponse_ia": {"actions": [{"type": "ia"}], "suite": {"*": "reponse_ia"}},
+    },
+}
+
+check = t.whatsapp.flows.validate(flow)
+if not check.valid:
+    sys.exit("Parcours refusé :\n- " + "\n- ".join(check.defects))
+
+lu = t.whatsapp.lines.list()
+pilot = next((l for l in lu.lines if l.pilot), None)   # présent en mode test seulement
+if pilot is None:
+    sys.exit("Aucun numéro pilote : utilisez un secret tps_test_.")
+
+t.whatsapp.flows.put(pilot.phone_number_id, flow,
+                     not_understood="Je n'ai pas compris. Écrivez menu pour revenir au début.")
+print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display_number}.")
+```
+
+Pour que l'IA réponde vraiment, l'utilisateur active l'IA et saisit ses informations (horaires, tarifs, adresse, conditions) dans la console. Sans cela, l'étape `reponse_ia` envoie le message de renvoi.
+
+## WhatsApp : erreurs
+
+`from technas.whatsapp import WhatsAppError`. Testez `error.code`, jamais le message. `error.status` vaut 0 quand l'erreur est levée avant tout appel.
+
+| `error.code` | Statut | Que faire |
+|---|---|---|
+| `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demandez à l'utilisateur d'en vérifier la valeur dans la console |
+| `not_found` | 0 ou 404 | `phone_number_id` mal formé, ou numéro hors de cette app ou de ce mode (test/réel) ; sur `remove`, aucun parcours n'était rangé |
+| `invalid_request` | 0 ou 422 | Corriger les champs de `error.errors` |
+| `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
+| `line_taken` | 409 | Le numéro est pris par une autre app : contacter Technas, ne pas réessayer |
+| `too_large` | 413 | Parcours de plus de 192 Ko : le raccourcir |
+| `rate_limited` | 429 | Ralentir, réessayer |
+| `unavailable` | 503 ou 0 | Panne passagère : refaire le même appel |
+
+## IA : `t.llm`
+
+L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA). Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
+
+1. **Côté serveur seulement.** L'interface appelle le serveur de l'app, qui appelle Technas : sinon n'importe qui dépenserait les crédits IA.
+2. Pour `model`, écrivez une constante : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement) ou `Model.EXPERT` (raisonnement difficile), `from technas import Model`. **N'écrivez jamais l'identifiant d'un fournisseur** (`claude-…`, `gpt-…`) : il sera refusé (`unknown_model`). Sans `model`, Technas prend `Model.FAST`.
+3. `chat` rend une réponse entière ; `stream` la rend au fil de l'eau, son dernier morceau porte `usage` et `credits_charged`.
+
+```python
+# FastAPI (serveur)
+from fastapi import FastAPI, HTTPException
+from technas import Model
+from technas.llm import AIError
+
+from technas_client import t
+
+app = FastAPI()
+
+
+@app.post("/api/resume")
+def resume(corps: dict):
+    try:
+        reponse = t.llm.chat(
+            model=Model.FAST,                      # ou Model.BALANCED, Model.EXPERT
+            messages=[
+                {"role": "system", "content": "Résume le texte en deux phrases, en français."},
+                {"role": "user", "content": corps["texte"]},
+            ],
+            max_tokens=300,
+        )
+    except AIError as error:
+        if error.code == "insufficient_credits":
+            # Dire à l'utilisateur que les crédits IA sont épuisés. NE PAS réessayer.
+            raise HTTPException(402, "Les crédits IA sont épuisés.")
+        raise
+    return {"resume": reponse.content}
+```
+
+La réponse (`ChatResult`) : `content`, `model`, `id`, `finish_reason`, `usage`, `credits_charged`, `raw`. `t.llm.balance().balance` peut être négatif. `t.llm.catalog()` rend, pour chaque modèle, `id`, `credits_per_1k_input`, `credits_per_1k_output`, `default`.
+
+Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1 à 100 messages ; `role` vaut `system`, `user` ou `assistant` ; `content` est une chaîne ; `max_tokens` entier de 1 à 4096 ; `temperature` de 0 à 2 ; `response_format` vaut `"text"` ou `"json_object"`.
+
+| `error.code` | Statut | Que faire |
+|---|---|---|
+| `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur. **Ne jamais réessayer en boucle** : `error.retryable` est faux |
+| `invalid_request` | 0 ou 422 | Corriger les champs de `error.errors` |
+| `unknown_model`, `unknown_voice` | 422 | Écrire une constante `Model` ou `Voice` |
+| `ai_not_available` | 404 | La clé n'est rattachée à aucune app : demander à l'utilisateur de vérifier sa clé |
+| `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demander à l'utilisateur d'en vérifier la valeur dans la console |
+| `rate_limited` | 429 | Ralentir, réessayer |
+| `unavailable` | 503 ou 0 | IA ou crédits injoignables, rien n'est débité : refaire le même appel, avec un délai |
+
+## Voix : `t.speech`
+
+Mêmes crédits IA que `t.llm`, mêmes erreurs (`AIError`), même règle : côté serveur seulement.
+
+| Besoin | Appel | Débité |
+|---|---|---|
+| Transcrire un audio (25 Mo, 10 min) | `t.speech.transcribe(audio, language="fr")` → `text`, `language`, `duration_seconds`, `credits_charged` ; `audio` : des octets, un chemin ou un fichier binaire ouvert | par minute d'audio |
+| Dire un texte (4 000 caractères) | `t.speech.synthesize("Bonjour.", voice=Voice.NINA, format="mp3")` → `audio` (octets), `content_type`, `credits_charged` | pour 1 000 caractères |
+| Choisir une voix | constante `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE` ; `t.speech.voices()` les liste | rien |
+| Converser à la voix (en direct) | `t.speech.realtime()` (extra `[realtime]`) : une session aux événements OpenAI Realtime | à chaque tour |
+| Brancher LiveKit, Pipecat… | `t.speech.realtime_endpoint()` → `url`, `base_url`, `api_key`, `headers` | à chaque tour |
+
+N'inventez pas d'identifiant de voix ni de modèle, et n'affichez jamais de prix ni d'équivalent en euros des crédits IA.
+
+## Recettes : partir du besoin
+
+Sept besoins courants, et ce qu'il faut pour chacun. « En test » : marche tout de suite avec un secret `tps_test_`. « Demande Technas » : ce que l'utilisateur doit avoir ouvert ou acheté avant la production. Dites-le-lui, ne le contournez pas.
+
+| # | Besoin | Appels | En test | Demande Technas |
+|---|---|---|---|---|
+| 1 | Encaisser (mobile money, carte) | `t.pay.payments.create(…)`, puis le webhook `on_completed` | oui : page de test, `simulate_test_payment` | production ouverte dans la Console (compte d'encaissement) |
+| 2 | Connecter une personne par son numéro ou son e-mail | `t.accounts.users.resolve(phone=…, proof=…)`, `t.accounts.tokens.verify(token)` | oui | la connexion ouverte pour l'app dans la Console |
+| 3 | Accueillir sur WhatsApp (menu, réponses fixes) | `t.whatsapp.flows.validate(flow)`, `flows.put(…)` | oui, sur le numéro pilote, une fois WhatsApp ouvert pour l'app dans la Console | un numéro WhatsApp relié à l'app pour la production |
+| 4 | Vendre dans la conversation | action `paiement` du parcours (Technas crée le lien) | oui, sur le numéro pilote | un numéro relié et la production ouverte |
+| 5 | Faire répondre, résumer, classer par l'IA | `t.llm.chat(…)`, ou l'action `ia` d'un parcours | oui, tant que le solde de test a des crédits IA | des crédits IA |
+| 6 | Notes vocales : transcrire un audio, dire un texte | `t.speech.transcribe(…)`, `t.speech.synthesize(…)` | oui, tant qu'il reste des crédits IA | des crédits IA |
+| 7 | Appels téléphoniques | **pas dans le SDK aujourd'hui** | non | ne l'inventez pas : dites-le à l'utilisateur |
+
+### 1. Encaisser
+
+Créez le paiement côté serveur, envoyez la personne sur `checkout_url`, et ne marquez la commande payée **que** dans `on_completed` (avis signé), jamais au retour sur `return_url`. `reference` est votre numéro de commande, unique. Les règles complètes (webhook selon le cadre web, remboursement, `failed` qui n'est pas définitif) : le README de [`technas-pay-python`](https://github.com/Technas-Organization/technas-pay-python#readme).
+
+### 2. Connecter par numéro
+
+`resolve` retrouve le compte d'un numéro ou d'un e-mail, ou le crée. `proof` dit ce que VOTRE app a vérifié : `"verified"` seulement si elle vient de vérifier ce numéro elle-même (code reçu), sinon `"none"`. Un jeton reçu d'un navigateur se vérifie toujours par `tokens.verify` avant de croire ce qu'il contient.
+
+### 3 et 4. Accueil et vente sur WhatsApp
+
+Un parcours est du JSON (sections WhatsApp ci-dessus) : validez, rangez sur le numéro pilote, donnez la phrase `test <code>` à l'utilisateur. Pour vendre, une étape porte une action `paiement` avec `montant` et `devise` ; n'écrivez jamais d'`url` de paiement.
+
+### 5 et 6. IA et voix
+
+Toujours côté serveur, toujours une constante (`Model.FAST`, `Voice.ALBA`…). `insufficient_credits` se dit à l'utilisateur et ne se réessaie pas. Une note vocale : votre serveur a le fichier audio, `transcribe` rend le texte, `chat` le résume ou le classe, `synthesize` rend une réponse parlée.
+
+### Automatiser un process d'entreprise
+
+Exemple : prise de commande, devis ou relance, pour une entreprise cliente de l'utilisateur. Assemblez trois briques, dans cet ordre :
+
+1. **Le guichet** : un parcours WhatsApp (menu `choix`, `retenir` pour garder une réponse, `humain` pour passer la main). Il tourne chez Technas : aucun serveur à héberger pour la conversation.
+2. **Le jugement** : l'action `ia` pour les questions libres dans la conversation ; `t.llm.chat` sur votre serveur pour ce qui touche vos données (classer une demande, rédiger un devis, résumer un dossier). Demandez `response_format="json_object"` quand votre code doit lire la réponse.
+3. **L'argent** : l'action `paiement` dans la conversation, ou `t.pay.payments.create` depuis votre serveur ; la commande n'avance que sur `on_completed`.
+
+Limites à dire à l'utilisateur plutôt qu'à contourner : un parcours a 200 étapes au plus et ne lit pas vos bases de données (pour une donnée propre à l'entreprise, envoyez un `lien` vers une page de l'app, ou traitez sur votre serveur) ; chaque entreprise cliente a son app, son secret et son numéro ; la production demande un numéro relié, des crédits IA et l'encaissement ouvert. Faites tout marcher en test d'abord, sur le numéro pilote.
+
+## Passer en réel
+
+Remplacez seulement le secret par `tps_live_…` : `lines.list()` rend alors les numéros réels de l'app, sans numéro pilote. Un `put` sur un numéro réel répond aussitôt aux vrais clients : **ne le faites qu'avec l'accord explicite de l'utilisateur**, après un test sur le pilote.
