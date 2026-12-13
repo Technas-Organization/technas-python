@@ -42,7 +42,7 @@ alone never loads the payment code).
 ## Install
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.4.0"
 ```
 
 Python 3.9+. Your secret comes from the [console](https://console.technas.fr) (**Developers ›
@@ -61,6 +61,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
+| `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
 | `Model` / `Voice` | The names of the models and of the voices, as constants |
@@ -122,9 +123,21 @@ print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_numbe
   at most). An `ia` only goes in a step that waits for free text, never the starting one. With AI
   off or out of credits, the hand-off message is sent: never silence. `modele` (a WhatsApp
   template billed by Meta) is refused to API keys.
+- **Connectors** let an `ia` action read live data. `t.whatsapp.connectors.catalog()` lists them;
+  `t.whatsapp.connectors.put(phone_number_id, "beautygo", {"cle": "bgo_pk_…"})` links one to a
+  number (checked at once, secret fields never come back from `t.whatsapp.connectors.list(phone_number_id)`);
+  `t.whatsapp.connectors.remove(phone_number_id, name)` unlinks it. The action names what it uses:
+  `{"type": "ia", "connecteurs": ["beautygo"]}`, and `t.whatsapp.flows.validate(flow, phone_number_id)`
+  refuses a connector that is unknown or not linked to that number.
+- **Ready-made salon bot**: with the public key of a BeautyGo linked site,
+  `flow = t.whatsapp.salon_bot(phone_number_id, beautygo_key, salon_name="Studio Azur")` links the
+  `beautygo` connector and returns a full flow (welcome, services and prices, free slots, booking
+  link, hand-off to the team). It stores nothing: edit it, then `flows.put`. The bot reads real
+  services, prices and slots, then sends a button that opens the booking in BeautyGo; it never
+  books by itself. `from technas.whatsapp import salon_flow` gives the same flow with no call.
 - **Errors** are `WhatsAppError` (`code`, `message`, `status`, `retryable`): `not_found` (the
   number is not your app's, or nothing stored for `remove`), `line_taken`, `too_large` (over
-  192 KB), `invalid_flow` (read `defects`), `invalid_request` (read `errors`), `rate_limited`,
+  192 KB), `invalid_flow` and `invalid_connector` (read `defects`), `invalid_request` (read `errors`), `rate_limited`,
   `unavailable`. A `phone_number_id` that is not 5 to 30 digits raises `not_found` before any call.
 
 ## AI: answers, speech and voice to voice

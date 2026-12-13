@@ -5,6 +5,8 @@
     t.whatsapp.lines.list()                         # your numbers (and the pilot one in test mode)
     t.whatsapp.flows.validate(flow)                 # what would stop this flow, without storing it
     t.whatsapp.flows.put("1234567890", flow, not_understood="Sorry, type menu.")
+    t.whatsapp.connectors.put("1234567890", "beautygo", {"cle": "bgo_pk_…"})   # the AI reads a salon's BeautyGo
+    flow = t.whatsapp.salon_bot("1234567890", "bgo_pk_…")                      # a ready-made salon bot, yours to edit
 
 A flow is plain JSON whose keys are in French (``depart``, ``etapes``, ``actions``, ``suite``…):
 the same document the console edits. A ``tps_test_`` secret only sees your test numbers plus the
@@ -30,6 +32,7 @@ __all__ = [
     "Line", "Lines", "Validation", "FlowState",
     "Flow", "Step", "Action", "TextAction", "ChoiceAction", "Choice", "MediaAction", "LinkAction",
     "PaymentAction", "HumanAction", "AIAction",
+    "Connector", "LineConnector", "LineConnectors", "salon_flow",
 ]
 
 DEFAULT_BASE_URL = "https://pay-api.technas.fr"
@@ -118,6 +121,13 @@ class AIAction(_AIActionBase, total=False):
     """
 
     consigne: str
+    #: Connectors the AI may use here, e.g. ``["beautygo"]``: each must be linked to the number first
+    #: (``t.whatsapp.connectors.put``). The AI then reads live data (services, prices, free slots) and
+    #: any link a connector prepares is sent as a button right after the answer.
+    connecteurs: List[str]
+    #: The question answered when the person reached this step by a button (nothing typed),
+    #: 300 characters at most. What the person types always comes first.
+    question: str
 
 
 #: ``modele`` (a WhatsApp template billed by Meta) is refused to API keys, hence absent here.
@@ -194,14 +204,68 @@ class FlowState:
                          flow=raw.get("flow"), not_understood=raw.get("not_understood"))
 
 
+@dataclass(frozen=True)
+class Connector:
+    """A connector you can link to a number: what it does and the configuration it expects."""
+
+    name: str
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    #: ``{key: what it is}``: the configuration to pass to ``connectors.put``.
+    fields: Dict[str, str] = field(default_factory=dict)
+    #: The configuration keys that are never read back.
+    secret_fields: List[str] = field(default_factory=list)
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "Connector":
+        return Connector(name=str(raw["name"]), title=raw.get("title"), summary=raw.get("summary"),
+                         fields={str(k): str(v) for k, v in (raw.get("fields") or {}).items()},
+                         secret_fields=[str(x) for x in raw.get("secret_fields") or []])
+
+
+@dataclass(frozen=True)
+class LineConnector:
+    """A connector linked to one number. Its secrets are never returned: ``secret_fields`` names those set."""
+
+    name: str
+    title: Optional[str] = None
+    config: Dict[str, Any] = field(default_factory=dict)
+    secret_fields: List[str] = field(default_factory=list)
+    #: What the connector found when it was linked (for BeautyGo: ``nom``, ``type``, ``prestations``,
+    #: ``reservation_ouverte``).
+    preview: Dict[str, Any] = field(default_factory=dict)
+    connected_at: Optional[int] = None
+    #: False only on the answer of ``connectors.remove``.
+    connected: bool = True
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "LineConnector":
+        return LineConnector(name=str(raw["name"]), title=raw.get("title"), config=dict(raw.get("config") or {}),
+                             secret_fields=[str(x) for x in raw.get("secret_fields") or []],
+                             preview=dict(raw.get("preview") or {}), connected_at=raw.get("connected_at"),
+                             connected=raw.get("connected") is not False)
+
+
+@dataclass(frozen=True)
+class LineConnectors:
+    phone_number_id: str
+    connectors: List[LineConnector] = field(default_factory=list)
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "LineConnectors":
+        return LineConnectors(phone_number_id=str(raw["phone_number_id"]),
+                              connectors=[LineConnector.parse(x) for x in raw.get("connectors") or []])
+
+
 # ── Errors ───────────────────────────────────────────────────────────────────────────────────
 
 class WhatsAppError(Exception):
     """An error returned by Technas, or caught before any call (``status`` is then 0).
 
     ``code`` is stable: test it, not the message (``not_found``, ``line_taken``, ``too_large``,
-    ``invalid_flow``, ``invalid_request``, ``rate_limited``…). ``invalid_flow`` carries
-    ``defects``: what to fix, one sentence each. ``invalid_request`` carries ``errors``.
+    ``invalid_flow``, ``invalid_connector``, ``invalid_request``, ``rate_limited``…). ``invalid_flow``
+    and ``invalid_connector`` carry ``defects``: what to fix, one sentence each. ``invalid_request``
+    carries ``errors``.
     """
 
     def __init__(self, code: str, message: str, status: int = 0, errors: Optional[List[Dict[str, Any]]] = None,
@@ -242,6 +306,18 @@ def _line_path(phone_number_id: Any) -> str:
     return f"/v1/whatsapp/lines/{phone_number_id}/flow"
 
 
+_CONNECTOR_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
+
+
+def _connectors_path(phone_number_id: Any, name: Any = None) -> str:
+    path = _line_path(phone_number_id)[: -len("/flow")] + "/connectors"
+    if name is None:
+        return path
+    if not isinstance(name, str) or not _CONNECTOR_RE.fullmatch(name):
+        raise WhatsAppError("not_found", "a connector name is lowercase letters, digits and underscores")
+    return f"{path}/{name}"
+
+
 def _flow(flow: Any) -> Dict[str, Any]:
     if not isinstance(flow, Mapping):
         raise WhatsAppError("invalid_request", "flow is a JSON object: {\"depart\": …, \"etapes\": {…}}")
@@ -271,9 +347,17 @@ class _Flows:
     def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
         self._send = send
 
-    def validate(self, flow: Flow) -> Validation:
-        """What would stop this flow, without storing anything. Always answers: read ``valid``."""
-        return self._send(_Call("POST", "/v1/whatsapp/flows/validate", Validation.parse, {"flow": _flow(flow)}))
+    def validate(self, flow: Flow, phone_number_id: Optional[str] = None) -> Validation:
+        """What would stop this flow, without storing anything. Always answers: read ``valid``.
+
+        With ``phone_number_id``, the flow is also checked against the connectors linked to that number
+        (a flow that uses ``"connecteurs": ["beautygo"]`` is refused on a number where it is not linked).
+        """
+        body: Dict[str, Any] = {"flow": _flow(flow)}
+        if phone_number_id is not None:
+            _line_path(phone_number_id)
+            body["phone_number_id"] = phone_number_id
+        return self._send(_Call("POST", "/v1/whatsapp/flows/validate", Validation.parse, body))
 
     def get(self, phone_number_id: str) -> FlowState:
         """The flow stored on this number, or ``configured=False``."""
@@ -295,8 +379,87 @@ class _Flows:
         return self._send(_Call("DELETE", _line_path(phone_number_id), FlowState.parse))
 
 
+class _Connectors:
+    """What lets the ``ia`` action of a flow read elsewhere (a salon's services and free slots in BeautyGo…)."""
+
+    def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
+        self._send = send
+
+    def catalog(self) -> List[Connector]:
+        """The connectors you can link, and the configuration each one expects."""
+        return self._send(_Call("GET", "/v1/whatsapp/connectors",
+                                lambda raw: [Connector.parse(x) for x in raw.get("connectors") or []]))
+
+    def list(self, phone_number_id: str) -> LineConnectors:
+        """The connectors linked to this number. Secrets are never returned."""
+        return self._send(_Call("GET", _connectors_path(phone_number_id), LineConnectors.parse))
+
+    def put(self, phone_number_id: str, name: str, config: Mapping[str, Any]) -> LineConnector:
+        """Link (or replace) a connector on this number. The configuration is checked for real before it is stored.
+
+        A refused configuration raises ``WhatsAppError`` with ``code == "invalid_connector"`` and its ``defects``.
+        """
+        path = _connectors_path(phone_number_id, name)
+        if not isinstance(config, Mapping):
+            raise WhatsAppError("invalid_request", "config is a JSON object, e.g. {\"cle\": \"bgo_pk_…\"}")
+        return self._send(_Call("PUT", path, LineConnector.parse, {"config": dict(config)}))
+
+    def remove(self, phone_number_id: str, name: str) -> LineConnector:
+        """Unlink a connector from this number (``not_found`` if it was not linked)."""
+        return self._send(_Call("DELETE", _connectors_path(phone_number_id, name), LineConnector.parse))
+
+
+# ── The ready-made salon bot ─────────────────────────────────────────────────────────────────
+
+def salon_flow(salon_name: Optional[str] = None, *, welcome: Optional[str] = None, instruction: Optional[str] = None,
+               handoff: Optional[str] = None, home_word: str = "debut") -> Flow:
+    """A complete flow for a beauty salon whose number has the ``beautygo`` connector linked.
+
+    Welcome menu, services and prices, free slots, the booking link (it opens the booking in
+    BeautyGo, deposit included when the salon asks for one), and a hand-off to a person. It is a
+    plain dict: change the texts, add steps, then ``flows.put`` it. Nothing here calls the network.
+
+    The first message goes straight to the AI (a real question gets a real answer); a greeting or
+    ``home_word`` shows the menu. On the shared pilot number ``menu`` belongs to Technas, hence
+    ``debut`` by default.
+    """
+    name = (salon_name or "").strip()
+    chez = f" chez {name}" if name else ""
+    consigne = instruction or (
+        "Tu accueilles les clientes d'un salon de beauté. Présente les soins et leurs prix, propose des créneaux "
+        "libres, puis envoie le lien de réservation. Ne dis jamais qu'un rendez-vous est pris : il l'est une fois "
+        "confirmé dans BeautyGo. Reste chaleureuse et brève.")
+    assistant: AIAction = {"type": "ia", "connecteurs": ["beautygo"], "consigne": consigne}
+    return {
+        "depart": "assistant",
+        "mots": {home_word: "accueil", "bonjour": "accueil", "bonsoir": "accueil", "salut": "accueil",
+                 "hello": "accueil", "conseiller": "humain"},
+        "etapes": {
+            "accueil": {
+                "actions": [{"type": "choix",
+                             "texte": welcome or (f"Bonjour {{prenom}} 👋 Bienvenue{chez}. Je vous présente nos soins et "
+                                                  "leurs prix, je vous propose un créneau et je vous envoie le lien pour "
+                                                  "réserver. Écrivez votre question, ou choisissez :"),
+                             "choix": [{"id": "soins", "titre": "Soins et prix"},
+                                       {"id": "rdv", "titre": "Prendre rendez-vous"},
+                                       {"id": "humain", "titre": "Parler à quelqu'un"}]}],
+                "suite": {"soins": "soins", "rdv": "rdv", "humain": "humain", "*": "assistant"},
+            },
+            "soins": {"actions": [{**assistant, "question": "Quels sont vos soins et vos prix ?"}],
+                      "suite": {"*": "assistant"}},
+            "rdv": {"actions": [{"type": "texte", "texte": "Avec plaisir. Pour quel soin, et quel jour vous "
+                                                           "arrangerait ? Je regarde les créneaux libres."}],
+                    "suite": {"*": "assistant"}},
+            "assistant": {"actions": [assistant], "suite": {"*": "assistant"}},
+            "humain": {"actions": [{"type": "humain",
+                                    "texte": handoff or "Je préviens l'équipe : quelqu'un vous répond ici dès que "
+                                                        "possible."}]},
+        },
+    }
+
+
 class WhatsApp:
-    """``lines`` and ``flows``. Created by ``Technas().whatsapp``, or on its own with the same options."""
+    """``lines``, ``flows`` and ``connectors``. Created by ``Technas().whatsapp``, or on its own with the same options."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: str = DEFAULT_BASE_URL, timeout: float = 30.0,
                  http_client: Optional[httpx.Client] = None) -> None:
@@ -309,6 +472,7 @@ class WhatsApp:
         self._owns_http = http_client is None
         self.lines = _Lines(self._send)
         self.flows = _Flows(self._send)
+        self.connectors = _Connectors(self._send)
 
     def __repr__(self) -> str:
         return f"WhatsApp(base_url={self._base_url!r})"
@@ -340,6 +504,20 @@ class WhatsApp:
         except httpx.HTTPError as exc:
             raise WhatsAppError("unavailable", "Technas could not be reached") from exc
         return call.parse(_result(response.status_code, response.text, response.json))
+
+    def salon_bot(self, phone_number_id: str, beautygo_key: str, *, salon_name: Optional[str] = None,
+                  welcome: Optional[str] = None, instruction: Optional[str] = None,
+                  handoff: Optional[str] = None, home_word: str = "debut") -> Flow:
+        """A ready-made salon bot from a BeautyGo public key (``bgo_pk_…``).
+
+        Links the ``beautygo`` connector to the number (the key is checked for real: a wrong one raises
+        ``invalid_connector``), then returns ``salon_flow`` with the salon's name as BeautyGo gives it.
+        Nothing is stored on the number yet: edit the flow if you wish, then ``flows.put`` it.
+        """
+        linked = self.connectors.put(phone_number_id, "beautygo", {"cle": beautygo_key})
+        name = salon_name or linked.preview.get("nom")
+        return salon_flow(name if isinstance(name, str) else None, welcome=welcome, instruction=instruction,
+                          handoff=handoff, home_word=home_word)
 
     def close(self) -> None:
         if self._owns_http:

@@ -44,7 +44,7 @@ autre produit. Dans `technas`, un produit n'est importé qu'au moment où vous y
 ## Installer
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.4.0"
 ```
 
 Python 3.9 ou plus. Votre secret vient de la [console](https://console.technas.fr)
@@ -63,6 +63,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.accounts.roles` / `t.accounts.tokens` | `list`, `declare` / `verify` |
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (la conversation que joue chaque numéro WhatsApp) |
+| `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
 | `Model` / `Voice` | Les noms des modèles et des voix, en constantes |
@@ -123,9 +124,24 @@ print(f"Sur WhatsApp, écrivez  test {numeros.pilot_join_code}  au {pilote.displ
   au plus). Une `ia` ne va que dans une étape qui attend un texte libre, jamais celle de départ.
   IA éteinte ou sans crédits : le message de renvoi part, jamais de silence. `modele` (un modèle
   de message WhatsApp facturé par Meta) est refusé aux clés d'API.
+- **Connecteurs** : ils donnent à une action `ia` de quoi lire des données à jour.
+  `t.whatsapp.connectors.catalog()` les liste ;
+  `t.whatsapp.connectors.put(phone_number_id, "beautygo", {"cle": "bgo_pk_…"})` en relie un à un
+  numéro (vérifié sur-le-champ ; un champ secret ne revient jamais de
+  `t.whatsapp.connectors.list(phone_number_id)`) ; `t.whatsapp.connectors.remove(phone_number_id, name)`
+  le débranche. L'action nomme ce dont elle se sert : `{"type": "ia", "connecteurs": ["beautygo"]}`,
+  et `t.whatsapp.flows.validate(flow, phone_number_id)` refuse un connecteur inconnu ou non relié
+  à ce numéro.
+- **Bot de salon tout prêt** : avec la clé publique d'un site relié BeautyGo,
+  `parcours = t.whatsapp.salon_bot(phone_number_id, beautygo_key, salon_name="Studio Azur")` relie
+  le connecteur `beautygo` et rend un parcours complet (accueil, soins et prix, créneaux libres,
+  lien de réservation, renvoi à l'équipe). Il ne range rien : modifiez-le, puis `flows.put`. Le bot
+  lit les vrais soins, prix et créneaux, puis envoie un bouton qui ouvre la réservation dans
+  BeautyGo ; il ne réserve jamais lui-même. `from technas.whatsapp import salon_flow` rend le même
+  parcours sans aucun appel.
 - **Erreurs** : `WhatsAppError` (`code`, `message`, `status`, `retryable`) : `not_found` (numéro
   hors de votre app, ou rien de rangé pour `remove`), `line_taken`, `too_large` (plus de 192 Ko),
-  `invalid_flow` (lisez `defects`), `invalid_request` (lisez `errors`), `rate_limited`,
+  `invalid_flow` et `invalid_connector` (lisez `defects`), `invalid_request` (lisez `errors`), `rate_limited`,
   `unavailable`. Un `phone_number_id` qui n'a pas 5 à 30 chiffres lève `not_found` avant tout appel.
 
 ## IA : réponses, voix et voix à voix

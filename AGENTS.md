@@ -8,7 +8,7 @@ Un seul client, un seul secret, cinq produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.3.0"` (ajoutez l'extra `[realtime]` pour le voix à voix).
+3. Installez : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.4.0"` (ajoutez l'extra `[realtime]` pour le voix à voix).
 
 ```python
 # technas_client.py
@@ -29,6 +29,8 @@ t = Technas()   # lit TECHNAS_SECRET
 | Vérifier un parcours sans rien enregistrer | `t.whatsapp.flows.validate(flow)` | ci-dessous |
 | Mettre un parcours sur un numéro (remplace l'ancien) | `t.whatsapp.flows.put(phone_number_id, flow, not_understood=...)` | ci-dessous |
 | Lire ou retirer le parcours d'un numéro | `t.whatsapp.flows.get(phone_number_id)`, `t.whatsapp.flows.remove(phone_number_id)` | ci-dessous |
+| Brancher le bot sur un service (agenda, catalogue) | `t.whatsapp.connectors.catalog()`, `t.whatsapp.connectors.list(phone_number_id)`, `t.whatsapp.connectors.put(phone_number_id, name, config)`, `t.whatsapp.connectors.remove(phone_number_id, name)` | [Connecteurs](#whatsapp--connecteurs) |
+| Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `t.whatsapp.salon_bot(phone_number_id, beautygo_key)`, `salon_flow(...)` | [Bot de salon](#bot-de-salon-tout-prêt) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
 | Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
@@ -165,6 +167,51 @@ print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display
 
 Pour que l'IA réponde vraiment, l'utilisateur active l'IA et saisit ses informations (horaires, tarifs, adresse, conditions) dans la console. Sans cela, l'étape `reponse_ia` envoie le message de renvoi.
 
+## WhatsApp : connecteurs
+
+Un connecteur donne à l'étape `ia` de quoi **lire ailleurs** pendant la conversation : les prestations, les prix et les créneaux libres d'un salon, par exemple. Sans connecteur, l'IA ne sait que ce que l'utilisateur a saisi dans la console.
+
+1. `t.whatsapp.connectors.catalog()` rend les connecteurs proposés : `name`, `title`, `summary`, `fields` (ce qu'il faut fournir) et `secret_fields`.
+2. `t.whatsapp.connectors.put(phone_number_id, "beautygo", {"cle": cle})` relie le connecteur à CE numéro. Le réglage est vérifié sur-le-champ (une clé fausse lève `invalid_connector`, avec `error.defects`) ; `put` rend `preview` (ce que le connecteur a lu : le nom du salon, le nombre de prestations).
+3. Dans le parcours, l'action `ia` nomme ce dont elle se sert : `{"type": "ia", "connecteurs": ["beautygo"]}`.
+4. `t.whatsapp.flows.validate(flow, phone_number_id)` refuse un connecteur inconnu, ou non relié à ce numéro. Sans `phone_number_id`, seul le nom est vérifié.
+
+Règles :
+
+- **Un champ secret ne revient jamais** : `t.whatsapp.connectors.list(phone_number_id)` rend `config` sans lui, et le nomme dans `secret_fields`. Lisez la clé dans une variable d'environnement (`BEAUTYGO_KEY`), ne l'écrivez pas dans le code.
+- Reliez **avant** de ranger le parcours : `flows.put` refuse (`invalid_flow`) un parcours dont un connecteur n'est pas relié au numéro.
+- `t.whatsapp.connectors.remove(phone_number_id, name)` débranche tout de suite : l'action `ia` répond alors sans lui.
+- Une action `ia` avec connecteur garde le fil des derniers échanges (« mardi », puis « 10 h »). Elle accepte `question` (300 signes au plus) : la question traitée quand la personne arrive par un bouton, sans rien avoir écrit.
+- Un service en panne ne rend jamais la conversation muette : l'IA répond avec ce qu'elle a, ou le message de renvoi part.
+
+Connecteur `beautygo` : champ `cle`, la clé publique d'un site relié (`bgo_pk_…`), que la pro ou le salon lit dans l'app BeautyGo Pro, section « Mon site ». Le bot lit les prestations, les prix et les créneaux libres, puis envoie un bouton « Réserver » qui ouvre la réservation dans BeautyGo, sur le jour et l'heure choisis. **Le bot ne réserve pas lui-même** : la personne confirme dans BeautyGo. Ne lui faites jamais écrire qu'un rendez-vous est pris.
+
+## Bot de salon tout prêt
+
+`t.whatsapp.salon_bot(phone_number_id, beautygo_key)` relie le connecteur `beautygo` au numéro et **rend** un parcours complet : accueil, soins et prix, créneaux, lien de réservation, renvoi à l'équipe. Il ne range rien : modifiez le parcours si besoin, puis `flows.put`.
+
+```python
+import os
+
+from technas import Technas
+
+t = Technas()
+lu = t.whatsapp.lines.list()
+pilot = next(l for l in lu.lines if l.pilot)              # en test ; en production, le numéro du salon
+
+flow = t.whatsapp.salon_bot(pilot.phone_number_id, os.environ["BEAUTYGO_KEY"], salon_name="Studio Azur")
+flow["etapes"]["accueil"]["actions"][0]["texte"] = "Bonjour {prenom} 👋 Ici Studio Azur. Que puis-je pour vous ?"
+
+check = t.whatsapp.flows.validate(flow, pilot.phone_number_id)
+assert check.valid, check.defects
+t.whatsapp.flows.put(pilot.phone_number_id, flow)
+print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display_number}.")
+```
+
+- Options : `salon_name`, `welcome` (le texte d'accueil), `instruction` (le ton de l'IA, 500 signes au plus), `handoff` (le texte du renvoi à l'équipe), `home_word` (le mot qui ramène à l'accueil, `debut` par défaut : `menu` appartient à Technas sur le numéro pilote).
+- `from technas.whatsapp import salon_flow` rend le même parcours sans aucun appel (pour le versionner ou le tester).
+- L'utilisateur doit avoir activé l'IA dans la console, et la pro avoir relié un site dans BeautyGo (sa clé `bgo_pk_…`). Sans IA, les questions reçoivent le message de renvoi.
+
 ## WhatsApp : erreurs
 
 `from technas.whatsapp import WhatsAppError`. Testez `error.code`, jamais le message. `error.status` vaut 0 quand l'erreur est levée avant tout appel.
@@ -175,6 +222,7 @@ Pour que l'IA réponde vraiment, l'utilisateur active l'IA et saisit ses informa
 | `not_found` | 0 ou 404 | `phone_number_id` mal formé, ou numéro hors de cette app ou de ce mode (test/réel) ; sur `remove`, aucun parcours n'était rangé |
 | `invalid_request` | 0 ou 422 | Corriger les champs de `error.errors` |
 | `invalid_flow` | 422 | Corriger chaque ligne de `error.defects`, revalider, renvoyer |
+| `invalid_connector` | 422 | Connecteur inconnu, ou réglage refusé (clé fausse) : lire `error.defects`, demander la bonne valeur à l'utilisateur |
 | `line_taken` | 409 | Le numéro est pris par une autre app : contacter Technas, ne pas réessayer |
 | `too_large` | 413 | Parcours de plus de 192 Ko : le raccourcir |
 | `rate_limited` | 429 | Ralentir, réessayer |

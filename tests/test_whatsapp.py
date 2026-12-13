@@ -201,3 +201,105 @@ def test_whatsapp_loads_neither_payments_nor_accounts():
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert out.stdout.strip() == "ok", out.stderr
+
+
+# ── Connectors ───────────────────────────────────────────────────────────────────────────────
+
+BG_KEY = "bgo_pk_test_abcdefghijklmnop"
+LINKED = {"phone_number_id": LINE, "name": "beautygo", "title": "BeautyGo", "config": {}, "secret_fields": ["cle"],
+          "preview": {"nom": "Studio Azur", "type": "salon", "prestations": 5}, "connected_at": 1765000000, "new": 1}
+
+
+def test_connectors_catalog_lists_what_can_be_linked():
+    from technas.whatsapp import Connector
+    seen: List[httpx.Request] = []
+    t = _client(_ok({"connectors": [{"name": "beautygo", "title": "BeautyGo", "summary": "…",
+                                     "fields": {"cle": "bgo_pk_…"}, "secret_fields": ["cle"], "new": 1}]}), seen)
+    (connector,) = t.whatsapp.connectors.catalog()
+    assert isinstance(connector, Connector) and connector.name == "beautygo"
+    assert connector.fields == {"cle": "bgo_pk_…"} and connector.secret_fields == ["cle"]
+    assert (seen[0].method, seen[0].url.path) == ("GET", "/v1/whatsapp/connectors")
+
+
+def test_connectors_put_list_and_remove():
+    from technas.whatsapp import LineConnector, LineConnectors
+    seen: List[httpx.Request] = []
+    answers = iter([LINKED, {"phone_number_id": LINE, "connectors": [LINKED]},
+                    {"phone_number_id": LINE, "name": "beautygo", "connected": False}])
+    t = _client(lambda _request: httpx.Response(200, json=next(answers)), seen)
+    linked = t.whatsapp.connectors.put(LINE, "beautygo", {"cle": BG_KEY})
+    assert isinstance(linked, LineConnector) and linked.connected and linked.preview["nom"] == "Studio Azur"
+    assert linked.secret_fields == ["cle"] and linked.config == {}
+    listed = t.whatsapp.connectors.list(LINE)
+    assert isinstance(listed, LineConnectors) and [c.name for c in listed.connectors] == ["beautygo"]
+    assert t.whatsapp.connectors.remove(LINE, "beautygo").connected is False
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("PUT", f"/v1/whatsapp/lines/{LINE}/connectors/beautygo"),
+        ("GET", f"/v1/whatsapp/lines/{LINE}/connectors"),
+        ("DELETE", f"/v1/whatsapp/lines/{LINE}/connectors/beautygo")]
+    assert _body(seen[0]) == {"config": {"cle": BG_KEY}}
+    assert BG_KEY not in str(seen[0].url)                   # a key never travels in a URL
+
+
+def test_a_refused_connector_exposes_its_defects():
+    t = _client(lambda _r: httpx.Response(422, json={"code": "invalid_connector", "message": "…",
+                                                     "defects": ["BeautyGo ne reconnaît pas cette clé"]}), [])
+    with pytest.raises(WhatsAppError) as error:
+        t.whatsapp.connectors.put(LINE, "beautygo", {"cle": BG_KEY})
+    assert error.value.code == "invalid_connector" and error.value.defects == ["BeautyGo ne reconnaît pas cette clé"]
+
+
+@pytest.mark.parametrize("call", [
+    lambda t: t.whatsapp.connectors.put(LINE, "Beauty Go", {}), lambda t: t.whatsapp.connectors.remove(LINE, "../x"),
+    lambda t: t.whatsapp.connectors.put("12", "beautygo", {}), lambda t: t.whatsapp.connectors.list("abc"),
+    lambda t: t.whatsapp.connectors.put(LINE, "beautygo", "bgo_pk_x"),          # type: ignore[arg-type]
+    lambda t: t.whatsapp.flows.validate(FLOW, phone_number_id="12"),
+])
+def test_bad_connector_arguments_are_refused_without_any_call(call: Callable[[Technas], Any]):
+    seen: List[httpx.Request] = []
+    with pytest.raises(WhatsAppError) as error:
+        call(_client(_ok({}), seen))
+    assert error.value.status == 0 and seen == []
+
+
+def test_validate_against_the_connectors_of_a_number():
+    seen: List[httpx.Request] = []
+    t = _client(_ok({"valid": False, "defects": ["le connecteur 'beautygo' n'est pas relié sur cette ligne"]}), seen)
+    assert t.whatsapp.flows.validate(FLOW, phone_number_id=LINE).valid is False
+    assert _body(seen[0]) == {"flow": FLOW, "phone_number_id": LINE}
+
+
+def test_salon_flow_is_a_complete_flow_you_can_edit():
+    from technas.whatsapp import salon_flow
+    flow = salon_flow("Studio Azur")
+    assert flow["depart"] == "assistant" and set(flow["etapes"]) == {"accueil", "soins", "rdv", "assistant", "humain"}
+    welcome = flow["etapes"]["accueil"]["actions"][0]
+    assert "Studio Azur" in welcome["texte"] and [c["id"] for c in welcome["choix"]] == ["soins", "rdv", "humain"]
+    assert all(len(c["titre"]) <= 20 for c in welcome["choix"])                 # WhatsApp button titles
+    for step in ("soins", "assistant"):
+        (action,) = flow["etapes"][step]["actions"]
+        assert action["type"] == "ia" and action["connecteurs"] == ["beautygo"] and len(action["consigne"]) <= 500
+    assert flow["etapes"]["soins"]["actions"][0]["question"]
+    assert flow["etapes"]["humain"]["actions"][0]["type"] == "humain"
+    assert "debut" in flow["mots"] and "menu" not in flow["mots"]               # `menu` is Technas's on the pilot
+    # Every target exists, and every choice has its next step.
+    steps = set(flow["etapes"])
+    assert set(flow["mots"].values()) <= steps
+    assert all(set((s.get("suite") or {}).values()) <= steps for s in flow["etapes"].values())
+    custom = salon_flow(welcome="Bienvenue !", handoff="On vous rappelle.", home_word="menu", instruction="Sois bref.")
+    assert custom["etapes"]["accueil"]["actions"][0]["texte"] == "Bienvenue !" and "menu" in custom["mots"]
+    assert custom["etapes"]["humain"]["actions"][0]["texte"] == "On vous rappelle."
+    assert custom["etapes"]["assistant"]["actions"][0]["consigne"] == "Sois bref."
+    assert "chez" not in salon_flow()["etapes"]["accueil"]["actions"][0]["texte"]
+
+
+def test_salon_bot_links_beautygo_then_returns_the_flow_without_storing_it():
+    seen: List[httpx.Request] = []
+    t = _client(_ok(LINKED), seen)
+    flow = t.whatsapp.salon_bot(LINE, BG_KEY)
+    assert "Studio Azur" in flow["etapes"]["accueil"]["actions"][0]["texte"]
+    (request,) = seen                                        # one call: the link. The flow is yours to put.
+    assert (request.method, request.url.path) == ("PUT", f"/v1/whatsapp/lines/{LINE}/connectors/beautygo")
+    assert _body(request) == {"config": {"cle": BG_KEY}}
+    assert "Chez Awa" in _client(_ok(LINKED), []).whatsapp.salon_bot(LINE, BG_KEY, salon_name="Chez Awa")[
+        "etapes"]["accueil"]["actions"][0]["texte"]
