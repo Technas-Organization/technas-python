@@ -128,19 +128,52 @@ def _summary(fn: Function) -> str:
 
 # ── The commands that stay on this machine ───────────────────────────────────────────────────
 
+#: Where `technas init --more` writes when no folder is named, and the name of the bot it holds.
+COMPLETE_MODEL = "mon_bot_exhaustif"
+_NAME_RULE = "a lowercase letter, then 1 to 31 lowercase letters, digits or underscores"
+_MODELS = ("simple: one message and one tool", "complete: every case, commented, with its tests")
+
+
+def _questions(out: _Out) -> Tuple[str, str, bool]:
+    """`technas init` alone, in a terminal: the name, the language, the model. (name, runtime, complete)"""
+    style = out.style
+    out.show(_tui.header(style, __version__) + "\n\n")
+    for _ in range(3):
+        name = _tui.ask(style, out.show, out.stdin, "Name of the bot", "my_bot")
+        if _NAME_RE.fullmatch(name):
+            break
+        out.show(f"{style.warning()} {_NAME_RULE}, e.g. suivi_commande\n")
+    else:
+        raise _Usage(f"the name of a bot is {_NAME_RULE}")
+    runtime = RUNTIMES[_tui.select(style, out.show, out.stdin, out.keys, "Language", list(RUNTIMES)) or 0]
+    complete = _tui.select(style, out.show, out.stdin, out.keys, "Model", list(_MODELS)) == 1
+    out.show("\n")
+    return name, runtime, complete
+
+
 def _init(args: argparse.Namespace, out: _Out) -> int:
-    root = Path(args.directory)
-    name = args.name or re.sub(r"[^a-z0-9_]", "_", root.resolve().name.lower())
-    if not _NAME_RE.fullmatch(name):
-        if args.name:
-            raise _Usage("--name is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores")
-        name = "my_bot"
-    entry, files = _templates.files(args.runtime, name, args.more)
-    manifest = json.dumps({"runtime": args.runtime, "entree": entry}, indent=2) + "\n"
+    style = out.style
+    # Questions only for a person who typed `technas init` and nothing else, in a terminal.
+    asked = out.interactive and args.directory is None and args.runtime is None and args.name is None and not args.more
+    if asked:
+        name, runtime, more = _questions(out)
+        directory = name
+    else:
+        runtime, more = args.runtime or "python", args.more
+        directory = args.directory or (COMPLETE_MODEL if more and args.name is None else ".")
+        name = args.name or re.sub(r"[^a-z0-9_]", "_", Path(directory).resolve().name.lower())
+        if not _NAME_RE.fullmatch(name):
+            if args.name:
+                raise _Usage(f"--name is {_NAME_RULE}")
+            name = "my_bot"
+    root = Path(directory)
+    entry, files = _templates.files(runtime, name, more)
+    manifest = json.dumps({"runtime": runtime, "entree": entry}, indent=2) + "\n"
     root.mkdir(parents=True, exist_ok=True)
     created, kept = [], []
     for filename, content in [(MANIFEST, manifest)] + files:
         path = root / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
         try:
             # "x": the file is created only if it does not exist. An existing file is never replaced.
             with open(path, "x", encoding="utf-8") as handle:
@@ -148,14 +181,18 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
             created.append(filename)
         except FileExistsError:
             kept.append(filename)
-    lines = [f"created {root / f}" for f in created] + [f"kept {root / f} (already there)" for f in kept]
+    lines = ([] if asked else [_tui.header(style, __version__), ""])
+    lines += _tui.tree(style, str(root), [(f, "kept (already there)" if f in kept else "") for f in [MANIFEST] + [f for f, _ in files]])
     if created:
-        where = args.directory
-        if args.runtime == "node":
-            lines.append(f"First: npm install technas   (in {where})")
-        lines += [f"Try it here: technas run {where} --message \"42\"", f"Check it:    technas check {where}",
-                  f"Deploy it:   technas deploy {where}", "Everything:  technas guide"]
-    out.say("\n".join(lines), {"directory": str(root), "name": name, "runtime": args.runtime, "entry": entry,
+        where = directory
+        rows = [("First", f"cd {where} && npm install technas")] if runtime == "node" else []
+        rows += [("Try it here", f"technas run {where} --message \"{'livraison' if more and runtime == 'python' else '42'}\""),
+                 ("Talk to it", f"technas chat {where}"), ("Check it", f"technas check {where}"),
+                 ("Deploy it", f"technas deploy {where}"), ("Everything", "technas guide")]
+        lines += [""] + _tui.box(style, "Next", rows)
+    else:
+        lines += ["", style.dim("Nothing to write: every file was already there.")]
+    out.say("\n".join(lines), {"directory": str(root), "name": name, "runtime": runtime, "entry": entry,
                                "created": created, "kept": kept})
     return 0
 
@@ -363,7 +400,40 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
 
 def _guide_command(args: argparse.Namespace, out: _Out) -> int:
     parser = _parser()
-    out.say(_guide.text(parser).rstrip("\n"), _guide.data(parser) if out.as_json else None)
+    out.say(_tui.guide(out.style, _guide.text(parser).rstrip("\n")), _guide.data(parser) if out.as_json else None)
+    return 0
+
+
+#: The commands of the help, by what the person is doing.
+GROUPS: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = (
+    ("Write", (("init", "create a bot to start from (--more: every case, commented, with its tests)"),
+               ("guide", "the whole guide, offline: classes, commands, limits, errors"),
+               ("mcp", "serve these commands to a coding agent"),
+               ("upgrade", "install the latest technas"))),
+    ("Try", (("run", "play one message on this machine: no key, no deploy"),
+             ("check", "verify everything deploy verifies, and send nothing"))),
+    ("Ship", (("deploy", "put the bot of a folder in service, as a new version"),
+              ("secrets", "set, unset or list what the code reads with ctx.secret"),
+              ("rollback", "put an earlier version back in service"),
+              ("remove", "delete a bot, its versions and its secrets"))),
+    ("Watch", (("list", "your bots in service"),
+               ("versions", "the versions kept for a bot, and the one in service"),
+               ("logs", "the last runs of a bot (--follow: as they come)"),
+               ("invoke", "run the version in service once, as WhatsApp would"))),
+)
+_HELP_OPTIONS = (("--json", "print the result as JSON, for a program"),
+                 ("--no-color", "no colour (also NO_COLOR=1; TECHNAS_PLAIN=1: no colour, nothing that moves, no joke)"),
+                 ("--version", "print the version"),
+                 ("--help", "this page; after a command: its options and its examples"))
+_HELP_EXAMPLES = ("technas init my_bot", f"technas init --more                      the complete model, in {COMPLETE_MODEL}/",
+                  "technas run my_bot --message \"42\"", "technas check my_bot", "technas deploy my_bot",
+                  "technas logs my_bot --follow")
+
+
+def _help(out: _Out) -> int:
+    lead = ["New here? Run `technas guide`: everything, offline, from the empty folder to the rollback."]
+    foot = [f"The secret is read from {SECRET_ENVS[0]}. Pilot: access opens on request."]
+    print("\n".join(_tui.help_page(out.style, __version__, lead, GROUPS, _HELP_OPTIONS, _HELP_EXAMPLES, foot)), file=out._stdout)
     return 0
 
 
@@ -445,14 +515,45 @@ def _secrets(args: argparse.Namespace, out: _Out, functions: Functions, stdin: T
     return 0
 
 
+#: Seconds between two looks of `technas logs --follow` (the server has no stream).
+FOLLOW_EVERY = 2.0
+
+
+def _log_block(style: _tui.Style, log: Any) -> str:
+    head = (f"{style.dim(_when(log.at))}  v{log.version}  {log.event or '-'}  {style.outcome(log.outcome or '-')}  "
+            f"{log.ms if log.ms is not None else '-'} ms")
+    return head + "".join(f"\n{line}" for line in _tui.journal(style, log.lines))
+
+
 def _logs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    if args.follow:
+        return _follow(args, out, functions)
     logs = functions.logs(args.name, args.n)
-    blocks = []
-    for log in logs:
-        head = f"{_when(log.at)}  v{log.version}  {log.event or '-'}  {log.outcome or '-'}  {log.ms if log.ms is not None else '-'} ms"
-        blocks.append(head + "".join(f"\n  {line}" for line in log.lines.splitlines()))
-    out.say("\n".join(blocks) or f"{args.name} has not run yet", logs)
+    out.say("\n".join(_log_block(out.style, log) for log in logs) or f"{args.name} has not run yet", logs)
     return 0
+
+
+def _follow(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    """The runs as they come, the oldest first, until Ctrl-C. With --json: one run per line."""
+    style, seen, first = out.style, set(), True
+    out.show(style.dim(f"Following {args.name}: a look every {FOLLOW_EVERY:g} s, Ctrl-C to stop.") + "\n")
+    try:
+        while True:
+            for log in reversed(functions.logs(args.name, args.n)):
+                key = (log.at, log.version, log.event, log.outcome, log.ms, log.lines)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if out.as_json:
+                    print(out._clean(json.dumps(_plain(log), ensure_ascii=False)), file=out._stdout, flush=True)
+                else:
+                    out.show(_log_block(style, log) + "\n")
+            if first and not seen:
+                out.show(style.dim(f"{args.name} has not run yet.") + "\n")
+            first = False
+            out.sleep(FOLLOW_EVERY)
+    except KeyboardInterrupt:
+        return 0
 
 
 def _invoke(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
@@ -511,13 +612,15 @@ def _parser() -> argparse.ArgumentParser:
     del guide
 
     init = add(commands, "init", "create a bot to start from: technas.json and its code (never replaces a file)",
-               ["technas init my_bot", "technas init my_bot --more", "technas init my_bot --runtime node --name suivi_commande"])
-    init.add_argument("directory", nargs="?", default=".", help="the folder to create or fill (default: here)")
-    init.add_argument("--runtime", choices=RUNTIMES, default="python", help="python (default) or node")
+               ["technas init my_bot", "technas init --more", "technas init my_bot --runtime node --name suivi_commande",
+                "technas init     (alone, in a terminal: asks the name, the language and the model)"])
+    init.add_argument("directory", nargs="?", default=None,
+                      help=f"the folder to create or fill (default: here; with --more: {COMPLETE_MODEL})")
+    init.add_argument("--runtime", choices=RUNTIMES, default=None, help="python (default) or node")
     init.add_argument("--name", help="the name of the bot (default: the name of the folder)")
     init.add_argument("--more", action="store_true",
                       help="the complete, commented model: several messages, link, choices, memory of the conversation, "
-                           "hand-off, typed tools, secret, logs, outbound call, error caught, and its tests")
+                           "hand-off, typed tools, secret, logs, outbound call, error caught, a second file, and its tests")
 
     run = add(commands, "run", "play the bot of a folder on THIS machine: no key, no deploy",
               ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui",
@@ -565,9 +668,11 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument("key", help="the name of the secret, e.g. CLE_API")
 
     logs = add(commands, "logs", "the last runs of a bot: outcome, duration, what ctx.log wrote",
-               ["technas logs my_bot", "technas logs my_bot -n 5 --json"])
+               ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"])
     logs.add_argument("name", help="the name of the bot")
     logs.add_argument("-n", type=int, default=20, help="how many runs (default 20)")
+    logs.add_argument("--follow", "-f", action="store_true",
+                      help="keep looking every 2 seconds and print the new runs, until Ctrl-C (with --json: one run per line)")
 
     invoke = add(commands, "invoke", "run the version in service once, as WhatsApp would, and print its answer "
                                      "(sends nothing to anyone)",
@@ -588,7 +693,9 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _upgrade(args: argparse.Namespace, out: _Out) -> int:
-    found = _update.latest(_update.UPGRADE_TIMEOUT)
+    live = _tui.Live(out.style, out.show, out.beside)
+    with live.step("Looking for the latest version", transient=True):
+        found = _update.latest(_update.UPGRADE_TIMEOUT)
     if found is None:
         return out.fail("update_check", "The latest version could not be read from GitHub.",
                         fix="Check your connection and run the same command again. By hand: pip install --upgrade "
@@ -602,7 +709,9 @@ def _upgrade(args: argparse.Namespace, out: _Out) -> int:
     if args.check:
         out.say(f"technas {_update.show(found)} is available (you have {__version__}).\nUpdate: technas upgrade", result)
         return 0
-    done = _update.pip_upgrade(found)
+    with live.step(f"Installing technas {_update.show(found)}", transient=True) as step:
+        step.note("pip is working")
+        done = _update.pip_upgrade(found)
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
         return out.fail("upgrade_failed", f"pip could not install technas {_update.show(found)}: "
@@ -651,6 +760,8 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         out.hide(os.environ.get(name))
     parser = _parser()
     try:
+        if [a for a in arguments if a not in ("--json", "--no-color")] in ([], ["--help"], ["-h"]):
+            return _help(out)
         args = parser.parse_args(arguments)
         if args.command is None or (args.command == "secrets" and args.action is None):
             raise _Usage("a command is missing. Start with: technas guide")

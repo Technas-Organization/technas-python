@@ -219,3 +219,158 @@ def test_deploy_draws_the_step_of_the_key_and_never_its_value(tmp_path):
     code, out, _, seen = _run(["deploy", str(root)])
     assert code == 0 and len(seen) == 2 and [l for l in out.splitlines() if l.startswith("✓ Store the key  TECHNAS_SECRET  ")]
     assert SECRET not in out and "whsec" not in out
+
+
+# ── the help ─────────────────────────────────────────────────────────────────────────────────
+
+def test_technas_alone_and_help_print_the_same_page_with_the_commands_by_group():
+    from technas.cli import GROUPS, _parser
+    import argparse
+
+    code, out, err, _ = _run([])
+    assert (code, err) == (0, "") and _run(["--help"])[1] == out == _run(["-h"])[1]
+    lines = out.splitlines()
+    assert lines[0].startswith("Technas · hosted WhatsApp bots · ") and "technas guide" in lines[1]
+    assert [line for line in lines if line in ("Write", "Try", "Ship", "Watch")] == ["Write", "Try", "Ship", "Watch"]
+    assert "Examples" in lines and '  technas run my_bot --message "42"' in lines and "\x1b" not in out
+    # Every command of the command line is in one group, once.
+    known = next(a for a in _parser()._actions if isinstance(a, argparse._SubParsersAction)).choices
+    grouped = [name for _, commands in GROUPS for name, _ in commands]
+    assert sorted(grouped) == sorted(known) and len(set(grouped)) == len(grouped)
+    code, coloured, _, _ = _run(["--help"], terminal=True)
+    assert "\x1b[1mWrite\x1b[0m" in coloured and _tui.strip(coloured) == out
+
+
+# ── init ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_init_shows_a_header_the_tree_of_the_files_and_the_next_commands_in_a_light_frame(tmp_path):
+    root = tmp_path / "essai"
+    code, out, err, _ = _run(["init", str(root)])
+    lines = out.splitlines()
+    assert (code, err) == (0, "") and lines[0].startswith("Technas · hosted WhatsApp bots · ") and lines[1] == ""
+    assert lines[2:6] == [f"{root}/", "├── technas.json", "├── bot.py", "└── .gitignore"]
+    assert lines[6:] == ["", "╭─ Next", f'│  Try it here  technas run {root} --message "42"', f"│  Talk to it   technas chat {root}",
+                         f"│  Check it     technas check {root}", f"│  Deploy it    technas deploy {root}",
+                         "│  Everything   technas guide", "╰─"]
+    code, out, _, _ = _run(["init", str(root)])
+    assert code == 0 and "├── bot.py  kept (already there)" in out.splitlines() and "Next" not in out
+    assert out.splitlines()[-1] == "Nothing to write: every file was already there."
+
+
+def test_init_alone_in_a_terminal_asks_the_name_the_language_and_the_model(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    code, out, err, _ = _run(["init"], terminal=True, typed="Pas Un Nom\nstock\n", keys=["down", "enter", "down", "enter"])
+    plain = _tui.strip(out)
+    assert (code, err) == (0, "") and "Name of the bot (my_bot)" in plain and "a lowercase letter" in plain
+    assert "✓ Language  node" in plain and "✓ Model  complete: every case, commented, with its tests" in plain
+    root = tmp_path / "stock"
+    assert json.loads((root / "technas.json").read_text(encoding="utf-8")) == {"runtime": "node", "entree": "bot.mjs"}
+    assert (root / "bot.test.mjs").is_file() and 'new Bot("stock"' in (root / "bot.mjs").read_text(encoding="utf-8")
+    assert "technas run stock" in plain and plain.count("hosted WhatsApp bots") == 1
+    # Enter three times: every default.
+    code, out, _, _ = _run(["init"], terminal=True, typed="\n", keys=["enter", "enter"])
+    assert code == 0 and sorted(p.name for p in (tmp_path / "my_bot").iterdir()) == [".gitignore", "bot.py", "technas.json"]
+
+
+def test_init_asks_nothing_with_an_argument_out_of_a_terminal_or_with_json(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def never(*_: Any) -> Any:
+        raise AssertionError("a question was asked")
+
+    monkeypatch.setattr(_tui, "ask", never)
+    monkeypatch.setattr(_tui, "select", never)
+    assert _run(["init", "a"], terminal=True)[0] == 0 and (tmp_path / "a" / "bot.py").is_file()
+    assert _run(["init", "--runtime", "node", "--name", "b_bot"], terminal=True)[0] == 0 and (tmp_path / "bot.mjs").is_file()
+    (tmp_path / "piped").mkdir()
+    monkeypatch.chdir(tmp_path / "piped")
+    assert _run(["init"])[0] == 0 and (tmp_path / "piped" / "bot.py").is_file()             # out of a terminal: here, as before
+    (tmp_path / "json").mkdir()
+    monkeypatch.chdir(tmp_path / "json")
+    code, out, _, _ = _run(["init", "--json"], terminal=True)
+    assert code == 0 and json.loads(out)["directory"] == "." and (tmp_path / "json" / "bot.py").is_file()
+
+
+def test_init_more_without_a_name_writes_mon_bot_exhaustif(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    code, out, _, _ = _run(["init", "--more", "--json"], terminal=True)
+    created = json.loads(out)
+    assert code == 0 and (created["directory"], created["name"]) == ("mon_bot_exhaustif", "mon_bot_exhaustif")
+    assert 'Bot(\n    "mon_bot_exhaustif"' in (tmp_path / "mon_bot_exhaustif" / "bot.py").read_text(encoding="utf-8")
+    assert list(json.loads(out)) == ["directory", "name", "runtime", "entry", "created", "kept"]     # the shape of 0.6.0
+
+
+# ── logs ─────────────────────────────────────────────────────────────────────────────────────
+
+def _logs(*runs: Any) -> Callable[[httpx.Request], httpx.Response]:
+    batches = iter(runs)
+    last: List[Any] = [[]]
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        last[0] = next(batches, last[0])
+        return httpx.Response(200, json={"logs": last[0]})
+    return answer
+
+
+def _log(at: int, outcome: str, lines: str = "") -> dict:
+    return {"at": at, "version": 3, "event": "whatsapp.message", "outcome": outcome, "ms": 12, "lines": lines}
+
+
+def test_logs_colour_the_outcome_and_set_the_lines_back():
+    runs = [_log(1797000100, "ok", "message 42"), _log(1797000090, "crash", "KeyError"), _log(1797000080, "timeout"),
+            _log(1797000070, "unavailable")]
+    code, plain, _, _ = _run(["logs", NAME], _logs(runs))
+    assert plain.splitlines()[:2] == ["2026-12-11 14:41:40Z  v3  whatsapp.message  ok  12 ms", "  message 42"]
+    code, out, _, _ = _run(["logs", NAME], _logs(runs), terminal=True)
+    assert "\x1b[32mok\x1b[0m" in out and "\x1b[31mcrash\x1b[0m" in out and "\x1b[31mtimeout\x1b[0m" in out
+    assert "\x1b[33munavailable\x1b[0m" in out and "\x1b[2m  message 42\x1b[0m" in out and _tui.strip(out) == plain
+
+
+def test_logs_follow_looks_every_two_seconds_and_prints_each_new_run_once_until_ctrl_c():
+    waits: List[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 3:
+            raise KeyboardInterrupt
+
+    first, second = _log(1797000100, "ok", "un"), _log(1797000110, "crash", "deux")
+    code, out, err, seen = _run(["logs", NAME, "--follow"], _logs([first], [second, first], [second, first]), sleep=sleep)
+    assert (code, err, waits, len(seen)) == (0, "", [2.0, 2.0, 2.0], 3)
+    assert out.splitlines() == [f"Following {NAME}: a look every 2 s, Ctrl-C to stop.",
+                                "2026-12-11 14:41:40Z  v3  whatsapp.message  ok  12 ms", "  un",
+                                "2026-12-11 14:41:50Z  v3  whatsapp.message  crash  12 ms", "  deux"]
+    waits.clear()
+    code, out, _, _ = _run(["logs", NAME, "-f", "--json"], _logs([first], [second, first]), sleep=sleep)
+    assert code == 0 and [json.loads(line)["lines"] for line in out.splitlines()] == ["un", "deux"]
+    waits.clear()
+    code, out, _, _ = _run(["logs", NAME, "--follow"], _logs([]), sleep=sleep)
+    assert code == 0 and out.splitlines()[1] == f"{NAME} has not run yet."
+
+
+# ── upgrade and guide ────────────────────────────────────────────────────────────────────────
+
+def test_upgrade_shows_a_live_line_in_a_terminal_and_the_same_sentence_everywhere(tmp_path, monkeypatch):
+    import subprocess
+    import time
+
+    import technas
+    from technas import _update
+
+    def slow(timeout: float) -> List[str]:
+        time.sleep(_tui.FRAME * 2)
+        return ["v99.1.0"]
+
+    monkeypatch.setattr(_update, "fetch_tags", slow)
+    monkeypatch.setattr(_update.subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, "", ""))
+    code, plain, err, _ = _run(["upgrade"])
+    assert (code, err) == (0, "") and plain == f"technas 99.1.0 is installed (you had {technas.__version__}).\n"
+    code, out, _, _ = _run(["upgrade"], terminal=True)
+    assert "Looking for the latest version" in out and "⠋" in out and "Installing technas 99.1.0" in out
+    assert _tui.strip(out).replace("\r", "\n").splitlines()[-1] == plain.strip()
+
+
+def test_guide_in_a_terminal_has_bold_titles_and_dim_code_and_the_same_text():
+    code, plain, _, _ = _run(["guide"])
+    code, out, _, _ = _run(["guide"], terminal=True)
+    assert "\x1b[1mTECHNAS HOSTED BOTS" in out and "\x1b[2m    from technas.bot import" in out and _tui.strip(out) == plain

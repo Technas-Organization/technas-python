@@ -403,7 +403,8 @@ class Live:
         self._style, self._write, self._fail, self._clock = style, write, fail, clock
 
     @contextmanager
-    def step(self, label: str) -> Iterator[Step]:
+    def step(self, label: str, *, transient: bool = False) -> Iterator[Step]:
+        """``transient``: the line only lives while the step runs (nothing is left, nothing out of a terminal)."""
         style, step, start = self._style, Step(label), self._clock()
         stop = threading.Event()
         thread: Optional[threading.Thread] = None
@@ -427,9 +428,12 @@ class Live:
             yield step
         except BaseException:
             settle()
-            self._fail(f"{style.failed()} {style.red(label)}\n")
+            if not transient:
+                self._fail(f"{style.failed()} {style.red(label)}\n")
             raise
         settle()
+        if transient:
+            return
         took = style.dim("  " + duration((self._clock() - start) * 1000))
         self._write(f"{style.done()} {label}" + (f"  {step.kept}" if step.kept else "") + took + "\n")
 

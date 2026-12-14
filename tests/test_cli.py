@@ -75,7 +75,9 @@ def test_init_creates_a_folder_that_deploy_accepts(tmp_path):
     source = (root / "bot.py").read_text(encoding="utf-8")
     assert "handle = bot.handle" in source and "from technas.bot import" in source
     assert '"type"' not in source and "actions" not in source      # no JSON written by hand
-    assert f"created {root / 'technas.json'}" in out and "technas deploy" in out and "technas run" in out
+    # 0.6.1: the files as a tree, then the commands to run next.
+    assert out.splitlines()[2:6] == [f"{root}/", "├── technas.json", "├── bot.py", "└── .gitignore"]
+    assert "technas deploy" in out and "technas run" in out
     assert len(pack(root)) < 30_000
 
 
@@ -279,7 +281,8 @@ def test_invoke_exits_1_when_the_code_failed_and_2_on_a_wrong_event():
 # ── The command line itself ──────────────────────────────────────────────────────────────────
 
 def test_a_wrong_command_line_exits_2():
-    for argv in ([], ["frobnicate"], ["secrets"], ["secrets", "set", NAME], ["rollback", NAME, "two"], ["logs"]):
+    # 0.6.1: `technas` alone is not a mistake any more, it prints the help (see test_cli_tui.py).
+    for argv in (["frobnicate"], ["secrets"], ["secrets", "set", NAME], ["rollback", NAME, "two"], ["logs"]):
         code, out, err, seen = _run(argv)
         assert (code, out, seen) == (2, "", []) and err.startswith("error: usage:"), argv
 
