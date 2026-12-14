@@ -5,13 +5,15 @@ Payments, user accounts, WhatsApp flows, your bot's code hosted for you, AI and 
 
 ```python
 from technas import Technas, Model, Voice
+from technas.pay import Currency, Customer, Money
 
 t = Technas()                                    # reads TECHNAS_SECRET
 
 payment = t.pay.payments.create(
-    amount=5000, reference="order-42",
-    customer={"email": "awa@example.com", "name": "Awa Mensah"},
-    return_url="https://shop.example/thanks",
+    amount=Money(5000, Currency.XOF),            # 5 000 CFA francs: the main unit, never multiplied by 100
+    reference="order-42",
+    customer=Customer(email="awa@example.com", name="Awa Mensah"),
+    return_url="https://example.com/thanks",
 )
 print(payment.checkout_url)
 
@@ -60,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.9.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.10.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -83,10 +85,38 @@ Put it in `TECHNAS_SECRET`.
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
 | `Model` / `Voice` | The names of the models and of the voices, as constants |
+| `technas.pay` | `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod`: an amount with its currency, and who pays |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-python#readme),
 [accounts](https://github.com/Technas-Organization/technas-accounts-python#readme). The full API
 reference lives in the console (**Developers › Reference**).
+
+### Which currency applies
+
+```python
+from technas.pay import Country, Currency, Customer, Money, PaymentMethod
+
+Money(5000, Currency.XOF)        # 5 000 CFA francs: the currency is written
+Money(12.5, Currency.EUR)        # 12.50 euros, for a card payment (method=PaymentMethod.CARD)
+Money.cfa(5000)                  # CFA francs, XOF or XAF: the country of the customer decides
+Customer(email="awa@example.com", name="Awa Mensah", phone="+22890000000", country=Country.TG)
+```
+
+In this order:
+
+1. **The currency written**: `Money(5000, Currency.XOF)` (or the option `currency=`).
+2. **Otherwise the country of the customer**, when it is in the CFA franc zone: `Country.TG` gives XOF,
+   `Country.CM` gives XAF (`Country.TG.currency`). A country outside the zone with no currency written
+   is refused (`currency_conversion_unavailable`), unless payments outside the zone are open on your account.
+3. **Otherwise the payer chooses** their country on the payment page: that is `Money.cfa(5000)` with no country.
+4. **By card, the currency is always written**: without it, `currency_required`.
+
+The amount is in the main unit, **never multiplied by 100**: `5000` is 5 000 CFA francs, `12.5` is 12.50 euros.
+In CFA francs, and for every mobile money payment, it is a whole number; by card it may have the decimals of its
+currency (`Currency.EUR.decimals` is 2, `Currency.XOF.decimals` is 0, `Currency.TND.decimals` is 3). XOF and XAF
+are at a fixed parity: the same amount in both. `Money` and `Customer` refuse a wrong value when they are built,
+with a sentence that says what to write. `str(Money(5000, Currency.XOF))` reads `5 000 XOF`. A bare number
+(`amount=5000`, the same as `Money.cfa(5000)`) and a `dict` customer are still accepted.
 
 ## WhatsApp: the conversation your number plays
 
@@ -412,10 +442,11 @@ bot = Bot("caisse", sdk=True)
 
 @bot.on_message
 def answer(message: Message, ctx: Context) -> Reply:
-    payment = ctx.technas.pay.payments.create(amount=5000, reference=f"commande-{message.id}",
-                                              customer={"email": "awa@example.com", "name": message.name},
+    price = Money(5000, Currency.XOF)            # from technas.pay import Currency, Customer, Money
+    payment = ctx.technas.pay.payments.create(amount=price, reference=f"commande-{message.id}",
+                                              customer=Customer(email="awa@example.com", name=message.name),
                                               return_url="https://example.com/merci")
-    return Reply.text("Voici votre lien de paiement.").link("Payer 5 000 F", button="Payer", url=payment.checkout_url)
+    return Reply.text("Voici votre lien de paiement.").link(f"Payer {price}", button="Payer", url=payment.checkout_url)
 ```
 
 `technas deploy` then stores the key it deploys with as the secret `TECHNAS_SECRET` of the bot and

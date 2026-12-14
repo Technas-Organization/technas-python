@@ -2,8 +2,9 @@
 
     from technas import Technas
     t = Technas()                                   # reads TECHNAS_SECRET
-    payment = t.pay.payments.create(amount=5000, reference="order-42",
-                                    customer={"email": "awa@example.com"}, return_url="https://shop.example/thanks")
+    payment = t.pay.payments.create(amount=Money(5000, Currency.XOF), reference="order-42",     # from technas.pay
+                                    customer=Customer(email="awa@example.com", name="Awa"),
+                                    return_url="https://example.com/thanks")
     user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
     t.whatsapp.flows.put("1234567890", flow)        # the conversation a WhatsApp number plays
     t.functions.deploy("./my_bot")                  # your own code behind the bot, hosted by Technas

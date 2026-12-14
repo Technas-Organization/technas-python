@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.9.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.10.0"`.
 
 ```python
 # technas_client.py
@@ -35,6 +35,26 @@ t = Technas()   # lit TECHNAS_SECRET
 | Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
 | Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
+
+## Paiements : quelle devise s'applique
+
+Écrivez le montant et le client avec des objets (`from technas.pay import Country, Currency, Customer, Money, PaymentMethod`) :
+`t.pay.payments.create(amount=Money(5000, Currency.XOF), reference="commande-42", customer=Customer(email="awa@example.com", name="Awa", phone="+22890000000", country=Country.TG), return_url="https://example.com/merci")`.
+
+La devise, dans cet ordre :
+
+1. **La devise écrite** : `Money(5000, Currency.XOF)` (ou l'option `currency=`). Les deux à la fois et différentes : erreur `invalid_request` avant tout appel.
+2. **Sinon le pays du client**, s'il est dans la zone franc CFA : `Country.TG` → XOF, `Country.CM` → XAF (`Country.TG.currency`). Un pays hors zone sans devise écrite : `currency_conversion_unavailable`, sauf si les paiements hors zone sont ouverts sur le compte.
+3. **Sinon le payeur choisit** son pays sur la page de paiement : `Money.cfa(5000)` sans pays (`payment.currency` vaut alors `None` jusqu'à son choix).
+4. **Par carte (`method=PaymentMethod.CARD`), la devise est toujours écrite** : sans elle, `currency_required`.
+
+- **L'unité** : le montant est en unité principale, **jamais multiplié par 100**. `5000` = 5 000 francs CFA ; `12.5` = 12,50 euros. En franc CFA et pour tout paiement mobile money : un nombre entier. Par carte : les décimales de la devise (`Currency.EUR.decimals` = 2, `Currency.XOF.decimals` = 0, `Currency.TND.decimals` = 3).
+- **XOF et XAF** sont à parité fixe : le même montant dans les deux.
+- `Money(montant, devise)` accepte un `int` ou un `Decimal`, un `float` ou un texte seulement s'ils tombent juste sur les décimales de la devise ; il refuse zéro, un négatif, un booléen, trop de décimales, une devise qui n'est pas un `Currency` (`TechnasPayError`, code `invalid_amount`). `money.amount` est un `Decimal`, `str(money)` se lit `5 000 XOF` ou `12.50 EUR`. `Money.cfa(5000)` : des francs CFA dont la devise (XOF ou XAF) suit le pays du client ; c'est ce que fait un nombre nu.
+- `Customer(email=…, name=…, phone=None, country=None)` : `email` et `name` obligatoires (de vrais champs du client, jamais inventés ; `name` de 1 à 120 signes), `phone` en `+` puis 7 à 15 chiffres, `country` un `Country` (ou les deux lettres d'un pays sans constante ici). Refus : `TechnasPayError`, code `invalid_request`.
+- Les `Currency` : `XOF`, `XAF` ; mobile money hors zone (ouvert compte par compte) `GHS`, `NGN`, `KES`, `GNF`, `CDF`, `RWF`, `UGX`, `TZS`, `ZMW`, `MWK`, `MZN`, `SLE` ; carte `EUR`, `USD`, sans décimales `BIF`, `CLP`, `DJF`, `JPY`, `KMF`, `KRW`, `MGA`, `PYG`, `VND`, `VUV`, `XPF`, à trois décimales `BHD`, `JOD`, `KWD`, `OMR`, `TND`. Les `Country` : les 14 pays de la zone franc CFA (`BJ`, `BF`, `CI`, `GW`, `ML`, `NE`, `SN`, `TG`, `CM`, `CF`, `CG`, `GA`, `GQ`, `TD`) et `GH`, `NG`, `KE`, `GN`, `CD`, `RW`, `UG`, `TZ`, `ZM`, `MW`, `MZ`, `SL`. Ce que VOTRE compte peut encaisser se règle sur le compte (`currency_not_enabled`).
+- `t.pay.balance.top_up(amount=Money(5000, Currency.XOF))` : la devise d'une recharge est toujours écrite.
+- L'ancienne forme reste acceptée et envoie la même requête : `amount=5000`, `customer={"email": …, "name": …}`, `currency="XOF"`, `method="card"`.
 
 ## WhatsApp : ce qu'est un parcours
 
@@ -406,7 +426,7 @@ Ce que fait un passage de main (`Reply.handoff("…")`, `Say("…").handoff()` p
 
 - Sur le serveur : Python 3.13 (Node 22), Linux x86_64, 128 Mo, rien d'installé. `technas deploy` et `technas check` installent `requirements.txt` DANS l'archive, en roues prêtes pour le serveur (gardées dans `.technas/deps/` ; `--no-cache` réinstalle). Un paquet sans roue pour Linux x86_64 et Python 3.13 est refusé, avec son nom : épinglez une version qui en publie une. `technas run` se sert des paquets de l'environnement local.
 - Sans `sdk=True`, le code hébergé n'a que `technas.bot` : n'importez rien d'autre de `technas`.
-- `Bot(…, sdk=True)` met le SDK entier dans l'archive : `ctx.technas` est le client `Technas` déjà connecté (`ctx.technas.pay.payments.create(…)`, `ctx.technas.llm.chat(…)`, `ctx.technas.whatsapp…`). `technas deploy` pose alors lui-même la clé en secret `TECHNAS_SECRET` du bot et le dit en une ligne (`--no-key` pour refuser ; la valeur n'est jamais affichée). Chaque appel compte comme un appel du compte : mêmes quotas, mêmes crédits. En local, `technas run` prend le `TECHNAS_SECRET` du terminal (une clé `tps_test_…`) ; dans un essai, `bot.test_message(…, technas=faux)`.
+- `Bot(…, sdk=True)` met le SDK entier dans l'archive : `ctx.technas` est le client `Technas` déjà connecté (`ctx.technas.pay.payments.create(amount=Money(5000, Currency.XOF), customer=Customer(…), …)`, avec `from technas.pay import Currency, Customer, Money`, `ctx.technas.llm.chat(…)`, `ctx.technas.whatsapp…`). `technas deploy` pose alors lui-même la clé en secret `TECHNAS_SECRET` du bot et le dit en une ligne (`--no-key` pour refuser ; la valeur n'est jamais affichée). Chaque appel compte comme un appel du compte : mêmes quotas, mêmes crédits. En local, `technas run` prend le `TECHNAS_SECRET` du terminal (une clé `tps_test_…`) ; dans un essai, `bot.test_message(…, technas=faux)`.
 
 ### Les deux actions du parcours
 

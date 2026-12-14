@@ -40,6 +40,18 @@ SERVER = {
            "of your account: same quotas, same credits. Its network timeout is what is left of the run, and a run has "
            "30 seconds at most (6 with tools, calls or steps into the AI). On your machine, `technas run` gives ctx.technas the TECHNAS_SECRET of your terminal "
            "(use a tps_test_… key), and a test gives a stand-in: bot.test_message(…, technas=fake).",
+    "payment": "A payment from the bot: from technas.pay import Country, Currency, Customer, Money, PaymentMethod, then "
+               "ctx.technas.pay.payments.create(amount=Money(5000, Currency.XOF), reference=\"order-42\", "
+               "customer=Customer(email=\"awa@example.com\", name=\"Awa\", phone=\"+22890000000\", country=Country.TG), "
+               "return_url=\"https://example.com/thanks\") gives payment.checkout_url. "
+               "Which currency applies, in this order: the one written (Money(5000, Currency.XOF), or currency=); "
+               "otherwise the country of the customer when it is in the CFA franc zone (Country.TG gives XOF, Country.CM "
+               "gives XAF); otherwise the payer chooses their country on the payment page (Money.cfa(5000) with no "
+               "country, which is what a bare number does). By card (method=PaymentMethod.CARD) the currency is always "
+               "written. The amount is in the main unit, never multiplied by 100: 5000 is 5 000 CFA francs, 12.5 is "
+               "12.50 euros; a whole number in CFA francs and for every mobile money payment, the decimals of the "
+               "currency by card (Currency.EUR.decimals is 2). XOF and XAF: the same amount in both. Money and Customer "
+               "refuse a wrong value when they are built; str(Money(5000, Currency.XOF)) reads 5 000 XOF.",
 }
 
 UPDATE = {
@@ -741,7 +753,7 @@ def text(parser: argparse.ArgumentParser) -> str:
     title("7. On the server")
     server = guide["server"]
     out += [f"Python {server['python']} or Node {server['node']}, {server['architecture']}, {server['memory_mb']} MB.",
-            f"The clock: {server['clock']}.", server["packages"], server["module"], server["sdk"],
+            f"The clock: {server['clock']}.", server["packages"], server["module"], server["sdk"], server["payment"],
             "When the code crashes, is too slow or answers wrong, the person receives the fallback of the bot: never silence."]
 
     title("8. The limits")

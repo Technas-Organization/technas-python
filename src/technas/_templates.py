@@ -89,6 +89,7 @@ from technas import Model                                    # the names of the 
 from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Choice, Context, Decision, Language, MediaError,
                          MediaKind, MediaRefused, Message, MissingSecret, Reply, Say, Team, Timezone, ToolCall,
                          ToolResult)
+from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
 from boutique.livraison import CLOSES, OPENS, delivery_fees, is_open   # your own code, in a second file
 
@@ -216,7 +217,10 @@ Detail = Literal["court", "complet"]                         # the values the AI
 SHORT: Detail = "court"
 FULL: Detail = "complet"
 
-PRICE = 5000                                                 # 5 000 FCFA
+# The price, with its currency written HERE: Currency.XOF is the CFA franc of West Africa (Currency.XAF
+# the one of Central Africa, Currency.EUR the euro). The amount is in the main unit, never multiplied
+# by 100: 5000 is 5 000 CFA francs. In CFA francs it is a whole number; Money refuses anything else.
+PRICE = Money(5000, Currency.XOF)
 MOST_PARCELS = 10                                             # above it, a person of the team writes the quote
 MENU = (f"Écrivez votre numéro de commande, « {Word.DELIVERY} », « {Word.HOURS} », « {Word.PAY} », "
         f"« {Word.CATALOGUE} » ou « {Word.ADVISER} ».")
@@ -307,12 +311,15 @@ def answer(message: Message, ctx: Context) -> Reply:
         # (because of sdk=True above; `technas deploy` stores the key). Here, a payment link…
         if word == Word.PAY:
             payment = ctx.technas.pay.payments.create(
-                amount=PRICE,
+                amount=PRICE,                                # the Money above: the service charges this currency
                 reference=f"commande-{message.sender}-{ctx.now():%Y-%m-%d}",
-                customer={"email": "client@example.com", "name": message.name or "Client", "phone": f"+{message.sender}"},
+                # Who pays: the e-mail and the name are required (yours come from your own records).
+                # Customer(…, country=Country.TG) says the country too, when you know it.
+                customer=Customer(email="client@example.com", name=message.name or "Client", phone=f"+{message.sender}"),
                 return_url="https://example.com/merci",
             )
-            return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", button="Payer", url=payment.checkout_url)
+            # The sentence reads the same Money: "Votre commande : 5 000 XOF." The price is written once.
+            return Reply.text(f"Votre commande : {PRICE}.").link("Régler en ligne", button="Payer", url=payment.checkout_url)
 
         # … and an answer written by the AI of Technas (paid with your AI credits, like any call of your account).
         if word.startswith(Word.QUESTION):
@@ -652,7 +659,9 @@ def test_the_technas_sdk_inside_the_bot_a_payment_link_and_an_answer_of_the_ai()
         llm=SimpleNamespace(chat=lambda model, messages: SimpleNamespace(content=f"{model} répond à : {messages[-1]['content']}")))
     paid = bot.test_message(Word.PAY, technas=technas, name="Awa")
     assert paid.reply.links[0].url == "https://pay.example.com/p/1"
-    assert (asked[0]["amount"], asked[0]["customer"]["name"], asked[0]["customer"]["phone"]) == (code.PRICE, "Awa", "+22890000000")
+    assert paid.reply.texts[0] == "Votre commande : 5 000 XOF."        # the sentence and the payment read the same Money
+    assert asked[0]["amount"] == code.PRICE and code.PRICE.currency == code.Currency.XOF
+    assert (asked[0]["customer"].name, asked[0]["customer"].phone) == ("Awa", "+22890000000")
 
     answered = bot.test_message(Word.QUESTION + "Livrez-vous à Kpalimé ?", technas=technas)
     assert answered.reply.texts == (f"{Model.FAST} répond à : Livrez-vous à Kpalimé ?",)
@@ -866,6 +875,7 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
 import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
 // Import your own files with a relative path and their extension, as here.
@@ -1013,13 +1023,20 @@ bot.onMessage(async (message, ctx) => {
     // Technas inside the bot: ctx.technas is the Technas client, already connected with your account
     // (the bot is built with sdk: true; `technas deploy` stores the key). Here, a payment link…
     if (word === Word.Pay) {
+      // The price, with its currency written HERE: Currency.XOF is the CFA franc of West Africa (Currency.XAF
+      // the one of Central Africa, Currency.EUR the euro). The amount is in the main unit, never multiplied
+      // by 100: 5000 is 5 000 CFA francs. In CFA francs it is a whole number; Money refuses anything else.
+      const price = new Money(5000, Currency.XOF);
       const payment = await ctx.technas.pay.payments.create({
-        amount: 5000,                                       // 5 000 FCFA
+        amount: price,                                      // the service charges this currency
         reference: `commande-${message.sender}-${ctx.now().isoDate}`,
-        customer: { email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` },
+        // Who pays: the e-mail and the name are required (yours come from your own records).
+        // new Customer({ …, country: Country.TG }) says the country too, when you know it.
+        customer: new Customer({ email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` }),
         returnUrl: "https://example.com/merci",
       });
-      return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
+      // The sentence reads the same Money: "Votre commande : 5 000 XOF." The price is written once.
+      return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
     }
 
     // … and an answer written by the Technas AI (paid with your AI credits, like any call of your account).
@@ -1344,7 +1361,8 @@ test("the Technas SDK inside the bot: a payment link, and an answer of the AI", 
   };
   const paid = await bot.testMessage("payer", { technas, name: "Awa" });
   assert.equal(paid.reply.links[0].url, "https://pay.example.com/p/1");
-  assert.deepEqual([asked[0].amount, asked[0].customer.name, asked[0].customer.phone], [5000, "Awa", "+22890000000"]);
+  assert.equal(paid.reply.texts[0], "Votre commande : 5 000 XOF.");   // the sentence and the payment read the same Money
+  assert.deepEqual([String(asked[0].amount), asked[0].customer.name, asked[0].customer.phone], ["5 000 XOF", "Awa", "+22890000000"]);
 
   const answered = await bot.testMessage("question Livrez-vous à Kpalimé ?", { technas });
   assert.deepEqual(answered.reply.texts, ["Réponse à : Livrez-vous à Kpalimé ?"]);

@@ -569,7 +569,7 @@ def test_the_guide_says_how_a_call_and_a_step_are_drawn_and_that_replace_keeps_t
                  "what you give is laid over the arguments the AI chose", "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE",
                  "The same 6 holds for a bot that answers voice calls or steps into the AI"):
         assert said in out, said
-    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.9.0"
+    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.10.0"
 
 def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails():
     code, text, err, seen = _run(["guide"])
@@ -605,7 +605,7 @@ def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails(
 
 def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.9.0"
+    assert data["version"] == technas.__version__ == "0.10.0"
     names = [c["name"] for c in data["classes"]]
     assert names[15:] == ["Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded"]

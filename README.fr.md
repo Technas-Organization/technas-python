@@ -6,13 +6,15 @@ Les paiements, les comptes de vos utilisateurs, les parcours WhatsApp, le code d
 
 ```python
 from technas import Technas, Model, Voice
+from technas.pay import Currency, Customer, Money
 
 t = Technas()                                    # lit TECHNAS_SECRET
 
 payment = t.pay.payments.create(
-    amount=5000, reference="commande-42",
-    customer={"email": "awa@exemple.com", "name": "Awa Mensah"},
-    return_url="https://boutique.exemple/merci",
+    amount=Money(5000, Currency.XOF),            # 5 000 francs CFA : l'unité principale, jamais multipliée par 100
+    reference="commande-42",
+    customer=Customer(email="awa@example.com", name="Awa Mensah"),
+    return_url="https://example.com/merci",
 )
 print(payment.checkout_url)
 
@@ -62,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.9.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.10.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -85,10 +87,39 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
 | `Model` / `Voice` | Les noms des modèles et des voix, en constantes |
+| `technas.pay` | `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod` : un montant avec sa devise, et qui paie |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-python#readme),
 [comptes](https://github.com/Technas-Organization/technas-accounts-python/blob/main/README.fr.md). La
 référence complète de l'API est dans la console (**Développeurs › Référence**).
+
+### Quelle devise s'applique
+
+```python
+from technas.pay import Country, Currency, Customer, Money, PaymentMethod
+
+Money(5000, Currency.XOF)        # 5 000 francs CFA : la devise est écrite
+Money(12.5, Currency.EUR)        # 12,50 euros, pour un paiement par carte (method=PaymentMethod.CARD)
+Money.cfa(5000)                  # francs CFA, XOF ou XAF : le pays du client décide
+Customer(email="awa@example.com", name="Awa Mensah", phone="+22890000000", country=Country.TG)
+```
+
+Dans cet ordre :
+
+1. **La devise écrite** : `Money(5000, Currency.XOF)` (ou l'option `currency=`).
+2. **Sinon le pays du client**, s'il est dans la zone franc CFA : `Country.TG` donne XOF, `Country.CM` donne
+   XAF (`Country.TG.currency`). Un pays hors zone sans devise écrite est refusé
+   (`currency_conversion_unavailable`), sauf si les paiements hors zone sont ouverts sur votre compte.
+3. **Sinon le payeur choisit** son pays sur la page de paiement : c'est `Money.cfa(5000)` sans pays.
+4. **Par carte, la devise est toujours écrite** : sans elle, `currency_required`.
+
+Le montant est en unité principale, **jamais multiplié par 100** : `5000` vaut 5 000 francs CFA, `12.5` vaut
+12,50 euros. En franc CFA, et pour tout paiement mobile money, c'est un nombre entier ; par carte il peut avoir
+les décimales de sa devise (`Currency.EUR.decimals` vaut 2, `Currency.XOF.decimals` vaut 0,
+`Currency.TND.decimals` vaut 3). XOF et XAF sont à parité fixe : le même montant dans les deux. `Money` et
+`Customer` refusent une valeur fausse dès leur création, par une phrase qui dit quoi écrire.
+`str(Money(5000, Currency.XOF))` se lit `5 000 XOF`. Un nombre nu (`amount=5000`, la même chose que
+`Money.cfa(5000)`) et un client en `dict` restent acceptés.
 
 ## WhatsApp : la conversation que joue votre numéro
 
@@ -424,10 +455,11 @@ bot = Bot("caisse", sdk=True)
 
 @bot.on_message
 def answer(message: Message, ctx: Context) -> Reply:
-    payment = ctx.technas.pay.payments.create(amount=5000, reference=f"commande-{message.id}",
-                                              customer={"email": "awa@example.com", "name": message.name},
+    price = Money(5000, Currency.XOF)            # from technas.pay import Currency, Customer, Money
+    payment = ctx.technas.pay.payments.create(amount=price, reference=f"commande-{message.id}",
+                                              customer=Customer(email="awa@example.com", name=message.name),
                                               return_url="https://example.com/merci")
-    return Reply.text("Voici votre lien de paiement.").link("Payer 5 000 F", button="Payer", url=payment.checkout_url)
+    return Reply.text("Voici votre lien de paiement.").link(f"Payer {price}", button="Payer", url=payment.checkout_url)
 ```
 
 `technas deploy` pose alors la clé du déploiement en secret `TECHNAS_SECRET` du bot et le dit en une
