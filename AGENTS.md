@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.8.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.9.0"`.
 
 ```python
 # technas_client.py
@@ -317,7 +317,7 @@ handle = bot.handle
 
 | Objet | Ce qu'il offre |
 |---|---|
-| `Bot(name, fallback=None, timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=(), sdk=False, media=False)` | `@bot.on_message`, `@bot.on_choice("oui", …)`, `@bot.on_media`, `@bot.tool`, `bot.handle`, `bot.manifest()`, `bot.test_message(text, choice=, state=, sender=, secrets=, technas=, id=, reply_to=, location=)`, `bot.test_media(path, text)`, `bot.test_tool(name, **arguments)` |
+| `Bot(name, fallback=None, timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=(), sdk=False, media=False, team=None)` | `@bot.on_message`, `@bot.on_choice("oui", …)`, `@bot.on_media`, `@bot.tool`, `bot.handle`, `bot.manifest()`, `bot.test_message(text, choice=, state=, sender=, secrets=, technas=, id=, reply_to=, location=)`, `bot.test_media(path, text)`, `bot.test_tool(name, **arguments)` |
 | `Message` | `.text`, `.sender`, `.name`, `.choice`, `.id`, `.country`, `.language`, `.channel`, `.media`, `.media_refused`, `.reply_to`, `.location` |
 | `Reply` | `Reply.text(…)`, `.text(…)`, `.link(text, button=, url=)`, `.choices(question, Choice(YES, "Oui"), Choice(NO, "Non"))`, `.handoff(…)`, `.image(url, caption=)`, `.document(url, name=, caption=)`, `.audio(url)`, `.video(url, caption=)`, `.quote(message)` ; lecture : `.texts`, `.links`, `.attachments`, `.quoted`, `.offered`, `.hands_off` |
 | `Context` | `ctx.secret(name)`, `ctx.state`, `ctx.now()`, `ctx.timezone`, `ctx.log(…)`, `ctx.remaining()`, `ctx.function`, `ctx.version`, `ctx.technas` |
@@ -373,6 +373,34 @@ handle = bot.handle
 - **Position** : `message.location` (`.latitude`, `.longitude`), `None` sinon.
 - **Canal** : `message.channel` vaut `Channel.WHATSAPP` (le seul aujourd'hui). N'écrivez pas « WhatsApp » en dur dans la logique du bot : les messages d'un autre canal arriveront aux mêmes fonctions.
 - **Essais** : `bot.test_media("photo.jpg", "légende")` joue un message qui porte un fichier de la machine (rien ne la quitte ; `kind=`, `mime=` pour forcer) ; `bot.test_message("…", reply_to="wamid.1")`, `bot.test_message(location=(6.13, 1.22))`, `id=` pour l'identifiant du message joué (`TEST_MESSAGE_ID`, `"essai"`, par défaut). En commande : `technas run accueil --media ./photo.jpg --message "légende"`, `--reply-to ID`, `--location 6.13,1.22` ; `technas invoke accueil --media https://…` (une adresse que le bot hébergé peut lire). Rendu : `Test › [image photo.jpg · 120.4 KB] légende`, `Bot › [image] https://…` puis la légende en retrait, `replying to <id>` sous le message qui cite, `Test › [location 6.13, 1.22]`. `technas check` ajoute la ligne `media        received (kept 24 h, link valid 15 min)`.
+
+### Le passage de main : `Reply.handoff`, `Team`, `technas handoffs`
+
+```python
+from technas.bot import Bot, Context, Message, Reply, Team
+
+bot = Bot("accueil", fallback="Un instant.", team=Team(email="equipe@exemple.com"))
+
+
+@bot.on_message
+def repondre(message: Message, ctx: Context) -> Reply:
+    return Reply.handoff("Je vous mets en relation avec un conseiller.")
+
+
+handle = bot.handle
+```
+
+Ce que fait un passage de main (`Reply.handoff("…")`, `Say("…").handoff()` pendant un appel, une action `humain` du parcours, ou notre IA qui ne sait pas répondre), exactement :
+
+1. La personne reçoit la phrase.
+2. L'équipe est prévenue par e-mail à l'adresse de `Bot(…, team=Team(email="…"))` : prénom, numéro, ce que la personne a écrit, lien pour lui répondre sur WhatsApp, comment rendre la main. 30 messages par heure et par compte au plus. **Sans `team`, personne n'est prévenu** : dites-le à l'utilisateur et proposez d'ajouter `team`. `Team(email=…)` valide l'adresse à la construction (`BotError` sinon) ; une seule adresse, une boîte partagée pour plusieurs personnes.
+3. Le bot ne répond plus à CETTE personne (les autres ne sont pas touchées) pendant 2 heures, ou jusqu'à ce que l'équipe rende la main. Ce qu'elle écrit entre-temps est gardé (20 messages) et transmis à l'équipe par e-mail.
+4. La main revient au bot : `technas handback +22890000001` (ou `t.functions.hand_back(number)`), ou seule au bout des 2 heures.
+
+- **Une panne n'est pas un passage de main** : code qui plante ou traîne → la personne reçoit le `fallback`, l'équipe est prévenue (le même e-mail dit « a failure »), mais le bot ne se tait pas : le message suivant est rejoué.
+- **Les appels vocaux restent décrochés** pendant le silence : seul l'écrit attend l'équipe.
+- **Lire et rendre la main depuis le code** : `t.functions.handoffs()` rend un `Handoffs` (se parcourt comme une liste ; `.team` : une adresse est déclarée ; `.pause` : durée du silence en secondes ; `.waiting` : ceux pour qui le bot se tait). Chaque `Handoff` : `.number`, `.at` (un `datetime`), `.by` (`HandoffBy.BOT`, `HandoffBy.AI`, `HandoffBy.CALL`, `HandoffBy.FAILURE`, importés de `technas.functions`), `.said`, `.silent_for` (secondes, 0 : le bot répond), `.waiting`, `.since` (ses messages suivants : `.at`, `.said`). `t.functions.hand_back(number)` rend `True` (ou `False` : le bot lui répondait déjà), `t.functions.hand_back_all()` rend le nombre de personnes rendues au bot. N'écrivez jamais la durée du silence en dur : lisez `handoffs().pause`.
+- **Sur la machine** : `technas check` écrit la ligne `team` (l'adresse, ou `none: nobody is told when the bot hands over`) ; `technas run` écrit sous un passage de main ce qui suit en production ; `technas chat` simule le silence (`/handback` rend la main).
 
 ### Les paquets et `ctx.technas`
 
@@ -434,7 +462,7 @@ Règles à tenir :
 À dire à l'utilisateur tel quel, sans l'embellir :
 
 - **La voix est un modèle qui dit ce que le bot rend** : elle peut reformuler un mot. Il n'y a pas de mode mot pour mot.
-- **Pas de transfert d'appel vers un téléphone.** `.handoff()` dit la phrase, termine l'appel et prévient l'équipe comme un passage de main écrit : la phrase doit dire que quelqu'un rappelle ou écrit.
+- **Pas de transfert d'appel vers un téléphone.** `.handoff()` dit la phrase, termine l'appel et prévient l'équipe comme un passage de main écrit (e-mail à `team`, puis bot muet à l'écrit pour cette personne : voir « Le passage de main ») : la phrase doit dire que quelqu'un rappelle ou écrit.
 - **Le silence arrive à la fin** : pas d'événement de silence pendant l'appel ; un long silence termine l'appel et `@bot.on_call_end` reçoit la raison `silence`.
 - **Quand le bot échoue** : `@bot.on_call_start` en panne → l'accueil par défaut de Technas, l'appel continue ; `@bot.on_call_speech` en panne → la voix dit le `fallback` du bot, l'appel continue ; deux pannes de suite → la voix dit le `fallback` et raccroche (raison `error`) ; `@bot.on_call_end` en panne → rien n'est envoyé.
 
@@ -489,7 +517,7 @@ Règles à tenir :
 
 ### Depuis le code
 
-`t.functions.deploy(directory)`, `t.functions.list()`, `t.functions.get(name)`, `t.functions.rollback(name, version=None)`, `t.functions.remove(name)`, `t.functions.secrets.put(name, values)`, `t.functions.logs(name, limit=20)`, `t.functions.invoke(name, event)`.
+`t.functions.deploy(directory)`, `t.functions.list()`, `t.functions.get(name)`, `t.functions.rollback(name, version=None)`, `t.functions.remove(name)`, `t.functions.secrets.put(name, values)`, `t.functions.logs(name, limit=20)`, `t.functions.invoke(name, event)`, `t.functions.handoffs()` (un `Handoffs` : se lit comme une liste de `Handoff`, plus `.pause` en secondes et `.team`), `t.functions.hand_back(number)` (rend un `bool`), `t.functions.hand_back_all()` (rend un `int`).
 
 `deploy`, `get` et `rollback` rendent un `Function` (`name`, `runtime`, `version`, `events`, `tools`, `timeout_s`, `memory_mb`, `fallback`, `updated_at`, `versions` : des `FunctionVersion` `version`, `digest`, `created_at`, `active` ; `secrets` : des noms ; `instructions` : `True` quand le bot ajoute des consignes à l'IA, leur texte ne ressort jamais) ; `list` en rend la liste ; `remove` rend `True` ; `secrets.put` rend les noms posés ; `logs` rend des `Log` (`at`, `version`, `event`, `outcome`, `ms`, `lines`) ; `invoke` rend une `Invocation` (`ok`, `outcome`, `version`, `ms`, `response`, `logs`). `from technas.functions import message_event, tool_event, run_local, check` : `message_event("42", choice=None, state=None, media=None, reply_to=None, location=None)` (`media` : le chemin d'un fichier pour `run_local`, une adresse `https://` pour `invoke`) et `tool_event("etat_commande", {"numero": "42"})` fabriquent les événements ; `run_local(directory, event)` joue le bot sur la machine ; `check(directory)` vérifie sans rien envoyer.
 
@@ -504,7 +532,7 @@ Les événements à donner à `invoke` (et à `run_local`) se construisent, jama
 | `technas guide` | Tout le mode d'emploi, sans réseau. `--json` : les mêmes données pour un programme |
 | `technas init [dossier] [--runtime python\|node] [--more]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom. `--more` : le modèle complet avec ses essais et un second fichier ; `technas init --more` seul crée `mon_bot_exhaustif`. Seul dans un terminal, `technas init` pose trois questions ; avec un argument ou hors terminal, aucune |
 | `technas run [dossier] --message "42"` | Joue le bot sur la machine, sans clé. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--secret CLE=valeur`, `--raw` (la réponse du code seule). Un fichier envoyé par la personne : `--media ./photo.jpg` (`--message` porte la légende) ; un message auquel elle répond : `--reply-to ID` ; une position : `--location 6.13,1.22`. Un appel : `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Une reprise sur l'IA : `--before-reply "…"`, `--tool-call nom --arg cle=valeur`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]` |
-| `technas chat [dossier]` | Conversation avec le bot sur la machine, pour une personne dans un terminal (boutons aux flèches, `/media chemin légende` pour envoyer un fichier, mémoire et journal dans la marge, Ctrl-C pour sortir). Pas pour un agent |
+| `technas chat [dossier]` | Conversation avec le bot sur la machine, pour une personne dans un terminal (boutons aux flèches, `/media chemin légende` pour envoyer un fichier, `/handback` pour rendre la main au bot après un passage de main (il se tait, comme en production), mémoire et journal dans la marge, Ctrl-C pour sortir). Pas pour un agent |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer |
 | `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
 | `technas list` | Les bots du compte |
@@ -514,6 +542,8 @@ Les événements à donner à `invoke` (et à `run_local`) se construisent, jama
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne ressortent jamais) |
 | `technas logs <nom> [-n 20] [--follow]` | Les derniers passages : issue, durée, ce que `ctx.log` a écrit. `--follow` relève toutes les 2 secondes jusqu'à Ctrl-C (avec `--json` : un passage par ligne) |
 | `technas invoke <nom> --message "42"` | Joue une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--raw`, `--media https://…`, `--reply-to`, `--location`, les options d'appel et de reprise de `run`, ou l'événement en JSON. N'envoie rien à personne |
+| `technas handoffs` | Qui le bot a remis à l'équipe, le plus récent d'abord : numéro, date, par qui (`bot`, `AI`, `call`, `failure`), ce que la personne a écrit, puis `with your team · bot silent for 1 h 30 more` ou `bot answers`. `--json` : la réponse de l'API (`handoffs`, `pause_s`, `team`) |
+| `technas handback <numéro>` / `technas handback --all` | Rend une conversation au bot, qui répond de nouveau tout de suite. `--json` : `{"returned": true}`, ou le nombre de personnes avec `--all` |
 | `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
 | `technas upgrade [--check]` | Installe la dernière version de `technas` avec le Python courant. `--check` dit seulement s'il y en a une (code 0) |
 | `technas mcp` | Les mêmes commandes en serveur MCP (entrée et sortie standard) |
@@ -561,7 +591,7 @@ Les événements à donner à `invoke` (et à `run_local`) se construisent, jama
 
 Chaque événement d'appel et d'IA porte aussi `from`, `country`, `language`, `timezone`, `now` et `state` ; chaque réponse accepte `etat`.
 
-Manifeste envoyé par `deploy` : `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`, `reseau`, `repli`, `fuseau`, `langue`, `consignes` (ce qu'ajoute `bot.instructions(…)`), `medias` (`true` quand le bot lit les fichiers reçus). Tout type d'événement qui finit par `.message` est traité comme un message : un autre canal viendra sous `<canal>.message`, avec son `channel`.
+Manifeste envoyé par `deploy` : `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`, `reseau`, `repli`, `fuseau`, `langue`, `consignes` (ce qu'ajoute `bot.instructions(…)`), `medias` (`true` quand le bot lit les fichiers reçus), `equipe` (`{"email": "…"}`, posé par `Bot(…, team=Team(email="…"))` : une seule clé, une seule adresse, 254 signes au plus). Tout type d'événement qui finit par `.message` est traité comme un message : un autre canal viendra sous `<canal>.message`, avec son `channel`.
 
 ### Erreurs
 

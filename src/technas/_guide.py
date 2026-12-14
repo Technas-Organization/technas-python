@@ -16,7 +16,7 @@ from . import functions as _functions
 from ._version import __version__
 
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
-_CLASSES = ("Bot", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
+_CLASSES = ("Bot", "Team", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded")
@@ -102,6 +102,25 @@ WRITING = {
              "shown as an answer to it. quote takes the message received, message.reply_to, or an id you kept; one "
              "quote per reply. When the person answers one message in particular, message.reply_to.id is its id "
              "(None otherwise). message.location is the place a person shares (.latitude, .longitude).",
+    "handoff": "Reply.handoff(\"…\") gives the conversation to your team (so do Say(\"…\").handoff() during a call, a "
+               "humain action of a flow, and the Technas AI when it does not know). Then, exactly: (1) the person "
+               "receives the sentence; (2) your team is told by e-mail, at the address the bot declares with "
+               "Bot(…, team=Team(email=\"team@example.com\")): the first name and the number of the person, what they "
+               "wrote, a link to answer them on WhatsApp, how to give the conversation back (30 e-mails an hour per "
+               "account at most); without team, nobody is told, and technas check says so; (3) the bot stays silent for "
+               "THIS person, and only this one, for 2 hours, or until your team gives the conversation back: what the "
+               "person writes meanwhile is kept (20 messages) and sent to your team by e-mail; (4) the bot answers "
+               "again when your team gives the conversation back (technas handback <number>, or --all), or by itself "
+               "after the 2 hours. technas handoffs lists who is with your team. A failure is not a hand-off: when the "
+               "code crashes or is too slow, the person receives the fallback and your team is told by the same e-mail "
+               "(it says \"a failure\"), but the bot does not go silent: the next message is played again. Voice calls "
+               "are still answered during the silence: only written messages wait. From code: "
+               "t.functions.handoffs() gives one Handoff per person (.number, .at, .by among HandoffBy.BOT, AI, CALL, "
+               "FAILURE, .said, .silent_for in seconds, .waiting, .since), with .pause (the length of the silence, in "
+               "seconds) and .team (whether an address is declared); t.functions.hand_back(number) and "
+               "t.functions.hand_back_all() give conversations back. On your machine, technas run says under a "
+               "hand-off what happens next in production, and technas chat plays it: the bot is silent until "
+               "/handback.",
     "channel": "message.channel says where a message comes from: Channel.WHATSAPP, the one channel today. When another "
                "channel opens, its messages reach the same @bot.on_message and @bot.on_media, with their own "
                "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now.",
@@ -116,8 +135,11 @@ WRITING = {
                 "as Bot › …, then `hangs up` or the hand-off, and its end: Call ended · reason · 95 s · 6 turns; a step "
                 "into the AI: AI › name(key=value) then ✓ allowed, ✗ denied · reason or ! replaced · key=value, and "
                 "`left to the Technas AI`, `sent as it is` or `the Technas handover is sent` when the bot lets Technas "
-                "do). technas check ends on a table, with the rows calls, ai, instructions (yes, never the text) "
-                "and media for a bot that has them. Colours are cut "
+                "do; under a hand-off, `handed to your team · in production the bot then stays silent for this person "
+                "for 2 hours, or until: technas handback +<number>`, then `no team declared: nobody is told` for a bot "
+                "without team). technas check ends on a table, with the rows calls, ai, instructions (yes, never the text) "
+                "and media for a bot that has them, and the row team (the address told at each hand-off, or `none: "
+                "nobody is told when the bot hands over`). Colours are cut "
                 "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "
                 "TERM=dumb, CI, and when the output is not a terminal; FORCE_COLOR=1 forces them. run and invoke take "
                 "--raw: the answer of the code alone, as JSON.",
@@ -142,6 +164,8 @@ STEPS = [
            "(your code answers) or ai_with_functions(\"suivi_commande\") (the AI calls your tools)", "command": None},
     {"do": "Watch the last runs (--follow: as they come, a look every 2 seconds)", "command": "technas logs suivi_commande -n 20"},
     {"do": "Go back when a version misbehaves", "command": "technas rollback suivi_commande"},
+    {"do": "See who the bot handed over to your team (then give a conversation back: technas handback <number>)",
+     "command": "technas handoffs"},
 ]
 
 EXAMPLE = '''from technas.bot import Bot, Choice, Context, Language, Message, Reply, Timezone
@@ -246,7 +270,8 @@ CALLS = {
     "honest": [
         "The voice is a model that says what the bot returns: it may rephrase a word. There is no word-for-word mode.",
         "There is no transfer of the call to a phone. Say(…).handoff() says the sentence, ends the call, and tells your "
-        "team as a written hand-off does: say in the sentence that someone calls or writes back.",
+        "team as a written hand-off does (the e-mail to Team(email=…), then the bot silent in writing for this "
+        "person: see Handoff in section 2): say in the sentence that someone calls or writes back.",
         "There is no silence event during a call. A long silence ends the call, and arrives in @bot.on_call_end with "
         "the reason \"silence\".",
         "One bot per account answers calls: a second bot with a call handler is refused at deploy.",
@@ -339,7 +364,7 @@ WIRE = {
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
-                 "consignes": "…", "medias": True},
+                 "consignes": "…", "medias": True, "equipe": {"email": "team@example.com"}},
     "events": [
         {"event": {"type": "whatsapp.message", "channel": "whatsapp", "id": "wamid.…", "text": "42", "choice": None,
                    "media": {"kind": "image | audio | video | document | sticker", "mime": "image/jpeg", "size": 123456,
@@ -465,6 +490,9 @@ def limits() -> List[Dict[str, Any]]:
          "text": f"bot.instructions(…): once per bot, 1 to {b.MAX_INSTRUCTIONS:,} characters, added after the rules of Technas."},
         {"name": "fallback", "value": b.MAX_FALLBACK, "unit": "characters",
          "text": f"The fallback sentence: {b.MAX_FALLBACK} characters at most."},
+        {"name": "team_email", "value": b.MAX_TEAM_EMAIL, "unit": "characters",
+         "text": f"Team(email=…): one address, {b.MAX_TEAM_EMAIL} characters at most. At most 30 e-mails an hour per "
+                 "account tell the team; 20 messages are kept per person while the bot is silent."},
         {"name": "network", "value": b.MAX_HOSTS, "unit": "hosts",
          "text": f"Outbound network is open: name each host your code calls in Bot(network=[…]), {b.MAX_HOSTS} at most. "
                  "10 MB sent on the network per run at most."},

@@ -10,6 +10,8 @@
     technas invoke my_bot --message "42"     # run the version in service once, as a person would write to it
     technas logs my_bot -n 20
     technas rollback my_bot
+    technas handoffs                         # who the bot handed over to your team
+    technas handback +22890000001            # the bot answers this person again
     technas mcp                              # the same commands for an agent (MCP server on stdio)
 
 The secret comes from ``TECHNAS_SECRET``, like the rest of the SDK. ``--json`` prints the result as
@@ -38,7 +40,7 @@ from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, Function,
-                        Functions, FunctionsError, after_reply_event, before_reply_event, call_end_event,
+                        Functions, FunctionsError, HandoffBy, after_reply_event, before_reply_event, call_end_event,
                         call_speech_event, call_start_event, message_event, run_local, tool_call_event, tool_event,
                         unknown_event)
 
@@ -343,15 +345,33 @@ def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> No
     (folder / _STATE_FILE).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+#: How long the bot then stays silent, said by run and invoke, which do not ask Technas. Everywhere else the
+#: length comes from the API (`pause_s`).
+HANDOFF_PAUSE = "2 hours"
+NO_TEAM = "no team declared: nobody is told"
+
+
+def _after_handoff(style: _tui.Style, event: Mapping[str, Any], team: Optional[bool]) -> List[str]:
+    """What follows a hand-off in production, under the line that says it. ``team``: whether the bot
+    declares one (None: not known here, nothing is said about it)."""
+    sender = str(event.get("from") or "").lstrip("+")
+    lines = [style.dim(style.state("handed to your team", "in production the bot then stays silent for this person for "
+                                   f"{HANDOFF_PAUSE}, or until: technas handback {'+' + sender if sender else '<number>'}"))]
+    return lines + ([style.yellow(NO_TEAM)] if team is False else [])
+
+
 def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run: Any, where: str,
-              more: Sequence[str] = ()) -> int:
-    """One run, as the person lives it: who spoke, what the bot answered, then the state and the logs."""
+              more: Sequence[str] = (), team: Optional[Callable[[], Optional[bool]]] = None) -> int:
+    """One run, as the person lives it: who spoke, what the bot answered, then the state and the logs.
+    ``team``: asked only when the answer hands over, says whether the bot declares a team."""
     if getattr(args, "raw", False):
         # What travels to Technas, and nothing else: already data, whatever --json says.
         print(out._clean(json.dumps(run.response, ensure_ascii=False, indent=2)), file=out._stdout)
         return 0 if run.ok else 1
     style = out.style
-    lines = _tui.said(style, event) + _tui.answer(style, run.response, event)
+    handed = (_after_handoff(style, event, team() if team else None)
+              if not out.as_json and _tui.hands_off(run.response) else [])
+    lines = _tui.said(style, event) + _tui.answer(style, run.response, event, handed)
     lines.append(style.status(run.outcome or ("ok" if run.ok else "failed"), where,
                               style.dim(_tui.duration(run.ms)) if run.ms is not None else ""))
     if run.logs:
@@ -389,7 +409,8 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
                                   if kept else "memory of the conversation: forgotten"))
     if not run.ok:
         more.append(f"{out.style.bold('fix:')} read the last line above, correct the code, run the same command again.")
-    return _show_run(out, args, event, run, "local", more)
+    # Read only when the bot hands over: whether it declares who is told.
+    return _show_run(out, args, event, run, "local", more, lambda: bool(_functions.read_manifest(root).get("equipe")))
 
 
 def _chat(args: argparse.Namespace, out: _Out) -> int:
@@ -409,6 +430,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
     turns = 0
+    with_team = False                                       # after a hand-off: the bot is silent, as in production
     try:
         while True:
             choice: Optional[str] = None
@@ -433,8 +455,18 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                     _remember(root, sender, None)
                     out.show("\n".join(_tui.margin(style, [style.state("memory", "forgotten")])) + "\n")
                     continue
-                if pending and out.keys is None and text.isdigit() and 1 <= int(text) <= len(pending):
-                    choice, text = pending[int(text) - 1]       # no keys to read one by one: the number of the button
+                if text == _HANDBACK:
+                    out.show("\n".join(_tui.margin(style, [style.state("handed back", "the bot answers again") if with_team
+                                                           else "no one is with your team: the bot answers"])) + "\n")
+                    with_team = False
+                    continue
+            if with_team:
+                # Not played: in production the bot is silent for this person, and the team reads what they write.
+                out.show("\n".join(_tui.margin(style, [f"with your team: the bot stays silent  ({_HANDBACK} gives it back)"])
+                                   + [""]) + "\n")
+                continue
+            if choice is None and pending and out.keys is None and text.isdigit() and 1 <= int(text) <= len(pending):
+                choice, text = pending[int(text) - 1]           # no keys to read one by one: the number of the button
             media: Optional[str] = None
             if choice is None and text.split(None, 1)[0] == _MEDIA:
                 media, text = _attached(text)
@@ -460,8 +492,14 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
             aside += [style.state("log", line) for line in run.logs.splitlines() if line]
             lines += _tui.margin(style, aside)
             rule = f"  {style.dim(style.sign('rule'))} "
+            handed = run.ok and _tui.hands_off(run.response)
             lines.append(rule + style.status(run.outcome or ("ok" if run.ok else "failed"),
-                                             style.dim(_tui.duration(run.ms)) if run.ms is not None else ""))
+                                             style.dim(_tui.duration(run.ms)) if run.ms is not None else "",
+                                             style.yellow("with your team") if handed else ""))
+            if handed:
+                with_team = True
+                if not manifest.get("equipe"):
+                    lines.append(rule + style.yellow(NO_TEAM))
             if not run.ok:
                 lines.append(rule + style.yellow(f"{style.sign('warning')} the person would receive the fallback: "
                                                  f"{manifest.get('repli') or 'the default sentence of Technas'}"))
@@ -481,6 +519,8 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
 
 #: In `technas chat`, the line that sends a file: /media ./photo.jpg Ma facture
 _MEDIA = "/media"
+#: In `technas chat`, the line that gives the conversation back to the bot after a hand-off.
+_HANDBACK = "/handback"
 
 
 def _attached(line: str) -> Tuple[str, str]:
@@ -558,6 +598,14 @@ def _watch(out: _Out) -> Any:
     return _Silent() if out.as_json else _Steps(out)
 
 
+def _team_row(style: _tui.Style, manifest: Mapping[str, Any]) -> Tuple[str, str]:
+    """The row of check and deploy that says who is told at a hand-off."""
+    team = manifest.get("equipe")
+    email = team.get("email") if isinstance(team, Mapping) else None
+    return ("team", f"{email} (told by e-mail at each hand-off)" if email
+            else style.yellow("none: nobody is told when the bot hands over"))
+
+
 def _check(args: argparse.Namespace, out: _Out) -> int:
     style = out.style
     watch = _watch(out)
@@ -581,6 +629,7 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
             *([("instructions", "yes")] if manifest.get("consignes") else []),
             *([("media", f"received (kept {MEDIA_KEPT_HOURS} h, link valid {MEDIA_LINK_MINUTES} min)")]
               if manifest.get("medias") else []),
+            _team_row(style, manifest),
             ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
              else "technas.bot only (Bot(…, sdk=True) adds ctx.technas)"),
             ("archive", f"{found.files} files, {_size(found.size)} of {_size(MAX_ARCHIVE_BYTES)}")]
@@ -630,6 +679,8 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("list", "your bots"),
         ("versions <name>", "the versions kept for a bot"),
         ("logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"),
+        ("handoffs", "who the bot handed over to your team, and whether it is silent for them"),
+        ("handback <number> | --all", "give a conversation back to the bot: it answers this person again"),
         ("upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"))),
 )
 _HELP_EXAMPLES = ("technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"",
@@ -664,6 +715,8 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         rows.append(("timeout", f"{fn.timeout_s:g} s"))
     if fn.instructions:
         rows.append(("instructions", "yes"))                 # that there are some, never their text
+    if watch.manifest is not None:
+        rows.append(_team_row(style, watch.manifest))        # from the folder: Technas never gives the address back
     deployed = style.state(style.bold(fn.name), f"v{fn.version}" if fn.version is not None else "no version", fn.runtime or "-")
     lines = ["", f"{style.done()} Deployed {deployed}"] + (_tui.table(style, rows) if rows else [])
     if sdk and KEY_SECRET in fn.secrets:
@@ -773,6 +826,54 @@ def _follow(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
             out.sleep(FOLLOW_EVERY)
     except KeyboardInterrupt:
         return 0
+
+
+#: Who handed a conversation over, as the list says it.
+_HANDED_BY = {HandoffBy.BOT: "bot", HandoffBy.AI: "AI", HandoffBy.CALL: "call", HandoffBy.FAILURE: "failure"}
+
+
+def _moment(at: Any) -> str:
+    return at.strftime("%Y-%m-%d %H:%M:%S") + "Z" if at is not None else "-"
+
+
+def _one_line(text: str) -> str:
+    return _tui._short(" ".join(text.split())) or "-"
+
+
+def _handoff_block(style: _tui.Style, handoff: Any) -> str:
+    state = (style.yellow(style.state("with your team", f"bot silent for {_tui.span(handoff.silent_for)} more"))
+             if handoff.waiting else style.dim("bot answers"))
+    head = (f"{style.bold('+' + handoff.number)}  {style.dim(_moment(handoff.at))}  "
+            f"{_HANDED_BY.get(handoff.by, str(handoff.by or '-'))}  {_one_line(handoff.said)}  {state}")
+    return head + "".join(f"\n    {style.dim(_moment(later.at))}  {_one_line(later.said)}" for later in handoff.since)
+
+
+def _handoffs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    style = out.style
+    found, raw = functions._handoffs()
+    lines = [_handoff_block(style, handoff) for handoff in found] or ["No one is with your team."]
+    if not found.team:
+        lines.append(style.yellow("No team address on this account: nobody is told. Add team=Team(email=\"…\") to your bot."))
+    if found.waiting:
+        lines.append(style.dim(f"Hand a conversation back: technas handback +{found.waiting[0].number}"))
+    out.say("\n".join(lines), raw)
+    return 0
+
+
+def _handback(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    style = out.style
+    if args.all == (args.number is not None):
+        raise _Usage("say who the bot answers again: technas handback +22890000001, or everyone: technas handback --all")
+    if args.all:
+        count = functions.hand_back_all()
+        out.say(f"{style.done()} The bot answers {count} {'person' if count == 1 else 'people'} again." if count
+                else "No one was with your team.", {"returned": count})
+        return 0
+    number = "+" + _functions._number(args.number)
+    returned = functions.hand_back(number)
+    out.say(f"{style.done()} The bot answers {number} again." if returned else f"The bot was already answering {number}.",
+            {"returned": returned})
+    return 0
 
 
 def _invoke(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
@@ -885,7 +986,8 @@ def _parser() -> argparse.ArgumentParser:
 
     chat = add(commands, "chat", "talk with the bot of a folder on THIS machine, in a terminal: write, pick a button with "
                                  "the arrows, send a file with /media FILE [caption], read the memory and the logs in "
-                                 "the margin, until Ctrl-C",
+                                 "the margin, until Ctrl-C. After a hand-off the bot is silent, as in production: "
+                                 "/handback gives the conversation back to it",
                ["technas chat my_bot", "technas chat my_bot --secret CLE_API=test", "technas chat my_bot --sender-name Awa"])
     chat.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     chat.add_argument("--sender", metavar="NUMBER", default="22890000000",
@@ -952,6 +1054,15 @@ def _parser() -> argparse.ArgumentParser:
              "a person sends the file at this https:// address (@bot.on_media): the hosted bot reads it from there. "
              "--message is then its caption")
 
+    add(commands, "handoffs", "who the bot handed over to your team, the most recent first: the number, when, what handed "
+                              "over (bot, AI, call, failure), what the person wrote, and whether the bot is still silent "
+                              "for them", ["technas handoffs", "technas handoffs --json"])
+    handback = add(commands, "handback", "give a conversation back to the bot after a hand-off: it answers this person "
+                                         "again, now (without it, the bot answers again by itself after 2 hours)",
+                   ["technas handback +22890000001", "technas handback --all"])
+    handback.add_argument("number", nargs="?", help="the number of the person, with or without the +")
+    handback.add_argument("--all", action="store_true", help="every person who is with your team")
+
     add(commands, "remove", "delete a bot, its versions and its secrets", ["technas remove my_bot"]) \
         .add_argument("name", help="the name of the bot")
     upgrade = add(commands, "upgrade", "install the latest version of technas, with the Python that runs this command",
@@ -997,7 +1108,7 @@ def _upgrade(args: argparse.Namespace, out: _Out) -> int:
 
 _LOCAL = {"init": _init, "run": _run, "chat": _chat, "check": _check, "guide": _guide_command, "upgrade": _upgrade}
 _REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
-           "logs": _logs, "invoke": _invoke}
+           "logs": _logs, "invoke": _invoke, "handoffs": _handoffs, "handback": _handback}
 
 
 def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions] = None,

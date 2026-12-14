@@ -7,6 +7,9 @@
     run = t.functions.invoke(fn.name, message_event("42"))
     t.functions.logs(fn.name)                       # the last runs
     t.functions.rollback(fn.name)                   # back to the previous version
+    for handoff in t.functions.handoffs():          # who the bot handed over to your team
+        if handoff.waiting:
+            t.functions.hand_back(handoff.number)   # the bot answers this person again
 
 A function is a folder: ``technas.json`` (the runtime and the entry file) and your code, written with
 ``technas.bot`` (``Bot``, ``Reply``…). Before deploying: ``check("./suivi_commande")`` verifies everything
@@ -41,6 +44,8 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
@@ -50,6 +55,7 @@ from ._version import __version__
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "Log", "Invocation",
+    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "CALL_EVENTS", "AI_EVENTS", "MAX_INSTRUCTIONS",
@@ -99,6 +105,11 @@ _COMPLETE = ".technas-complete"
 DEPLOY_TIMEOUT = 60.0
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
+#: The number of a person, once its spaces are removed: its digits, with or without the "+".
+_NUMBER_RE = re.compile(r"\+?([0-9]{6,15})")
+#: The address of a team: one address, nothing around it (the same rule as ``technas.bot.Team``).
+_EMAIL_RE = re.compile(r"[^@\s,;<>\"()]+@[^@\s,;<>\"()]+\.[^@\s,;<>\"().]+")
+MAX_TEAM_EMAIL = 254
 #: Never in the archive. ``node_modules`` is NOT here: your dependencies leave with your code.
 _EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv", CACHE_DIR, ".pytest_cache"}
 _EXCLUDED_FILES = (".env*", "*.pyc", ".DS_Store")
@@ -196,6 +207,128 @@ class Invocation:
                           ms=raw.get("ms"), response=raw.get("response"), logs=str(raw.get("logs") or ""))
 
 
+# ── Hand-offs: who the bot handed over to your team ──────────────────────────────────────────
+
+class HandoffBy(str, Enum):
+    """What handed a conversation over: ``handoff.by == HandoffBy.BOT``. It IS its text."""
+
+    #: The code of the bot: ``Reply.handoff("…")``.
+    BOT = "bot"
+    #: The Technas AI, which did not know what to answer.
+    AI = "ai"
+    #: A voice call: ``Say("…").handoff()``.
+    CALL = "call"
+    #: A failure of the code. The team is told, and the bot is NOT silent: the next message is played again.
+    FAILURE = "failure"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}.{self.name}"
+
+    def __format__(self, spec: str) -> str:
+        return format(str(self.value), spec)
+
+
+def _moment(epoch: Any) -> Optional[datetime]:
+    if isinstance(epoch, bool) or not isinstance(epoch, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(epoch, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _natural(value: Any) -> int:
+    return max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+@dataclass(frozen=True)
+class HandoffMessage:
+    """What a person wrote while the bot was silent for them."""
+
+    #: When, in universal time.
+    at: Optional[datetime] = None
+    said: str = ""
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "HandoffMessage":
+        return HandoffMessage(at=_moment(raw.get("at")), said=str(raw.get("said") or ""))
+
+
+@dataclass(frozen=True)
+class Handoff:
+    """One person the bot handed over to your team."""
+
+    #: The number of the person, digits only: ``22890000001``.
+    number: str
+    #: When the conversation was handed over, in universal time.
+    at: Optional[datetime] = None
+    #: What handed it over: a constant of ``HandoffBy`` (its text when this version does not know it yet).
+    by: Union[HandoffBy, str, None] = None
+    #: What the person wrote, that led to the hand-off.
+    said: str = ""
+    #: Seconds the bot stays silent for this person. 0: the bot answers them again.
+    silent_for: int = 0
+    #: What the person wrote since, while the bot was silent, the oldest first.
+    since: List[HandoffMessage] = field(default_factory=list)
+
+    @property
+    def waiting(self) -> bool:
+        """True while the bot is silent for this person: they are with your team."""
+        return self.silent_for > 0
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "Handoff":
+        by = raw.get("by")
+        try:
+            by = HandoffBy(by)
+        except ValueError:
+            by = str(by) if by is not None else None
+        return Handoff(number=str(raw.get("number") or ""), at=_moment(raw.get("at")), by=by,
+                       said=str(raw.get("said") or ""), silent_for=_natural(raw.get("silent_s")),
+                       since=[HandoffMessage.parse(x) for x in raw.get("since") or [] if isinstance(x, Mapping)])
+
+
+@dataclass(frozen=True)
+class Handoffs(Sequence[Handoff]):
+    """What ``handoffs()`` returns: the people handed over, most recent first. Read it as a list
+    (``for handoff in handoffs``, ``len(handoffs)``, ``handoffs[0]``)."""
+
+    #: One per person, the most recent first.
+    people: Tuple[Handoff, ...] = ()
+    #: Seconds the bot stays silent for a person after a hand-off, unless your team gives them back sooner.
+    pause: int = 0
+    #: True when the account declares the address of a team (``Bot(…, team=Team(email="…"))``). False: nobody is told.
+    team: bool = False
+
+    def __len__(self) -> int:
+        return len(self.people)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self.people[index]
+
+    @property
+    def waiting(self) -> Tuple[Handoff, ...]:
+        """Those the bot is still silent for."""
+        return tuple(handoff for handoff in self.people if handoff.waiting)
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "Handoffs":
+        return Handoffs(people=tuple(Handoff.parse(x) for x in raw.get("handoffs") or [] if isinstance(x, Mapping)),
+                        pause=_natural(raw.get("pause_s")), team=raw.get("team") is True)
+
+
+def _number(number: Any) -> str:
+    """The digits of a number, for a URL. Refused before any call when it is not one."""
+    found = _NUMBER_RE.fullmatch(re.sub(r"[\s.\-()]", "", number)) if isinstance(number, str) else None
+    if found is None:
+        raise FunctionsError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without "
+                                                "the +: +22890000001")
+    return found.group(1)
+
+
 # ── Errors ───────────────────────────────────────────────────────────────────────────────────
 
 class FunctionsError(Exception):
@@ -249,7 +382,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias")
+               "fuseau", "langue", "consignes", "medias", "equipe")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -323,6 +456,13 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if "medias" in manifest and not isinstance(manifest["medias"], bool):
         defects.append("`medias` is true or false: true when the bot reads the files people send (@bot.on_media, or "
                        "Bot(…, media=True))")
+    if "equipe" in manifest:
+        team = manifest["equipe"]
+        email = team.get("email") if isinstance(team, dict) else None
+        if (not isinstance(team, dict) or set(team) != {"email"} or not isinstance(email, str)
+                or len(email) > MAX_TEAM_EMAIL or not _EMAIL_RE.fullmatch(email)):
+            defects.append(f"`equipe` is {{\"email\": \"team@example.com\"}}: the one address told at each hand-off, "
+                           f"{MAX_TEAM_EMAIL} characters at most (Bot(…, team=Team(email=\"…\")))")
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
                                                 or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
         defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
@@ -501,6 +641,9 @@ class _Watch:
     """Told what ``check`` and ``deploy`` are doing, step after step. This one says nothing: the
     ``technas`` command gives one that draws each step in the terminal."""
 
+    #: The manifest read from the folder, once the bot is loaded.
+    manifest: Optional[Dict[str, Any]] = None
+
     @contextlib.contextmanager
     def step(self, key: str) -> Iterator[None]:
         """One step: ``read``, ``install``, ``pack``, ``send``, ``serve`` or ``key``."""
@@ -622,6 +765,7 @@ def _build(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
     with watch.step("read"):
         folder = _inspect(root)
         manifest = folder.manifest
+        watch.manifest = manifest
         watch.detail(str(manifest["nom"]), f"{manifest['runtime']} ({manifest['entree']})")
     with watch.step("install"):
         kept = {path.parent for path in (root / CACHE_DIR / "deps").glob(f"*/{_COMPLETE}")} if cache else set()
@@ -1192,6 +1336,34 @@ class Functions:
             raise FunctionsError("invalid_request", "event is a JSON object with a `type`: build it with "
                                                     "message_event(\"42\") or tool_event(\"my_tool\", {…})")
         return self._send(_Call("POST", path, Invocation.parse, {"event": dict(event)}))
+
+    def handoffs(self) -> Handoffs:
+        """Who the bots of this account handed over to your team: one per person, the most recent first.
+
+        After a hand-off (``Reply.handoff``, ``Say(…).handoff()``, or the Technas AI that does not know),
+        the bot stays silent for that person for ``handoffs().pause`` seconds, or until ``hand_back``.
+        Each ``Handoff`` says who (``number``), when (``at``), what handed over (``by``, a ``HandoffBy``),
+        what the person wrote (``said``, then ``since``), and whether the bot is still silent
+        (``waiting``, ``silent_for``). ``handoffs().team`` is False when no address is declared: nobody
+        is told (``Bot(…, team=Team(email="…"))``).
+        """
+        return self._handoffs()[0]
+
+    def _handoffs(self) -> Tuple[Handoffs, Any]:
+        """(the hand-offs, the answer of the API as it came: what ``technas handoffs --json`` prints)."""
+        return self._send(_Call("GET", "/v1/handoffs", lambda raw: (Handoffs.parse(raw or {}), raw)))
+
+    def hand_back(self, number: str) -> bool:
+        """Give the conversation of this person back to the bot: it answers them again, now.
+
+        ``number``: with or without the ``+``. False: the bot was already answering this person.
+        """
+        return self._send(_Call("DELETE", f"/v1/handoffs/{_number(number)}",
+                                lambda raw: (raw or {}).get("returned") is True))
+
+    def hand_back_all(self) -> int:
+        """Give every conversation back to the bot. Returns how many people were with your team."""
+        return self._send(_Call("DELETE", "/v1/handoffs", lambda raw: _natural((raw or {}).get("returned"))))
 
     def close(self) -> None:
         if self._owns_http:

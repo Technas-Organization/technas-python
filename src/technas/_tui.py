@@ -18,6 +18,10 @@ Everything is written by hand on the standard library: ANSI sequences, and the k
 #   around the AI   AI › name(args)                     then  ✓ allowed,  ✗ denied · reason,  ! replaced · key=value
 #                   AI › its answer                     then  Bot › what replaces it, or "sent as it is"
 #                   AI › does not know (reason)         then  Bot › …, or "the Technas handover is sent"
+#   a hand-off      handed over to a person of your team      (yellow) then, for run and invoke, dim:
+#                   handed to your team · in production the bot then stays silent for this person for 2 hours, or
+#                   until: technas handback +22890000000        and, yellow, when the bot declares no team:
+#                   no team declared: nobody is told
 #   choices         [ Title ]  [ Title ]                under the question; the one picked: [▸Title ]
 #   memory          memory · step=…, order=42           or: memory · forgotten
 #   a step          ✓ Label · detail · 212 ms           out of a terminal: written only when the command worked
@@ -407,7 +411,27 @@ def _file(style: Style, action: Mapping[str, Any], under: str) -> List[str]:
     return lines + [under + line for line in str(action.get("legende") or "").splitlines()]
 
 
-def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = None) -> List[str]:
+def hands_off(response: Any) -> bool:
+    """True when an answer hands the conversation, or the call, over to the team."""
+    if not isinstance(response, dict):
+        return False
+    actions = response.get("actions")
+    return response.get("fin") == "humain" or (
+        isinstance(actions, list) and any(isinstance(action, dict) and action.get("type") == "humain" for action in actions))
+
+
+def span(seconds: Any) -> str:
+    """A length of time as a person reads it: ``1 h 30``, ``2 h``, ``45 min``. Rounded up to the minute."""
+    seconds = seconds if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else 0
+    minutes = max(1, -(-int(seconds) // 60))
+    hours, minutes = divmod(minutes, 60)
+    if not hours:
+        return f"{minutes} min"
+    return f"{hours} h {minutes:02d}" if minutes else f"{hours} h"
+
+
+def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = None,
+           after_handoff: Sequence[str] = ()) -> List[str]:
     """What the code answered, as the person lives it: one line per message, a link as ``[Button] url``,
     a file as ``[image] url`` with its caption under it, ``replying to <id>`` under the first message of a
     reply that quotes, choices as buttons, a hand-off said, the memory in one dim line; the result of a
@@ -415,10 +439,12 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
     In a call, what the voice says is ``Bot (voice) › …``, then the WhatsApp messages it asked for, then
     how the call goes on. Around the AI: what the bot sends, or what Technas does when it sends nothing;
     for a tool call, the decision. ``event``: the event answered, which tells a call and a step around
-    the AI from a written message. An answer in a shape Technas does not know is shown as JSON."""
+    the AI from a written message. ``after_handoff``: lines written right under a hand-off (what happens
+    next in production). An answer in a shape Technas does not know is shown as JSON."""
     if response is None:
         return []
     under = " " * (len(BOT) + 3)
+    handed = [under + style.yellow(HANDED_OVER)] + [under + line for line in after_handoff]
     raw = json.dumps(response, ensure_ascii=False, indent=2).split("\n")
     if not isinstance(response, dict):
         return raw
@@ -447,7 +473,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
                 titles = [str(o.get("titre") or o.get("id") or "") if isinstance(o, dict) else "" for o in options]
                 lines.extend(says(style, BOT, action.get("texte") or "") + [under + buttons(style, titles)])
             elif what == "humain":
-                lines.extend(says(style, BOT, action.get("texte") or "") + [under + style.yellow(HANDED_OVER)])
+                lines.extend(says(style, BOT, action.get("texte") or "") + handed)
             else:
                 return False
         if len(actions) == 1:
@@ -468,7 +494,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
         if response.get("fin") == "raccrocher":
             lines.append(under + style.yellow("hangs up"))
         elif response.get("fin") == "humain":
-            lines.append(under + style.yellow(HANDED_OVER))
+            lines.extend(handed)
         return kept()
     if kind == "call.end":
         actions = response.get("actions", [])

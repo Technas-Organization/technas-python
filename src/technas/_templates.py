@@ -87,7 +87,8 @@ from typing import Literal, Optional
 
 from technas import Model                                    # the names of the AI models of Technas
 from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Choice, Context, Decision, Language, MediaError,
-                         MediaKind, MediaRefused, Message, MissingSecret, Reply, Say, Timezone, ToolCall, ToolResult)
+                         MediaKind, MediaRefused, Message, MissingSecret, Reply, Say, Team, Timezone, ToolCall,
+                         ToolResult)
 
 from boutique.livraison import CLOSES, OPENS, delivery_fees, is_open   # your own code, in a second file
 
@@ -119,6 +120,10 @@ bot = Bot(
     # media: nothing to write here. The files people send (photos, voice notes, documents) reach this
     # bot because it has a function under @bot.on_media, further down. Without one, Bot(…, media=True)
     # hands them to @bot.on_message instead, in message.media.
+    # team: who is told when the bot hands a conversation over: an e-mail with the person's number and
+    # what they wrote. Write the address your team reads here (one address: a shared mailbox reaches
+    # several people). Without team, nobody is told.
+    team=Team(email="equipe@example.com"),
 )
 
 
@@ -291,6 +296,9 @@ def answer(message: Message, ctx: Context) -> Reply:
         return reply.quote(message.reply_to) if message.reply_to else reply
 
     # Hand the conversation over to a person of your team. Nothing can follow it in the reply.
+    # The person receives this sentence, your team is told by e-mail (team, at the top of this file),
+    # and the bot then stays silent for THIS person for 2 hours, or until your team gives the
+    # conversation back: technas handback <number>. Who is with your team: technas handoffs.
     if word == Word.ADVISER:
         return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.")
 
@@ -430,7 +438,8 @@ def listen(turn: CallTurn, ctx: Context) -> Say:
     said = turn.text.lower()                                 # what the caller said, as the voice heard it
     ctx.log("call", turn.id, "turn", turn.turn, "after", turn.elapsed, "s")
 
-    # .handoff(): the voice says the sentence, the call ends and your team is told. Nobody is put through
+    # .handoff(): the voice says the sentence, the call ends and your team is told by e-mail, as for a
+    # written hand-off (the bot then stays silent in writing for this person). Nobody is put through
     # to a phone: say that someone calls back.
     if Word.ADVISER in said:
         return Say("Je préviens l'équipe, un conseiller vous rappelle.").handoff()
@@ -770,6 +779,7 @@ def test_the_instructions_are_added_to_the_technas_ai_and_every_moment_is_declar
     manifest = bot.manifest()
     assert manifest["consignes"].startswith("Vouvoie toujours.")
     assert manifest["medias"] is True                                  # @bot.on_media: Technas keeps the files people send
+    assert bot.team is not None and "equipe" in manifest               # team: who is told at each hand-off
     assert {"call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"} \\
         <= set(manifest["evenements"])
 
@@ -855,7 +865,7 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
 
 // A bot may be split over several files and folders: the whole folder travels with it.
 // Import your own files with a relative path and their extension, as here.
@@ -920,6 +930,11 @@ export const bot = new Bot("__NAME__", {
   // sdk: true puts the whole Technas package next to your code, so that ctx.technas can take a
   // payment or ask our AI. Leave it out if you use neither: the bot is lighter.
   sdk: true,
+
+  // team: who is told when the bot hands a conversation over: an e-mail with the person's number and
+  // what they wrote. Write the address your team reads here (one address: a shared mailbox reaches
+  // several people). Without team, nobody is told.
+  team: new Team({ email: "equipe@example.com" }),
 });
 
 // ---- A person wrote ---------------------------------------------------------------------------------
@@ -988,6 +1003,9 @@ bot.onMessage(async (message, ctx) => {
   }
 
   // Give the conversation to a person of your team. Nothing can follow in the reply.
+  // The person receives this sentence, your team is told by e-mail (team, at the top of this file),
+  // and the bot then stays silent for THIS person for 2 hours, or until your team gives the
+  // conversation back: technas handback <number>. Who is with your team: technas handoffs.
   if (word === Word.Adviser) return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.");
 
   try {
@@ -1117,7 +1135,8 @@ bot.onCallSpeech((turn, ctx) => {
   const said = turn.text.toLowerCase();
   ctx.log("call", turn.id, "turn", turn.turn, "after", turn.elapsed, "s");   // turn.turn counts from 1; turn.elapsed is in seconds
 
-  // Give the call to your team: the voice says the sentence, the call ends, your team is told.
+  // Give the call to your team: the voice says the sentence, the call ends, your team is told by
+  // e-mail, as for a written hand-off (the bot then stays silent in writing for this person).
   // The call is NOT passed to another phone.
   if (said.includes(Word.Adviser)) return new Say("Je préviens l'équipe, on vous rappelle très vite.").handoff();
 
@@ -1466,7 +1485,7 @@ PACKAGE_JSON = """{{
     "test": "node --test"
   }},
   "dependencies": {{
-    "technas": "^0.8.0"
+    "technas": "^0.9.0"
   }}
 }}
 """

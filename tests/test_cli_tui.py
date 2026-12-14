@@ -145,7 +145,7 @@ def test_check_shows_each_step_then_the_table_and_what_to_run_next(tmp_path):
     assert lines[1] == "✓ Install the packages · none to install"
     assert lines[2].startswith("✓ Pack · █░░░░░░░ ") and " KB of 10.0 MB · 5 files · " in lines[2] and lines[2].endswith(" ms")
     assert lines[3:5] == ["", f"✓ {NAME} is ready to deploy. Nothing was sent."]
-    assert [line.split()[0] for line in lines[5:14]] == ["runtime", "events", "tools", "timeout", "network", "clock", "fallback", "sdk", "archive"]
+    assert [line.split()[0] for line in lines[5:15]] == ["runtime", "events", "tools", "timeout", "network", "clock", "fallback", "team", "sdk", "archive"]
     assert "  runtime   python (bot.py)" in lines and lines[-1] == f"Next: technas deploy {root}"
     code, coloured, _, _ = _run(["check", str(root)], terminal=True)
     assert f"\x1b[32m✓\x1b[0m \x1b[1m{NAME}\x1b[0m is ready to deploy." in coloured and "⠋ Read the bot" in coloured
@@ -213,7 +213,8 @@ def test_deploy_shows_its_steps_a_table_and_ends_with_a_sentence_that_changes(tm
     assert " KB · " in lines[3] and lines[3].endswith(" ms") and lines[4] == "✓ Put in service · v3"
     assert lines[5:7] == ["", f"✓ Deployed {NAME} · v3 · python"]
     assert lines[7:10] == ["  events    whatsapp.message, connector.tool", "  tools     etat_commande", "  timeout   3 s"]
-    assert lines[10:] == [f'Try it: technas invoke {NAME} --message "42"', "Shipped. The bot says thanks, in under three seconds."]
+    assert lines[10] == "  team      none: nobody is told when the bot hands over"
+    assert lines[11:] == [f'Try it: technas invoke {NAME} --message "42"', "Shipped. The bot says thanks, in under three seconds."]
     monkeypatch.setenv("TECHNAS_PLAIN", "1")
     code, out, _, _ = _run(["deploy", str(root)])
     assert out.splitlines()[-1] == f'Try it: technas invoke {NAME} --message "42"'
@@ -530,7 +531,7 @@ def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp
     # In Bot(…) every parameter has its comment, the name first.
     call = source[source.index("bot = Bot("):source.index("\n)\n", source.index("bot = Bot("))]
     commented = re.findall(r"    # (\w+): ", call)
-    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk", "media"]
+    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team"]
     assert "you create ANOTHER bot: the old one stays online, with its\n    # secrets and its memory." in call
     assert "The people who write to the bot never see" in call and f'"fonction": "{NAME}"' in call
     for sentence in ("how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person",
@@ -560,7 +561,7 @@ def test_the_node_model_written_by_this_command_is_the_one_of_the_node_package(t
     tests = (root / "bot.test.mjs").read_text(encoding="utf-8")
     assert "bot.testCallSpeech(" in tests and "bot.testToolCall(" in tests and 'from "./bot.mjs"' in tests
     package = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    assert package["dependencies"] == {"technas": "^0.8.0"} and package["scripts"] == {"test": "node --test"}
+    assert package["dependencies"] == {"technas": "^0.9.0"} and package["scripts"] == {"test": "node --test"}
 
 
 def test_the_complete_model_is_several_files_and_they_travel_in_the_archive(tmp_path):
@@ -603,7 +604,7 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
         assert said in out, said
     assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
     data = json.loads(_run(["guide", "--json"])[1])
-    assert list(data["writing"]) == ["name", "timeout", "constants", "messages", "media", "quote", "channel", "files", "terminal"]
+    assert list(data["writing"]) == ["name", "timeout", "constants", "messages", "media", "quote", "handoff", "channel", "files", "terminal"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

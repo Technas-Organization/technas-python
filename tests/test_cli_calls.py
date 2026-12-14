@@ -231,7 +231,9 @@ def test_run_draws_the_four_steps_into_the_ai(tmp_path):
         "AI › Elle part demain.", "Bot › Elle part demain. (question : Où ?)", "ok · local"]
     assert _shown(root, "--unknown", "Vous livrez sur Mars ?") == [
         "Test › Vous livrez sur Mars ?", "AI › does not know (unknown)", "Bot › Un conseiller vous écrit (unknown).",
-        "      handed over to a person of your team", "ok · local"]
+        "      handed over to a person of your team",
+        "      handed to your team · in production the bot then stays silent for this person for 2 hours, or until: technas handback +22890000000",
+        "      no team declared: nobody is told", "ok · local"]
     assert _shown(root, "--unknown", "x", "--reason", "off") == [
         "Test › x", "AI › does not know (off)", "      the Technas handover is sent", "ok · local"]
     # An answer of the AI that leaves untouched, from the complete model.
@@ -275,7 +277,8 @@ def test_invoke_draws_the_same_conversation_from_the_version_in_service():
     done = "ok · v3 · 12 ms"
     assert shown("--call-start") == ["Bot (voice) › Bonjour, je vous écoute.", done]
     assert shown("--call-speech", "Un conseiller") == ["Caller › Un conseiller", "Bot (voice) › Je préviens l'équipe.",
-                                                        "Bot › On vous rappelle.", "      handed over to a person of your team", done]
+                                                        "Bot › On vous rappelle.", "      handed over to a person of your team",
+                                                        "      handed to your team · in production the bot then stays silent for this person for 2 hours, or until: technas handback +22890000000", done]
     assert shown("--call-end", "--reason", "limit") == ["Call ended · limit · 0 s · 0 turns", "      nothing sent", done]
     assert shown("--before-reply", "horaires") == ["Test › horaires", "      left to the Technas AI", done]
     assert shown("--tool-call", "rembourser", "--arg", "montant=150") == ["AI › rembourser(montant=150)", "✗ denied · Trop élevé.", done]
@@ -566,7 +569,7 @@ def test_the_guide_says_how_a_call_and_a_step_are_drawn_and_that_replace_keeps_t
                  "what you give is laid over the arguments the AI chose", "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE",
                  "The same 6 holds for a bot that answers voice calls or steps into the AI"):
         assert said in out, said
-    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.8.0"
+    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.9.0"
 
 def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails():
     code, text, err, seen = _run(["guide"])
@@ -602,9 +605,9 @@ def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails(
 
 def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.8.0"
+    assert data["version"] == technas.__version__ == "0.9.0"
     names = [c["name"] for c in data["classes"]]
-    assert names[14:] == ["Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
+    assert names[15:] == ["Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
     assert {"on_call_start", "on_call_speech", "on_call_end", "before_reply", "on_tool_call", "after_reply", "on_unknown",

@@ -36,6 +36,11 @@ document, a video; ``message.media.download()`` gives its bytes), sends some (``
 (``Reply.text("…").quote(message)``) and reads ``message.reply_to``, ``message.location`` and
 ``message.channel``. Try it: ``bot.test_media("photo.jpg")``.
 
+A hand-off (``Reply.handoff("…")``, ``Say("…").handoff()``) gives the conversation to your team: the
+person receives the sentence, your team is told by e-mail at the address the bot declares
+(``Bot(…, team=Team(email="…"))``), and the bot stays silent for this person for 2 hours, or until your
+team gives the conversation back (``technas handback <number>``).
+
 This file travels with your code: ``technas deploy`` copies it into the archive, because the hosted
 function does not have the SDK. It therefore imports the standard library only.
 """
@@ -57,14 +62,14 @@ from typing import (Any, Callable, Dict, Generic, Iterable, List, Mapping, Optio
                     cast)
 
 __all__ = [
-    "Bot", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
+    "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
     "Say", "CallStart", "CallTurn", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded",
     "Timezone", "Language",
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
-    "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID",
+    "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_CHOICE_TEXT", "MAX_CHOICE_TITLE",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
@@ -137,6 +142,8 @@ MAX_MEDIA_BYTES = 16 * 1024 * 1024
 MEDIA_LINK_MINUTES = 15
 #: Hours a received file is kept by Technas, then erased.
 MEDIA_KEPT_HOURS = 24
+#: Characters of the address of the team (``Team(email=…)``).
+MAX_TEAM_EMAIL = 254
 # The name download() gives itself: the door of media.technas.fr turns away a client that gives none of its own.
 MEDIA_USER_AGENT = "technas-bot"
 #: Why a call ended (``CallEnd.reason``): the caller hung up, a long silence, the bot hung up
@@ -1059,7 +1066,18 @@ class Reply:
         return self._then(_Text(text))
 
     def _add_handoff(self, text: str) -> "Reply":
-        """Hand the conversation over to a person of your team, with this sentence. Ends the reply."""
+        """Hand the conversation over to a person of your team, with this sentence. Ends the reply.
+
+        What happens then: (1) the person receives the sentence; (2) your team is told by e-mail, at the
+        address of ``Bot(…, team=Team(email="…"))``: the first name, the number, what the person wrote, a
+        link to answer on WhatsApp and how to give the conversation back (without ``team``, nobody is
+        told); (3) the bot stays silent for THIS person, and only this one, for 2 hours: what the person
+        writes meanwhile is kept (20 messages) and sent to your team by e-mail; (4) the bot answers again
+        when your team gives the conversation back (``technas handback <number>``), or by itself after
+        the 2 hours. ``technas handoffs`` lists who is with your team. Voice calls are still answered
+        during the silence. A failure is not a hand-off: when the code crashes or is too slow, the
+        person receives the fallback and your team is told, but the bot does not go silent.
+        """
         return self._then(_Handoff(text))
 
     def _add_choices(self, text: str, *choices: Choice, **titles: str) -> "Reply":
@@ -1307,6 +1325,10 @@ class Say:
         """The voice says the sentence, the call ends, and your team is told, as for a written hand-off.
 
         The call is NOT transferred to a phone: say in the sentence that someone calls or writes back.
+        As after ``Reply.handoff``: your team is told by e-mail at the address of
+        ``Bot(…, team=Team(email="…"))`` (without ``team``, nobody is told), and the bot stays silent in
+        writing for this person for 2 hours, or until ``technas handback <number>``. A new call of
+        the same person is still answered: only written messages wait for your team.
         """
         self._open("the other calls")
         return Say(self.sentence, _HANDOFF, self.messages)
@@ -2611,6 +2633,40 @@ _Handler = Callable[..., Any]
 #: The id of the message ``bot.test_message`` and ``bot.test_media`` play, unless you give another one.
 TEST_MESSAGE_ID = "essai"
 
+#: One address, nothing around it: no space, no comma, no angle bracket.
+_EMAIL_RE = re.compile(r"[^@\s,;<>\"()]+@[^@\s,;<>\"()]+\.[^@\s,;<>\"().]+")
+
+
+@dataclass(frozen=True)
+class Team:
+    """The people who take over when the bot hands a conversation over: ``Bot(…, team=Team(email="…"))``.
+
+    ``email``: the address that is told at each hand-off, by an e-mail with the first name and the
+    number of the person, what they wrote, a link to answer on WhatsApp and how to give the
+    conversation back to the bot. One address, 254 characters at most: a shared mailbox reaches several
+    people. Without a team, nobody is told when the bot hands over.
+    """
+
+    #: The address that receives an e-mail at each hand-off.
+    email: str
+
+    def __post_init__(self) -> None:
+        example = "Team(email=\"team@example.com\")"
+        if not isinstance(self.email, str):
+            raise BotError(f"The e-mail of a team is a text (got a {_kind(self.email)}): write {example}.")
+        email = self.email.strip()
+        if not email:
+            raise BotError(f"The e-mail of a team is empty: write the address your team reads, e.g. {example}.")
+        if len(email) > MAX_TEAM_EMAIL:
+            raise BotError(f"The e-mail of a team has {len(email)} characters, {MAX_TEAM_EMAIL} at most.")
+        if not _EMAIL_RE.fullmatch(email):
+            raise BotError(f"The e-mail of a team is ONE address, and {email!r} is not one: write the address "
+                           f"your team reads, e.g. {example}. For several people, give a shared mailbox.")
+        object.__setattr__(self, "email", email)
+
+    def to_wire(self) -> Dict[str, str]:
+        return {"email": self.email}
+
 
 class Bot:
     """The code of a bot, hosted by Technas.
@@ -2637,6 +2693,9 @@ class Bot:
     ``media=True``: the files people send (photo, voice note, video, document) reach ``@bot.on_message``,
     in ``message.media``. Not needed with ``@bot.on_media``, which asks for them by itself. Without
     either, Technas does not keep the files people send to this bot.
+    ``team=Team(email="…")``: who is told, by e-mail, each time the bot hands a conversation over
+    (``Reply.handoff``, ``Say(…).handoff()``, or the Technas AI that does not know). Without it, nobody
+    is told: the hand-offs are still listed by ``technas handoffs``.
 
     End the file with ``handle = bot.handle``: that is what Technas calls.
     """
@@ -2647,7 +2706,8 @@ class Bot:
     def __init__(self, name: str, *, fallback: Optional[str] = None, timeout: float = 3,
                  timezone: Union[Timezone, tzinfo, str, None] = Timezone.AFRICA_LOME,
                  language: Union[Language, str, None] = Language.FR,
-                 network: Iterable[str] = (), sdk: bool = False, media: bool = False) -> None:
+                 network: Iterable[str] = (), sdk: bool = False, media: bool = False,
+                 team: Optional[Team] = None) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -2679,6 +2739,9 @@ class Bot:
         if not isinstance(media, bool):
             raise BotError(f"media is True or False (got {media!r}).")
         self._media = media
+        if team is not None and not isinstance(team, Team):
+            raise BotError(f"team is a Team (got a {_kind(team)}): write team=Team(email=\"team@example.com\").")
+        self._team = team
         self._on_message: Optional[Tuple[_Handler, bool]] = None
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
@@ -2722,6 +2785,11 @@ class Bot:
     def media(self) -> bool:
         """True when the files people send reach the bot (``@bot.on_media``, or ``Bot(…, media=True)``)."""
         return self._media or self._on_media is not None
+
+    @property
+    def team(self) -> Optional[Team]:
+        """Who is told when the bot hands a conversation over (``Bot(…, team=Team(email="…"))``), or ``None``."""
+        return self._team
 
     @property
     def tools(self) -> Tuple[Tool, ...]:
@@ -2959,6 +3027,8 @@ class Bot:
             manifest["consignes"] = self._instructions
         if self.media:
             manifest["medias"] = True      # Technas then keeps the files people send, and hands them over
+        if self._team is not None:
+            manifest["equipe"] = self._team.to_wire()      # who is told by e-mail at each hand-off
         return manifest
 
     # ── Running ──────────────────────────────────────────────────────────────────────────────
