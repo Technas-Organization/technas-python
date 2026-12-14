@@ -249,8 +249,10 @@ def test_the_install_is_kept_until_the_list_changes(tmp_path, monkeypatch):
     command = runs[0]
     assert command[1:4] == ["-m", "pip", "install"] and ["-r", "requirements.txt"] == command[4:6]
     for word in ("--target", "--platform", "manylinux2014_x86_64", "--python-version", "3.13", "--implementation", "cp",
-                 "--only-binary=:all:", "--upgrade"):
+                 "--only-binary=:all:", "--upgrade", "--retries", "--timeout"):
         assert word in command
+    assert command[command.index("--retries") + 1] == "1" and command[command.index("--timeout") + 1] == "10"
+    assert module.PIP_TIMEOUT == 120
     (root / "requirements.txt").write_text("petitpaquet==1.0\ngrospaquet\n", encoding="utf-8")
     second = install_packages(root)
     assert second != first and (second / "grospaquet").is_dir() and len(runs) == 2
@@ -314,7 +316,12 @@ def test_pip_missing_or_too_slow_says_what_to_do(tmp_path, monkeypatch):
     monkeypatch.setattr(module.subprocess, "run", slow)
     with pytest.raises(FunctionsError) as caught:
         install_packages(root)
-    assert "did not finish" in caught.value.defects[0]
+    assert "did not finish within 120 seconds" in caught.value.defects[0]
+    assert f"PIP_CONFIG_FILE={os.devnull} technas deploy" in caught.value.defects[0]
+    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "ERROR: Could not connect to index"))
+    with pytest.raises(FunctionsError) as caught:
+        install_packages(root)
+    assert "Could not connect to index" in caught.value.defects[0] and "PIP_CONFIG_FILE=" in caught.value.defects[0]
 
 
 # ── check ────────────────────────────────────────────────────────────────────────────────────

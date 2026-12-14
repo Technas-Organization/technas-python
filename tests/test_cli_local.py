@@ -9,13 +9,14 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 import pytest
 
 import technas
-from technas import _guide
+from technas import _guide, _update
 from technas import bot as bot_module
 from technas import mcp
 from technas.bot import Bot
@@ -78,7 +79,7 @@ def test_init_more_writes_every_case_and_the_model_passes_check_and_its_own_test
     source = (root / "bot.py").read_text(encoding="utf-8")
     for shown in ("Reply.text(", ".link(", ".choices(", "Reply.handoff(", "@bot.on_choice(", "@bot.tool", "ctx.state[", "ctx.now()",
                   "ctx.secret(", "ctx.log(", "ctx.remaining()", "ToolResult(", "Literal[", "Optional[", "network=[", "sdk=True",
-                  "ctx.technas.pay.payments.create(", "payment.checkout_url", "ctx.technas.llm.chat(", "Model.FAST",
+                  "ctx.technas.pay.payments.create(", "payment.checkout_url", "ctx.technas.llm.chat(", ".link(", "MissingSecret",
                   "handle = bot.handle"):
         assert shown in source, shown
     # The real names of the SDK, not invented ones.
@@ -105,7 +106,7 @@ def test_the_complete_model_plays_a_conversation_in_two_steps(tmp_path):
     code, out, _, _ = _run(["run", str(root), "--message", "Bonjour"])
     assert code == 0 and "Bonjour Test" in out
     source = (root / "test_bot.py").read_text(encoding="utf-8")
-    assert "state=turn.state" in source and "technas=FAKE_TECHNAS" in source and "choice=" in source
+    assert "state=turn.state" in source and "technas=technas" in source and "choice=" in source
 
 
 # ── run ──────────────────────────────────────────────────────────────────────────────────────
@@ -129,15 +130,59 @@ def test_run_keeps_the_memory_of_the_conversation_between_two_runs(tmp_path):
     kept = root / ".technas" / "state.json"
     code, out, _, _ = _run(["run", str(root), "--message", "42", "--secret", "CLE_API=valeur-de-test"])
     assert "valeur-de-test" not in out
-    code, out, _, _ = _run(["run", str(root), "--message", "payer"])
+    code, out, _, _ = _run(["run", str(root), "--message", "livraison"])
     assert code == 0, out
     state = json.loads(kept.read_text(encoding="utf-8"))
-    assert state == {"22890000000": {"step": "email"}} and f"memory kept in {kept}" in out
+    assert state == {"22890000000": {"step": "waiting_number"}} and f"memory kept in {kept}" in out
     # Another person has their own memory; --state replaces it; an emptied state forgets.
-    code, out, _, _ = _run(["run", str(root), "--message", "x", "--sender", "22811111111", "--state", '{"step": "address"}'])
-    assert code == 0 and "Livraison prévue à l'adresse : x" in out and "forgotten" in out
+    code, out, _, _ = _run(["run", str(root), "--choice", "oui", "--sender", "22811111111",
+                            "--state", '{"step": "waiting_confirmation", "order": "7"}'])
+    assert code == 0 and "la commande 7 part en livraison" in out and "forgotten" in out
     assert list(json.loads(kept.read_text(encoding="utf-8"))) == ["22890000000"]
     assert not [n for n in zipfile.ZipFile(io.BytesIO(pack(root))).namelist() if n.startswith(".technas")]
+
+
+def test_the_complete_model_plays_the_whole_scenario_with_no_secret_at_all(tmp_path, monkeypatch):
+    """The same scenario as the node model, as a person would live it on the real host, before any secret is set:
+    nothing crashes, every message gets its answer."""
+    monkeypatch.delenv("TECHNAS_SECRET", raising=False)
+    monkeypatch.delenv("TECHNAS_PAY_SECRET", raising=False)
+    root = _init(tmp_path, "--more")
+
+    def play(*argv: str) -> Dict[str, Any]:
+        code, out, err, seen = _run(["run", str(root), *argv, "--json"])
+        played = json.loads(out)
+        assert (code, err, seen, played["outcome"]) == (0, "", [], "ok"), played["logs"]
+        return played
+
+    def texts(played: Dict[str, Any]) -> List[str]:
+        return [action["texte"] for action in played["response"]["actions"]]
+
+    assert texts(play("--message", "bonjour", "--sender-name", "Awa"))[0].startswith("Bonjour Awa ! Écrivez votre numéro de commande")
+    hours = texts(play("--message", "horaires"))
+    assert len(hours) == 2 and hours[0].startswith("Il est ") and "La boutique est " in hours[0]
+    assert hours[1] == "Nous ouvrons du lundi au samedi, de 8 h à 18 h."
+    asked = play("--message", "livraison")
+    assert texts(asked) == ["Quel est le numéro de la commande à livrer ?"] and asked["response"]["etat"] == {"step": "waiting_number"}
+    number = play("--message", "42")                                    # the second turn: the memory was kept
+    assert number["response"]["actions"] == [{"type": "choix", "texte": "On vous livre la commande 42 ?",
+                                              "options": [{"id": "oui", "titre": "Oui, livrez-moi"}, {"id": "non", "titre": "Non merci"}]}]
+    picked = play("--choice", "oui")
+    assert texts(picked) == ["C'est noté : la commande 42 part en livraison."] and picked["response"]["etat"] is None
+    # Outside the conversation, a number is read at the API with CLE_API: not set, so the person is handed over.
+    lookup = play("--message", "42")
+    assert [a["type"] for a in lookup["response"]["actions"]] == ["texte", "humain"]
+    assert "technas secrets set suivi_commande CLE_API" in lookup["logs"] and "Traceback" not in lookup["logs"]
+    # ctx.technas without TECHNAS_SECRET: caught too.
+    assert [a["type"] for a in play("--message", "payer")["response"]["actions"]] == ["texte", "humain"]
+    assert [a["type"] for a in play("--message", "conseiller")["response"]["actions"]] == ["humain"]
+    assert play("--choice", "non")["response"]["actions"][0]["texte"] == "Très bien, la commande vous attend en boutique."
+    assert texts(play("--message", "n'importe quoi"))[0].startswith("Écrivez votre numéro de commande")
+    # The tool the AI calls: a sentence it can act on, never a crash.
+    tool = play("--tool", "etat_commande", "--arg", "numero=42")
+    assert tool["response"] == {"contenu": {"erreur": "La commande est illisible pour le moment : proposer un conseiller."}}
+    fees = play("--tool", "frais_livraison", "--arg", "ville=Lomé", "--arg", "express=true", "--arg", "colis=2")
+    assert fees["response"] == {"contenu": {"ville": "Lomé", "frais": 4000, "devise": "XOF"}}
 
 
 def test_run_takes_a_choice(tmp_path):
@@ -257,10 +302,10 @@ def test_guide_json_is_the_same_knowledge_as_data():
     data = json.loads(out)
     assert code == 0 and seen == []
     assert list(data) == ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions",
-                          "tool_parameters", "flow", "server", "limits", "errors", "outcomes", "wire", "mcp"]
+                          "tool_parameters", "flow", "server", "limits", "errors", "outcomes", "wire", "update", "mcp"]
     assert data["version"] == technas.__version__
     assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback",
-                                                     "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove", "mcp"]
+                                                     "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove", "upgrade", "mcp"]
     deploy = next(c for c in data["commands"] if c["name"] == "deploy")
     assert {"usage", "summary", "arguments", "options", "examples", "needs_secret"} <= set(deploy) and deploy["needs_secret"] is True
     assert {flag for o in deploy["options"] for flag in o["flags"]} >= {"--no-cache", "--no-key", "--json"}
@@ -417,3 +462,142 @@ def test_mcp_runs_as_a_process_on_standard_input_and_output():
 def test_the_guide_and_the_module_agree_on_the_limits():
     limits = {limit["name"]: limit["value"] for limit in _guide.limits()}
     assert limits["text"] == bot_module.MAX_TEXT and limits["fallback"] == bot_module.MAX_FALLBACK
+
+
+# ── A newer version: the notice after a command, and technas upgrade ─────────────────────────
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.fixture
+def released(tmp_path, monkeypatch):
+    """A simulated source of tags, a home of its own, and a count of the looks made."""
+    looks: List[float] = []
+    tags = ["v0.4.0", "v99.1.0", "v99.0.3", "nightly", "v100.0.0-rc1"]
+    monkeypatch.setattr(_update.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setattr(_update, "fetch_tags", lambda timeout: looks.append(timeout) or list(tags))
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("TECHNAS_NO_UPDATE_CHECK", raising=False)
+    return SimpleNamespace(looks=looks, tags=tags, cache=tmp_path / "home" / ".technas" / "update.json")
+
+
+def _on_a_terminal(argv: List[str]) -> Tuple[int, str, str]:
+    stdout, stderr = io.StringIO(), Terminal()
+    code = main(argv, functions=_functions([], lambda _r: httpx.Response(200, json={"functions": []})), stdin=Piped(""),
+                stdout=stdout, stderr=stderr)
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def test_after_a_command_two_lines_say_a_newer_version_exists_once_a_day(released):
+    code, out, err = _on_a_terminal(["list"])
+    assert code == 0 and "technas init" in out                                    # the command ran first, untouched
+    assert err.splitlines()[-2:] == [f"technas 99.1.0 is available (you have {technas.__version__}).", "Update: technas upgrade"]
+    assert released.looks == [1.5]
+    assert json.loads(released.cache.read_text(encoding="utf-8"))["latest"] == "99.1.0"
+    code, _, err = _on_a_terminal(["list"])
+    assert (code, err, len(released.looks)) == (0, "", 1)                         # not again before a day
+    kept = json.loads(released.cache.read_text(encoding="utf-8"))
+    released.cache.write_text(json.dumps({**kept, "checked_at": kept["checked_at"] - 25 * 3600}), encoding="utf-8")
+    assert "99.1.0 is available" in _on_a_terminal(["list"])[2] and len(released.looks) == 2
+
+
+def test_the_notice_stays_silent_where_it_would_be_in_the_way(released, monkeypatch, tmp_path):
+    assert _on_a_terminal(["list", "--json"])[2] == ""
+    assert _on_a_terminal(["guide"])[2] == ""
+    stdout, stderr = io.StringIO(), io.StringIO()                                 # standard error is not a terminal
+    main(["list"], functions=_functions([], lambda _r: httpx.Response(200, json={"functions": []})), stdin=Piped(""),
+         stdout=stdout, stderr=stderr)
+    assert stderr.getvalue() == ""
+    for name in ("TECHNAS_NO_UPDATE_CHECK", "CI"):
+        monkeypatch.setenv(name, "1")
+        assert _on_a_terminal(["list"])[2] == ""
+        monkeypatch.delenv(name)
+    assert released.looks == [] and not released.cache.exists()
+    stdin, out = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n"), io.StringIO()
+    err = Terminal()
+    assert main(["mcp"], stdin=stdin, stdout=out, stderr=err) == 0 and err.getvalue() == "" and released.looks == []
+
+
+def test_a_source_that_fails_or_is_not_newer_says_nothing(released, monkeypatch):
+    def broken(timeout):
+        raise OSError("no network")
+    monkeypatch.setattr(_update, "fetch_tags", broken)
+    code, _, err = _on_a_terminal(["list"])
+    assert (code, err) == (0, "") and json.loads(released.cache.read_text(encoding="utf-8"))["latest"] is None
+    released.cache.unlink()
+    monkeypatch.setattr(_update, "fetch_tags", lambda timeout: [f"v{technas.__version__}", "v0.1.0"])
+    assert _on_a_terminal(["list"])[2] == ""
+    released.cache.unlink()
+    monkeypatch.setattr(_update, "fetch_tags", lambda timeout: {"message": "rate limited"})
+    assert _on_a_terminal(["list"]) [2] == ""
+
+
+def test_the_look_sends_nothing_about_the_developer(monkeypatch):
+    asked: List[Any] = []
+
+    class Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def urlopen(request, timeout):
+        asked.append((request, timeout))
+        return Answer(json.dumps([{"name": "v1.2.3"}, {"name": "v1.10.0"}, "junk"]).encode())
+
+    monkeypatch.setattr(_update.urllib.request, "urlopen", urlopen)
+    assert _update.latest(1.5) == (1, 10, 0)
+    request, timeout = asked[0]
+    assert request.full_url == "https://api.github.com/repos/Technas-Organization/technas-python/tags" and timeout == 1.5
+    assert request.get_method() == "GET" and request.data is None
+    assert dict(request.header_items()) == {"User-agent": "technas-cli", "Accept": "application/vnd.github+json"}
+
+
+def test_upgrade_check_only_says_whether_there_is_a_newer_version(released, monkeypatch):
+    monkeypatch.setattr(_update, "pip_upgrade", lambda version: pytest.fail("--check installs nothing"))
+    code, out, err, _ = _run(["upgrade", "--check"])
+    assert (code, err) == (0, "") and out.splitlines() == [f"technas 99.1.0 is available (you have {technas.__version__}).",
+                                                           "Update: technas upgrade"]
+    code, out, _, _ = _run(["upgrade", "--check", "--json"])
+    assert json.loads(out) == {"current": technas.__version__, "latest": "99.1.0", "update_available": True, "upgraded": False}
+    monkeypatch.setattr(_update, "fetch_tags", lambda timeout: [f"v{technas.__version__}"])
+    for argv in (["upgrade"], ["upgrade", "--check"]):
+        code, out, _, _ = _run(argv)
+        assert code == 0 and out.strip() == f"technas {technas.__version__} is up to date."
+
+
+def test_upgrade_installs_the_latest_tag_with_the_python_that_runs_the_command(released, monkeypatch):
+    ran: List[List[str]] = []
+    monkeypatch.setattr(_update.subprocess, "run", lambda command, **options: ran.append(command) or subprocess.CompletedProcess(command, 0, "", ""))
+    code, out, err, _ = _run(["upgrade"])
+    assert (code, err) == (0, "") and out.strip() == f"technas 99.1.0 is installed (you had {technas.__version__})."
+    assert ran == [[sys.executable, "-m", "pip", "install", "--upgrade",
+                    "technas @ git+https://github.com/Technas-Organization/technas-python@v99.1.0"]]
+    monkeypatch.setattr(_update.subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 1, "", "ERROR: no git\n"))
+    code, out, err, _ = _run(["upgrade"])
+    assert code == 1 and out == "" and "error: upgrade_failed:" in err and "no git" in err and "pip install --upgrade" in err
+
+
+def test_upgrade_without_a_source_says_what_to_do(released, monkeypatch):
+    def broken(timeout):
+        raise OSError("no network")
+    monkeypatch.setattr(_update, "fetch_tags", broken)
+    code, out, err, _ = _run(["upgrade"])
+    assert code == 1 and out == "" and err.startswith("error: update_check:") and "fix:" in err
+
+
+def test_the_version_flag_is_unchanged():
+    done = subprocess.run([sys.executable, "-m", "technas", "--version"], capture_output=True, text=True)
+    assert done.stdout.strip() == f"technas {technas.__version__}" and done.stderr == ""
+
+
+def test_the_guide_says_how_the_command_stays_up_to_date():
+    code, out, _, _ = _run(["guide", "--json"])
+    update = json.loads(out)["update"]
+    assert (update["command"], update["check"], update["every_hours"]) == ("technas upgrade", "technas upgrade --check", 24)
+    assert update["disable_env"] == ["TECHNAS_NO_UPDATE_CHECK", "CI"] and update["cache"] == "~/.technas/update.json"
+    code, out, _, _ = _run(["guide"])
+    assert "technas upgrade" in out and "TECHNAS_NO_UPDATE_CHECK" in out and "nothing about you is sent" in out

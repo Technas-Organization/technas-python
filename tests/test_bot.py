@@ -273,6 +273,10 @@ def test_a_tool_result_is_a_dict_a_list_or_a_str_with_two_links_at_most():
     assert ToolResult.of("ok").to_wire() == {"contenu": "ok"} and ToolResult.of([1]).to_wire() == {"contenu": [1]}
     link = Link("Toute la boutique", button="Voir", url="https://example.com/b")
     assert ToolResult({"a": 1}, links=(link,)).to_wire() == {"contenu": {"a": 1}, "liens": [link.to_wire()]}
+    chained = ToolResult({"a": 1}).link("Toute la boutique", button="Voir", url="https://example.com/b")
+    assert chained == ToolResult({"a": 1}, links=(link,)) and chained.link("x", button="y", url="https://x.io").links[1].button == "y"
+    with pytest.raises(ToolError):
+        chained.link("2", button="b", url="https://x.io").link("3", button="b", url="https://x.io")
     with pytest.raises(ToolError):
         ToolResult({"a": 1}, links=(link, link, link)).to_wire()
     with pytest.raises(ToolError):

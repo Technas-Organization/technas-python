@@ -39,6 +39,19 @@ SERVER = {
            "(use a tps_test_… key), and a test gives a stand-in: bot.test_message(…, technas=fake).",
 }
 
+UPDATE = {
+    "command": "technas upgrade", "check": "technas upgrade --check", "disable_env": ["TECHNAS_NO_UPDATE_CHECK", "CI"],
+    "source": "https://api.github.com/repos/Technas-Organization/technas-python/tags", "every_hours": 24,
+    "cache": "~/.technas/update.json",
+    "note": "After a command, at most once a day, technas looks whether a newer version exists and says so in two lines "
+            "on standard error: `technas X.Y.Z is available (you have A.B.C).` then `Update: technas upgrade`. Never with "
+            "--json, never when standard error is not a terminal, never for mcp and guide, never when "
+            "TECHNAS_NO_UPDATE_CHECK=1 or CI is set. The look is one GET on the public tags of the repository: nothing "
+            "about you is sent, and a failure is silent. `technas upgrade` installs the latest version with the Python "
+            "that runs the command (pip install --upgrade \"technas @ git+https://github.com/Technas-Organization/"
+            "technas-python@vX.Y.Z\"); `technas upgrade --check` only says whether there is one.",
+}
+
 STEPS = [
     {"do": "Create the bot (never replaces a file; --more writes every case, commented, with its tests)",
      "command": "technas init suivi_commande"},
@@ -268,7 +281,7 @@ def _class(name: str) -> Dict[str, Any]:
 
 
 #: The commands that work with no key: everything on your machine. (The tools of `mcp` that call Technas need one.)
-NO_SECRET = ("guide", "init", "run", "check", "mcp")
+NO_SECRET = ("guide", "init", "run", "check", "upgrade", "mcp")
 
 
 def commands(parser: argparse.ArgumentParser, prefix: str = "") -> List[Dict[str, Any]]:
@@ -326,6 +339,7 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
         "errors": ERRORS,
         "outcomes": OUTCOMES,
         "wire": WIRE,
+        "update": UPDATE,
         "mcp": {"command": "technas mcp", "config": MCP_CONFIG,
                 "note": "No MCP tool sets a secret: its value never passes through an agent. The agent gives the person "
                         "the command to run: technas secrets set <name> <KEY>."},
@@ -391,7 +405,10 @@ def text(parser: argparse.ArgumentParser) -> str:
     out += ["technas mcp   is an MCP server on standard input and output. Configuration:",
             "    " + json.dumps(guide["mcp"]["config"], ensure_ascii=False), guide["mcp"]["note"]]
 
-    title("9. The wire format")
+    title("9. Staying up to date")
+    out.append(guide["update"]["note"])
+
+    title("10. The wire format")
     wire = guide["wire"]
     out += [wire["note"], "technas.json: " + json.dumps(wire["technas.json"]),
             "The manifest sent (written by the Bot): " + json.dumps(wire["manifest"], ensure_ascii=False)]

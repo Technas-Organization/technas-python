@@ -70,7 +70,7 @@ def test_the_opening_line_names_every_family_and_the_install_line_is_this_versio
 
 
 COMMANDS = ["technas init", "technas deploy", "technas list", "technas versions", "technas rollback", "technas secrets set",
-            "technas secrets unset", "technas secrets list", "technas logs", "technas invoke", "technas remove"]
+            "technas secrets unset", "technas secrets list", "technas logs", "technas invoke", "technas remove", "technas upgrade"]
 
 
 @pytest.mark.parametrize("name", READMES + ["AGENTS.md", "llms.txt"])
@@ -85,7 +85,8 @@ def test_hosted_functions_are_documented_from_the_empty_folder_to_the_rollback(n
     for word in ("technas.bot", "technas guide", "technas run", "technas check", "technas mcp", "--more", "Reply.text(",
                  "@bot.on_message", "@bot.on_choice", "@bot.tool", "handle = bot.handle", "ctx.state", "ctx.now()",
                  "bot.test_message(", "requirements.txt", "sdk=True", "ctx.technas", "TECHNAS_SECRET", "--no-key",
-                 "technas_secrets_list", "reply_with_function(bot)", "3.13"):
+                 "technas_secrets_list", "reply_with_function(bot)", "3.13",
+                 "TECHNAS_NO_UPDATE_CHECK", "PIP_CONFIG_FILE=/dev/null technas deploy"):
         assert word in text, f"{name}: {word} is missing"
     for limit in ("5 000", "5,000"), ("10 Mo", "10 MB"), ("50 Mo", "50 MB"), ("1 à 30", "1 to 30"):
         assert any(written in text for written in limit), f"{name}: the limit {limit} is missing"

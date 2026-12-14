@@ -82,3 +82,5 @@ def pip_stays_here(wheelhouse: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
     monkeypatch.delenv("PIP_INDEX_URL", raising=False)
     monkeypatch.delenv("PIP_EXTRA_INDEX_URL", raising=False)
+    # And the command never looks for a newer version of itself, unless a test simulates the source.
+    monkeypatch.setenv("TECHNAS_NO_UPDATE_CHECK", "1")

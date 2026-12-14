@@ -271,7 +271,8 @@ Sur le serveur : Python 3.13 (Node 22), Linux x86_64, 128 Mo. Le serveur n'insta
 `technas deploy` (et `check`) installent votre `requirements.txt` DANS l'archive, en roues prêtes
 pour le serveur, quelle que soit votre machine. Le résultat est gardé dans `.technas/deps/` tant
 que le fichier ne change pas (`--no-cache` réinstalle) ; votre dossier n'est jamais modifié. Un
-paquet sans roue pour Linux x86_64 et Python 3.13 est refusé, avec son nom. `technas run` se sert
+paquet sans roue pour Linux x86_64 et Python 3.13 est refusé, avec son nom. Si un index privé nommé
+dans la configuration pip de votre poste ne répond pas, lancez `PIP_CONFIG_FILE=/dev/null technas deploy …`. `technas run` se sert
 des paquets de votre propre environnement. Pour un bot Node, `node_modules` part avec le code.
 
 `Bot(…, sdk=True)` met tout le paquet `technas` dans l'archive, et `ctx.technas` est le SDK déjà
@@ -341,12 +342,20 @@ phrase par défaut), et l'exécution paraît dans `logs` avec son issue (`crash`
 | `technas logs <nom> [-n 20]` | Les dernières exécutions : issue, durée, ce que `ctx.log` a écrit |
 | `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, ou l'événement en JSON. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
+| `technas upgrade [--check]` | Installe la dernière version de `technas` avec le Python qui lance la commande. `--check` dit seulement s'il y en a une |
 | `technas mcp` | Les mêmes commandes pour un agent de code, en serveur MCP sur l'entrée et la sortie standard |
 
 Chaque commande accepte `--json` et sort avec 0 quand tout s'est bien passé, 1 sur une erreur, 2 sur
 une ligne de commande fausse. Une erreur affiche `error: <code>: <message>`, un défaut par ligne,
 puis `fix:` et quoi faire. Ni votre secret Technas ni la valeur d'un secret du bot ne sont jamais
 affichés.
+
+Comme `git` ou `gh`, la commande dit quand une version plus récente existe : après une commande, au
+plus une fois par jour, deux lignes sur la sortie d'erreur (`technas X.Y.Z is available (you have
+A.B.C).`, puis `Update: technas upgrade`). Jamais avec `--json`, jamais quand la sortie d'erreur
+n'est pas un terminal, jamais pour `mcp` et `guide` ; `TECHNAS_NO_UPDATE_CHECK=1` (ou `CI`) la
+désactive. La vérification est un seul GET sur les étiquettes publiques de ce dépôt : rien sur vous
+n'est envoyé, et un échec reste silencieux.
 
 Pour un agent, ajoutez le serveur à sa configuration MCP :
 

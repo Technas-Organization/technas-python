@@ -266,7 +266,8 @@ On the server: Python 3.13 (Node 22), Linux x86_64, 128 MB. The server installs 
 `technas deploy` (and `check`) install your `requirements.txt` INTO the archive, as ready-made
 wheels for the server, whatever your own machine is. The result is kept in `.technas/deps/` until
 the file changes (`--no-cache` installs again); your folder is never modified. A package with no
-wheel for Linux x86_64 and Python 3.13 is refused with its name. `technas run` uses the packages of
+wheel for Linux x86_64 and Python 3.13 is refused with its name. If a private index named in the pip
+configuration of your machine does not answer, run `PIP_CONFIG_FILE=/dev/null technas deploy …`. `technas run` uses the packages of
 your own environment. For a Node bot, `node_modules` leaves with the code.
 
 `Bot(…, sdk=True)` puts the whole `technas` package in the archive, and `ctx.technas` is the SDK
@@ -333,11 +334,18 @@ If the code crashes, takes too long or answers wrong, the person receives the `f
 | `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
 | `technas invoke <name> --message "42"` | Runs the version in service once. Also `--choice`, `--state`, `--tool … --arg key=value`, or the event as JSON. Sends nothing to anyone |
 | `technas remove <name>` | Deletes the bot, its versions and its secrets |
+| `technas upgrade [--check]` | Installs the latest version of `technas` with the Python that runs the command. `--check` only says whether there is one |
 | `technas mcp` | The same commands for a coding agent, as an MCP server on standard input and output |
 
 Every command takes `--json` and exits 0 when it worked, 1 on an error, 2 on a wrong command line.
 An error prints `error: <code>: <message>`, one defect per line, then `fix:` and what to do. Neither
 your Technas secret nor the value of a secret of the bot is ever printed.
+
+Like `git` or `gh`, the command says when a newer version exists: after a command, at most once a
+day, two lines on standard error (`technas X.Y.Z is available (you have A.B.C).`, then
+`Update: technas upgrade`). Never with `--json`, never when standard error is not a terminal, never
+for `mcp` and `guide`; `TECHNAS_NO_UPDATE_CHECK=1` (or `CI`) turns it off. The look is one GET on the
+public tags of this repository: nothing about you is sent, and a failure is silent.
 
 For an agent, add the server to its MCP configuration:
 

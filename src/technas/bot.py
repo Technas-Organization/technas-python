@@ -594,6 +594,10 @@ class ToolResult:
         if len(links) > MAX_LINKS:
             raise ToolError(f"A tool result has {MAX_LINKS} links at most; this one has {len(links)}.")
 
+    def link(self, text: str, *, button: str, url: str) -> "ToolResult":
+        """Add a button sent to the person under the AI's answer (``https://`` only, 2 at most). Returns a new result."""
+        return ToolResult(self.content, self.links + (Link(text, button=button, url=url),))
+
     @staticmethod
     def of(value: Any) -> "ToolResult":
         return value if isinstance(value, ToolResult) else ToolResult(value)

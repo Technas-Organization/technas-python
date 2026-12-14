@@ -370,9 +370,14 @@ Règles à tenir :
 | `technas logs <nom> [-n 20]` | Les derniers passages : issue, durée, ce que `ctx.log` a écrit |
 | `technas invoke <nom> --message "42"` | Joue une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, ou l'événement en JSON. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
+| `technas upgrade [--check]` | Installe la dernière version de `technas` avec le Python courant. `--check` dit seulement s'il y en a une (code 0) |
 | `technas mcp` | Les mêmes commandes en serveur MCP (entrée et sortie standard) |
 
 `--json` rend ce que l'API a rendu (à préférer quand c'est vous, l'agent, qui lisez la sortie) ; une erreur y porte `code`, `message`, `defects` et `fix`. Code de sortie : 0 réussi, 1 erreur, 2 ligne de commande fausse. Le secret vient de `TECHNAS_SECRET`. Ni lui ni la valeur d'un secret du bot ne sont jamais affichés : ne les affichez pas non plus.
+
+**Mise à jour** : après une commande, au plus une fois par jour et seulement dans un terminal, la commande écrit deux lignes sur la sortie d'erreur quand une version plus récente existe (`technas X.Y.Z is available (you have A.B.C).` puis `Update: technas upgrade`). Jamais avec `--json`, ni pour `mcp` et `guide` ; `TECHNAS_NO_UPDATE_CHECK=1` ou `CI` la désactive. Ne lancez `technas upgrade` qu'avec l'accord de l'utilisateur : il change le paquet installé.
+
+**pip lent ou en échec** pendant `deploy` ou `check` : si la configuration pip du poste nomme un index privé qui ne répond pas, relancez avec `PIP_CONFIG_FILE=/dev/null technas deploy …`.
 
 **Serveur MCP** : `{"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}`. Outils : `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`, `technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`, `technas_remove`, `technas_secrets_list`. **Aucun outil ne pose un secret** : donnez à l'utilisateur la commande `technas secrets set <nom> <CLE>`.
 

@@ -79,7 +79,7 @@ CACHE_DIR = ".technas"
 #: The server: Linux x86_64, Python 3.13. Ready-made wheels only: nothing is compiled on your machine.
 _PIP_TARGET = ("--platform", "manylinux2014_x86_64", "--python-version", "3.13", "--implementation", "cp",
                "--only-binary=:all:", "--upgrade")
-PIP_TIMEOUT = 300.0
+PIP_TIMEOUT = 120.0
 #: The secret of a bot created with ``Bot(…, sdk=True)``: what ``ctx.technas`` connects with. ``deploy`` stores it.
 KEY_SECRET = "TECHNAS_SECRET"
 _COMPLETE = ".technas-complete"
@@ -486,13 +486,14 @@ def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool =
     work = Path(tempfile.mkdtemp(prefix="installing-", dir=str(target.parent)))
     try:
         command = [sys.executable, "-m", "pip", "install", *(["-r", REQUIREMENTS] if listed else []), *extra,
-                   "--target", str(work), *_PIP_TARGET, "--disable-pip-version-check", "--no-input", "--quiet"]
+                   "--target", str(work), *_PIP_TARGET, "--retries", "1", "--timeout", "10",
+                   "--disable-pip-version-check", "--no-input", "--quiet"]
         try:
             done = subprocess.run(command, cwd=str(root), capture_output=True, text=True, timeout=PIP_TIMEOUT,
                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         except subprocess.TimeoutExpired:
             raise _invalid([f"{what}: pip did not finish within {PIP_TIMEOUT:g} seconds. Check your connection "
-                            "and run the same command again"]) from None
+                            "and run the same command again" + _PRIVATE_INDEX]) from None
         if done.returncode != 0:
             raise _invalid([_pip_failure(done.stderr or done.stdout, what)])
         for found in sorted(work.rglob("__pycache__"), reverse=True):
@@ -508,6 +509,11 @@ def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool =
     return target
 
 
+#: The pip configuration of a machine may name a private index that does not answer from here.
+_PRIVATE_INDEX = (f". If a private index of this machine does not answer, try without the pip configuration: "
+                  f"PIP_CONFIG_FILE={os.devnull} technas deploy …")
+
+
 def _pip_failure(output: str, what: str) -> str:
     if "No module named pip" in output:
         return (f"{what}: pip is missing from this Python. Run `{Path(sys.executable).name} -m ensurepip --upgrade`, "
@@ -518,7 +524,7 @@ def _pip_failure(output: str, what: str) -> str:
                 "or does not exist under that name and version. Pin a version that publishes one, or copy a "
                 "pure Python module into the folder")
     lines = [line.strip() for line in output.splitlines() if line.strip() and not line.startswith(("WARNING", "[notice]"))]
-    return f"{what}: pip could not install the packages: {lines[-1] if lines else 'no reason given'}"
+    return f"{what}: pip could not install the packages: {lines[-1] if lines else 'no reason given'}" + _PRIVATE_INDEX
 
 
 def _sdk_parts() -> Tuple[List[str], List[Path]]:

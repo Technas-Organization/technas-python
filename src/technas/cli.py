@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TextIO
 
-from . import _guide, _templates
+from . import _guide, _templates, _update
 from ._version import __version__
 from .functions import (CACHE_DIR, KEY_SECRET, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions, FunctionsError, check,
                         message_event, run_local, tool_event)
@@ -471,12 +471,42 @@ def _parser() -> argparse.ArgumentParser:
 
     add(commands, "remove", "delete a bot, its versions and its secrets", ["technas remove my_bot"]) \
         .add_argument("name", help="the name of the bot")
+    upgrade = add(commands, "upgrade", "install the latest version of technas, with the Python that runs this command",
+                  ["technas upgrade", "technas upgrade --check"])
+    upgrade.add_argument("--check", action="store_true", help="only say whether a newer version exists (exit code 0)")
     add(commands, "mcp", "serve these commands to an agent: an MCP server on standard input and output "
                          "(no tool sets a secret)", ["technas mcp"])
     return parser
 
 
-_LOCAL = {"init": _init, "run": _run, "check": _check, "guide": _guide_command}
+def _upgrade(args: argparse.Namespace, out: _Out) -> int:
+    found = _update.latest(_update.UPGRADE_TIMEOUT)
+    if found is None:
+        return out.fail("update_check", "The latest version could not be read from GitHub.",
+                        fix="Check your connection and run the same command again. By hand: pip install --upgrade "
+                            f"\"technas @ git+https://github.com/{_update.REPOSITORY}@vX.Y.Z\".")
+    current = _update.parse(__version__)
+    newer = current is None or found > current
+    result = {"current": __version__, "latest": _update.show(found), "update_available": newer, "upgraded": False}
+    if not newer:
+        out.say(f"technas {__version__} is up to date.", result)
+        return 0
+    if args.check:
+        out.say(f"technas {_update.show(found)} is available (you have {__version__}).\nUpdate: technas upgrade", result)
+        return 0
+    done = _update.pip_upgrade(found)
+    if done.returncode != 0:
+        lines = [line.strip() for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
+        return out.fail("upgrade_failed", f"pip could not install technas {_update.show(found)}: "
+                        + (lines[-1] if lines else "no reason given"),
+                        fix=f"Run it yourself to see everything: {Path(sys.executable).name} -m pip install --upgrade "
+                            f"\"{_update.install_spec(found)}\". If a private index of this machine does not answer, "
+                            f"put PIP_CONFIG_FILE={os.devnull} in front.")
+    out.say(f"technas {_update.show(found)} is installed (you had {__version__}).", {**result, "upgraded": True})
+    return 0
+
+
+_LOCAL = {"init": _init, "run": _run, "check": _check, "guide": _guide_command, "upgrade": _upgrade}
 _REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
            "logs": _logs, "invoke": _invoke}
 
@@ -486,6 +516,14 @@ def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions]
          ask: Callable[[str], str] = getpass.getpass) -> int:
     """Run the command and return its exit code. The keyword arguments are for tests."""
     arguments = list(sys.argv[1:] if argv is None else argv)
+    code = _main(arguments, functions, stdin, stdout, stderr, ask)
+    # After the command, never before: say when a newer version exists (at most one look a day).
+    _update.notice(next((a for a in arguments if not a.startswith("-")), None), "--json" in arguments, stderr or sys.stderr)
+    return code
+
+
+def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[TextIO], stdout: Optional[TextIO],
+          stderr: Optional[TextIO], ask: Callable[[str], str]) -> int:
     out = _Out(stdout or sys.stdout, stderr or sys.stderr, "--json" in arguments)
     for name in SECRET_ENVS:
         out.hide(os.environ.get(name))
