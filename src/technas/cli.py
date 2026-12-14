@@ -192,7 +192,7 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
     lines += [""] + _tui.tree(style, str(root), [(f, "kept (already there)" if f in kept else "") for f in [MANIFEST] + [f for f, _ in files]])
     if created:
         where, python = directory, runtime == "python"
-        first = "livraison" if more and python else "42"
+        first = "livraison" if more else "42"
         tests = "python test_bot.py" if python else "node --test"
         hint = "(in the folder)" if python else "(in the folder, with technas installed in the project)"
         todo = [] if python else ["First: npm install technas   (the node package: the bot imports technas/bot)"]

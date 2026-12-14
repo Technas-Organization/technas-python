@@ -539,6 +539,26 @@ def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp
     assert "Each call gives back a new Reply" in source and 'Reply.text("first line\\nsecond line")' in source
 
 
+def test_the_node_model_written_by_this_command_is_the_one_of_the_node_package(tmp_path):
+    root = tmp_path / "noeud"
+    code, out, err, _ = _run(["init", str(root), "--runtime", "node", "--more"])
+    assert (code, err) == (0, "")
+    assert out.splitlines()[2:9] == [f"{root}/", "├─ technas.json", "├─ bot.mjs", "├─ boutique/", "│  └─ livraison.mjs",
+                                     "├─ bot.test.mjs", "├─ package.json"]
+    assert f'│ Try it here: technas run {root} --message "livraison"' in out.splitlines()
+    source = (root / "bot.mjs").read_text(encoding="utf-8")
+    for shown in ('new Bot("noeud"', 'from "./boutique/livraison.mjs"', "Timezone.AfricaLome", "Language.Fr", "bot.onCallStart(",
+                  "bot.onCallSpeech(", "bot.onCallEnd(", "bot.beforeReply(", "bot.onToolCall(", "bot.afterReply(", "bot.onUnknown(",
+                  "bot.instructions(", "CallReason.Silence", "NoAnswer.Unknown", "call.replace({ detail: Detail.Short })",
+                  "export const handle = bot.handle;"):
+        assert shown in source, shown
+    assert "__NAME__" not in source and "export function deliveryFees" in (root / "boutique" / "livraison.mjs").read_text(encoding="utf-8")
+    tests = (root / "bot.test.mjs").read_text(encoding="utf-8")
+    assert "bot.testCallSpeech(" in tests and "bot.testToolCall(" in tests and 'from "./bot.mjs"' in tests
+    package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    assert package["dependencies"] == {"technas": "^0.7.0"} and package["scripts"] == {"test": "node --test"}
+
+
 def test_the_complete_model_is_several_files_and_they_travel_in_the_archive(tmp_path):
     import io as _io
     import zipfile

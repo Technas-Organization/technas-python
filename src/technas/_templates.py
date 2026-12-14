@@ -693,243 +693,575 @@ REQUIREMENTS = """# The packages your bot needs, one per line, e.g.:
 """
 
 # ── node ─────────────────────────────────────────────────────────────────────────────────────
+# The models of the node package (its src/templates), copied as they are: the two commands write the
+# same bot. Raw strings: nothing in them is read by Python. Only __NAME__ is filled in.
 
-NODE = '''// Your WhatsApp bot, hosted by Technas.
+NODE = r'''// The code of your WhatsApp bot, hosted by Technas.
 //
-// First, in this folder:  npm install technas
-// Try it here:    technas run . --message "42"
-// Check it:       technas check .
-// Put it online:  technas deploy .
-// Everything:     technas guide
+//   technas run . --message "42"     try it on this machine: no key, nothing sent
+//   technas chat .                   talk to it on this machine, live
+//   technas deploy .                 put it in service
+//   technas guide                    everything else (or: technas init --more, for a complete example)
+import { Bot, Reply, t } from "technas/bot";
 
-import {{ Bot, Reply, t }} from "technas/bot";
+// "__NAME__" is how YOU call this bot on your Technas account: the name you give to `technas deploy`,
+// `technas invoke` and `technas logs`, and the one you write in a WhatsApp flow. People never see it.
+// Changing it then deploying creates ANOTHER bot: the old one stays in service.
+const bot = new Bot("__NAME__", {
+  fallback: "Un conseiller vous répond dans un instant.",   // what the person receives if this code fails or is too slow
+  timeout: 3,                                               // how long one answer may take, in seconds: 1 to 30 (6 at most with a tool)
+});
 
-const bot = new Bot("{name}", {{ fallback: "{fallback}", timeout: 3 }});
+// A person wrote to the bot. Return a Reply (or a string).
+bot.onMessage((message, ctx) => {
+  ctx.log("message", message.text);                         // shown by `technas logs`
+  return /^\d+$/.test(message.text.trim())
+    ? Reply.text(`Commande ${message.text.trim()} : ${orderState(message.text.trim())}.`)
+        .link("Suivre ma commande", { button: "Ouvrir", url: `https://example.com/c/${message.text.trim()}` })
+    : Reply.text("Bonjour ! Écrivez votre numéro de commande.");
+});
 
-bot.onMessage((message, ctx) =>
-  /^\\d+$/.test(message.text.trim())
-    ? Reply.text(`Commande ${{message.text.trim()}} : ${{orderState(message.text.trim())}}.`)
-        .link("Suivre ma commande", {{ button: "Ouvrir", url: `https://example.com/c/${{message.text.trim()}}` }})
-    : Reply.text("Bonjour ! Écrivez votre numéro de commande."));
-
-bot.tool("etat_commande", {{
+// A tool the AI of a flow may call. The arguments arrive checked and typed.
+bot.tool("etat_commande", {
   description: "L'état d'une commande, par son numéro.",
-  params: {{ numero: t.string("Le numéro de la commande") }},
-}}, ({{ numero }}, ctx) => ({{ numero, etat: orderState(numero) }}));
+  params: { numero: t.string("Le numéro de la commande") },
+}, ({ numero }) => ({ numero, etat: orderState(numero) }));
 
-function orderState(number) {{
-  // Replace with your own logic: a call to your API (name its host in network: […]), a computation…
+function orderState(number) {
+  // Replace with your own logic: a call to your API, a computation…
   return "en préparation";
-}}
+}
 
-// Technas calls handle(event, ctx): keep this line.
+// The one line Technas looks for. Keep it last.
 export const handle = bot.handle;
 '''
 
-NODE_MORE = '''// Your WhatsApp bot, hosted by Technas: every case, commented. Keep what you need.
+NODE_MORE = r'''// A complete WhatsApp bot hosted by Technas: one example of every case. Keep what you need.
 //
-// First, in this folder:  npm install technas
-// Try it here:    technas run . --message "Bonjour"
-//                 technas run . --message "42" --secret CLE_API=test
-//                 technas run . --choice oui        (the memory of the conversation is kept between two runs)
-//                 technas run . --tool chercher_produits --arg categorie=sacs --arg prix_max=20000
-// Its own tests:  node --test
-// Check it:       technas check .
-// Put it online:  technas deploy .   then   technas secrets set {name} CLE_API
-// Everything:     technas guide
-//
-// A bot can be several files and folders: import yours with a relative path (import … from "./boutique/x.mjs").
-// `technas deploy` sends the whole folder.
-//
-// On the server: Node 22. The clock is UTC, except ctx.now().
+//   technas chat .                            talk to it on this machine, live
+//   technas run . --message "livraison"       play one message; the memory is kept between two runs
+//   technas run . --choice oui                play a button
+//   technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
+//   technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
+//   technas run . --call-start                a person calls the number: the greeting
+//   technas run . --call-speech "Où est la commande 42 ?"          one turn of the call
+//   technas run . --call-end --reason silence                     the call is over
+//   technas run . --before-reply "horaires"   in a flow where our AI answers: before it does
+//   technas run . --tool-call frais_livraison --arg colis=12      our AI is about to ask your code something
+//   technas run . --after-reply "Elle part demain." --message "Où est ma commande ?"
+//   technas run . --unknown "Vous livrez sur Mars ?"              our AI has no answer
+//   node --test                               its tests (bot.test.mjs), on this machine
+//   technas check .                           everything deploy checks, nothing sent
+//   technas deploy .                          put it in service
+//   technas guide                             every class, command, limit and error
+import { Bot, Choice, Language, MissingSecret, Model, Reply, Say, Timezone, ToolResult, t } from "technas/bot";
 
-import {{ Bot, Language, Link, Reply, Timezone, ToolResult, t }} from "technas/bot";
+// A bot may be split over several files and folders: the whole folder travels with it.
+// Import your own files with a relative path and their extension, as here.
+import { deliveryFees, isOpen, OPENS, CLOSES } from "./boutique/livraison.mjs";
 
-const API = "https://api.example.com";
+// ---- The names this bot uses, written once ----------------------------------------------------------
+// A name typed twice is a mistake waiting to happen: give each one a constant, and use the constant.
 
-// The words of this bot, written once: the editor completes them, and a typing mistake shows at once.
-export const Step = Object.freeze({{ ADDRESS: "address" }});            // where a conversation is (kept in ctx.state)
-export const Pick = Object.freeze({{ YES: "oui", NO: "non" }});         // the buttons: shown and received with the same constant
-export const Secret = Object.freeze({{ API_KEY: "CLE_API" }});          // the secrets this code reads
+/** Where a conversation is. Kept in ctx.state between two messages of the same person. */
+export const Step = Object.freeze({ WaitingNumber: "waiting_number", WaitingConfirmation: "waiting_confirmation" });
+/** The buttons the bot offers: what Reply.choices shows, and what bot.onChoice answers. */
+export const Pick = Object.freeze({ Yes: "oui", No: "non" });
+/** The secrets the bot reads. Set each one with: technas secrets set <name of the bot> <SECRET> */
+export const Secret = Object.freeze({ OrdersApiKey: "CLE_API" });
+/** The tools the AI may call. */
+export const Tool = Object.freeze({ OrderState: "etat_commande", DeliveryFees: "frais_livraison" });
+/** How much one tool tells. */
+export const Detail = Object.freeze({ Short: "court", Full: "complet" });
+/** Why a voice call ended: what call.reason holds in bot.onCallEnd. */
+export const CallReason = Object.freeze({ Hangup: "hangup", Silence: "silence", Bot: "bot", Handoff: "handoff", Limit: "limit", Error: "error" });
+/** Why our AI has no answer: what message.reason holds in bot.onUnknown. */
+export const NoAnswer = Object.freeze({ Unknown: "unknown", Unavailable: "unavailable", NoCredits: "no_credits", Off: "off" });
+/** The most parcels our AI may quote alone; above, a person of the team writes the quote. */
+export const MOST_PARCELS = 10;
+/** The words a person may write, or say in a call, to reach one part of the bot. */
+const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande" });
+const HOURS = `Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`;
+const GREETINGS = Object.freeze(["bonjour", "salut", "hello"]);
+const MENU = `Écrivez votre numéro de commande, « ${Word.Delivery} », « ${Word.Hours} », « ${Word.Pay} » ou « ${Word.Adviser} ».`;
 
-// The name ("{name}"): how this bot is called on your account. It is the name you give to
-// `technas deploy`, `technas invoke`, `technas logs` and `technas remove`, and the one you write in a
-// WhatsApp flow ("fonction": "{name}"). The people who write to the bot never see it. If you change it
-// and deploy, you create ANOTHER bot: the old one stays online, with its secrets and its memory.
-export const bot = new Bot("{name}", {{
-  // fallback: the sentence the person receives when this code fails or answers too late.
-  fallback: "{fallback}",
+// ---- The bot ----------------------------------------------------------------------------------------
+
+// "__NAME__", the first thing given to Bot, is its name: how YOU call this bot on your Technas account.
+// It is the name you give to `technas deploy`, `technas invoke`, `technas logs` and `technas remove`,
+// and the one you write in a WhatsApp flow ("fonction": "__NAME__"). The people who write to the bot
+// never see it. If you change it and deploy again, you get ANOTHER bot: the old one stays in service,
+// with its secrets and its memory.
+export const bot = new Bot("__NAME__", {
+  // fallback: the sentence the person receives if this code fails or answers too late.
+  fallback: "Un conseiller vous répond dans un instant.",
+
   // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
   // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can
   // choose is 6, for the whole bot (messages included): the AI is waiting for the tool during a live
-  // conversation.
+  // conversation. The same limit of 6 holds for a bot that answers voice calls or steps in around our
+  // AI, as this one does further down.
   timeout: 5,
-  // timezone: the clock ctx.now() reads. Prefer a city (Timezone.EuropeParis): it follows summer time
-  // by itself. Timezone.offset(1) is a fixed distance from universal time: it never moves.
+
+  // timezone: where your customers are, to tell them the right time (ctx.now()). Prefer a city: it
+  // follows daylight saving time. Timezone.offset(1) is a fixed offset from universal time: it does not.
   timezone: Timezone.AfricaLome,
-  // language: the language of the bot. Your code finds it again in message.language.
+
+  // language: the language the bot writes dates and times in.
   language: Language.Fr,
-  // network: every address this code calls on the internet, without https:// and without a path.
+
+  // network: the addresses this code calls on the internet (your own API, for example). Names only.
   network: ["api.example.com"],
-}});
 
-export class OrderNotFound extends Error {{}}
+  // sdk: true puts the whole Technas package next to your code, so that ctx.technas can take a
+  // payment or ask our AI. Leave it out if you use neither: the bot is lighter.
+  sdk: true,
+});
 
-// The tests replace this function: they never call the real API.
-export const api = {{
-  async fetchOrder(number, ctx) {{
-    const response = await fetch(`${{API}}/orders/${{number}}`, {{
-      headers: {{ Authorization: `Bearer ${{ctx.secret(Secret.API_KEY)}}` }},     // read at the last moment
-      signal: AbortSignal.timeout(Math.max(500, (ctx.remaining() - 0.5) * 1000)),  // never longer than what is left
-    }});
-    if (response.status === 404) throw new OrderNotFound(number);
-    if (!response.ok) throw new Error(`order API answered ${{response.status}}`);
-    return response.json();
-  }},
-}};
+// ---- A person wrote ---------------------------------------------------------------------------------
+// This function receives each message. It gives back a Reply, or simply a text.
+// If it fails, the person receives the fallback above.
 
-// ── Messages ────────────────────────────────────────────────────────────────────────────────
-
-bot.onMessage(async (message, ctx) => {{
+bot.onMessage(async (message, ctx) => {
   const text = message.text.trim();
-  ctx.log("message from", message.name || "someone");      // shown by `technas logs`; never log a secret
+  const word = text.toLowerCase();
+  ctx.log("message from", message.sender, text);            // a line you read with `technas logs`. Never write a secret in it.
 
-  // A conversation in two steps. Step 2: the bot asked for an address, this message is the answer.
-  // ctx.state is the memory of THIS conversation: change it in place, it is kept for the next message.
-  if (ctx.state.step === Step.ADDRESS) {{
-    for (const key of Object.keys(ctx.state)) delete ctx.state[key];   // the conversation is over: forget everything
-    return Reply.text(`Merci ${{message.name}} ! Livraison prévue à l'adresse : ${{text}}.`);
-  }}
+  // A conversation in two messages. First message below (« livraison »): the bot asks a question and
+  // REMEMBERS where it is. Second message here: ctx.state is found as it was left.
+  if (ctx.state.step === Step.WaitingNumber) {
+    if (!/^\d+$/.test(text)) return "Je n'ai pas reconnu ce numéro. Écrivez seulement les chiffres de la commande.";
+    ctx.state = { step: Step.WaitingConfirmation, order: text };
+    // Buttons: 1 to 3, always last in the reply. The one the person picks arrives in bot.onChoice below.
+    return Reply.choices(`On vous livre la commande ${text} ?`, new Choice(Pick.Yes, "Oui, livrez-moi"), new Choice(Pick.No, "Non merci"));
+  }
 
-  // One text. ctx.now() is the time it is for the person (the time zone of the bot).
-  if (["bonjour", "salut", "hello"].includes(text.toLowerCase())) {{
-    const hour = Number(ctx.now().format({{ hour: "numeric", hour12: false }}));
-    return Reply.text(`${{hour >= 18 ? "Bonsoir" : "Bonjour"}} ${{message.name}} ! Écrivez votre numéro de commande.`);
-  }}
+  // One text.
+  if (GREETINGS.includes(word)) return `Bonjour ${message.name} ! ${MENU}`;
 
-  // Hand over to a person of your team: this ends the reply.
-  if (["conseiller", "humain"].includes(text.toLowerCase())) {{
-    return Reply.handoff("Je vous mets en relation avec un conseiller.");
-  }}
+  // First message of the conversation: ask, and remember where we are.
+  if (word === Word.Delivery) {
+    ctx.state.step = Step.WaitingNumber;
+    return Reply.text("Quel est le numéro de la commande à livrer ?");
+  }
 
-  // Returning a string is the same as Reply.text(string).
-  if (!/^\\d+$/.test(text)) return "Je n'ai pas compris. Écrivez votre numéro de commande, ou « conseiller ».";
+  // The time it is for your customers (the server itself lives in universal time).
+  if (word === Word.Hours) {
+    const now = ctx.now();                                  // .hour, .minute, .weekday (1 Monday to 7 Sunday), .format()
+    // Each .text(…) is a SEPARATE WhatsApp message: the person receives two here, in this order.
+    // For ONE message on two lines, write one Reply.text with a line break: Reply.text("Line one\nLine two").
+    // Each call gives back a NEW Reply and leaves the one before untouched: keep what it returns.
+    return Reply.text(`Il est ${now.format({ timeStyle: "short" })}. La boutique est ${isOpen(now) ? "ouverte" : "fermée"}.`)
+      .text(HOURS);
+  }
 
-  // An outbound call with a secret, and an error caught: YOU choose what the person reads.
-  let order;
-  try {{
-    order = await api.fetchOrder(text, ctx);
-  }} catch (error) {{
-    if (error instanceof OrderNotFound) return Reply.text(`Je ne trouve pas la commande ${{text}}. Vérifiez le numéro.`);
-    ctx.log("order API failed:", error.name);
-    return Reply.text("Notre service de commandes ne répond pas.").handoff("Je préviens un conseiller.");
-  }}
+  // Give the conversation to a person of your team. Nothing can follow in the reply.
+  if (word === Word.Adviser) return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.");
 
-  // Several things in one reply: a text, a link, then a question with buttons. The buttons end the reply.
-  // Each .text(…) is a separate WhatsApp message, sent in this order (each call gives back a new Reply).
-  // For ONE message on two lines, write one text with a line break: Reply.text("first line\\nsecond line").
-  ctx.state.order = text;                                   // remembered for the answer to the question
-  return Reply.text(`Commande ${{text}} : ${{order.etat}}.`)
-    .link("Suivre ma commande", {{ button: "Ouvrir", url: `https://example.com/c/${{text}}` }})
-    .choices("On vous la livre à domicile ?", {{ [Pick.YES]: "Oui", [Pick.NO]: "Non" }});
-}});
+  try {
+    // Technas inside the bot: ctx.technas is the Technas client, already connected with your account
+    // (the bot is built with sdk: true; `technas deploy` stores the key). Here, a payment link…
+    if (word === Word.Pay) {
+      const payment = await ctx.technas.pay.payments.create({
+        amount: 5000,                                       // 5 000 FCFA
+        reference: `commande-${message.sender}-${ctx.now().isoDate}`,
+        customer: { email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` },
+        returnUrl: "https://example.com/merci",
+      });
+      return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
+    }
 
-// Step 1 of the two-step conversation: ask, and remember what we wait for.
-bot.onChoice(Pick.YES, (message, ctx) => {{
-  ctx.state.step = Step.ADDRESS;
-  return Reply.text(`Très bien. À quelle adresse livrer la commande ${{ctx.state.order ?? ""}} ?`);
-}});
+    // … and an answer written by the Technas AI (paid with your AI credits, like any call of your account).
+    if (word.startsWith(Word.Question)) {
+      const { content } = await ctx.technas.llm.chat({
+        model: Model.FAST,                                  // Model.FAST, Model.BALANCED or Model.EXPERT
+        messages: [
+          { role: "system", content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
+          { role: "user", content: text.slice(Word.Question.length) },
+        ],
+      });
+      return content;
+    }
 
-bot.onChoice(Pick.NO, (message, ctx) => {{
-  for (const key of Object.keys(ctx.state)) delete ctx.state[key];
-  return Reply.text("Entendu, elle vous attend en boutique.");
-}});
+    // An order number: ask your own API, with a secret, in the time that is left.
+    if (/^\d+$/.test(text)) {
+      const order = await fetchOrder(text, ctx);
+      return Reply.text(`Commande ${order.numero} : ${order.etat}.`)
+        .link("Suivre ma commande", { button: "Ouvrir", url: order.url });   // 2 links at most, https only
+    }
+  } catch (error) {
+    // An error you catch lets YOU choose what the person reads, instead of the fallback.
+    if (error instanceof MissingSecret) ctx.log("a secret is missing, run:", error.command);
+    else ctx.log("a call failed:", error.message);
+    return Reply.text("Je n'y arrive pas pour le moment.").handoff("Un conseiller prend le relais.");
+  }
 
-// ── Tools: what the AI of a flow may call ───────────────────────────────────────────────────
+  return MENU;
+});
 
-bot.tool("etat_commande", {{
-  description: "L'état d'une commande, par son numéro.",
-  params: {{ numero: t.string("Le numéro de la commande") }},
-}}, async ({{ numero }}, ctx) => {{
-  try {{
-    return {{ numero, etat: (await api.fetchOrder(numero, ctx)).etat }};
-  }} catch (error) {{
-    if (error instanceof OrderNotFound) return {{ numero, erreur: "commande introuvable" }};
-    throw error;
-  }}
-}});
+// ---- The person picked a button ---------------------------------------------------------------------
+// One function per button: no `if` on message.choice. A button without a function arrives in onMessage.
 
-const CATALOGUE = [
-  {{ nom: "Sac wax", categorie: "sacs", prix: 15000, stock: 4 }},
-  {{ nom: "Sac cuir", categorie: "sacs", prix: 45000, stock: 0 }},
-  {{ nom: "Robe bogolan", categorie: "robes", prix: 30000, stock: 2 }},
-];
+bot.onChoice(Pick.Yes, (message, ctx) => {
+  const { order } = ctx.state;
+  ctx.clearState();                                         // the conversation is over: forget it
+  return order ? `C'est noté : la commande ${order} part en livraison.` : `Quelle commande ? Écrivez « ${Word.Delivery} ».`;
+});
 
-bot.tool("chercher_produits", {{
-  description: "Les produits de la boutique dans une catégorie, avec leur prix en francs CFA.",
-  params: {{
-    categorie: t.enum(["robes", "chaussures", "sacs"], "La catégorie demandée"),
-    prix_max: t.integer("Le prix maximum, en francs CFA").optional(),
-    en_stock: t.boolean("Ne garder que les produits disponibles").optional(),
-  }},
-}}, ({{ categorie, prix_max, en_stock = true }}) => {{
-  const produits = CATALOGUE.filter((p) => p.categorie === categorie && (prix_max == null || p.prix <= prix_max)
-    && (p.stock > 0 || !en_stock));
-  // ToolResult: what the AI reads, plus up to 2 links sent as buttons.
-  return new ToolResult({{ produits }}, {{
-    links: [new Link("Toute la boutique", {{ button: "Voir", url: `https://example.com/boutique/${{categorie}}` }})],
-  }});
-}});
+bot.onChoice(Pick.No, (message, ctx) => {
+  ctx.clearState();
+  return "Très bien, la commande vous attend en boutique.";
+});
 
-// Technas calls handle(event, ctx): keep this line.
+// ---- What our AI may ask your code ------------------------------------------------------------------
+// In a WhatsApp flow where our AI answers, it may call these functions to learn something. What it sends
+// arrives checked, with the right type. Give back a text, an object, a list, or a ToolResult.
+
+bot.tool(Tool.OrderState, {
+  description: "L'état d'une commande, par son numéro. À appeler dès qu'une personne demande où en est sa commande.",
+  params: {
+    numero: t.string("Le numéro de la commande, en chiffres"),
+    detail: t.enum(Object.values(Detail), "Le niveau de détail attendu").default(Detail.Short),   // one of these, Detail.Short when left out
+  },
+}, async ({ numero, detail }, ctx) => {
+  try {
+    const order = await fetchOrder(numero, ctx);
+    const content = detail === Detail.Full ? order : { numero: order.numero, etat: order.etat };
+    // A ToolResult adds links, sent to the person as buttons under the answer of the AI.
+    return new ToolResult(content).link("Suivre ma commande", { button: "Ouvrir", url: order.url });
+  } catch (error) {
+    ctx.log("order lookup failed:", error.message);
+    return { erreur: "La commande est illisible pour le moment : proposer un conseiller." };
+  }
+});
+
+bot.tool(Tool.DeliveryFees, {
+  description: "Les frais de livraison vers une ville, en francs CFA.",
+  params: {
+    ville: t.string("La ville de livraison"),
+    express: t.boolean("Livraison dans la journée").optional(),     // may be left out: undefined
+    colis: t.integer("Le nombre de colis").default(1),              // may be left out: 1
+  },
+}, ({ ville, express, colis }) => deliveryFees(ville, { express, parcels: colis }));
+
+// ---- A person calls the number ----------------------------------------------------------------------
+// The same bot answers when a person CALLS the WhatsApp number instead of writing. A voice speaks for
+// the bot: each time the caller says something, your function gives back the sentence the voice says.
+// Voice calls are opened account by account by Technas; until yours is open, play them here:
+//   technas run . --call-speech "Où est la commande 42 ?"
+// The voice is a model: it says your sentence, and may change a word. Do not count on a word-for-word
+// reading.
+
+// The call starts: this function gives the first sentence the voice says, and nothing else (3 to 400
+// characters). Without it, the voice says the greeting of Technas.
+bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande."));
+
+// The caller said something: this function gives what the voice answers. turn.text is what was said.
+// It must give back a Say (or simply a text) every time: a call is never left silent.
+bot.onCallSpeech((turn, ctx) => {
+  const said = turn.text.toLowerCase();
+  ctx.log("call", turn.id, "turn", turn.turn, "after", turn.elapsed, "s");   // turn.turn counts from 1; turn.elapsed is in seconds
+
+  // Give the call to your team: the voice says the sentence, the call ends, your team is told.
+  // The call is NOT passed to another phone.
+  if (said.includes(Word.Adviser)) return new Say("Je préviens l'équipe, on vous rappelle très vite.").handoff();
+
+  // End the call: the voice says the sentence, then hangs up.
+  if (said.includes(Word.Goodbye)) return new Say("Merci de votre appel, à bientôt.").hangup();
+
+  const number = said.match(/\d+/)?.[0];
+  if (number) {
+    ctx.state.order = number;                               // the SAME memory as the written messages of this person
+    // Say it, AND write it: .text and .link send WhatsApp messages to the caller during the call
+    // (3 at most, 2 links at most). A phone number or an address is better read than heard.
+    return new Say(`La commande ${number} est en préparation. Je vous envoie le suivi sur WhatsApp.`)
+      .text(`Le suivi de la commande ${number} :`)
+      .link("Suivre ma commande", { button: "Ouvrir", url: `https://example.com/c/${number}` });
+  }
+
+  // A simple text is enough: it is the same as new Say("…").
+  return `Je n'ai pas compris. Dites le numéro de votre commande, ou demandez un ${Word.Adviser}.`;
+});
+
+// The call is over: this function may write to the caller on WhatsApp (up to 3 texts and links), or
+// give back nothing to send nothing. call.reason says why it ended (the CallReason names above);
+// call.duration is in seconds. A long silence does not arrive during the call: it ends it, and
+// arrives here as CallReason.Silence.
+bot.onCallEnd((call, ctx) => {
+  if (call.reason === CallReason.Silence) return "Nous ne vous avons pas entendu. Écrivez-nous ici, nous vous répondons.";
+  if (call.reason === CallReason.Handoff) return undefined; // the team already knows: nothing more to send
+  const order = ctx.state.order ? ` Votre commande ${ctx.state.order} est suivie ici.` : "";
+  return Reply.text(`Merci pour votre appel (${call.duration} s).${order}`);
+});
+
+// ---- When our AI answers, your code keeps a say -----------------------------------------------------
+// In a WhatsApp flow where our AI answers and calls the functions above (aiWithFunctions(bot)), the
+// four functions below let your code step in: before the AI, when it calls one of your functions,
+// after it wrote its answer, and when it has no answer. Each one may give back nothing: then our AI
+// goes on as if the function was not there.
+
+// instructions: what you ask of our AI, in your words. They are ADDED after the rules of Technas.
+// They never replace them: the rules of Technas are not shown and cannot be changed. Once per bot,
+// 2,000 characters at most.
+bot.instructions("Vouvoie toujours. Réponds en deux phrases au plus. Ne parle jamais de la concurrence.");
+
+// Before our AI answers: this function may answer in its place. Give back a Reply (or a text): the
+// person receives it, the AI is not asked, no AI credit is spent. Give back nothing: the AI answers.
+bot.beforeReply((message, ctx) => {
+  if (message.text.trim().toLowerCase() === Word.Hours) return Reply.text(HOURS);
+  return undefined;                                         // everything else: our AI answers
+});
+
+// Our AI is about to call one of the functions above (call.tool is its name, call.arguments what the
+// AI chose): this function allows it, refuses it, or changes what it is called with.
+// If this function fails or is too slow, the call is NOT made: a guard that falls lets nothing through.
+bot.onToolCall((call, ctx) => {
+  if (call.tool === Tool.DeliveryFees && call.arguments.colis > MOST_PARCELS) {
+    // Refused: the AI reads this sentence (300 characters at most) and answers the person with it in mind.
+    return call.deny(`Au-delà de ${MOST_PARCELS} colis, un conseiller établit le devis.`);
+  }
+  if (call.tool === Tool.OrderState && call.arguments.detail === Detail.Full) {
+    // Changed: what you give is laid OVER what the AI chose. Here `detail` changes and `numero` stays.
+    return call.replace({ detail: Detail.Short });
+  }
+  return call.allow();                                      // allowed as the AI asked; giving back nothing allows too
+});
+
+// Our AI wrote its answer (reply.text): this function may send something else in its place.
+// reply.question is what the person asked; reply.tools lists the functions the AI called to answer.
+// Give back nothing: the answer is sent as it is.
+bot.afterReply((reply, ctx) => {
+  const aboutAnOrder = reply.tools.includes(Tool.OrderState) || reply.question.toLowerCase().includes(Word.Order);
+  if (!aboutAnOrder) return undefined;
+  return `${reply.text}\n\nUne question sur cette commande ? Écrivez « ${Word.Adviser} ».`;
+});
+
+// Our AI has no answer (message.reason says why: the NoAnswer names above). This function may take
+// over with a Reply. Give back nothing: Technas hands the conversation to your team with its own sentence.
+bot.onUnknown((message, ctx) => {
+  if (message.reason !== NoAnswer.Unknown) return undefined; // the AI is off or out of credits: Technas hands over
+  return Reply.text("Je n'ai pas la réponse à cette question.").handoff("Un conseiller vous répond ici.");
+});
+
+// ---- Your own API -----------------------------------------------------------------------------------
+
+async function fetchOrder(number, ctx) {
+  const key = ctx.secret(Secret.OrdersApiKey);              // set with `technas secrets set`; fails with MissingSecret otherwise
+  const response = await fetch(`https://api.example.com/orders/${encodeURIComponent(number)}`, {
+    headers: { Authorization: `Bearer ${key}` },
+    // Stop a little before Technas does: the person then reads YOUR sentence, not the fallback.
+    signal: AbortSignal.timeout(Math.max(200, (ctx.remaining() - 0.5) * 1000)),
+  });
+  if (!response.ok) throw new Error(`the API answered ${response.status}`);
+  const order = await response.json();
+  return { numero: number, etat: String(order.etat), url: `https://example.com/c/${encodeURIComponent(number)}` };
+}
+
+// The one line Technas looks for. Keep it last.
 export const handle = bot.handle;
 '''
 
-NODE_TEST = '''// The tests of the bot: no key, no network.   node --test
+NODE_SHOP = r'''// A second file of the bot. The whole folder travels when you deploy: split your code as you like,
+// in files and in folders, and import them with a relative path and their extension:
+//
+//   import { deliveryFees } from "./boutique/livraison.mjs";      (from bot.mjs)
+//
+// Nothing here knows about Technas: plain functions, easy to test alone.
 
+/** The hours of the shop, from Monday to Saturday. */
+export const OPENS = 8;
+export const CLOSES = 18;
+const SATURDAY = 6;
+
+/** The currency the fees are counted in. */
+export const CURRENCY = "XOF";
+const FEES = Object.freeze({ Standard: 1000, Express: 2000 });
+
+/**
+ * Is the shop open at this moment? `now` is what ctx.now() gives: the time it is for your customers.
+ *
+ * @param {{ weekday: number, hour: number }} now weekday: 1 Monday to 7 Sunday
+ */
+export function isOpen(now) {
+  return now.weekday <= SATURDAY && now.hour >= OPENS && now.hour < CLOSES;
+}
+
+/**
+ * The delivery fees to a city.
+ *
+ * @param {string} city
+ * @param {{ express?: boolean, parcels?: number }} [options]
+ */
+export function deliveryFees(city, { express = false, parcels = 1 } = {}) {
+  return { ville: city, frais: (express ? FEES.Express : FEES.Standard) * parcels, devise: CURRENCY };
+}
+'''
+
+NODE_TEST = r'''// The tests of the bot, on this machine: no network, no key, nothing sent.   node --test
 import assert from "node:assert/strict";
-import {{ test }} from "node:test";
+import { afterEach, test } from "node:test";
 
-import {{ api, bot, OrderNotFound, Pick, Secret, Step }} from "./bot.mjs";
+import { CallReason, Detail, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
-const secrets = {{ [Secret.API_KEY]: "test" }};
+// The value a test gives to the secret of the bot: never a real one.
+const SECRETS = { [Secret.OrdersApiKey]: "test" };
 
-api.fetchOrder = async (number, ctx) => {{      // the tests never call the real API
-  ctx.secret(Secret.API_KEY);
-  if (number === "404") throw new OrderNotFound(number);
-  return {{ numero: number, etat: "expédiée" }};
-}};
+// The bot calls an API: the tests answer in its place.
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; });
+const api = (status, body) => { globalThis.fetch = async () => new Response(JSON.stringify(body), { status }); };
 
-test("a greeting", async () => {{
-  const turn = await bot.testMessage("Bonjour", {{ name: "Awa" }});
-  assert.match(turn.reply.texts[0], /Awa/);
-}});
+test("a greeting is answered with one text", async () => {
+  const { reply } = await bot.testMessage("Bonjour", { name: "Awa" });
+  assert.equal(reply.texts.length, 1);
+  assert.ok(reply.texts[0].startsWith("Bonjour Awa"));
+});
 
-test("an order, then a delivery in two steps", async () => {{
-  let turn = await bot.testMessage("42", {{ secrets }});
-  assert.match(turn.reply.texts[0], /expédiée/);
-  assert.deepEqual(turn.state, {{ order: "42" }});
+test("a conversation in two turns, then a button", async () => {
+  let turn = await bot.testMessage("livraison");
+  assert.deepEqual(turn.state, { step: Step.WaitingNumber });
 
-  turn = await bot.testMessage("Oui", {{ choice: Pick.YES, state: turn.state }});   // the same person picks « Oui »
-  assert.equal(turn.state.step, Step.ADDRESS);
+  turn = await bot.testMessage("42", { state: turn.state });            // the memory of the first turn
+  assert.deepEqual(turn.reply.options.map((choice) => choice.id), [Pick.Yes, Pick.No]);
+  assert.deepEqual(turn.state, { step: Step.WaitingConfirmation, order: "42" });
 
-  turn = await bot.testMessage("12 rue du Commerce, Lomé", {{ state: turn.state }});
-  assert.match(turn.reply.texts[0], /12 rue du Commerce/);
-  assert.deepEqual(turn.state, {{}});                                            // the bot forgot the conversation
-}});
+  turn = await bot.testMessage("Oui, livrez-moi", { choice: Pick.Yes, state: turn.state });
+  assert.equal(turn.reply.texts[0], "C'est noté : la commande 42 part en livraison.");
+  assert.deepEqual(turn.state, {});                                     // forgotten
+});
 
-test("the tools", async () => {{
-  const result = await bot.testTool("chercher_produits", {{ categorie: "sacs", prix_max: 20000 }});
-  assert.deepEqual(result.content.produits.map((p) => p.nom), ["Sac wax"]);
-}});
+test("the opening hours follow the local time", async () => {
+  const noon = await bot.testMessage("horaires", { now: new Date("2026-12-14T12:00:00Z") });   // a Monday, noon in Lomé
+  assert.ok(noon.reply.texts[0].endsWith("La boutique est ouverte."));
+  const night = await bot.testMessage("horaires", { now: new Date("2026-12-14T23:00:00Z") });
+  assert.ok(night.reply.texts[0].endsWith("La boutique est fermée."));
+  assert.equal(night.reply.texts.length, 2);
+});
+
+test("an order number is read at the API, and a link follows", async () => {
+  api(200, { etat: "expédiée" });
+  const { reply } = await bot.testMessage("42", { secrets: SECRETS });
+  assert.equal(reply.texts[0], "Commande 42 : expédiée.");
+  assert.equal(reply.links[0].url, "https://example.com/c/42");
+});
+
+test("when the API fails, or the secret is missing, the person is handed to the team", async () => {
+  api(500, {});
+  assert.ok((await bot.testMessage("42", { secrets: SECRETS })).reply.handsOff);
+  assert.ok((await bot.testMessage("42")).reply.handsOff);              // no secret: MissingSecret, caught by the bot
+});
+
+test("the Technas SDK inside the bot: a payment link, and an answer of the AI", async () => {
+  // A fake client stands for ctx.technas: nothing is called, nothing is charged.
+  const asked = [];
+  const technas = {
+    pay: { payments: { create: async (input) => { asked.push(input); return { checkoutUrl: "https://pay.example.com/p/1" }; } } },
+    llm: { chat: async ({ messages }) => ({ content: `Réponse à : ${messages.at(-1).content}` }) },
+  };
+  const paid = await bot.testMessage("payer", { technas, name: "Awa" });
+  assert.equal(paid.reply.links[0].url, "https://pay.example.com/p/1");
+  assert.deepEqual([asked[0].amount, asked[0].customer.name, asked[0].customer.phone], [5000, "Awa", "+22890000000"]);
+
+  const answered = await bot.testMessage("question Livrez-vous à Kpalimé ?", { technas });
+  assert.deepEqual(answered.reply.texts, ["Réponse à : Livrez-vous à Kpalimé ?"]);
+});
+
+test("« conseiller » hands over", async () => {
+  assert.ok((await bot.testMessage("conseiller")).reply.handsOff);
+});
+
+test("the tools", async () => {
+  api(200, { etat: "expédiée" });
+  const state = await bot.testTool(Tool.OrderState, { numero: "42" }, { secrets: SECRETS });
+  assert.deepEqual(state.content, { numero: "42", etat: "expédiée" });
+  assert.equal(state.links.length, 1);
+
+  const fees = await bot.testTool(Tool.DeliveryFees, { ville: "Lomé", express: true, colis: 2 });
+  assert.deepEqual(fees.content, { ville: "Lomé", frais: 4000, devise: "XOF" });
+  await assert.rejects(bot.testTool(Tool.DeliveryFees, {}), /`ville` is required/);
+});
+
+test("the second file of the bot is plain code, tested alone", () => {
+  assert.equal(deliveryFees("Kpalimé").frais, 1000);
+  assert.ok(isOpen({ weekday: 1, hour: 9 }) && !isOpen({ weekday: 7, hour: 9 }));
+});
+
+test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff, a hangup", async () => {
+  const start = await bot.testCallStart();
+  assert.ok(start.say.sentence.startsWith("Bonjour"));
+
+  const turn = await bot.testCallSpeech("Où est la commande 42 ?", { state: start.state });
+  assert.ok(turn.say.sentence.includes("La commande 42"));
+  assert.equal(turn.say.ending, null);                                  // the call goes on
+  assert.equal(turn.say.links[0].url, "https://example.com/c/42");      // sent on WhatsApp during the call
+  assert.deepEqual(turn.state, { order: "42" });                        // the same memory as written messages
+
+  assert.ok((await bot.testCallSpeech("Je veux un conseiller")).say.handsOff);
+  assert.ok((await bot.testCallSpeech("Merci, au revoir")).say.hangsUp);
+  assert.equal((await bot.testCallSpeech("euh")).say.actions.length, 0);    // never silent: a sentence all the same
+});
+
+test("after the call: a message, a word about the silence, or nothing", async () => {
+  const ended = await bot.testCallEnd({ reason: CallReason.Hangup, duration: 95, turns: 6, state: { order: "42" } });
+  assert.deepEqual(ended.reply.texts, ["Merci pour votre appel (95 s). Votre commande 42 est suivie ici."]);
+  const silent = await bot.testCallEnd({ reason: CallReason.Silence, duration: 30 });
+  assert.ok(silent.reply.texts[0].startsWith("Nous ne vous avons pas entendu"));
+  const handed = await bot.testCallEnd({ reason: CallReason.Handoff, turns: 2 });
+  assert.ok(handed.passed && handed.reply === null);                            // nothing is sent
+});
+
+test("before our AI answers: the bot answers the hours itself, and leaves the rest to the AI", async () => {
+  const before = await bot.testBeforeReply("Horaires");
+  assert.deepEqual(before.reply.texts, ["Nous ouvrons du lundi au samedi, de 8 h à 18 h."]);
+  assert.ok((await bot.testBeforeReply("Où est ma commande ?")).passed);        // the AI answers
+});
+
+test("our AI calls a function: allowed, refused with a reason, or called with something else", async () => {
+  const allowed = await bot.testToolCall(Tool.DeliveryFees, { ville: "Lomé", colis: MOST_PARCELS });
+  assert.ok(allowed.passed);
+  const denied = await bot.testToolCall(Tool.DeliveryFees, { ville: "Lomé", colis: MOST_PARCELS + 2 });
+  assert.deepEqual([denied.decision, denied.reason], ["deny", `Au-delà de ${MOST_PARCELS} colis, un conseiller établit le devis.`]);
+  // call.replace lays what the bot gives over what the AI chose: `numero` stays, `detail` changes.
+  const replaced = await bot.testToolCall(Tool.OrderState, { numero: "42", detail: Detail.Full });
+  assert.deepEqual([replaced.decision, replaced.arguments], ["replace", { numero: "42", detail: Detail.Short }]);
+});
+
+test("our AI wrote its answer: one line is added when it is about an order, sent as it is otherwise", async () => {
+  const looked = await bot.testAfterReply("Elle part demain.", { tools: [Tool.OrderState] });     // the AI read the order
+  assert.ok(looked.reply.texts[0].startsWith("Elle part demain.") && looked.reply.texts[0].includes("conseiller"));
+  const asked = await bot.testAfterReply("Elle part demain.", { question: "Où est ma commande ?" });   // the person spoke of one
+  assert.deepEqual(asked.reply.texts, looked.reply.texts);
+  assert.ok((await bot.testAfterReply("Bonjour !")).passed);                    // unchanged
+});
+
+test("our AI has no answer: the bot hands over itself, or lets Technas do it", async () => {
+  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?")).reply.handsOff);
+  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?", { reason: NoAnswer.Unknown })).reply.handsOff);
+  for (const reason of [NoAnswer.Unavailable, NoAnswer.NoCredits, NoAnswer.Off]) {
+    assert.ok((await bot.testUnknown("Bonjour", { reason })).passed, reason);   // the handoff of Technas is sent
+  }
+});
+
+test("what Technas receives: the events of the handlers, and the instructions", () => {
+  const manifest = bot.manifest();
+  for (const event of ["call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
+    assert.ok(manifest.evenements.includes(event), event);
+  }
+  assert.ok(bot.hasInstructions);
+  assert.ok(manifest.delai_s <= 6);                                             // the most for a bot that answers calls
+});
 '''
 
 PACKAGE_JSON = """{{
   "name": "{name}",
   "private": true,
   "type": "module",
+  "scripts": {{
+    "test": "node --test"
+  }},
   "dependencies": {{
-    "technas": "^0.6.1"
+    "technas": "^0.7.0"
   }}
 }}
 """
@@ -945,7 +1277,8 @@ def files(runtime: str, name: str, more: bool) -> Tuple[str, List[Tuple[str, str
             written += [("boutique/__init__.py", PYTHON_SHOP_INIT), ("boutique/livraison.py", PYTHON_SHOP),
                         ("test_bot.py", PYTHON_TEST), ("requirements.txt", REQUIREMENTS)]
         return "bot.py", written + [(".gitignore", GITIGNORE)]
-    written = [("bot.mjs", (NODE_MORE if more else NODE).format(**fill))]
+    written = [("bot.mjs", (NODE_MORE if more else NODE).replace("__NAME__", name))]
     if more:
-        written += [("bot.test.mjs", NODE_TEST.format(**fill)), ("package.json", PACKAGE_JSON.format(**fill))]
+        written += [("boutique/livraison.mjs", NODE_SHOP), ("bot.test.mjs", NODE_TEST.replace("__NAME__", name)),
+                    ("package.json", PACKAGE_JSON.format(**fill))]
     return "bot.mjs", written + [(".gitignore", GITIGNORE + "node_modules/\n")]
