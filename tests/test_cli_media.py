@@ -324,7 +324,7 @@ def test_the_complete_model_reads_a_file_and_sends_two(tmp_path):
     assert _lines(_run(["run", str(root), "--media", str(photo), "--message", "Ma facture"])[1])[:3] == [
         "Test › [image photo.jpg · 2.0 KB] Ma facture",
         # 0.13.0: a photo is a receipt the bot keeps at its own API; without CLE_API here, the person still gets an answer.
-        "Bot › Je n'arrive pas à garder ce reçu pour le moment. Pouvez-vous le renvoyer dans un instant ?", "      replying to local"]
+        "Bot › Je n'ai pas pu enregistrer ce reçu. Pouvez-vous l'envoyer à nouveau ?", "      replying to local"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

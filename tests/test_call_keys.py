@@ -241,11 +241,11 @@ def test_run_refuses_a_wrong_entry(tmp_path, argv, said):
 def test_check_says_who_answers_the_keys(tmp_path):
     code, out, _, _ = _run(["check", str(_folder(tmp_path))])
     assert code == 0
-    assert "  calls     your code answers each turn (on_call_speech)" in out
-    assert "  keypad    your code answers the keys the caller types (on_call_keys)" in out
+    assert "your code answers each turn (on_call_speech) and the keys pressed (on_call_keys)" in out
     (tmp_path / "x").mkdir()
     without = _folder(tmp_path / "x", KEYS_BOT.replace("@bot.on_call_keys\n", ""))
-    assert "keypad" not in _run(["check", str(without)])[1]
+    out = _run(["check", str(without)])[1]
+    assert "your code answers each turn (on_call_speech)\n" in out and "on_call_keys" not in out
 
 
 def test_invoke_sends_the_keys_to_the_version_in_service():
@@ -288,8 +288,8 @@ def test_the_guide_tells_the_keys_and_the_ai_call_as_it_now_is():
 def test_the_complete_model_shows_a_keypad_and_two_media_cases():
     model = _templates.PYTHON_MORE
     for shown in ("@bot.on_call_keys", "def keys_typed(entry: CallKeys, ctx: Context) -> Say:", "KeysEnd.TERMINATOR",
-                  "entry.digits", "tapez le numéro de votre commande, puis dièse", "technas run . --call-keys 42",
-                  "ctx.technas.speech.transcribe(", "keep_receipt(", "Reçu bien gardé"):
+                  "entry.digits", "ou votre numéro de commande, puis dièse", "technas run . --call-keys 42",
+                  "ctx.technas.speech.transcribe(", "keep_receipt(", "Reçu enregistré"):
         assert shown in model, shown
     assert 'ctx.log("call", entry.id, "keys:", len(entry.keys)' in model and "entry.keys)" not in model.replace("len(entry.keys)", "")
     tests = _templates.PYTHON_TEST

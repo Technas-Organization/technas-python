@@ -410,7 +410,7 @@ def received(message: Message, ctx: Context) -> Reply:
         return Reply.text("Je n'arrive pas à lire ce fichier. Pouvez-vous le renvoyer ?").quote(message)
     if media.kind == MediaKind.IMAGE:                     # a receipt: Technas erases it after 24 hours, keep it
         number = keep_receipt(data, media.mime, ctx)      # your own API (urllib, httpx…), with ctx.secret("…")
-        return Reply.text(f"Reçu bien gardé, sous le numéro {number}. Merci !").quote(message)
+        return Reply.text(f"Reçu enregistré (n° {number}). Merci, nous le vérifions.").quote(message)
     if media.kind == MediaKind.AUDIO:                     # a voice note: written down, then answered as a text
         heard = ctx.technas.speech.transcribe(data, filename=media.name or "note.ogg", content_type=media.mime,
                                               language=Language.FR)
@@ -593,7 +593,7 @@ def keys_typed(entry: CallKeys, ctx: Context) -> Say:                   # the ca
     if entry.keys == "0":                                               # entry.keys: "1234", without the ending #
         return Say("Je préviens l'équipe, on vous rappelle.").handoff()
     if not entry.digits:
-        return Say("Pour une commande, le 1. Ou tapez son numéro, puis dièse.")   # the keypad prompt
+        return Say("Pour une commande, le 1 ; ou votre numéro de commande, puis dièse.")   # the keypad prompt
     return Say(f"La commande {entry.digits} part demain.")              # the same Say as on_call_speech
 
 @bot.on_call_end
@@ -862,7 +862,7 @@ ok · local · 1 ms
 | `--after-reply "…"` | `AI › …`, then `Bot › …` (what replaces it), or `sent as it is` |
 | `--unknown "…"` | `Test › …`, `AI › does not know (<reason>)`, then `Bot › …`, or `the Technas handover is sent` |
 
-`technas check` adds rows to its table for such a bot: `calls`, `keypad` (with `@bot.on_call_keys`), `ai` (the steps your code
+`technas check` adds rows to its table for such a bot: `calls` (with `@bot.on_call_keys`, it adds `the keys pressed`), `ai` (the steps your code
 takes) and `instructions` (`yes`: that there are some, never their text).
 
 Every command takes `--json` and exits 0 when it worked, 1 on an error, 2 on a wrong command line.

@@ -41,10 +41,10 @@ _PLAY: Dict[str, Any] = {
     "arguments": {"type": "object", "description": "The arguments of the tool (`tool` or `tool_call`), e.g. {\"numero\": \"42\"}"},
     "call_start": {"type": "boolean", "description": "A person calls the number (@bot.on_call_start): reads the greeting. No call is placed"},
     "call_speech": {"type": "string", "description": "The caller says this (@bot.on_call_speech)"},
-    "call_keys": {"type": "string", "description": "The caller types these keys on the keypad (@bot.on_call_keys): 0-9 "
-                                                   "and *, without the # that ends them (\"\" is a # alone)"},
+    "call_keys": {"type": "string", "description": "A voice call: the caller presses these keys, 0-9 and *, 32 at "
+                                                   "most, then # (@bot.on_call_keys); \"\" for a # alone"},
     "keys_end": {"type": "string", "enum": ["terminator", "timeout", "max"],
-                 "description": "With call_keys: how the entry ended, terminator (the caller typed #, the default), "
+                 "description": "With call_keys: how the keys ended, terminator (the caller pressed #, default), "
                                 "timeout (3 seconds without a key) or max (32 keys)"},
     "call_end": {"type": "boolean", "description": "The call is over (@bot.on_call_end)"},
     "reason": {"type": "string", "description": "With call_end: hangup, silence, bot, handoff, limit or error. "

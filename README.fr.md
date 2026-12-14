@@ -423,7 +423,7 @@ def received(message: Message, ctx: Context) -> Reply:
         return Reply.text("Je n'arrive pas à lire ce fichier. Pouvez-vous le renvoyer ?").quote(message)
     if media.kind == MediaKind.IMAGE:                     # un reçu : Technas l'efface au bout de 24 h, gardez-le
         number = keep_receipt(data, media.mime, ctx)      # votre API (urllib, httpx…), avec ctx.secret("…")
-        return Reply.text(f"Reçu bien gardé, sous le numéro {number}. Merci !").quote(message)
+        return Reply.text(f"Reçu enregistré (n° {number}). Merci, nous le vérifions.").quote(message)
     if media.kind == MediaKind.AUDIO:                     # un message vocal : mis par écrit, puis traité comme un texte
         heard = ctx.technas.speech.transcribe(data, filename=media.name or "note.ogg", content_type=media.mime,
                                               language=Language.FR)
@@ -609,7 +609,7 @@ def keys_typed(entry: CallKeys, ctx: Context) -> Say:                   # la per
     if entry.keys == "0":                                               # entry.keys : "1234", sans le # final
         return Say("Je préviens l'équipe, on vous rappelle.").handoff()
     if not entry.digits:
-        return Say("Pour une commande, le 1. Ou tapez son numéro, puis dièse.")   # l'invite du clavier
+        return Say("Pour une commande, le 1 ; ou votre numéro de commande, puis dièse.")   # l'invite du clavier
     return Say(f"La commande {entry.digits} part demain.")              # le même Say que on_call_speech
 
 @bot.on_call_end
@@ -883,7 +883,7 @@ ok · local · 1 ms
 | `--after-reply "…"` | `AI › …`, puis `Bot › …` (ce qui la remplace), ou `sent as it is` |
 | `--unknown "…"` | `Test › …`, `AI › does not know (<raison>)`, puis `Bot › …`, ou `the Technas handover is sent` |
 
-Pour un tel bot, `technas check` ajoute des lignes à son tableau : `calls`, `keypad` (avec `@bot.on_call_keys`), `ai` (les reprises
+Pour un tel bot, `technas check` ajoute des lignes à son tableau : `calls` (avec `@bot.on_call_keys`, elle ajoute `the keys pressed`), `ai` (les reprises
 que prend votre code) et `instructions` (`yes` : qu'il y en a, jamais leur texte).
 
 Chaque commande accepte `--json` et sort avec 0 quand tout s'est bien passé, 1 sur une erreur, 2 sur

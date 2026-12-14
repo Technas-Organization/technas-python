@@ -825,17 +825,16 @@ def _by_ai(manifest: Mapping[str, Any]) -> bool:
 
 def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
     """The row of check and deploy that says who answers the phone. No row when the bot takes no call."""
+    keys = "call.keys" in (manifest.get("evenements") or [])
     if _by_ai(manifest):
         tools = len(manifest.get("outils") or [])
         carried = ([f"your {tools} tool{'' if tools == 1 else 's'}"] if tools else []) \
             + (["your instructions"] if manifest.get("consignes") else [])
-        return [("calls", "our AI answers the phone with " + " and ".join(carried))] \
-            + ([("keypad", "your code answers the keys the caller types (on_call_keys)")]
-               if "call.keys" in (manifest.get("evenements") or []) else [])
-    keypad = [("keypad", "your code answers the keys the caller types (on_call_keys)")] \
-        if "call.keys" in (manifest.get("evenements") or []) else []
+        return [("calls", "our AI answers the phone with " + " and ".join(carried)
+                 + ("; your code answers the keys pressed (on_call_keys)" if keys else ""))]
     if "call.speech" in (manifest.get("evenements") or []):
-        return [("calls", "your code answers each turn (on_call_speech)")] + keypad
+        return [("calls", "your code answers each turn (on_call_speech)"
+                 + (" and the keys pressed (on_call_keys)" if keys else ""))]
     return []
 
 
@@ -1254,10 +1253,10 @@ def _parser() -> argparse.ArgumentParser:
                                                                    "prints the greeting. No call is placed")
         sub.add_argument("--call-speech", metavar="TEXT", help="the caller says this (@bot.on_call_speech)")
         sub.add_argument("--call-keys", metavar="KEYS",
-                         help="the caller types these keys on the keypad (@bot.on_call_keys): 0-9 and *, without the # "
-                              "that ends them (\"\" is a # alone)")
+                         help="a voice call: the caller presses these keys, 0-9 and *, 32 at most, then # "
+                              "(@bot.on_call_keys); \"\" for a # alone")
         sub.add_argument("--keys-end", choices=("terminator", "timeout", "max"), default=None,
-                         help="with --call-keys: how the entry ended, terminator (the caller typed #, the default), "
+                         help="with --call-keys: how the keys ended, terminator (the caller pressed #, default), "
                               "timeout (3 seconds without a key) or max (32 keys)")
         sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
         sub.add_argument("--reason", metavar="WHY",

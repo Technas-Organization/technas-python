@@ -161,7 +161,7 @@ WRITING = {
                 "`left to the Technas AI`, `sent as it is` or `the Technas handover is sent` when the bot lets Technas "
                 "do; under a hand-off, `handed to your team · in production the bot then stays silent for this person "
                 "for 2 hours, or until: technas handback +<number>`, then `no team declared: nobody is told` for a bot "
-                "without team). technas check ends on a table, with the rows calls, keypad, ai, instructions (yes, never the text) "
+                "without team). technas check ends on a table, with the rows calls, ai, instructions (yes, never the text) "
                 "and media for a bot that has them, and the row team (the address told at each hand-off, or `none: "
                 "nobody is told when the bot hands over`). Colours are cut "
                 "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "
@@ -326,7 +326,7 @@ CALLS = {
             "A call is paid from the AI credits of the account, as in writing, and stops at the same daily ceiling. When "
             "the AI of the account is off or its credits are spent, the voice says the fallback of the bot and hangs up, "
             "and your team is told as for a failure.",
-            "@bot.on_call_keys stays possible: your code answers the keys the caller types, and our AI says what it returns.",
+            "@bot.on_call_keys stays possible: your code answers the keys the caller presses, and our AI says your sentence.",
             f"The same {_bot.MAX_CALL_TOOLS} tools at most as in writing (plus our hand-off to your team), at least one "
             "tool or instructions, "
             f"{_bot.MAX_TOOL_TIMEOUT} seconds per tool, {_bot.MAX_CALL_TOOL_CALLS} tool calls per call (past it, our AI "
@@ -719,9 +719,12 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "call_tool_calls", "value": b.MAX_CALL_TOOL_CALLS, "unit": "per call",
          "text": f"With calls=Calls.AI: {b.MAX_CALL_TOOL_CALLS} tool calls during one call at most (an entry on the "
                  "keypad counts as one)."},
-        {"name": "call_keys", "value": b.MAX_KEYS, "unit": "keys per entry",
-         "text": f"An entry on the keypad (@bot.on_call_keys) ends on #, after {b.KEYS_TIMEOUT} seconds without a key, or "
-                 f"at {b.MAX_KEYS} keys."},
+        {"name": "call_keys", "value": b.MAX_KEYS, "unit": "keys",
+         "text": f"Keys pressed during a call (@bot.on_call_keys): {b.MAX_KEYS} at most among 0-9 and *. They end on #, "
+                 f"after {b.KEYS_TIMEOUT} seconds without a key, or at {b.MAX_KEYS} keys (entry.end says which). The "
+                 f"voice answers with 1 to {b.MAX_SAY} characters, as for a spoken turn."},
+        {"name": "call_keys_silence", "value": b.KEYS_TIMEOUT, "unit": "seconds",
+         "text": "Seconds without a key that end the keys a caller presses."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},
