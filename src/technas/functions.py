@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
+from typing import Any, Callable, ClassVar, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
 import httpx
 
@@ -189,6 +189,8 @@ class Function:
     instructions: bool = False
     #: For a web app (``technas.web``): its public address and what it declares. ``None`` for a bot.
     web: Optional[FunctionWeb] = None
+    #: ``"ia"`` only when our AI leads the voice calls of this bot (``Bot(…, calls=Calls.AI)``). ``None`` otherwise.
+    calls: Optional[str] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Function":
@@ -199,7 +201,8 @@ class Function:
                         versions=[FunctionVersion.parse(x) for x in raw.get("versions") or []],
                         secrets=[str(x) for x in raw.get("secrets") or []],
                         instructions=raw.get("instructions") is True,
-                        web=FunctionWeb.parse(raw["web"]) if isinstance(raw.get("web"), Mapping) else None)
+                        web=FunctionWeb.parse(raw["web"]) if isinstance(raw.get("web"), Mapping) else None,
+                        calls="ia" if (raw.get("calls") or raw.get("appels")) == "ia" else None)
 
 
 @dataclass(frozen=True)
@@ -245,6 +248,9 @@ class Invocation:
     #: for a web app ``{"status": 200, "json": …}``).
     response: Any = None
     logs: str = ""
+    #: For the command only, after a run on this machine: ``"ia"`` when our AI leads the calls of the bot. Not a
+    #: field: never compared, never written as JSON.
+    calls: ClassVar[Optional[str]] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Invocation":
@@ -1316,6 +1322,14 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
 _CONVERSATION_DEFAULTS = ("country", "state")
 
 
+def _led(manifest: Mapping[str, Any], run: "Invocation") -> "Invocation":
+    """The run of this machine, which also says, to the command only, whether our AI leads the calls of the bot."""
+    calls = manifest.get("appels")
+    if isinstance(calls, Mapping) and calls.get("mode") == "ia":
+        object.__setattr__(run, "calls", "ia")
+    return run
+
+
 def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
               secrets: Optional[Mapping[str, str]] = None) -> Invocation:
     """Play one event on THIS machine, in a process of the bot's runtime: no key, no deploy, no network of ours.
@@ -1382,18 +1396,18 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     except _local.LocalError as error:
         if error.code != "timeout":
             raise FunctionsError(error.code, error.message) from None
-        return Invocation(False, "timeout", None, None, None, error.message)
+        return _led(manifest, Invocation(False, "timeout", None, None, None, error.message))
     logs = str(answer.get("logs") or "")
     if not answer.get("ok"):
         error = answer.get("error") or {}
         trace = str(error.get("trace") or "").strip() or f"{error.get('type')}: {error.get('message')}"
-        return Invocation(False, "crash", None, None, None, (logs + "\n" if logs and not logs.endswith("\n") else logs) + trace)
+        return _led(manifest, Invocation(False, "crash", None, None, None, (logs + "\n" if logs and not logs.endswith("\n") else logs) + trace))
     ms = answer.get("ms")
     if isinstance(ms, int) and ms > timeout * 1000:
-        return Invocation(False, "timeout", None, ms, None,
+        return _led(manifest, Invocation(False, "timeout", None, ms, None,
                           logs + f"[technas] the run took {ms} ms, more than the {timeout:g} s of the bot: once deployed "
-                                 "it is cut and the fallback is sent")
-    return Invocation(True, "ok", None, ms, answer.get("response"), logs)
+                                 "it is cut and the fallback is sent"))
+    return _led(manifest, Invocation(True, "ok", None, ms, answer.get("response"), logs))
 
 
 @dataclass(frozen=True)

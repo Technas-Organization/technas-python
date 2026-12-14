@@ -113,8 +113,9 @@ class _Out:
         return 1
 
 
-#: What only a web app has. Left out of the JSON of a bot, which stays what it was before technas.web.
-_WEB_ONLY = {Function: ("web",), Log: ("method", "path", "status")}
+#: What only a web app has, and what only a bot whose calls are led by our AI has. Left out of the JSON of the
+#: others, which stays what it was.
+_WEB_ONLY = {Function: ("web", "calls"), Log: ("method", "path", "status")}
 
 
 def _plain(value: Any) -> Any:
@@ -519,11 +520,8 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
                                   if kept else "memory of the conversation: forgotten"))
     if not run.ok:
         more.append(f"{out.style.bold('fix:')} read the last line above, correct the code, run the same command again.")
-    if event.get("type") in _CALL_PLAYED and not out.as_json and not getattr(args, "raw", False):
-        try:
-            more += _calls_here(out.style, _functions.read_manifest(root), args.directory)
-        except FunctionsError:
-            pass                                             # a folder that does not load already said so above
+    if run.calls == "ia":
+        more.append(out.style.dim(_CALLS_HERE.format(directory=args.directory)))
     # Read only when the bot hands over: whether it declares who is told.
     return _show_run(out, args, event, run, "local", more, lambda: bool(_functions.read_manifest(root).get("equipe")))
 
@@ -832,14 +830,16 @@ def _calls_here(style: _tui.Style, manifest: Mapping[str, Any], directory: Any) 
     """One dim line for a bot whose calls are answered by our AI: what can be played on this machine."""
     if not _by_ai(manifest):
         return []
-    first = next((tool.get("nom") for tool in manifest.get("outils") or [] if isinstance(tool, Mapping)), None)
-    played = (f"here a tool is played alone (technas run {directory} --tool {first}), the voice itself is not simulated"
-              if first else "the voice itself is not simulated here")
-    return [style.dim(f"calls: our AI answers the phone with the tools and the instructions of this bot; {played}")]
+    return [style.dim(_CALLS_HERE.format(directory=directory))]
 
 
-#: What `technas run` plays that has to do with a call led by our AI: the line of _calls_here is said then.
-_CALL_PLAYED = ("connector.tool", "ai.tool_call") + CALL_EVENTS
+#: What `run` and `chat` say, once, of a bot whose calls are led by our AI: what is played on this machine.
+_CALLS_HERE = ("calls: our AI answers the phone with the tools of this bot. Play a tool here: technas run {directory} "
+               "--tool NAME --arg KEY=VALUE. The voice itself is not simulated.")
+#: The same for `invoke`, said when Technas refuses a turn of a call: the bot in service may be one whose calls
+#: are led by our AI.
+_CALLS_IN_SERVICE = ("When our AI answers the phone (calls=Calls.AI), no call turn reaches your code. Play a tool of the "
+                     "version in service: technas invoke {name} --tool NAME --arg KEY=VALUE. The voice itself is not simulated.")
 
 
 def _check(args: argparse.Namespace, out: _Out) -> int:
@@ -854,8 +854,7 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
              for tool in manifest.get("outils") or []]
     steps = [event for event in manifest.get("evenements") or [] if event.startswith("ai.")]
     rows = [("runtime", f"{manifest['runtime']} ({manifest['entree']})"),
-            ("events", ", ".join(manifest.get("evenements") or (["none: no function of this code is called"]
-                                                                if _by_ai(manifest) else ["whatsapp.message"]))),
+            ("events", ", ".join(manifest.get("evenements") or ["whatsapp.message"])),
             ("tools", ", ".join(tools) or "none"),
             ("timeout", f"{manifest.get('delai_s', 3):g} s"),
             ("network", ", ".join(manifest.get("reseau") or []) or "no host named"),
@@ -1181,7 +1180,13 @@ def _handback(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 
 def _invoke(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     event = _event(args)
-    run = functions.invoke(args.name, event)
+    try:
+        run = functions.invoke(args.name, event)
+    except FunctionsError as error:
+        # A turn of a call Technas refuses to play: say what is played instead when our AI leads the calls.
+        if event.get("type") != "call.speech" or not 400 <= error.status < 500 or error.status in (401, 403, 404):
+            raise
+        return out.fail(error.code, error.message, error.defects, _CALLS_IN_SERVICE.format(name=args.name))
     return _show_run(out, args, event, run, f"v{run.version}")
 
 

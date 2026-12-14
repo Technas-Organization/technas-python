@@ -3134,7 +3134,10 @@ class Bot:
             raise BotError(f"The bot {self._name!r} has calls=Calls.AI and {len(self._tools)} tools: {MAX_CALL_TOOLS} at "
                            f"most, because the voice carries no more during a call. Keep {MAX_CALL_TOOLS}, or put the "
                            "others in a second bot.")
-        if not events and not by_ai:
+        if by_ai and not events:
+            raise BotError(f"The bot {self._name!r} has instructions and nothing else: add @bot.tool above a function "
+                           "(our AI calls it on the phone and in writing), @bot.on_message or @bot.on_call_start.")
+        if not events:
             raise BotError(f"The bot {self._name!r} does nothing yet: add @bot.on_message (it answers messages), "
                            "@bot.on_media (it answers a photo, a voice note, a document), "
                            "@bot.tool (the AI calls it), @bot.on_call_speech (it answers calls) or @bot.before_reply "
@@ -3148,8 +3151,6 @@ class Bot:
         manifest: Dict[str, Any] = {"nom": self._name, "runtime": "python", "evenements": events,
                                     "outils": [tool.to_wire() for tool in self._tools.values()],
                                     "delai_s": self._timeout, "reseau": list(self._network)}
-        if not events:
-            del manifest["evenements"]     # calls=Calls.AI with instructions only: no function of this code is called
         if self._fallback:
             manifest["repli"] = self._fallback
         if self._timezone:

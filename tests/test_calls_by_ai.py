@@ -91,11 +91,17 @@ def test_calls_ai_writes_the_mode_and_code_writes_nothing():
     assert silent.calls is None and "appels" not in silent.manifest() and Bot("accueil").calls is None
 
 
-def test_instructions_alone_are_enough():
+def test_instructions_and_nothing_that_receives_an_event_are_refused():
+    # The service refuses an empty list of events, and a list left out would mean written messages.
     bot = Bot("accueil", calls=Calls.AI)
     bot.instructions("Vouvoie toujours. Les retours se font sous 14 jours.")
+    with pytest.raises(BotError) as caught:
+        bot.manifest()
+    assert str(caught.value) == ("The bot 'accueil' has instructions and nothing else: add @bot.tool above a function (our AI "
+                                 "calls it on the phone and in writing), @bot.on_message or @bot.on_call_start.")
+    bot.on_call_start(lambda call: "Bonjour, je vous écoute.")
     manifest = bot.manifest()
-    assert manifest["appels"] == {"mode": "ia"} and "evenements" not in manifest and manifest["outils"] == []
+    assert manifest["appels"] == {"mode": "ia"} and manifest["evenements"] == ["call.start"] and manifest["outils"] == []
     assert module._manifest_defects({**manifest, "entree": "bot.py"}) == []
 
 
@@ -183,8 +189,8 @@ def test_a_right_manifest_passes_and_the_old_rule_still_holds_without_the_mode()
 
 # ── The command ───────────────────────────────────────────────────────────────────────────────
 
-DIM = ("calls: our AI answers the phone with the tools and the instructions of this bot; here a tool is played alone "
-       "(technas run {} --tool etat_commande), the voice itself is not simulated")
+DIM = ("calls: our AI answers the phone with the tools of this bot. Play a tool here: technas run {} --tool NAME "
+       "--arg KEY=VALUE. The voice itself is not simulated.")
 
 
 def test_check_and_deploy_say_who_answers_the_phone(tmp_path):
@@ -203,7 +209,8 @@ def test_check_and_deploy_say_who_answers_the_phone(tmp_path):
 
 @pytest.mark.parametrize("source, row", [
     ("from technas.bot import Bot, Calls\nbot = Bot('accueil', calls=Calls.AI)\n"
-     "bot.instructions('Vouvoie toujours. Les retours se font sous 14 jours.')\nhandle = bot.handle\n",
+     "bot.instructions('Vouvoie toujours. Les retours se font sous 14 jours.')\n"
+     "bot.on_call_start(lambda call: 'Bonjour, je vous écoute.')\nhandle = bot.handle\n",
      "our AI answers the phone with your instructions"),
     ("from technas.bot import Bot, Calls\nbot = Bot('accueil', calls=Calls.AI)\n\n@bot.tool\ndef horaires(jour: str) -> str:\n"
      "    'Les horaires de la boutique, pour un jour.'\n    return '8 h'\n\nhandle = bot.handle\n",
@@ -218,8 +225,6 @@ def test_the_calls_row_of_each_bot(tmp_path, source, row):
     assert (code, err) == (0, "")
     rows = [line.split(None, 1)[1] for line in out.splitlines() if line.startswith("  calls ")]
     assert rows == ([row] if row else [])
-    if row == "our AI answers the phone with your instructions":
-        assert any(line.startswith("  events") and line.endswith("none: no function of this code is called") for line in out.splitlines())
 
 
 def test_a_bot_without_calls_gives_the_same_json_as_before(tmp_path):
@@ -269,17 +274,55 @@ def test_the_complete_model_shows_the_option_commented_out():
 
 
 def test_the_guide_tells_the_two_modes():
-    calls = _guide.CALLS
-    assert list(calls["modes"]) == ["Calls.CODE", "Calls.AI", "local"]
-    for words in ("calls=Calls.AI", "declared once, for writing and for the voice", "5 tools at most", "ADDED",
-                  "no @bot.on_call_speech", "leave on WhatsApp during the call", "hands the caller over to your team",
-                  "40 tool calls per call"):
-        assert words in calls["modes"]["Calls.AI"], words
-    assert "a menu" in calls["modes"]["Calls.CODE"] and "not simulated" in calls["modes"]["local"]
+    modes = _guide.CALLS["modes"]
+    assert list(modes) == ["summary", "choose", "example", "rules"]         # the keys of the node guide
+    assert [one["mode"] for one in modes["choose"]] == ["Calls.CODE", "Calls.AI"] and len(modes["rules"]) == 9
+    compile(modes["example"], "guide", "exec")
+    said = " ".join(modes["rules"])
+    for words in ("declared once, for writing and for voice", "5 tools at most", "ADDED", "@bot.on_call_speech is refused",
+                  "leaves on WhatsApp during the call", "hands the caller to your team", "40 tool calls per call",
+                  "not simulated", "call.text is empty"):
+        assert words in said, words
     code, out, _, _ = _run(["guide"])
-    assert code == 0 and "Who answers the phone:" in out and "calls=Calls.AI" in out and "—" not in out
-    limits = {limit["name"]: limit["value"] for limit in json.loads(_run(["guide", "--json"])[1])["limits"]}
+    assert code == 0 and "Your code, or our AI with your tools" in out and "calls=Calls.AI" in out and "\u2014" not in out
+    data = json.loads(_run(["guide", "--json"])[1])
+    assert data["calls"]["modes"]["example"] == modes["example"]
+    limits = {limit["name"]: limit["value"] for limit in data["limits"]}
     assert (limits["call_tools"], limits["call_tool_calls"]) == (5, 40)
+
+
+def test_a_function_says_when_our_ai_leads_its_calls_and_the_json_of_the_others_does_not_change():
+    from technas.cli import _plain
+    from technas.functions import Function, Invocation
+    assert Function.parse({"name": "accueil", "calls": "ia"}).calls == "ia" == Function.parse({"name": "accueil", "appels": "ia"}).calls
+    assert Function.parse({"name": "accueil"}).calls is None and Function.parse({"name": "accueil", "calls": "code"}).calls is None
+    assert "calls" not in _plain(Function.parse({"name": "accueil"})) and _plain(Function.parse({"name": "accueil", "calls": "ia"}))["calls"] == "ia"
+    from tests.test_cli_calls import FUNCTION
+    assert list(_plain(Function.parse(FUNCTION))) == ["name", "runtime", "version", "events", "tools", "timeout_s", "memory_mb",
+                                                      "fallback", "updated_at", "versions", "secrets", "instructions"]
+    assert "calls" not in {field.name for field in __import__("dataclasses").fields(Invocation)}
+
+
+def test_invoke_says_what_is_played_when_technas_refuses_a_turn_of_a_call():
+    import io
+    import httpx
+    from technas.cli import main
+    from technas.functions import Functions
+    from tests.test_cli_calls import SECRET, Piped
+
+    def refuse(status):
+        def handler(request):
+            return httpx.Response(status, json={"error": {"code": "invalid_request", "message": "this function does not receive call.speech"}})
+        stdout, stderr = io.StringIO(), io.StringIO()
+        functions = Functions(SECRET, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+        return main(["invoke", "accueil", "--call-speech", "allô"], functions=functions, stdin=Piped(""), stdout=stdout, stderr=stderr), stderr.getvalue()
+
+    code, err = refuse(422)
+    assert code == 1 and err.splitlines()[-1] == (
+        "fix: When our AI answers the phone (calls=Calls.AI), no call turn reaches your code. Play a tool of the version in "
+        "service: technas invoke accueil --tool NAME --arg KEY=VALUE. The voice itself is not simulated.")
+    code, err = refuse(404)
+    assert code == 1 and "When our AI answers the phone" not in err
 
 
 @pytest.mark.parametrize("name, said", [

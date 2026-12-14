@@ -1092,6 +1092,8 @@ export const bot = new Bot("__NAME__", {
   // `technas check` says so. See who is with your team:   technas handoffs
   team: new Team({ email: "equipe@example.com" }),
 
+  // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (5 at most): import Calls, and remove bot.onCallSpeech
+
   // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
   // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can
   // choose is 6, for the whole bot (messages included): the AI is waiting for the tool during a live
@@ -1275,6 +1277,14 @@ bot.onChoice(Pick.No, (message, ctx) => {
 // In a WhatsApp flow where our AI answers, it may call these functions to learn something. What it sends
 // arrives checked, with the right type. Give back a text, an object, a list, or a ToolResult.
 
+// What the tool gives back, as an object of your own class: the AI reads its fields, { "numero": "42", "etat": "expédiée" }.
+class OrderSummary {
+  constructor(order) {
+    this.numero = order.numero;
+    this.etat = order.etat;
+  }
+}
+
 bot.tool(Tool.OrderState, {
   description: "L'état d'une commande, par son numéro. À appeler dès qu'une personne demande où en est sa commande.",
   params: {
@@ -1284,7 +1294,7 @@ bot.tool(Tool.OrderState, {
 }, async ({ numero, detail }, ctx) => {
   try {
     const order = await fetchOrder(numero, ctx);
-    const content = detail === Detail.Full ? order : { numero: order.numero, etat: order.etat };
+    const content = detail === Detail.Full ? order : new OrderSummary(order);
     // A ToolResult adds links, sent to the person as buttons under the answer of the AI.
     return new ToolResult(content).link("Suivre ma commande", { button: "Ouvrir", url: order.url });
   } catch (error) {
@@ -1699,6 +1709,15 @@ export class Booking {
   };
 }
 
+// What POST /api/rendez-vous answers, as an object of your own class: Json writes its fields, { "number": …, "service": …, "day": … }.
+class Booked {
+  constructor(number, booking) {
+    this.number = number;
+    this.service = booking.service;
+    this.day = booking.day;
+  }
+}
+
 // "__NAME__" is how YOU call this app on your Technas account: the name you give to `technas deploy`,
 // `technas invoke` and `technas logs`. Visitors never see it. Changing it then deploying creates
 // ANOTHER app: the old one stays in service, at its own address.
@@ -1730,7 +1749,7 @@ app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   const booking = request.body;                             // a Booking
   if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NotFound, "unknown service");
   ctx.log("booking", booking.service, booking.day);         // shown by `technas logs`: never log a phone number
-  return new Json({ number: request.id, service: booking.service, day: booking.day }, { status: Status.Created });
+  return new Json(new Booked(request.id, booking), { status: Status.Created });
 });
 
 // The one line Technas looks for. Keep it last.

@@ -274,26 +274,54 @@ def unknown(message: Message, ctx: Context) -> Optional[Reply]:     # None: the 
 handle = bot.handle
 '''
 
+EXAMPLE_CALLS_AI = '''from technas.bot import Bot, Calls
+
+bot = Bot("accueil", calls=Calls.AI, timeout=5)
+bot.instructions("Vouvoie toujours. Ne promets jamais une date de livraison.")
+
+
+@bot.tool
+def etat_commande(numero: str) -> dict:
+    """L'état d'une commande, par son numéro.
+
+    numero: Le numéro de la commande
+    """
+    return {"numero": numero, "etat": "expédiée"}
+
+
+handle = bot.handle
+'''
+
 CALLS = {
     "summary": "The same bot answers the voice calls placed to your WhatsApp numbers: it returns what the voice says.",
     "status": "Voice calls are opened account by account by Technas. Until yours is open, no call reaches the bot: "
               "write and try the handlers with bot.test_call_…, `technas run --call-speech` and `technas invoke`, "
               "then ask Technas to open calls on your number.",
     "modes": {
-        "Calls.CODE": "Bot(\"accueil\", calls=Calls.CODE), or nothing written: your code answers each turn, in "
-                      "@bot.on_call_speech. Choose it when the call follows a path you write: a menu, a number to read "
-                      "out, a script.",
-        "Calls.AI": "Bot(\"accueil\", calls=Calls.AI): our AI leads the call. It talks with the caller and calls the tools "
-                    "of the bot, the very ones declared with @bot.tool: tools are declared once, for writing and for the "
-                    "voice. Choose it when callers ask open questions that your tools and your instructions answer. The "
-                    f"bot has at least one tool or bot.instructions(…), {_bot.MAX_CALL_TOOLS} tools at most (the voice "
-                    "carries no more during a call) and no @bot.on_call_speech; @bot.on_call_start and @bot.on_call_end "
-                    "stay optional. Your instructions are ADDED to those of Technas, never in their place. "
-                    "@bot.on_tool_call guards each tool as in writing (call.text is empty during a call). The links of a "
-                    "ToolResult leave on WhatsApp during the call. Our AI hands the caller over to your team by itself "
-                    f"when it cannot help. {_bot.MAX_CALL_TOOL_CALLS} tool calls per call at most.",
-        "local": "On your machine a tool is played as always (technas run . --tool NAME --arg key=value, "
-                 "bot.test_tool(…)). The voice itself is not simulated.",
+        "summary": "Two ways to answer the phone. Bot(name, calls=Calls.CODE), or nothing: your code answers each turn, "
+                   "with @bot.on_call_speech. Bot(name, calls=Calls.AI): our AI leads the call with the tools of the bot "
+                   "(@bot.tool) and its instructions (bot.instructions).",
+        "choose": [
+            {"mode": "Calls.CODE", "when": "every sentence must be yours: a script, a menu, a fixed path"},
+            {"mode": "Calls.AI", "when": "the caller asks freely and the answer is in your tools: an order, a price, a slot"},
+        ],
+        "example": EXAMPLE_CALLS_AI,
+        "rules": [
+            "The tools are declared once, for writing and for voice: the same @bot.tool, called with the same checked "
+            "arguments.",
+            "The same guard runs: @bot.on_tool_call decides before each tool call. During a call, call.text is empty.",
+            "bot.instructions are ADDED to the instructions of Technas for the voice, as in writing. They never replace them.",
+            "A link a tool returns leaves on WhatsApp during the call.",
+            "Our AI hands the caller to your team by itself when it cannot help.",
+            "@bot.on_call_start (your greeting) and @bot.on_call_end stay possible. @bot.on_call_speech is refused with "
+            "Calls.AI: nobody would call it.",
+            f"{_bot.MAX_CALL_TOOLS} tools at most (the voice carries no more), at least one tool or instructions, "
+            f"{_bot.MAX_TOOL_TIMEOUT} seconds per tool, {_bot.MAX_CALL_TOOL_CALLS} tool calls per call (past it, our AI "
+            "answers with what it has).",
+            "On your machine a tool is played with `technas run . --tool NAME --arg KEY=VALUE`, or bot.test_tool(name, "
+            "…). The voice itself is not simulated.",
+            "`technas check` and `technas deploy` say who answers, in the row `calls`.",
+        ],
     },
     "handlers": [
         {"decorator": "@bot.on_call_start", "receives": "a CallStart", "returns": "a Say or a str",
@@ -948,7 +976,11 @@ def text(parser: argparse.ArgumentParser) -> str:
     calls = guide["calls"]
     out += [calls["summary"], calls["status"], "", *("    " + line for line in calls["example"].splitlines()), ""]
     out += [f"  {h['decorator']} receives {h['receives']}, returns {h['returns']}. {h['note']}" for h in calls["handlers"]]
-    out += ["", "Who answers the phone:"] + [f"- {text}" for text in calls["modes"].values()]
+    modes = calls["modes"]
+    out += ["", "Your code, or our AI with your tools", modes["summary"]]
+    out += [f"  {one['mode']}: choose it when {one['when']}." for one in modes["choose"]]
+    out += ["", *("    " + line if line else "" for line in modes["example"].splitlines())]
+    out += [f"  - {rule}" for rule in modes["rules"]]
     out += ["", "What is true today:"] + [f"- {line}" for line in calls["honest"]]
     out.append("Why a call ended (call.reason): " + "; ".join(f"{k} ({v})" for k, v in calls["reasons"].items()) + ".")
     out += ["", "When the bot fails during a call (Technas decides, never the caller):"]
