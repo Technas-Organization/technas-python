@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -132,11 +133,11 @@ def _init(tmp_path: Path, *options: str) -> Path:
 def test_the_manifest_comes_from_the_code_routes_origins_and_the_one_event():
     assert _garage().manifest() == {
         "nom": "garage_api", "runtime": "python", "evenements": ["web.request"], "delai_s": 3, "reseau": [],
-        "fuseau": "Africa/Lome",
+        "fuseau": "Africa/Lome", "langue": "fr",
         "web": {"routes": [{"method": "GET", "path": "/api/tarifs"}, {"method": "GET", "path": "/api/tarifs/{code}"},
                            {"method": "POST", "path": "/api/rendez-vous"}],
                 "origines": ["https://example.com"]}}
-    public = App("public_api", origins=[Origin.ANY], timeout=5, timezone=None, network=["api.example.com"])
+    public = App("public_api", origins=[Origin.ANY], timeout=5, timezone=None, language=None, network=["api.example.com"])
     public.get("/v1/ping")(lambda request: Json("pong"))
     assert public.manifest() == {"nom": "public_api", "runtime": "python", "evenements": [EVENT], "delai_s": 5,
                                  "reseau": ["api.example.com"],
@@ -157,11 +158,12 @@ def test_handle_reads_the_event_of_the_contract_and_answers_a_status_and_json():
     created = app.handle({**event, "method": "POST", "path": "/api/rendez-vous",
                           "body": {"service": "vidange", "day": "2026-12-20", "phone": "+22890000000"}})
     assert created == {"status": 201, "json": {"number": "r_1"}}
-    # What the app answers by itself: the same shape as Technas.
+    # Technas answers 404 and 405 before the code. Played here, a path without a route is a 404 that names it.
     assert app.handle({**event, "path": "/api/nothing"}) == {
-        "status": 404, "json": {"error": "not_found", "message": "This address does not exist."}}
+        "status": 404, "json": {"error": "not_found", "message": "No route answers GET /api/nothing."}}
     assert app.handle({**event, "method": "DELETE"}) == {
-        "status": 405, "json": {"error": "method_not_allowed", "message": "This address does not answer this method."}}
+        "status": 404, "json": {"error": "not_found", "message": "No route answers DELETE /api/tarifs."}}
+    assert app.handle({**event, "method": "HEAD", "path": "/" + "a" * 101})["json"]["message"] == "No route answers this method on this path."
     with pytest.raises(WebError, match="a web app answers web.request only"):
         app.handle(message_event("42"))
 
@@ -207,12 +209,19 @@ def test_a_typed_body_is_refused_with_422_before_the_code_and_the_fields_named()
     bad = app.test_post("/cars", {"plate": 7, "seats": "5", "colour": "green", "wheels": [{"size": "x"}], "extra": 1})
     assert bad.wire == {"status": 422, "json": {
         "error": "unprocessable",
-        "message": "The body does not fit: `plate` must be a text; `seats` must be a whole number; `colour` must be one "
-                   "of \"red\", \"blue\"; `wheels[0].size` must be a whole number; `extra` is not expected.",
+        "message": "The body does not fit: `plate` is a text, received 7; `seats` is a whole number, received \"5\"; "
+                   "`colour` is one of \"red\", \"blue\", received \"green\"; `wheels[0].size` is a whole number, "
+                   "received \"x\"; `extra` is not expected.",
         "fields": ["plate", "seats", "colour", "wheels[0].size", "extra"]}}
     assert app.test_post("/cars", {"seats": 5}).json["fields"] == ["plate", "colour", "wheels"]
-    for nothing in (None, [1], ):
-        assert app.test_post("/cars", nothing).json == {"error": "unprocessable", "message": "The body must be a JSON object."}
+    names = "`plate`, `seats`, `colour`, `wheels`, `price`, `note`"
+    assert app.test_post("/cars").json == {"error": "unprocessable", "fields": [],
+                                           "message": f"The body is missing: send a JSON object with {names}."}
+    assert app.test_post("/cars", [1]).json == {"error": "unprocessable", "fields": [],
+                                                "message": f"The body is a JSON object with {names}, received [1]."}
+    # What does not fit is said in the order received: the fields of the class, then what it does not name.
+    assert app.test_post("/cars", {"zeta": 1, "alpha": 2, **good}).json["fields"] == ["zeta", "alpha"]
+    assert "received \"" + "x" * 56 + "..." in app.test_post("/cars", {**good, "seats": "x" * 80}).json["message"]
     assert len(called) == 1                    # the route ran once: for the body that fits
 
 
@@ -227,7 +236,7 @@ def test_a_typed_query_reads_texts_as_the_declared_types():
         "day": "2026-12-20", "seats": 4, "open_only": True}
     refused = app.test_get("/search", query={"seats": "many"})
     assert (refused.status, refused.json["fields"]) == (422, ["day", "seats"])
-    assert refused.json["message"] == "The query does not fit: `day` is missing; `seats` must be a whole number."
+    assert refused.json["message"] == "The query does not fit: `day` is missing; `seats` is a whole number, received \"many\"."
     with pytest.raises(Unprocessable) as caught:
         Request(query={}).query_as(Search)
     assert caught.value.fields == ("day",)
@@ -254,10 +263,11 @@ def test_a_route_that_raises_answers_500_and_the_trace_stays_in_the_logs():
 
     served = app.test_get("/boom")
     assert served.wire == {"status": 500, "json": {"error": "server_error"}} and not served.ok
+    assert served.logs[0].startswith("The handler of GET /boom failed: Traceback")
     assert "the secret reason" in served.logs[0] and "RuntimeError" in served.logs[0]
     assert "64 KB" in app.test_get("/heavy").logs[0] and app.test_get("/heavy").status == 500
     # No memory of a conversation in a web request: a clear error, in the logs.
-    assert app.test_get("/memory").status == 500 and "ctx.state is the memory of a WhatsApp conversation" in app.test_get("/memory").logs[0]
+    assert app.test_get("/memory").status == 500 and "ctx.state does not exist in a web app: a request belongs to no conversation" in app.test_get("/memory").logs[0]
     told = app.test_get("/clock", secrets={"CLE_API": "k"}, now=1797249600).json
     assert told == {"now": "2026-12-14T12:00:00+00:00", "zone": "Africa/Lome", "key": "k", "name": "broken_api"}
     assert app.test_get("/clock").status == 500          # the secret is not set: MissingSecret, logged
@@ -383,7 +393,12 @@ def test_a_handwritten_manifest_is_checked_like_the_hub_checks_it(tmp_path):
             ({"web": {**web, "routes": []}}, "`web.routes` is a list of 1 to 20 routes"),
             ({"web": {**web, "routes": [{"method": "HEAD", "path": "/a"}]}}, "`web.routes[0]` is"),
             ({"web": {**web, "routes": [{"method": "GET", "path": "/A"}]}}, "`web.routes[0].path` starts with /"),
-            ({"web": {**web, "routes": web["routes"][:1] * 2}}, "lists GET /api/tarifs twice"),
+            ({"web": {**web, "routes": web["routes"][:1] * 2}}, "`web.routes`: GET /api/tarifs is declared twice"),
+            # As Technas reads it: two parameters with two names answer the same addresses.
+            ({"web": {**web, "routes": [{"method": "GET", "path": "/a/{x}"}, {"method": "GET", "path": "/a/{y}"}]}},
+             "`web.routes`: GET /a/{y} is declared twice"),
+            ({"web": {**web, "routes": [{"method": "GET", "path": "/a/{x}/{x}"}]}}, "`web.routes[0].path` starts with /"),
+            ({"web": {**web, "routes": [{"method": "GET", "path": "/a/../b"}]}}, "`web.routes[0].path` starts with /"),
             ({"web": {**web, "origines": ["http://example.com"]}}, "`web.origines` is a list of 5 origins at most"),
             ({"web": {**web, "origines": ["*", "https://example.com"]}}, "`web.origines` is"),
             ({"web": {**web, "pages": []}}, "`web` is {\"routes\"")):
@@ -396,21 +411,20 @@ def test_init_web_writes_a_model_that_passes_its_own_tests_and_check(tmp_path):
     assert (code, err, seen) == (0, "", [])
     assert out.splitlines() == [
         "Technas · web app garage_api · python", "", f"{root}/", "├─ technas.json", "├─ web.py", "├─ test_web.py", "└─ .gitignore",
-        "", "Next", f"│ Serve it here: technas run {root} --web",
-        "│ Ask it:        curl http://127.0.0.1:8787/api/tarifs   (in another terminal)",
-        f"│ One request:   technas run {root} --get /api/tarifs", f"│ Check it:      technas check {root}",
-        f"│ Deploy it:     technas deploy {root}", "│ Its tests:     python test_web.py   (in the folder)",
-        "│ Everything:    technas guide"]
+        "", "Next", f"│ Try it here: technas run {root} --web   (then: curl http://127.0.0.1:8787/api/tarifs)",
+        f"│ One request: technas run {root} --get /api/tarifs", f"│ Check it:    technas check {root}",
+        f"│ Deploy it:   technas deploy {root}", "│ Its tests:   python test_web.py   (in the folder)",
+        "│ Everything:  technas guide"]
     assert json.loads((root / "technas.json").read_text(encoding="utf-8")) == {"runtime": "python", "entree": "web.py"}
     source = (root / "web.py").read_text(encoding="utf-8")
-    assert 'app = App("garage_api", origins=[Origin("https://example.com")], timeout=3)' in source
+    assert 'app = App(\n    "garage_api",\n' in source and '    origins=[Origin("https://example.com")],\n' in source
     assert "handle = app.handle" in source and "—" not in source and "request.params[Param.CODE]" in source
     done = subprocess.run([sys.executable, "-B", "test_web.py"], cwd=root, capture_output=True, text=True,
                           env={"PYTHONPATH": str(ROOT / "src"), "PATH": ""})
-    assert done.returncode == 0 and done.stdout.splitlines()[-1] == "7 tests passed", done.stderr
+    assert done.returncode == 0 and done.stdout.splitlines()[-1] == "5 tests passed", done.stderr
     assert read_manifest(root) == {
         "nom": "garage_api", "runtime": "python", "entree": "web.py", "evenements": ["web.request"], "delai_s": 3,
-        "reseau": [], "fuseau": "Africa/Lome",
+        "reseau": [], "fuseau": "Africa/Lome", "langue": "fr",
         "web": {"routes": [{"method": "GET", "path": "/api/tarifs"}, {"method": "GET", "path": "/api/tarifs/{code}"},
                            {"method": "POST", "path": "/api/rendez-vous"}], "origines": ["https://example.com"]}}
     found = check(root)
@@ -421,7 +435,7 @@ def test_init_web_writes_a_model_that_passes_its_own_tests_and_check(tmp_path):
     # A second init replaces nothing; --more has no web model.
     assert "kept (already there)" in _run(["init", str(root), "--web"])[1]
     code, _, err, _ = _run(["init", str(tmp_path / "x"), "--web", "--more"])
-    assert code == 2 and "--web writes one model" in err and not (tmp_path / "x").exists()
+    assert code == 2 and "--web and --more are two models: a web app, or the complete bot. Choose one" in err and not (tmp_path / "x").exists()
 
 
 def test_init_web_for_node_writes_web_mjs_and_its_test(tmp_path):
@@ -431,7 +445,11 @@ def test_init_web_for_node_writes_web_mjs_and_its_test(tmp_path):
     assert code == 0 and data["entry"] == "web.mjs" and data["created"] == ["technas.json", "web.mjs", "web.test.mjs", "package.json", ".gitignore"]
     source = (root / "web.mjs").read_text(encoding="utf-8")
     assert 'from "technas/web"' in source and 'new App("api_node"' in source and "export const handle = app.handle;" in source
-    assert json.loads((root / "package.json").read_text(encoding="utf-8"))["dependencies"] == {}
+    # What the node package writes, to the byte: its package.json lists no dependency.
+    assert (root / "package.json").read_text(encoding="utf-8") == (
+        '{\n  "name": "api_node",\n  "private": true,\n  "type": "module",\n  "scripts": {\n    "test": "node --test"\n  },\n'
+        '  "dependencies": {}\n}\n')
+    assert "app.testRequest(Method.Get, Path.Prices)" in (root / "web.test.mjs").read_text(encoding="utf-8")
 
 
 def test_a_bot_is_packed_and_printed_exactly_as_before(tmp_path):
@@ -454,49 +472,74 @@ def test_run_plays_one_request_here_and_says_what_cannot_be_played(tmp_path):
     root = _init(tmp_path)
     code, out, err, seen = _run(["run", str(root), "--get", "/api/tarifs/pneus?jour=2026-12-20"])
     lines = out.splitlines()
-    assert (code, err, seen) == (0, "", []) and lines[:6] == [
-        "GET /api/tarifs/pneus?jour=2026-12-20", "200", "{", '  "code": "pneus",', '  "price": 40000', "}"]
-    assert lines[6].startswith("ok · local · ")
+    assert (code, err, seen) == (0, "", []) and lines[:7] == [
+        "GET /api/tarifs/pneus?jour=2026-12-20", "200", "{", '  "code": "pneus",', '  "name": "Montage de pneus",', '  "price": 8000', "}"]
+    assert lines[7].startswith("ok · local · ")
     code, out, _, _ = _run(["run", str(root), "--post", "/api/rendez-vous", "--data",
-                            '{"service": "vidange", "day": "2026-12-20", "phone": "+22890000000"}'])
-    assert code == 0 and "201" in out.splitlines() and out.rstrip().endswith("logs:\n  booking vidange 2026-12-20")
+                            '{"service": "vidange", "day": "2026-12-20", "phone": "+22890000001"}'])
+    assert code == 0 and out.splitlines()[:3] == ["POST /api/rendez-vous",
+                                                   '{"service":"vidange","day":"2026-12-20","phone":"+22890000001"}', "201"]
+    assert out.rstrip().endswith("logs:\n  booking vidange 2026-12-20")
     assert not (root / ".technas" / "state.json").exists()        # a web app keeps no memory of a conversation
     code, out, _, _ = _run(["run", str(root), "--post", "/api/rendez-vous", "--data", '{"service": "vidange"}', "--raw"])
     assert json.loads(out) == {"status": 422, "json": {"error": "unprocessable", "fields": ["day", "phone"],
                                                        "message": "The body does not fit: `day` is missing; `phone` is missing."}}
     code, out, _, _ = _run(["run", str(root), "--delete", "/api/tarifs", "--json"])
-    assert json.loads(out)["response"] == {"status": 405, "json": {"error": "method_not_allowed",
-                                                                   "message": "This address does not answer this method."}}
-    for argv, said in ((["--get", "api/tarifs"], "which starts with /"), (["--get", "/a", "--post", "/b"], "one request at a time"),
-                       (["--get", "/a", "--data", "{}"], "a GET request carries no body"), (["--data", "{}"], "--data goes with"),
-                       (["--post", "/a", "--data", "3"], "--data is a JSON object or a list"),
-                       (["--get", "/a", "--state", "{}"], "a web app keeps no memory"),
-                       (["--get", "/a", "--message", "x"], "say what to play"), (["--port", "9000", "--get", "/a"], "--port goes with --web"),
-                       (["--web", "--get", "/a"], "leave --get out"), (["--web", "--message", "x"], "leave --message out")):
+    assert json.loads(out)["response"] == {"status": 404, "json": {"error": "not_found", "message": "No route answers DELETE /api/tarifs."}}
+    # The origin a browser would send reaches the code as it is given.
+    (root / "web.py").write_text((root / "web.py").read_text(encoding="utf-8").replace(
+        "return Json(PRICES)", "return Json({\"origin\": request.origin, \"visitor\": request.visitor, \"id\": request.id})"), encoding="utf-8")
+    code, out, _, _ = _run(["run", str(root), "--get", "/api/tarifs", "--origin", "https://example.com", "--raw"])
+    assert json.loads(out)["json"] == {"origin": "https://example.com", "visitor": "v_local", "id": "local"}
+    example = "technas run . --post /api/rendez-vous --data '{\"service\": \"vidange\"}'"
+    for argv, said in ((["--get", "api/tarifs"], "--get: the path of a request starts with \"/\", e.g. /api/tarifs"),
+                       (["--get", "/a", "--post", "/b"], "give one request: --get PATH, --post PATH, --put PATH, --patch PATH or --delete PATH"),
+                       (["--get", "/a", "--data", "{}"], "--data goes with --post, --put or --patch: a GET request carries no body"),
+                       (["--data", "{}"], f"--data and --origin go with a request: {example}"),
+                       (["--origin", "https://example.com"], "--data and --origin go with a request"),
+                       (["--post", "/a", "--data", "3"], f"--data is the body of the request as JSON, an object or a list, e.g. {example}"),
+                       (["--get", "/a", "--origin", "example.com"], "--get: origin is the address of a site, e.g. https://example.com"),
+                       (["--get", "/a", "--state", "{}"], "does not go with the options of a bot"),
+                       (["--get", "/a", "--message", "x"], "a request of a web app (--get, --post…) does not go with the options of a bot"),
+                       (["--port", "9000", "--get", "/a"], "--port goes with --web: technas run . --web --port 8787"),
+                       (["--web", "--get", "/a"], "--web serves the app and waits for requests: it goes alone (with --port and --secret)"),
+                       (["--web", "--message", "x"], "One request without a server: technas run . --get /api/tarifs"),
+                       (["--web", "--port", "70000"], "--port is a whole number, e.g. --port 8787")):
         code, _, err, _ = _run(["run", str(root), *argv])
         assert code == 2 and said in err, (argv, err)
     code, _, err, _ = _run(["run", str(root), "--message", "42"])
-    assert code == 1 and "garage_api is a web app: it receives web requests only" in err
+    assert code == 1 and ("error: invalid_request: this folder holds a web app, not a bot: play a request, e.g. web_event(\"GET\", "
+                          "\"/api/tarifs\") (technas run . --get /api/tarifs, or technas run . --web)") in err
     code, _, err, _ = _run(["chat", str(root)])
     assert code == 1 and "not_a_terminal" in err
     bot = tmp_path / "bot"
     assert _run(["init", str(bot)])[0] == 0
     code, _, err, _ = _run(["run", str(bot), "--get", "/api/tarifs"])
-    assert code == 1 and "bot is a bot, not a web app" in err
+    assert code == 1 and "this folder holds a bot, not a web app: play it with a message, e.g. message_event(\"42\") (technas run . --message \"42\")" in err
     code, _, err, _ = _run(["run", str(bot), "--web"])
-    assert code == 1 and "error: not_a_web_app: bot is a bot, and --web serves a web app (technas.web)." in err and "technas init --web" in err
+    assert code == 1 and ("error: invalid_request: this folder holds a bot, not a web app: a web app is written with technas.web "
+                          "(technas init --web). Play a bot with technas run . --message \"42\"") in err
 
 
 def test_web_event_builds_what_a_visitor_sends():
-    assert web_event(Method.GET, "/api/tarifs/a%20b?jour=1&jour=2&x=", query={"page": 3}, headers={"Cookie": "a", "User-Agent": "t"}) == {
-        "type": "web.request", "method": "GET", "path": "/api/tarifs/a b", "query": {"jour": "2", "x": "", "page": "3"},
-        "headers": {"user-agent": "t"}, "body": None}
+    assert web_event(Method.GET, "/api/tarifs/a%20b?jour=1&jour=2&x=&n=a%20b", query={"page": "3"}, headers={"User-Agent": "t"}) == {
+        "type": "web.request", "method": "GET", "path": "/api/tarifs/a%20b", "query": {"jour": "2", "x": "", "n": "a b", "page": "3"},
+        "headers": {"User-Agent": "t"}, "body": None}
     assert web_event("post", "/a", body=[1], origin="https://example.com", visitor="v_1") == {
         "type": "web.request", "method": "POST", "path": "/a", "query": {}, "headers": {}, "body": [1],
         "origin": "https://example.com", "visitor": "v_1"}
-    for wrong, said in ((lambda: web_event("HEAD", "/a"), "method is one of GET"), (lambda: web_event("GET", "a"), "path starts with /"),
-                        (lambda: web_event("POST", "/a", body="x"), "body is a JSON object or a list"),
-                        (lambda: web_event("POST", "/a", body={"k": "x" * MAX_BODY_BYTES}), "16,384 at most")):
+    assert web_event("GET", "/a", origin="http://localhost:5173")["origin"] == "http://localhost:5173"
+    for wrong, said in ((lambda: web_event("HEAD", "/a"), "the method of a request is one of GET, POST, PUT, PATCH, DELETE"),
+                        (lambda: web_event(7, "/a"), "the method of a request is one of"),          # type: ignore[arg-type]
+                        (lambda: web_event("GET", "a"), "the path of a request starts with \"/\", e.g. /api/tarifs \\(a query may follow"),
+                        (lambda: web_event("GET", "/a b"), "the path of a request starts with"),
+                        (lambda: web_event("GET", "/" + "a" * 2000), "the path of a request starts with"),
+                        (lambda: web_event("GET", "/a", query={"page": 3}), "query is a dict of texts"),   # type: ignore[dict-item]
+                        (lambda: web_event("GET", "/a", body={}), "a GET request carries no body: only POST, PUT, PATCH do"),
+                        (lambda: web_event("POST", "/a", body="x"), "body is what the request carries as JSON: an object or a list"),
+                        (lambda: web_event("POST", "/a", body={"k": "x" * MAX_BODY_BYTES}),
+                         "the body weighs more than 16 KB: Technas refuses it \\(413\\) before the code"),
+                        (lambda: web_event("GET", "/a", origin="example.com"), "origin is the address of a site, e.g. https://example.com")):
         with pytest.raises(FunctionsError, match=said):
             wrong()
 
@@ -507,10 +550,12 @@ def test_run_local_completes_a_web_event_without_a_conversation(tmp_path):
     (root / "technas.json").write_text('{"runtime": "python", "entree": "web.py"}', encoding="utf-8")
     (root / "web.py").write_text(
         "from technas.web import App, Json\napp = App('echo_api')\n"
-        "@app.get('/echo')\ndef echo(request, ctx):\n    return Json({'visitor': request.visitor, 'id': request.id, 'zone': ctx.timezone})\n"
+        "@app.get('/echo')\ndef echo(request, ctx):\n    return Json({'visitor': request.visitor, 'id': request.id, 'zone': ctx.timezone,"
+        " 'headers': dict(request.headers), 'query': dict(request.query)})\n"
         "handle = app.handle\n", encoding="utf-8")
-    run = run_local(root, web_event(Method.GET, "/echo"))
-    assert isinstance(run, Invocation) and run.ok and run.response == {"status": 200, "json": {"visitor": "v_local", "id": "local", "zone": "Africa/Lome"}}
+    run = run_local(root, web_event(Method.GET, "/echo?n=1", headers={"User-Agent": "t", "Cookie": "a=b", "Authorization": "x"}))
+    assert isinstance(run, Invocation) and run.ok and run.response == {"status": 200, "json": {
+        "visitor": "v_local", "id": "local", "zone": "Africa/Lome", "headers": {"user-agent": "t"}, "query": {"n": "1"}}}
     (root / "web.py").write_text("from technas.web import App\napp = App('echo_api')\n", encoding="utf-8")
     with pytest.raises(FunctionsError, match="creates an App but does not hand it to Technas: end the file with `handle = app.handle`"):
         read_manifest(root)
@@ -526,65 +571,92 @@ def _local(origins: List[str], play: Optional[Callable[..., Any]] = None) -> Tup
         return Invocation(True, "ok", None, 7, {"status": 200, "json": {"ok": True}}, "")
 
     manifest = {"nom": NAME, "web": {"routes": [{"method": "GET", "path": "/api/tarifs"}, {"method": "GET", "path": "/api/tarifs/{code}"},
+                                                {"method": "DELETE", "path": "/api/tarifs/{code}"},
                                                 {"method": "POST", "path": "/api/rendez-vous"}], "origines": origins}}
     return _serve.LocalWeb(Path("."), manifest, play=play or played), seen
 
 
-def test_the_local_server_answers_alone_what_technas_answers_alone():
+BASE = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+        "Vary": "Origin"}
+
+
+def test_the_local_server_answers_alone_what_technas_answers_alone_word_for_word():
     web, seen = _local(["https://example.com"])
-    base = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-            "Vary": "Origin"}
     missing = web.answer("GET", "/api/nothing")
-    assert (missing.status, missing.json, missing.headers, missing.outcome) == (
-        404, {"error": "not_found", "message": "This address does not exist."}, base, "refused")
-    other = web.answer("DELETE", "/api/tarifs/vidange")
-    assert (other.status, other.json["error"], other.note) == (405, "method_not_allowed", "this address answers GET, not DELETE")
+    assert (missing.status, missing.json, missing.headers, missing.outcome, missing.note, missing.route) == (
+        404, {"error": "not_found", "message": "Not found"}, BASE, None, None, None)
+    other = web.answer("PUT", "/api/tarifs/vidange")
+    assert (other.status, other.json) == (405, {"error": "method_not_allowed", "message": "Method not allowed"})
+    assert other.headers == {**BASE, "Allow": "DELETE, GET"}         # the methods of this path, sorted
     heavy = web.answer("POST", "/api/rendez-vous", {}, b"x" * (MAX_BODY_BYTES + 1))
-    assert (heavy.status, heavy.json) == (413, {"error": "payload_too_large", "message": "The body is too large: 16 KB at most."})
+    assert (heavy.status, heavy.json, heavy.route) == (
+        413, {"error": "payload_too_large", "message": "The body is too large (16 KB at most)"}, "/api/rendez-vous")
     assert web.answer("POST", "/api/rendez-vous", {}, b"{}", length=10 ** 9).status == 413          # announced, not even read
-    for body in (b"{not json", b"\xff\xfe", b"42", b'"text"'):
+    assert web.answer("GET", "/api/tarifs", {}, b"x" * (MAX_BODY_BYTES + 1)).status == 413          # too heavy on every method
+    for body in (b"{not json", b"\xff\xfe", b"42", b'"text"', b"null"):
         wrong = web.answer("POST", "/api/rendez-vous", {}, body)
-        assert (wrong.status, wrong.json["error"]) == (400, "bad_request"), body
+        assert (wrong.status, wrong.json) == (400, {"error": "bad_request", "message": "The request is not valid"}), body
     assert web.answer("HEAD", "/api/tarifs").status == 405 and web.answer("POST", "/api/tarifs/").status == 404
+    assert web.answer("GET", "/" + "a" * 2000).status == 404
+    # A query too heavy is not valid: 50 keys, 100 characters a key, 2,000 a value.
+    assert web.answer("GET", "/api/tarifs?" + "&".join(f"k{i}=1" for i in range(51))).status == 400
+    assert web.answer("GET", "/api/tarifs?" + "k" * 101 + "=1").status == 400
+    assert web.answer("GET", "/api/tarifs?k=" + "v" * 2001).status == 400
     assert seen == []                           # none of these reached the code
-    # 404 comes before 413 and 400: an unknown address says nothing about its body.
+    # The order of Technas: the route (405 before 404), then the body, then the query.
     assert web.answer("POST", "/api/nothing", {}, b"{not json").status == 404
+    assert web.answer("POST", "/api/tarifs", {}, b"x" * (MAX_BODY_BYTES + 1)).status == 405
+    assert web.answer("POST", "/api/rendez-vous?" + "k" * 101 + "=1", {}, b"{not json").status == 400
+    assert web.answer("GET", "/api/tarifs?" + "&".join(f"k{i}=1" for i in range(50))).status == 200
 
 
 def test_the_local_server_hands_the_event_of_the_contract_to_the_code():
     web, seen = _local(["https://example.com"])
     served = web.answer("POST", "/api/rendez-vous?jour=1&jour=2", {
-        "Origin": "https://example.com", "Content-Type": "application/json", "User-Agent": "curl/8", "Accept-Language": "fr",
+        "Origin": " HTTPS://Example.com ", "Content-Type": " application/json ", "User-Agent": "c" * 400, "Accept-Language": " ",
         "Cookie": "session=1", "Authorization": "Bearer x", "X-Forwarded-For": "203.0.113.7"}, b'{"service": "vidange"}')
-    assert (served.status, served.json, served.outcome, served.ms) == (200, {"ok": True}, "ok", 7)
-    assert served.headers["Access-Control-Allow-Origin"] == "https://example.com" and "Access-Control-Allow-Credentials" not in served.headers
+    assert (served.status, served.json, served.outcome, served.ms, served.path, served.route) == (
+        200, {"ok": True}, "ok", 7, "/api/rendez-vous", "/api/rendez-vous")
+    assert served.headers == {**BASE, "Access-Control-Allow-Origin": "https://example.com"}       # never Allow-Credentials
     event = seen[0]
-    assert len(event.pop("id")) == 16 and event == {
+    assert re.fullmatch(r"[0-9a-f]{24}", event.pop("id")) and re.fullmatch(r"v_[0-9a-f]{24}", event["visitor"])
+    assert event["visitor"] == _serve.local_visitor() != _serve.local_visitor(0) and event == {
         "type": "web.request", "method": "POST", "path": "/api/rendez-vous", "query": {"jour": "2"},
-        "headers": {"accept-language": "fr", "content-type": "application/json", "user-agent": "curl/8"},
-        "body": {"service": "vidange"}, "visitor": "v_local", "origin": "https://example.com"}
+        "headers": {"content-type": "application/json", "user-agent": "c" * 300},
+        "body": {"service": "vidange"}, "visitor": _serve.local_visitor(), "origin": "https://example.com"}
     # Another site: the request is served (a server may call), but no header lets its page read the answer.
     elsewhere = web.answer("GET", "/api/tarifs/a%20b", {"Origin": "https://example.org"})
-    assert "Access-Control-Allow-Origin" not in elsewhere.headers and seen[1]["origin"] is None and seen[1]["path"] == "/api/tarifs/a b"
-    assert seen[1]["body"] is None and web.answer("POST", "/api/rendez-vous", {}, b"").status == 200 and seen[2]["body"] is None
+    assert elsewhere.headers == BASE and seen[1]["origin"] is None and seen[1]["path"] == "/api/tarifs/a b"
+    assert elsewhere.route == "/api/tarifs/{code}"
+    # A body is not read on GET and DELETE; an empty one is no body.
+    assert web.answer("DELETE", "/api/tarifs/x", {}, b"{not json").status == 200 and seen[2]["body"] is None
+    assert web.answer("POST", "/api/rendez-vous", {}, b"  ").status == 200 and seen[3]["body"] is None
+    # A path written in full passes before a path with a parameter.
+    assert _serve.route_of([("GET", "/a/{x}"), ("GET", "/a/all")], "GET", "/a/all") == ("/a/all", ["GET"])
+    assert _serve.route_of([("GET", "/a/{x}")], "GET", "/a/") == (None, [])
 
 
 def test_a_preflight_never_reaches_the_code_and_is_refused_without_cors_headers():
     web, seen = _local(["https://example.com"])
     allowed = web.answer("OPTIONS", "/api/rendez-vous", {"Origin": "https://example.com", "Access-Control-Request-Method": "POST"})
-    assert (allowed.status, allowed.json, allowed.outcome, allowed.note) == (204, None, "preflight", "preflight, origin allowed")
+    assert (allowed.status, allowed.json, allowed.outcome, allowed.note) == (204, None, None, "preflight")
     assert allowed.headers == {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Vary": "Origin",
-                               "Access-Control-Allow-Origin": "https://example.com", "Access-Control-Allow-Methods": "GET, POST",
+                               "Access-Control-Allow-Origin": "https://example.com", "Access-Control-Allow-Methods": "DELETE, GET, POST",
                                "Access-Control-Allow-Headers": "content-type", "Access-Control-Max-Age": "600"}
     refused = web.answer("OPTIONS", "/api/rendez-vous", {"Origin": "https://example.org"})
     assert refused.status == 204 and refused.headers == {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Vary": "Origin"}
-    assert refused.note == "preflight refused: https://example.org is not in origins, the browser will block the request"
+    assert refused.note == "preflight refused: this origin is not one of the app"
+    assert web.answer("OPTIONS", "/anything").note == "preflight without an origin"
     assert seen == []
+    # A public API: `*` to a page that names its site, nothing to a request that names none, and no Vary.
     public, _ = _local(["*"])
-    assert public.answer("GET", "/api/tarifs").headers["Access-Control-Allow-Origin"] == "*"
+    named = public.answer("GET", "/api/tarifs", {"Origin": "https://example.org"})
+    assert named.headers == {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+                             "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
+    assert "Access-Control-Allow-Origin" not in public.answer("GET", "/api/tarifs").headers
     assert public.answer("OPTIONS", "/x", {"Origin": "https://example.org"}).headers["Access-Control-Allow-Origin"] == "*"
     closed, _ = _local([])
-    assert "Access-Control-Allow-Origin" not in closed.answer("GET", "/api/tarifs", {"Origin": "https://example.com"}).headers
+    assert closed.answer("GET", "/api/tarifs", {"Origin": "https://example.com"}).headers == BASE
 
 
 def test_a_code_that_fails_or_answers_wrong_is_a_502_and_the_reason_stays_in_the_terminal():
@@ -593,20 +665,34 @@ def test_a_code_that_fails_or_answers_wrong_is_a_502_and_the_reason_stays_in_the
 
     web, _ = _local([], crash)
     failed = web.answer("GET", "/api/tarifs")
-    assert (failed.status, failed.json, failed.outcome) == (502, {"error": "unavailable", "message": "The app could not answer."}, "crash")
+    assert (failed.status, failed.json, failed.outcome) == (
+        502, {"error": "unavailable", "message": "The service is temporarily unavailable"}, "crash")
     assert "boom" in failed.logs and "boom" not in json.dumps(failed.json)
     for response, said in (("text", "did not return"), ({"status": 204, "json": None}, "except 204 and 304"),
-                           ({"status": 200}, "has no `json`"), ({"status": 200, "json": 1, "etat": {}}, "carries `etat`"),
-                           ({"status": 200, "json": "x" * (MAX_RESPONSE_BYTES + 1)}, "65,536 at most")):
-        web, _ = _local([], lambda root, event, secrets=None, r=response: Invocation(True, "ok", None, 3, r, ""))
+                           ({"status": 200}, "`json` is required"), ({"status": 200, "json": 1, "etat": {}}, "`etat` is not sent"),
+                           ({"status": 200, "json": "x" * (MAX_RESPONSE_BYTES + 1)}, "more than 64 KB")):
+        web, _ = _local([], lambda root, event, secrets=None, r=response: Invocation(True, "ok", None, 3, r, "written"))
         wrong = web.answer("GET", "/api/tarifs")
-        assert (wrong.status, wrong.outcome) == (502, "invalid_response") and said in wrong.note, response
+        assert (wrong.status, wrong.outcome) == (502, "invalid_response") and said in wrong.logs and wrong.logs.startswith("written\n"), response
 
     def gone(root: Any, event: Any, *, secrets: Any = None) -> Invocation:
         raise FunctionsError("invalid_function", "Function refused before any call: web.py could not be loaded", 0, None, ["a defect"])
 
     web, _ = _local([], gone)
     assert (web.answer("GET", "/api/tarifs").status, web.answer("GET", "/api/tarifs").logs) == (502, "a defect")
+    # The folder is read again before each request: a route added is served, a file that breaks is a 502.
+    manifests = [{"nom": NAME, "web": {"routes": [{"method": "GET", "path": "/new"}], "origines": []}}]
+
+    def read(root: Any) -> Dict[str, Any]:
+        if not manifests:
+            raise FunctionsError("invalid_function", "Function refused before any call", 0, None, ["web.py: SyntaxError"])
+        return manifests.pop()
+
+    fresh = _serve.LocalWeb(Path("."), {"nom": NAME, "web": {"routes": [], "origines": []}}, read=read,
+                            play=lambda root, event, secrets=None: Invocation(True, "ok", None, 1, {"status": 200, "json": 1}, ""))
+    assert fresh.answer("GET", "/new").status == 200
+    broken = fresh.answer("GET", "/new")
+    assert (broken.status, broken.outcome, broken.logs) == (502, "crash", "web.py: SyntaxError")
 
 
 def _ask(port: int, method: str, path: str, body: Optional[bytes] = None, headers: Optional[Dict[str, str]] = None) -> Tuple[int, Dict[str, str], bytes]:
@@ -622,18 +708,23 @@ def _ask(port: int, method: str, path: str, body: Optional[bytes] = None, header
 def test_run_web_serves_the_model_on_this_machine_one_line_per_request(tmp_path, monkeypatch):
     root = _init(tmp_path)
     answers: List[Tuple[int, Dict[str, str], bytes]] = []
+    ports: List[int] = []
 
     def a_few_requests(server: Any) -> None:
         port = server.server_address[1]
+        ports.append(port)
         assert server.server_address[0] == "127.0.0.1"
 
         def visitor() -> None:
             try:
-                answers.append(_ask(port, "GET", "/api/tarifs/pneus", headers={"Origin": "https://example.com"}))
+                answers.append(_ask(port, "GET", "/api/tarifs/pneus?jour=1", headers={"Origin": "https://example.com"}))
                 answers.append(_ask(port, "OPTIONS", "/api/rendez-vous", headers={"Origin": "https://example.org"}))
-                answers.append(_ask(port, "POST", "/api/rendez-vous", b'{"service": "vidange"}', {"Content-Type": "application/json"}))
+                answers.append(_ask(port, "OPTIONS", "/api/rendez-vous", headers={"Origin": "https://example.com"}))
+                answers.append(_ask(port, "POST", "/api/rendez-vous", b'{"service": "vidange", "day": 20}', {"Content-Type": "application/json"}))
+                answers.append(_ask(port, "POST", "/api/rendez-vous", b'{"service": "vidange", "day": "2026-12-20", "phone": "+22890000001"}'))
                 answers.append(_ask(port, "POST", "/api/rendez-vous", b"x" * (MAX_BODY_BYTES + 1)))
                 answers.append(_ask(port, "PUT", "/api/tarifs"))
+                answers.append(_ask(port, "GET", "/nope"))
             finally:
                 server.shutdown()
         thread = threading.Thread(target=visitor)
@@ -644,50 +735,66 @@ def test_run_web_serves_the_model_on_this_machine_one_line_per_request(tmp_path,
     monkeypatch.setattr(cli, "_serve_forever", a_few_requests)
     code, out, err, seen = _run(["run", str(root), "--web", "--port", "0"])
     assert (code, err, seen) == (0, "", [])
-    statuses = [status for status, _, _ in answers]
-    assert statuses == [200, 204, 422, 413, 405]
-    assert json.loads(answers[0][2]) == {"code": "pneus", "price": 40000}
+    assert [status for status, _, _ in answers] == [200, 204, 204, 422, 201, 413, 405, 404]
+    # What the visitor receives: compact JSON, and the headers of Technas in its order.
+    assert answers[0][2] == b'{"code":"pneus","name":"Montage de pneus","price":8000}'
+    assert list(answers[0][1]) == ["Content-Type", "Content-Length", "Cache-Control", "X-Content-Type-Options", "Vary",
+                                   "Access-Control-Allow-Origin", "Date", "Connection"]
     assert answers[0][1]["Access-Control-Allow-Origin"] == "https://example.com" and answers[0][1]["Cache-Control"] == "no-store"
     assert answers[0][1]["Content-Type"] == "application/json; charset=utf-8" and answers[0][1]["X-Content-Type-Options"] == "nosniff"
-    assert answers[1][2] == b"" and "Access-Control-Allow-Origin" not in answers[1][1]
-    assert json.loads(answers[2][2])["fields"] == ["day", "phone"]
+    assert answers[1][2] == b"" and list(answers[1][1]) == ["Cache-Control", "X-Content-Type-Options", "Vary", "Date", "Connection"]
+    assert answers[2][1]["Access-Control-Allow-Methods"] == "GET, POST" and answers[2][1]["Access-Control-Max-Age"] == "600"
+    assert json.loads(answers[3][2]) == {"error": "unprocessable", "fields": ["day", "phone"],
+                                         "message": "The body does not fit: `day` is a text, received 20; `phone` is missing."}
+    created = json.loads(answers[4][2])
+    assert re.fullmatch(r"[0-9a-f]{24}", created.pop("number")) and created == {"service": "vidange", "day": "2026-12-20"}
+    assert answers[5][2] == b'{"error":"payload_too_large","message":"The body is too large (16 KB at most)"}'
+    assert answers[6][1]["Allow"] == "GET" and answers[6][2] == b'{"error":"method_not_allowed","message":"Method not allowed"}'
+    assert answers[7][2] == b'{"error":"not_found","message":"Not found"}'
     lines = out.splitlines()
-    assert lines[0] == "Technas web · garage_api · on this machine, nothing is sent"
-    assert lines[1:5] == ["  GET       /api/tarifs", "  GET       /api/tarifs/{code}", "  POST      /api/rendez-vous", "  origins   https://example.com"]
-    assert lines[5].startswith("Listening on http://127.0.0.1:") and lines[8].startswith("Ask it: curl http://127.0.0.1:")
-    played = lines[10:]
-    assert played[0].startswith("GET /api/tarifs/pneus  200  ") and played[0].endswith(" ms")
-    assert played[1] == ("OPTIONS /api/rendez-vous  204  preflight refused: https://example.org is not in origins, the browser "
-                         "will block the request")
-    assert played[2].startswith("POST /api/rendez-vous  422  ")
-    assert played[3] == "POST /api/rendez-vous  413  the body weighs more than 16 KB"
-    assert played[4] == "PUT /api/tarifs  405  this address answers GET, not PUT"
-    assert played[5] == f"Stopped · 5 requests · next: technas check {root}"
+    address = f"http://127.0.0.1:{ports[0]}"
+    assert lines[:9] == ["Technas web · garage_api · on this machine, nothing is sent", f"Listening on {address}",
+                         "  GET   /api/tarifs", "  GET   /api/tarifs/{code}", "  POST  /api/rendez-vous", "  origins   https://example.com",
+                         f"Try it: curl {address}/api/tarifs", "The code is read again at each request. Ctrl-C stops.", ""]
+    played = lines[9:]
+    assert re.fullmatch(r"GET /api/tarifs/pneus · 200 · \d+ ms", played[0])
+    assert re.fullmatch(r"OPTIONS /api/rendez-vous · 204 · preflight refused: this origin is not one of the app · \d+ ms", played[1])
+    assert re.fullmatch(r"OPTIONS /api/rendez-vous · 204 · preflight · \d+ ms", played[2])
+    assert re.fullmatch(r"POST /api/rendez-vous · 422 · \d+ ms", played[3])
+    assert re.fullmatch(r"POST /api/rendez-vous · 201 · \d+ ms", played[4]) and played[5] == "  booking vidange 2026-12-20"
+    assert re.fullmatch(r"POST /api/rendez-vous · 413 · \d+ ms", played[6])
+    assert re.fullmatch(r"PUT /api/tarifs · 405 · \d+ ms", played[7]) and re.fullmatch(r"GET /nope · 404 · \d+ ms", played[8])
+    assert len(played) == 9                     # nothing is said when the server stops
 
 
 def test_run_web_json_prints_one_object_per_request_and_a_taken_port_is_said(tmp_path, monkeypatch):
     root = _init(tmp_path)
     ports: List[int] = []
 
-    def one_request(server: Any) -> None:
+    def two_requests(server: Any) -> None:
         ports.append(server.server_address[1])
-        thread = threading.Thread(target=lambda: (_ask(ports[0], "GET", "/api/nothing"), server.shutdown()))
+        thread = threading.Thread(target=lambda: (_ask(ports[0], "GET", "/api/nothing?x=1"), _ask(ports[0], "GET", "/api/tarifs/pneus"),
+                                                  server.shutdown()))
         thread.start()
         server.serve_forever()
         thread.join()
 
-    monkeypatch.setattr(cli, "_serve_forever", one_request)
+    monkeypatch.setattr(cli, "_serve_forever", two_requests)
     code, out, _, _ = _run(["run", str(root), "--web", "--port", "0", "--json"])
-    first, second = (json.loads(line) for line in out.splitlines())
-    assert code == 0 and first == {"listening": f"http://127.0.0.1:{ports[0]}", "name": NAME, "origins": ["https://example.com"],
+    first, second, third = (json.loads(line) for line in out.splitlines())
+    assert code == 0 and first == {"url": f"http://127.0.0.1:{ports[0]}", "port": ports[0], "name": NAME, "origins": ["https://example.com"],
                                    "routes": [{"method": "GET", "path": "/api/tarifs"}, {"method": "GET", "path": "/api/tarifs/{code}"},
                                               {"method": "POST", "path": "/api/rendez-vous"}]}
-    assert second == {"method": "GET", "path": "/api/nothing", "status": 404, "outcome": "refused", "ms": None,
-                      "note": "no route for this address", "logs": ""}
+    assert isinstance(second.pop("ms"), int) and second == {"method": "GET", "path": "/api/nothing", "route": None, "status": 404,
+                                                            "outcome": None, "note": None, "logs": ""}
+    assert isinstance(third.pop("ms"), int) and third == {"method": "GET", "path": "/api/tarifs/pneus", "route": "/api/tarifs/{code}",
+                                                          "status": 200, "outcome": "ok", "note": None, "logs": ""}
 
     def taken(server: Any) -> None:
-        code, _, err, _ = _run(["run", str(root), "--web", "--port", str(server.server_address[1])])
-        assert code == 1 and "error: port_busy: The port" in err and "fix: Choose another port: technas run . --web --port 8788." in err
+        port = server.server_address[1]
+        code, _, err, _ = _run(["run", str(root), "--web", "--port", str(port)])
+        assert code == 1 and (f"error: invalid_request: port {port} is already taken on this machine: choose another one with --port, "
+                              f"e.g. --port {port + 1}") in err
 
     monkeypatch.setattr(cli, "_serve_forever", taken)
     assert _run(["run", str(root), "--web", "--port", "0"])[0] == 0
@@ -705,12 +812,14 @@ def test_deploy_sends_the_manifest_of_the_app_and_prints_its_public_address(tmp_
     assert "✓ Deployed garage_api · v1 · python" in lines and "  events    web.request" in lines
     assert "  routes    GET /api/tarifs, GET /api/tarifs/{code}, POST /api/rendez-vous" in lines
     assert "  origins   https://example.com" in lines and f"  address   {PUBLIC}" in lines
-    assert "Try it: technas invoke garage_api --get /api/tarifs" in lines and not any(line.lstrip().startswith("team") for line in lines)
+    assert lines[-2:] == ["Try it: technas invoke garage_api --get /api/tarifs", f"From anywhere: curl {PUBLIC}/api/tarifs"]
+    assert lines[0].startswith("✓ Read the app · ") and not any(line.lstrip().startswith(("team", "tools")) for line in lines)
     code, out, _, _ = _run(["deploy", str(root), "--json"])
     assert json.loads(out)["web"] == {"url": PUBLIC, "routes": 3, "origins": 1}
     # A server that does not give the address yet: said, never invented.
     code, out, _, _ = _run(["deploy", str(root)], lambda r: httpx.Response(200, json={**FUNCTION, "web": None}))
-    assert "  address   not given yet: read it with technas list" in out.splitlines()
+    assert "  address   not given by Technas yet: technas list shows it" in out.splitlines()
+    assert not any(line.startswith("From anywhere") for line in out.splitlines())
 
 
 def test_invoke_plays_one_request_on_the_version_in_service(tmp_path):
@@ -726,14 +835,15 @@ def test_invoke_plays_one_request_on_the_version_in_service(tmp_path):
     code, out, _, seen = _run(["invoke", NAME, "--post", "/api/rendez-vous", "--data", '{"service": "vidange"}'],
                               lambda r: httpx.Response(200, json=created))
     assert json.loads(seen[0].content)["event"]["body"] == {"service": "vidange"}
-    assert out.splitlines() == ["POST /api/rendez-vous", "  {", '    "service": "vidange"', "  }", "201", "{", '  "number": "r_9"', "}",
-                                "ok · v4 · 31 ms"]
+    assert out.splitlines() == ["POST /api/rendez-vous", '{"service":"vidange"}', "201", "{", '  "number": "r_9"', "}", "ok · v4 · 31 ms"]
+    _, _, _, seen = _run(["invoke", NAME, "--get", "/api/tarifs", "--origin", "https://example.com"], lambda r: httpx.Response(200, json=created))
+    assert json.loads(seen[0].content)["event"]["origin"] == "https://example.com"
     for flag in ("--put", "--patch", "--delete"):
         _, _, _, seen = _run(["invoke", NAME, flag, "/api/tarifs/vidange"], lambda r: httpx.Response(200, json=created))
         assert json.loads(seen[0].content)["event"]["method"] == flag[2:].upper()
     crashed = {"ok": False, "outcome": "crash", "version": 4, "ms": 5, "response": None, "logs": "RuntimeError: boom"}
     code, out, _, _ = _run(["invoke", NAME, "--get", "/api/tarifs"], lambda r: httpx.Response(200, json=crashed))
-    assert code == 1 and out.splitlines() == ["GET /api/tarifs", "! no answer: in production the visitor receives 502", "crash · v4 · 5 ms",
+    assert code == 1 and out.splitlines() == ["GET /api/tarifs", '! the visitor would receive 502: { "error": "unavailable" }', "crash · v4 · 5 ms",
                                               "logs:", "  RuntimeError: boom"]
     with Functions(SECRET, http_client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=invoked)))) as functions:
         assert functions.invoke(NAME, web_event(Method.GET, "/api/tarifs")).response["status"] == 200
@@ -744,38 +854,42 @@ def test_logs_and_list_show_the_method_the_declared_path_the_status_and_the_addr
                         "method": "GET", "path": "/api/tarifs/{code}", "status": 404},
                        {"at": 1797000001, "version": 4, "event": "web.request", "outcome": "crash", "ms": 3, "lines": ""}]}
     code, out, _, _ = _run(["logs", NAME], lambda r: httpx.Response(200, json=logged))
-    assert out.splitlines() == ["2026-12-11 14:40:00Z  v4  web.request  GET /api/tarifs/{code}  404  ok  12 ms", "  prices asked",
-                                "2026-12-11 14:40:01Z  v4  web.request  - -  -  crash  3 ms"]
+    assert out.splitlines() == ["2026-12-11 14:40:00Z  v4  GET /api/tarifs/{code}  404  ok  12 ms", "  prices asked",
+                                "2026-12-11 14:40:01Z  v4  web.request  crash  3 ms"]
     code, out, _, _ = _run(["logs", NAME, "--json"], lambda r: httpx.Response(200, json=logged))
     assert json.loads(out)[0] == {"at": 1797000000, "version": 4, "event": "web.request", "outcome": "ok", "ms": 12,
                                   "lines": "prices asked", "method": "GET", "path": "/api/tarifs/{code}", "status": 404}
     assert Log.parse(logged["logs"][0]).status == 404 and Log.parse({"status": True}).status is None
     code, out, _, _ = _run(["list"], lambda r: httpx.Response(200, json={"functions": [FUNCTION, BOT_FUNCTION]}))
-    assert out.splitlines() == [f"garage_api  v1  python  events: web.request  web: {PUBLIC}",
+    assert out.splitlines() == [f"garage_api  v1  python  events: web.request  {PUBLIC}",
                                 "suivi_commande  v3  python  events: whatsapp.message"]
     assert Function.parse(FUNCTION).web == FunctionWeb(PUBLIC, 3, 1) and Function.parse(BOT_FUNCTION).web is None
     # The view of the hub, should it come untranslated: counts under `origines`, no address.
     assert FunctionWeb.parse({"adresse": "3f9a", "routes": 2, "origines": 1}) == FunctionWeb(None, 2, 1)
 
 
-def test_check_says_routes_origins_and_limits_and_warns_when_no_site_may_read(tmp_path):
+def test_check_says_routes_origins_and_limits_and_says_when_no_site_may_read(tmp_path):
     root = _init(tmp_path)
     code, out, err, _ = _run(["check", str(root)])
-    assert (code, err) == (0, "")
+    assert (code, err) == (0, "") and out.startswith("✓ Read the app · garage_api · python (web.py) · ")
     assert [line for line in out.splitlines() if line.startswith("  ")][:9] == [
         "  runtime   python (web.py)", "  events    web.request",
         "  routes    GET /api/tarifs, GET /api/tarifs/{code}, POST /api/rendez-vous", "  origins   https://example.com",
-        "  timeout   3 s", "  network   no host named", "  clock     Africa/Lome",
-        "  limits    JSON only; 16 KB received, 64 KB answered; 20 requests a minute per visitor, for now",
-        "  sdk       technas.web and technas.bot only (App(…, sdk=True) adds ctx.technas)"]
+        "  timeout   3 s", "  network   no host named", "  clock     Africa/Lome, language fr",
+        "  limits    16 KB received, 64 KB answered, 20 requests a minute per visitor for now",
+        "  sdk       technas.web only (App(name, sdk=True) adds ctx.technas)"]
     assert "fallback" not in out and "✓ garage_api is ready to deploy. Nothing was sent." in out
     source = (root / "web.py").read_text(encoding="utf-8")
-    (root / "web.py").write_text(source.replace('origins=[Origin("https://example.com")], ', ""), encoding="utf-8")
+    (root / "web.py").write_text(source.replace('    origins=[Origin("https://example.com")],\n', ""), encoding="utf-8")
     code, out, _, _ = _run(["check", str(root)])
-    assert "  origins   none: no page of another site reads the answers from a browser" in out.splitlines()
-    assert "! no origin: no page of another site can read the answers from a browser" in out
+    assert "  origins   none: no page of another site reads the answers" in out.splitlines()
     data = json.loads(_run(["check", str(root), "--json"])[1])
-    assert data["manifest"]["web"]["origines"] == [] and len(data["warnings"]) == 1
+    assert data["manifest"]["web"]["origines"] == [] and data["warnings"] == []
+    (root / "web.py").write_text(source.replace('[Origin("https://example.com")]', "[Origin.ANY]"), encoding="utf-8")
+    assert "  origins   every site (a public API)" in _run(["check", str(root)])[1].splitlines()
+    # A bot is still read as a bot.
+    bot = tmp_path / "bot"
+    assert _run(["init", str(bot)])[0] == 0 and _run(["check", str(bot)])[1].startswith("✓ Read the bot · ")
 
 
 # ── Said everywhere: the guide, the docs, the agent ──────────────────────────────────────────
@@ -794,10 +908,10 @@ def test_the_guide_tells_the_web_app_as_text_and_as_data():
     for said in ("13. A JSON API (TECHNAS.WEB)", "technas init my_api --web", "technas run my_api --web", "--get /api/tarifs",
                  "Origin.ANY", "Origin.local(5173)", "request.query_as(", "Json.error(Status.NOT_FOUND", "app.test_get(",
                  "16 KB", "64 KB", "20 routes", "5 origins", "for now", "its own counters", "no cookie", "no session",
-                 "handle = app.handle", "Unprocessable", "WebError", "port_busy"):
+                 "handle = app.handle", "Unprocessable", "WebError", "--origin", "Not found", "Method not allowed"):
         assert said in guide, said
     run = next(command for command in data["commands"] if command["name"] == "run")
-    assert {"--web", "--port", "--get", "--post", "--put", "--patch", "--delete", "--data"} <= {f for o in run["options"] for f in o["flags"]}
+    assert {"--web", "--port", "--get", "--post", "--put", "--patch", "--delete", "--data", "--origin"} <= {f for o in run["options"] for f in o["flags"]}
     init = next(command for command in data["commands"] if command["name"] == "init")
     assert ["--web"] in [option["flags"] for option in init["options"]]
 
@@ -831,7 +945,8 @@ def test_the_agent_plays_a_web_request_and_creates_the_model(tmp_path):
     assert tools["technas_init"].argv({"directory": "x", "web": True}) == ["init", "x", "--web"]
     assert tools["technas_run"].argv({"directory": "x", "post": "/api/rendez-vous", "data": {"service": "vidange"}}) == [
         "run", "x", "--post=/api/rendez-vous", '--data={"service": "vidange"}']
-    assert tools["technas_invoke"].argv({"name": NAME, "get": "/api/tarifs"}) == ["invoke", NAME, "--get=/api/tarifs"]
+    assert tools["technas_invoke"].argv({"name": NAME, "get": "/api/tarifs", "origin": "https://example.com"}) == [
+        "invoke", NAME, "--get=/api/tarifs", "--origin=https://example.com"]
     with pytest.raises(mcp._Refused, match="`data` is an object or a list"):
         tools["technas_run"].argv({"directory": "x", "post": "/a", "data": "text"})
     assert "web" in tools["technas_init"].describe()["inputSchema"]["properties"]

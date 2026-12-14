@@ -934,13 +934,16 @@ technas logs my_api                            # method, declared path, status
 line per request (method, path, status, duration, then what `ctx.log` wrote). It answers 404, 405, 413,
 400 and the preflight as Technas does, without calling your code, and reads the code again at each
 request. The limits per minute are not played there. `--put`, `--patch` and `--delete` exist next to
-`--get` and `--post`; what follows `?` in the path is the query.
+`--get` and `--post`; what follows `?` in the path is the query, and `--origin https://example.com` plays
+what the browser of a page of that site sends. What Technas answers alone reads word for word on your
+machine: `{"error": "not_found", "message": "Not found"}`, `method_not_allowed` (with the `Allow`
+header), `payload_too_large`, `bad_request`, `unavailable`.
 
 **The objects** (`from technas.web import …`):
 
 | | |
 |---|---|
-| `App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, network=[…], sdk=False)` | The app. `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` (or `@app.route(Method.GET, path)`), `app.routes` (each one a `Route`), `app.manifest()`, `app.handle` |
+| `App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=[…], sdk=False)` | The app. `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` (or `@app.route(Method.GET, path)`), `app.routes` (each one a `Route`), `app.manifest()`, `app.handle` |
 | `Request` | `.id`, `.method` (`Method.GET`, `Method.POST`, `Method.PUT`, `Method.PATCH`, `Method.DELETE`), `.path`, `.params`, `.query`, `.headers`, `.body`, `.visitor`, `.origin`; `request.query_as(Type)` reads the query into a dataclass |
 | `Json(value, status=Status.OK)` | What a route returns: a dataclass, a list, a dict, a text, a number, `None`. `Json.error(Status.NOT_FOUND, "unknown service")` answers `{"error": "not_found", "message": "unknown service"}` |
 | `Status` | `OK`, `CREATED`, `ACCEPTED`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `GONE`, `UNPROCESSABLE`, `TOO_MANY_REQUESTS`, `SERVER_ERROR`, `UNAVAILABLE`. A status is its number (`Status.OK == 200`); any whole number from 200 to 599 is accepted, except 204 and 304 |

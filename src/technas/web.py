@@ -58,8 +58,8 @@ from datetime import date, datetime, tzinfo
 from enum import Enum
 from typing import Any, Callable, ClassVar, Dict, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union
 
-from .bot import (MAX_HOSTS, MAX_TIMEOUT, MIN_TIMEOUT, BotError, Context, Timezone, _Constant, _constant, _HOST_RE, _kind,
-                  _NAME_RE, _plain, _settle, _takes_context, _timezone_text)
+from .bot import (MAX_HOSTS, MAX_TIMEOUT, MIN_TIMEOUT, BotError, Context, Language, Timezone, _Constant, _constant, _HOST_RE, _kind,
+                  _language_text, _NAME_RE, _plain, _settle, _takes_context, _timezone_text)
 
 __all__ = [
     "App", "Route", "Request", "Json", "Origin", "Status", "Method", "Served",
@@ -85,9 +85,9 @@ MAX_BODY_BYTES = 16 * 1024
 #: Bytes of one answer, as JSON.
 MAX_RESPONSE_BYTES = 64 * 1024
 #: The id of the request ``app.test_get`` and the like play, unless you give another one.
-TEST_REQUEST_ID = "essai"
+TEST_REQUEST_ID = "test"
 #: The visitor of the request ``app.test_get`` and the like play, unless you give another one.
-TEST_VISITOR = "v_essai"
+TEST_VISITOR = "v_test"
 
 _SEGMENT_RE = re.compile(r"[a-z0-9._-]+")
 _PARAM_RE = re.compile(r"\{([a-z][a-z0-9_]*)\}")
@@ -305,12 +305,21 @@ def _hint(hint: Any, where: str, namespace: Optional[Mapping[str, Any]], seen: T
                    "Dict[str, …], an Enum of yours or another dataclass.")
 
 
+def _show(value: Any) -> str:
+    """A value received, as JSON on one line, cut short: what the visitor sent, said back in the sentence."""
+    try:
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        text = repr(value)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
 def _read(value: Any, hint: Any, name: str, problems: List[Tuple[str, str]], namespace: Optional[Mapping[str, Any]],
           loose: bool) -> Any:
     """The value as the type says, or ``_NO_VALUE`` once a problem is noted. ``loose``: a text is read as the
     declared type (``"12"`` gives 12), because every value of a query is a text."""
     def wrong(expected: str) -> Any:
-        problems.append((name, f"`{name}` must be {expected}"))
+        problems.append((name, f"`{name}` is {expected}, received {_show(value)}"))
         return _NO_VALUE
 
     if hint is Any:
@@ -421,7 +430,7 @@ def _fill(kind: Any, given: Mapping[str, Any], prefix: str, problems: List[Tuple
         found = _read(given[item.name], hints.get(item.name, Any), name, problems, namespace, loose)
         if found is not _NO_VALUE:
             values[item.name] = found
-    for key in sorted(str(key) for key in given if key not in known and not loose):
+    for key in [str(key) for key in given if key not in known and not loose]:
         problems.append((prefix + key, f"`{prefix + key}` is not expected"))
     if problems:
         return _NO_VALUE
@@ -431,7 +440,9 @@ def _fill(kind: Any, given: Mapping[str, Any], prefix: str, problems: List[Tuple
 def _typed(kind: Type[T], given: Any, what: str, namespace: Optional[Mapping[str, Any]], loose: bool) -> T:
     """``given`` as an instance of ``kind``, or ``Unprocessable`` with one sentence and the fields that do not fit."""
     if not isinstance(given, Mapping):
-        raise Unprocessable(f"The {what} must be a JSON object.")
+        names = ", ".join(f"`{item.name}`" for item in dataclasses.fields(kind) if item.init)        # type: ignore[arg-type]
+        raise Unprocessable(f"The {what} is missing: send a JSON object with {names}." if given is None
+                            else f"The {what} is a JSON object with {names}, received {_show(given)}.")
     problems: List[Tuple[str, str]] = []
     try:
         found = _fill(kind, given, "", problems, namespace, loose)
@@ -646,6 +657,10 @@ class Served:
 
 # ── The context of a web request: the one of a bot, without the memory of a conversation ─────
 
+_NO_STATE = ("ctx.state does not exist in a web app: a request belongs to no conversation, so nothing is kept between "
+             "two requests. Keep what must last in your own database, behind your own API.")
+
+
 class _WebContext(Context):
     __slots__ = ()
 
@@ -653,21 +668,16 @@ class _WebContext(Context):
     def state(self) -> Dict[str, Any]:
         if not hasattr(self, "_state_before"):        # read once by Context itself, while it is built
             return {}
-        raise WebError("ctx.state is the memory of a WhatsApp conversation, and a web request has none: there is no "
-                       "session. Keep what must last in your own storage, behind an id the visitor sends back.")
+        raise WebError(_NO_STATE)
 
     @state.setter
     def state(self, value: Any) -> None:
         if hasattr(self, "_state_before"):            # set once by Context itself, then closed
-            raise WebError("ctx.state is the memory of a WhatsApp conversation, and a web request has none: there is no "
-                           "session. Keep what must last in your own storage, behind an id the visitor sends back.")
+            raise WebError(_NO_STATE)
 
 
 # ── The app ──────────────────────────────────────────────────────────────────────────────────
 
-#: What the app answers by itself, in the words of Technas: (status, error, message).
-_NOT_FOUND = (404, "not_found", "This address does not exist.")
-_NOT_ALLOWED = (405, "method_not_allowed", "This address does not answer this method.")
 _SERVER_ERROR = {"error": Status.SERVER_ERROR.error}
 
 
@@ -736,7 +746,7 @@ def _path(path: Any, decorator: str) -> str:
                 raise WebError(f"{decorator}({path!r}): the parameter {{{name.group(1)}}} is written twice. "
                                "Give each parameter its own name.")
             names.append(name.group(1))
-        elif not _SEGMENT_RE.fullmatch(part):
+        elif not _SEGMENT_RE.fullmatch(part) or part in (".", ".."):
             raise WebError(f"{decorator}({path!r}): between two /, a path has lowercase letters, digits, dots, hyphens "
                            "and underscores, or ONE parameter between braces (a lowercase letter, then lowercase "
                            f"letters, digits or underscores); no empty part, no final /. E.g. {example}.")
@@ -757,6 +767,7 @@ class App:
     ``timeout``: how long one answer may take, in seconds, from 1 to 30 (3 by default). Past it, the
     visitor receives 502.
     ``timezone``: the clock ``ctx.now()`` reads, a constant (``Timezone.AFRICA_LOME``).
+    ``language``: the language of the app, a constant (``Language.FR``).
     ``network``: the hosts your code calls, e.g. ``["api.example.com"]``.
     ``sdk=True``: the whole Technas SDK travels with the code, and ``ctx.technas`` is a connected client.
 
@@ -771,7 +782,8 @@ class App:
 
     def __init__(self, name: str, *, origins: Iterable[Origin] = (), timeout: float = 3,
                  timezone: Union[Timezone, tzinfo, str, None] = Timezone.AFRICA_LOME,
-                 network: Iterable[str] = (), sdk: bool = False) -> None:
+                 language: Union[Language, str, None] = Language.FR, network: Iterable[str] = (),
+                 sdk: bool = False) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise WebError(f"App name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. App(\"garage_api\").")
@@ -794,6 +806,7 @@ class App:
                            "a visitor waits for the answer.")
         try:
             zone = _timezone_text(timezone)
+            spoken = _language_text(language)
         except BotError as error:
             raise WebError(str(error)) from None
         if isinstance(network, str):
@@ -811,6 +824,7 @@ class App:
         self._origins = allowed
         self._timeout = timeout
         self._timezone = zone
+        self._language = spoken
         self._network = hosts
         self._sdk = sdk
         self._routes: List[Route] = []
@@ -834,6 +848,10 @@ class App:
     @property
     def timezone(self) -> Optional[str]:
         return self._timezone
+
+    @property
+    def language(self) -> Optional[str]:
+        return self._language
 
     @property
     def network(self) -> Tuple[str, ...]:
@@ -933,6 +951,8 @@ class App:
                                     "delai_s": self._timeout, "reseau": list(self._network)}
         if self._timezone:
             manifest["fuseau"] = self._timezone
+        if self._language:
+            manifest["langue"] = self._language
         manifest["web"] = {"routes": [route.to_wire() for route in self._routes],
                            "origines": [origin.value for origin in self._origins]}
         return manifest
@@ -964,10 +984,13 @@ class App:
         return None, {}, bool(found)
 
     def _serve(self, event: Mapping[str, Any], context: Context) -> Served:
-        route, params, elsewhere = self.find(str(event.get("method") or ""), str(event.get("path") or ""))
+        method, path = str(event.get("method") or "").upper(), str(event.get("path") or "")
+        route, params, _ = self.find(method, path)
         if route is None:
-            status, error, message = _NOT_ALLOWED if elsewhere else _NOT_FOUND
-            answer = Json({"error": error, "message": message}, status)
+            # Technas answers 404 and 405 itself, before the code: this one is for a run on your machine.
+            known = method in [member.value for member in Method]
+            answer = Json.error(Status.NOT_FOUND, f"No route answers {method if known else 'this method on'} "
+                                                  f"{'this path' if len(path) > 100 else path}.")
         else:
             try:
                 request = Request.from_event(event, params)
@@ -978,10 +1001,11 @@ class App:
                 answer = Json.of(_settle(route.function(request, context) if route.context else route.function(request)))
                 answer.to_wire()
             except Unprocessable as refused:
-                answer = Json.error(Status.UNPROCESSABLE, refused.message, fields=refused.fields)
+                answer = Json({"error": Status.UNPROCESSABLE.error, "message": refused.message,
+                               "fields": list(refused.fields)}, Status.UNPROCESSABLE)
             except Exception:
                 # The trace goes to the journal of the function, never to the visitor.
-                context.log(traceback.format_exc().rstrip())
+                context.log(f"The handler of {route.method} {route.path} failed: {traceback.format_exc().rstrip()}")
                 answer = Json(_SERVER_ERROR, Status.SERVER_ERROR)
         return Served(answer, context.lines, answer.to_wire())
 

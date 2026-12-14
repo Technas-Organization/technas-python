@@ -958,13 +958,16 @@ technas logs my_api                            # méthode, chemin déclaré, sta
 Ctrl-C : une ligne par requête (méthode, chemin, statut, durée, puis ce que `ctx.log` a écrit). Il
 répond 404, 405, 413, 400 et à la pré-requête comme Technas, sans appeler votre code, et relit le code
 à chaque requête. Les limites par minute n'y sont pas jouées. `--put`, `--patch` et `--delete` existent
-à côté de `--get` et `--post` ; ce qui suit `?` dans le chemin est la requête (`query`).
+à côté de `--get` et `--post` ; ce qui suit `?` dans le chemin est la requête (`query`), et
+`--origin https://example.com` joue ce qu'envoie le navigateur d'une page de ce site. Ce que Technas
+répond seul se lit mot pour mot sur votre machine : `{"error": "not_found", "message": "Not found"}`,
+`method_not_allowed` (avec l'en-tête `Allow`), `payload_too_large`, `bad_request`, `unavailable`.
 
 **Les objets** (`from technas.web import …`) :
 
 | | |
 |---|---|
-| `App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, network=[…], sdk=False)` | L'app. `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` (ou `@app.route(Method.GET, path)`), `app.routes` (chacune une `Route`), `app.manifest()`, `app.handle` |
+| `App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=[…], sdk=False)` | L'app. `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` (ou `@app.route(Method.GET, path)`), `app.routes` (chacune une `Route`), `app.manifest()`, `app.handle` |
 | `Request` | `.id`, `.method` (`Method.GET`, `Method.POST`, `Method.PUT`, `Method.PATCH`, `Method.DELETE`), `.path`, `.params`, `.query`, `.headers`, `.body`, `.visitor`, `.origin` ; `request.query_as(Type)` lit la requête dans une dataclass |
 | `Json(value, status=Status.OK)` | Ce que rend une route : une dataclass, une liste, un dict, un texte, un nombre, `None`. `Json.error(Status.NOT_FOUND, "unknown service")` répond `{"error": "not_found", "message": "unknown service"}` |
 | `Status` | `OK`, `CREATED`, `ACCEPTED`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `GONE`, `UNPROCESSABLE`, `TOO_MANY_REQUESTS`, `SERVER_ERROR`, `UNAVAILABLE`. Un statut est son nombre (`Status.OK == 200`) ; tout entier de 200 à 599 passe, sauf 204 et 304 |

@@ -58,6 +58,8 @@ _PLAY: Dict[str, Any] = {
     "patch": {"type": "string", "description": "For a web app: a visitor sends PATCH on this path, with `data` as the body"},
     "delete": {"type": "string", "description": "For a web app: a visitor sends DELETE on this path"},
     "data": {"description": "With post, put or patch: the body of the request, a JSON object or a list"},
+    "origin": {"type": "string", "description": "With a request of a web app: the site whose page asks, as a browser "
+                                                "sends it, e.g. https://example.com"},
 }
 SECRET_REFUSAL = ("No MCP tool sets a secret: its value must never pass through an agent. Ask the person to run this "
                   "in their own terminal (the value is read on standard input, never an argument):\n"
@@ -85,7 +87,7 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
     for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "reason",
-                "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete"):
+                "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"):
         value = arguments.get(key)
         if value is not None:
             if not isinstance(value, str):

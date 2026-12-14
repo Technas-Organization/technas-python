@@ -806,17 +806,16 @@ if __name__ == "__main__":
 #: The route the commands show first after `technas init --web`.
 WEB_FIRST_PATH = "/api/tarifs"
 
-PYTHON_WEB = '''"""Your JSON API, hosted by Technas: a web request comes in, JSON goes out.
+PYTHON_WEB = '''"""The code of your web app, hosted by Technas: a request comes in, JSON goes out.
 
-    technas run . --web                      serve it on this machine: http://127.0.0.1:8787/api/tarifs
-    technas run . --get /api/tarifs          play one request, without a server
-    python test_web.py                       check, on this machine, that the API still answers right
-    technas check .                          everything deploy verifies, and nothing is sent
-    technas deploy .                         put it online: the command prints its public address
-    technas guide                            every class, command, limit and error
+    technas run . --web                serve it on this machine: no key, nothing sent
+    technas run . --get /api/tarifs    play one request, without a server
+    technas check .                    everything deploy checks, nothing sent
+    technas deploy .                   put it in service: the command prints its public address
+    technas guide                      everything else
 
-JSON only: no page, no cookie, no session. What must last lives in your own storage.
-A request carries 16 KB at most, an answer 64 KB; a visitor may send 20 requests a minute, for now.
+JSON only: no page, no cookie, no session. The limits: 16 KB received, 64 KB answered, 20 routes,
+5 origins, and 20 requests a minute per visitor for now.
 """
 
 from dataclasses import dataclass
@@ -826,155 +825,119 @@ from technas.web import App, Json, Origin, Request, Status
 
 
 class Path:
-    """The addresses of the API, written once. A name between braces is a parameter of the path."""
+    """The paths of the app, written once. A part in braces is a parameter: "/api/tarifs/vidange" gives
+    request.params[Param.CODE] == "vidange"."""
 
     PRICES = "/api/tarifs"
-    PRICE = "/api/tarifs/{code}"             # request.params[Param.CODE] is what the visitor wrote there
+    PRICE = "/api/tarifs/{code}"
     BOOKINGS = "/api/rendez-vous"
 
 
 class Param:
-    """The parameters of the paths above, by the name written between the braces."""
+    """The parameters of the paths above, by the name written in the braces."""
 
     CODE = "code"
 
 
-class Service:
-    """The services of the garage, by their code."""
-
-    OIL_CHANGE = "vidange"
-    TYRES = "pneus"
-
-
-PRICES = {Service.OIL_CHANGE: 15000, Service.TYRES: 40000}           # in CFA francs
-UNKNOWN_SERVICE = "unknown service"                                  # what the visitor reads with a 404
-
-
-@dataclass(frozen=True)
-class Price:
-    """One line of the answers below. A dataclass given to Json(…) becomes a JSON object."""
-
-    code: str
-    price: int
-
-
 @dataclass(frozen=True)
 class Booking:
-    """What POST /api/rendez-vous expects. A missing field, a field this class does not name or a wrong type:
-    the visitor receives 422 with the names of the fields, and book() below is not called."""
+    """The body POST /api/rendez-vous expects. A request that does not fit (a field missing, one too many, a
+    number where a text is expected) is answered 422 before your code runs. A field the request may leave
+    out has a default: note: str = "". Also: float, int, bool."""
 
     service: str
     day: str
     phone: str
 
 
-@dataclass(frozen=True)
-class Booked:
-    """What POST /api/rendez-vous answers."""
-
-    number: str
-    service: str
-    day: str
-    price: int
-
-
 # "__NAME__" is how YOU call this app on your Technas account: the name you give to `technas deploy`,
-# `technas invoke` and `technas logs`. Visitors never see it: the public address carries a random id.
-# origins: the sites whose pages may call this API from a browser. Replace the example with your site;
-# Origin.local(5173) is a site you are writing on this machine, Origin.ANY opens the API to every site.
-app = App("__NAME__", origins=[Origin("https://example.com")], timeout=3)
+# `technas invoke` and `technas logs`. Visitors never see it. Changing it then deploying creates
+# ANOTHER app: the old one stays in service, at its own address.
+app = App(
+    "__NAME__",
+    # The sites whose pages may call the app from a browser: replace it with the address of your site.
+    # A page served by this machine, for a try: Origin.local(5173). A public API: [Origin.ANY].
+    origins=[Origin("https://example.com")],
+    timeout=3,                                              # how long one answer may take, in seconds: 1 to 30
+)
+
+# Replace with your own data: a call to your API, a database…
+PRICES = [
+    {"code": "vidange", "name": "Vidange", "price": 15000},
+    {"code": "pneus", "name": "Montage de pneus", "price": 8000},
+]
 
 
+# GET /api/tarifs: the list. Return a Json; its status is Status.OK unless you say otherwise.
 @app.get(Path.PRICES)
 def prices(request: Request, ctx: Context) -> Json:
-    """Every price. A list of dataclasses is sent as a JSON list of objects."""
-    return Json([Price(code, price) for code, price in PRICES.items()])
+    return Json(PRICES)
 
 
+# GET /api/tarifs/{code}: one service, or an error said the same way everywhere:
+# {"error": "not_found", "message": "unknown service"}.
 @app.get(Path.PRICE)
 def price(request: Request, ctx: Context) -> Json:
-    """One price, by the code written in the path."""
-    code = request.params[Param.CODE]
-    if code not in PRICES:
-        return Json.error(Status.NOT_FOUND, UNKNOWN_SERVICE)         # {"error": "not_found", "message": "unknown service"}
-    return Json(Price(code, PRICES[code]))
+    found = next((one for one in PRICES if one["code"] == request.params[Param.CODE]), None)
+    return Json(found) if found else Json.error(Status.NOT_FOUND, "unknown service")
 
 
+# POST /api/rendez-vous: the body arrives checked and typed.
 @app.post(Path.BOOKINGS, body=Booking)
 def book(request: Request, ctx: Context) -> Json:
-    """A booking. The body arrives checked and typed: request.body is a Booking."""
-    booking = request.body
-    if booking.service not in PRICES:
-        return Json.error(Status.NOT_FOUND, UNKNOWN_SERVICE)
-    ctx.log("booking", booking.service, booking.day)                 # shown by `technas logs`; never log a phone number
-    # Keep the booking in your own storage here (name its host in App(network=[…])): Technas keeps nothing
-    # between two requests.
-    return Json(Booked(request.id, booking.service, booking.day, PRICES[booking.service]), status=Status.CREATED)
+    booking = request.body                                  # a Booking
+    if not any(one["code"] == booking.service for one in PRICES):
+        return Json.error(Status.NOT_FOUND, "unknown service")
+    ctx.log("booking", booking.service, booking.day)        # shown by `technas logs`: never log a phone number
+    return Json({"number": request.id, "service": booking.service, "day": booking.day}, status=Status.CREATED)
 
 
-# Technas calls handle(event, ctx): keep this line.
+# The one line Technas looks for. Keep it last.
 handle = app.handle
 '''
 
-PYTHON_WEB_TEST = '''"""The tests of the API, on this machine: no network, no key, nothing sent.
+PYTHON_WEB_TEST = '''"""The tests of the app, on this machine: no network, no key, nothing sent.   python test_web.py"""
 
-    python test_web.py        (or: python -m pytest test_web.py)
-"""
+from technas.web import Method, Status
+from web import Path, app
 
-from dataclasses import asdict
-
-from technas.web import TEST_REQUEST_ID, Method, Status
-from web import PRICES, UNKNOWN_SERVICE, Booked, Booking, Param, Path, Price, Service, app
-
-DAY = "2026-12-20"
-PHONE = "+22890000000"
-BOOKING = Booking(service=Service.OIL_CHANGE, day=DAY, phone=PHONE)
-NOWHERE = "/api/nothing-here"
+BOOKING = {"service": "vidange", "day": "2026-12-20", "phone": "+22890000001"}
 
 
-def test_every_price_is_listed():
-    served = app.test_get(Path.PRICES)
-    assert served.status == Status.OK
-    assert served.json == [asdict(Price(code, price)) for code, price in PRICES.items()]
+def test_the_list_of_prices():
+    answer = app.test_request(Method.GET, Path.PRICES)
+    assert answer.status == Status.OK
+    assert [one["code"] for one in answer.json] == ["vidange", "pneus"]
 
 
-def test_one_price_is_read_by_the_code_in_the_path():
-    served = app.test_get(Path.PRICE.format(**{Param.CODE: Service.TYRES}))
-    assert served.json == asdict(Price(Service.TYRES, PRICES[Service.TYRES]))
+def test_one_price_by_the_parameter_of_the_path():
+    answer = app.test_request(Method.GET, "/api/tarifs/vidange")
+    assert answer.json["price"] == 15000
 
 
-def test_an_unknown_service_is_a_404_with_a_sentence():
-    served = app.test_get(Path.PRICE.format(**{Param.CODE: "lavage"}))
-    assert served.status == Status.NOT_FOUND
-    assert served.json == {"error": Status.NOT_FOUND.error, "message": UNKNOWN_SERVICE}
+def test_a_service_that_does_not_exist_is_a_404_said_as_json():
+    answer = app.test_request(Method.GET, "/api/tarifs/peinture")
+    assert answer.status == Status.NOT_FOUND
+    assert answer.json == {"error": "not_found", "message": "unknown service"}
 
 
-def test_a_booking_is_created_and_logged_without_the_phone_number():
-    served = app.test_post(Path.BOOKINGS, BOOKING)
-    assert served.status == Status.CREATED
-    assert served.json == asdict(Booked(TEST_REQUEST_ID, Service.OIL_CHANGE, DAY, PRICES[Service.OIL_CHANGE]))
-    assert served.logs == (f"booking {Service.OIL_CHANGE} {DAY}",)
+def test_a_booking_is_created():
+    answer = app.test_request(Method.POST, Path.BOOKINGS, BOOKING, id="r-1")
+    assert answer.status == Status.CREATED
+    assert answer.json == {"number": "r-1", "service": "vidange", "day": "2026-12-20"}
+    assert answer.logs == ("booking vidange 2026-12-20",)              # what `technas logs` would show
 
 
-def test_a_body_that_does_not_fit_is_refused_before_the_code():
-    incomplete = {"service": Service.OIL_CHANGE, "day": DAY}             # no phone
-    served = app.test_post(Path.BOOKINGS, incomplete)
-    assert served.status == Status.UNPROCESSABLE
-    assert served.json["fields"] == ["phone"] and served.logs == ()      # book() did not run: nothing was logged
-
-
-def test_an_address_the_app_does_not_declare_is_a_404():
-    assert app.test_get(NOWHERE).status == Status.NOT_FOUND
-
-
-def test_the_routes_and_the_origins_are_declared_from_the_code():
-    web = app.manifest()["web"]
-    assert {"method": Method.POST, "path": Path.BOOKINGS} in web["routes"] and len(web["routes"]) == len(app.routes)
-    assert web["origines"] == [origin.value for origin in app.origins]
+def test_a_body_that_does_not_fit_is_refused_before_the_code_runs():
+    missing = {key: value for key, value in BOOKING.items() if key != "phone"}
+    answer = app.test_request(Method.POST, Path.BOOKINGS, {**missing, "day": 20, "colour": "red"})
+    assert answer.status == Status.UNPROCESSABLE
+    assert answer.json["error"] == "unprocessable"
+    assert answer.json["fields"] == ["day", "phone", "colour"]         # wrong type, missing, not expected
 
 
 if __name__ == "__main__":
-    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    tests = [value for name, value in list(globals().items()) if name.startswith("test_")]
     for test in tests:
         test()
         print("ok", test.__name__)
@@ -1678,8 +1641,8 @@ test("what Technas receives: the events of the handlers, and the instructions", 
 });
 '''
 
-# The node model of `init --web`: the bytes of the node package (src/templates/node-web), read while it was
-# still being written. To be compared again when the node package is tagged.
+# The node model of `init --web`: the bytes of the node package at its commit 6f148b4
+# (src/templates/node-web). `init --runtime node --web` writes what `node bin/technas.js init --web` writes.
 
 NODE_WEB = r'''// The code of your web app, hosted by Technas: a request comes in, JSON goes out.
 //

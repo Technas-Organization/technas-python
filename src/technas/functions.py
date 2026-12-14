@@ -535,6 +535,11 @@ _WEB_SEGMENT_RE = re.compile(r"[a-z0-9._-]+|\{[a-z][a-z0-9_]*\}")
 _WEB_ORIGIN_RE = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+|http://localhost:[1-9][0-9]{0,4}")
 
 
+def _web_shape(path: str) -> Tuple[str, ...]:
+    """The path, parameters without their names."""
+    return tuple("{}" if part.startswith("{") else part for part in path.split("/")[1:])
+
+
 def _web_defects(manifest: Mapping[str, Any]) -> List[str]:
     """What a web app must declare (``technas.web`` writes it from the code): its routes, its origins, and no
     event of a bot next to ``web.request``."""
@@ -563,14 +568,16 @@ def _web_defects(manifest: Mapping[str, Any]) -> List[str]:
             if not isinstance(route, dict) or set(route) != {"method", "path"} or method not in WEB_METHODS:
                 defects.append(f"`web.routes[{i}]` is {{\"method\", \"path\"}}, with a method among {', '.join(WEB_METHODS)}")
             elif (not isinstance(path, str) or not path.startswith("/") or len(path) > MAX_WEB_PATH
-                    or any(not _WEB_SEGMENT_RE.fullmatch(part) for part in path.split("/")[1:])):
+                    or any(not _WEB_SEGMENT_RE.fullmatch(part) or part in (".", "..") for part in path.split("/")[1:])
+                    or len(set(re.findall(r"\{[^}]+\}", path))) != len(re.findall(r"\{[^}]+\}", path))):
                 defects.append(f"`web.routes[{i}].path` starts with /, has {MAX_WEB_PATH} characters at most, and between "
                                "two / lowercase letters, digits, dots, hyphens and underscores, or one parameter "
                                "between braces, e.g. \"/api/tarifs/{code}\"")
-            elif (method, path) in seen:
-                defects.append(f"`web.routes` lists {method} {path} twice")
+            elif (method, _web_shape(path)) in seen:
+                # As Technas reads it: /a/{x} and /a/{y} answer the same addresses.
+                defects.append(f"`web.routes`: {method} {path} is declared twice")
             else:
-                seen.add((method, path))
+                seen.add((method, _web_shape(path)))
     origins = web.get("origines", [])
     if (not isinstance(origins, list) or len(origins) > MAX_WEB_ORIGINS or len(set(map(str, origins))) != len(origins)
             or (origins != ["*"] and any(not isinstance(o, str) or not _WEB_ORIGIN_RE.fullmatch(o) for o in origins))):
@@ -1075,9 +1082,6 @@ def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
     if manifest["runtime"] == "python" and not folder.sdk:
         warnings += [f"{found}: the hosted code only has technas.bot, so this import fails once deployed. Create the bot "
                      "with Bot(…, sdk=True) and use ctx.technas" for found in _technas_imports(root)[1]]
-    if isinstance(manifest.get("web"), dict) and not manifest["web"].get("origines"):
-        warnings.append("no origin: no page of another site can read the answers from a browser (a call from a server "
-                        "passes). Name your site: App(…, origins=[Origin(\"https://example.com\")])")
     return Check(manifest, archive, len(zipfile.ZipFile(io.BytesIO(archive)).namelist()), warnings, folder.sdk)
 
 
@@ -1209,43 +1213,52 @@ def unknown_event(text: str, sender: str = "22890000000", name: str = "Test", *,
     return _with_state({"type": "ai.unknown", "text": text, "reason": reason, "from": sender, "name": name}, state)
 
 
-def web_event(method: str, path: str, *, query: Optional[Mapping[str, Any]] = None, body: Any = None,
+def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = None, body: Any = None,
               headers: Optional[Mapping[str, str]] = None, origin: Optional[str] = None,
               visitor: Optional[str] = None) -> Dict[str, Any]:
-    """A ``web.request`` event to give to ``invoke`` or ``run_local``: a visitor asks a route of a web app.
+    """A ``web.request`` event to give to ``invoke`` or ``run_local``: a visitor asks this path of a web app.
 
         web_event(Method.GET, "/api/tarifs/vidange", query={"jour": "2026-12-20"})       # from technas.web import Method
         web_event(Method.POST, "/api/rendez-vous", body={"service": "vidange", "day": "2026-12-20"})
 
-    ``path``: the path asked for, parameters filled in; a query written after a ``?`` is read into
-    ``query``. ``body``: a dict or a list, for POST, PUT and PATCH. ``headers``: ``accept-language``,
-    ``content-type`` and ``user-agent`` only reach the code.
+    The query may follow the path (``"/api/tarifs?jour=2026-12-20"``) or be given as ``query``.
+    ``body``: what the request carries as JSON, a dict or a list (POST, PUT and PATCH only).
+    ``origin``: the address of a site, as a browser sends it when a page of that site calls the app.
     """
-    method = str(getattr(method, "value", method)).upper()
+    method = str(getattr(method, "value", method)).upper() if isinstance(getattr(method, "value", method), str) else ""
     if method not in WEB_METHODS:
-        raise FunctionsError("invalid_request", f"method is one of {', '.join(WEB_METHODS)} (a constant of technas.web.Method)")
-    if not isinstance(path, str) or not path.startswith("/"):
-        raise FunctionsError("invalid_request", "path starts with /, e.g. \"/api/tarifs\"")
-    from urllib.parse import parse_qsl, unquote
+        raise FunctionsError("invalid_request", f"the method of a request is one of {', '.join(WEB_METHODS)}")
+    if not isinstance(path, str) or not path.startswith("/") or re.search(r"[\s#]", path) or len(path) > 2000:
+        raise FunctionsError("invalid_request", "the path of a request starts with \"/\", e.g. /api/tarifs "
+                                                "(a query may follow: \"/api/tarifs?jour=2026-12-20\")")
+    from urllib.parse import parse_qsl
 
     path, _, written = path.partition("?")
+    # One value per key: the last one, as Technas reads it.
     asked = {key: value for key, value in parse_qsl(written, keep_blank_values=True)}
-    asked.update({str(key): str(getattr(value, "value", value)) for key, value in (query or {}).items()})
+    if query is not None and (not isinstance(query, Mapping) or any(not isinstance(value, str) for value in query.values())):
+        raise FunctionsError("invalid_request", "query is a dict of texts, e.g. {\"jour\": \"2026-12-20\"}")
+    asked.update({str(key): value for key, value in (query or {}).items()})
+    with_body = ("POST", "PUT", "PATCH")
+    if body is not None and method not in with_body:
+        raise FunctionsError("invalid_request", f"a {method} request carries no body: only {', '.join(with_body)} do")
     if body is not None and not isinstance(body, (dict, list)):
-        raise FunctionsError("invalid_request", "body is a JSON object or a list, e.g. body={\"service\": \"vidange\"}")
+        raise FunctionsError("invalid_request", "body is what the request carries as JSON: an object or a list")
     if body is not None:
         try:
             weight = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))
         except (TypeError, ValueError):
-            raise FunctionsError("invalid_request", "body must be JSON (str, int, float, bool, None, list, dict)") from None
+            raise FunctionsError("invalid_request", "body is what the request carries as JSON: an object or a list") from None
         if weight > MAX_WEB_BODY_BYTES:
-            raise FunctionsError("invalid_request", f"body weighs {weight:,} bytes as JSON, {MAX_WEB_BODY_BYTES:,} at most (16 KB)")
-    event: Dict[str, Any] = {"type": WEB_EVENT, "method": method, "path": unquote(path), "query": asked,
-                             "headers": {str(key).lower(): str(value) for key, value in (headers or {}).items()
-                                         if str(key).lower() in ("accept-language", "content-type", "user-agent")},
-                             "body": body if method in ("POST", "PUT", "PATCH") else None}
+            raise FunctionsError("invalid_request", f"the body weighs more than {MAX_WEB_BODY_BYTES // 1024} KB: Technas "
+                                                    "refuses it (413) before the code")
+    if origin is not None and (not isinstance(origin, str) or not _WEB_ORIGIN_RE.fullmatch(origin)):
+        raise FunctionsError("invalid_request", "origin is the address of a site, e.g. https://example.com: what a browser "
+                                                "sends when a page of that site calls the app")
+    event: Dict[str, Any] = {"type": WEB_EVENT, "method": method, "path": path, "query": asked,
+                             "headers": dict(headers or {}), "body": body}
     if origin is not None:
-        event["origin"] = str(origin)
+        event["origin"] = origin
     if visitor is not None:
         event["visitor"] = visitor
     return event
@@ -1269,8 +1282,8 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "ai.unknown": (("text", ""), ("reason", "unknown")),
     WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
 }
-#: What every event of a conversation also carries. A web request has no conversation: only the clock.
-_CONVERSATION_DEFAULTS = ("country", "language", "state")
+#: What every event of a conversation also carries. A web request has no conversation: the language and the clock only.
+_CONVERSATION_DEFAULTS = ("country", "state")
 
 
 def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
@@ -1291,11 +1304,11 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
                                "before_reply_event(…), web_event(…) and the like")
     if (event["type"] == WEB_EVENT) != ("web" in manifest):
         raise FunctionsError("invalid_request",
-                             f"{manifest['nom']} is a web app: it receives web requests only. Play one with "
-                             "web_event(…) (technas run . --get /api/…), or serve it: technas run . --web"
+                             "this folder holds a web app, not a bot: play a request, e.g. web_event(\"GET\", "
+                             "\"/api/tarifs\") (technas run . --get /api/tarifs, or technas run . --web)"
                              if "web" in manifest else
-                             f"{manifest['nom']} is a bot, not a web app: a web request goes to an App of technas.web "
-                             "(technas init --web), in its own folder")
+                             "this folder holds a bot, not a web app: play it with a message, e.g. message_event(\"42\") "
+                             "(technas run . --message \"42\")")
     if event["type"] not in manifest.get("evenements", ["whatsapp.message"]):
         raise FunctionsError("invalid_request", f"this bot does not receive {event['type']}: "
                                                 f"add {_DECORATORS[event['type']]} above a function")
@@ -1311,6 +1324,14 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
                 ("now", int(time.time())), ("state", {})):
             if played["type"] != WEB_EVENT or key not in _CONVERSATION_DEFAULTS:
                 played.setdefault(key, value)
+    if played["type"] == WEB_EVENT:
+        # As Technas hands it over: three headers and no more, every value of the query a text.
+        given_headers = played.get("headers") if isinstance(played.get("headers"), Mapping) else {}
+        lowered = {str(name).lower(): value for name, value in given_headers.items()}
+        played["headers"] = {name: lowered[name] for name in ("accept-language", "content-type", "user-agent")
+                             if isinstance(lowered.get(name), str)}
+        played["method"] = str(played.get("method") or "GET").upper()
+        played["query"] = {str(k): str(v) for k, v in (played.get("query") or {}).items()} if isinstance(played.get("query"), Mapping) else {}
     timeout = float(manifest.get("delai_s", 3))
     given = dict(secrets or {})
     if folder.sdk and not given.get(KEY_SECRET):

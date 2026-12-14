@@ -498,7 +498,7 @@ WEB = {
               "into the AI. A bot and a web app are two folders, deployed under two names, on the same account. The "
               "web has its own counters, apart from those of the bots: a busy API never makes a bot send its fallback.",
     "writing": {
-        "app": "App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, network=[…], sdk=False). The name "
+        "app": "App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=[…], sdk=False). The name "
                "follows the rule of a bot. Visitors never see it: the public address carries a random id, given at "
                "the first deploy, kept at the next ones, forgotten by technas remove. The address is not a secret: "
                "what must stay private is checked by your code.",
@@ -541,17 +541,26 @@ WEB = {
                     "something else than a status and JSON: the visitor receives 502 {\"error\": \"unavailable\"}.",
     },
     "alone": [
-        {"status": 404, "when": "the address is not a route of the app (or the app is not in service)"},
-        {"status": 405, "when": "the address exists under another method"},
-        {"status": 413, "when": f"the body weighs more than {_web.MAX_BODY_BYTES // 1024} KB"},
-        {"status": 400, "when": "the body of a POST, a PUT or a PATCH is not JSON"},
-        {"status": 204, "when": "a preflight (OPTIONS): with the CORS headers when the origin is allowed, without them otherwise"},
-        {"status": 429, "when": "a visitor or the account passed a limit (Retry-After says when to come back)"},
-        {"status": 503, "when": "too many requests at the same time (Retry-After: 1)"},
-        {"status": 502, "when": "the code failed, was too slow or answered wrong"},
+        {"status": 204, "when": "a preflight (OPTIONS): with the CORS headers when the origin is one of the app, without them otherwise"},
+        {"status": 404, "error": "not_found", "message": "Not found",
+         "when": "the address is not a route of the app (or the app is not in service)"},
+        {"status": 405, "error": "method_not_allowed", "message": "Method not allowed",
+         "when": "the address answers another method (the header Allow names them)"},
+        {"status": 413, "error": "payload_too_large", "message": "The body is too large (16 KB at most)",
+         "when": f"the body weighs more than {_web.MAX_BODY_BYTES // 1024} KB, on any method"},
+        {"status": 400, "error": "bad_request", "message": "The request is not valid",
+         "when": "the body of a POST, a PUT or a PATCH is not a JSON object or a list, or the query is too heavy "
+                 "(50 keys, 100 characters a key, 2,000 a value)"},
+        {"status": 429, "error": "rate_limited", "message": "Too many requests",
+         "when": "a visitor or the account passed a limit (Retry-After says when to come back)"},
+        {"status": 503, "error": "busy", "message": "The service is busy, try again in a moment",
+         "when": "too many requests at the same time (Retry-After: 1)"},
+        {"status": 502, "error": "unavailable", "message": "The service is temporarily unavailable",
+         "when": "the code failed, was too slow or answered wrong"},
     ],
     "headers": ["Content-Type: application/json; charset=utf-8", "Cache-Control: no-store", "X-Content-Type-Options: nosniff",
-                "Access-Control-Allow-Origin (the origin allowed, or *)", "Vary: Origin"],
+                "Access-Control-Allow-Origin (the origin when it is one of the app, or * for a public API)",
+                "Vary: Origin (except for a public API)"],
     "try": ["technas init my_api --web", "technas run my_api --web", "technas run my_api --web --port 8080",
             "curl http://127.0.0.1:8787/api/tarifs", "technas run my_api --get \"/api/tarifs?jour=2026-12-20\"",
             "technas run my_api --post /api/rendez-vous --data '{\"service\": \"vidange\"}'",
@@ -561,7 +570,7 @@ WEB = {
              "per request (method, path, status, duration, then what ctx.log wrote). It answers 404, 405, 413, 400 "
              "and the preflight as Technas does, without calling your code, and reads the code again at each "
              "request. Not played here: the limits per minute. technas run . --get PATH (or --post PATH --data "
-             "JSON, --put, --patch, --delete) plays one request without a server; technas invoke NAME --get PATH "
+             "JSON, --put, --patch, --delete, and --origin SITE for what a browser sends) plays one request without a server; technas invoke NAME --get PATH "
              "plays it on the version in service, with your key. In a test: app.test_get(path), app.test_post(path, "
              "body), app.test_put, app.test_patch, app.test_delete give a Served (.status, .json, .logs); "
              "technas.functions.web_event(Method.GET, path) builds the event for run_local and t.functions.invoke.",
@@ -569,13 +578,13 @@ WEB = {
             "value asked for) and the status. Technas logs neither the address of the visitor, nor the query, nor "
             "the body.",
     "manifest": {"nom": "garage_api", "runtime": "python", "entree": "web.py", "evenements": ["web.request"], "delai_s": 3,
-                 "reseau": [], "fuseau": "Africa/Lome",
+                 "reseau": [], "fuseau": "Africa/Lome", "langue": "fr",
                  "web": {"routes": [{"method": "GET", "path": "/api/tarifs"}, {"method": "GET", "path": "/api/tarifs/{code}"},
                                     {"method": "POST", "path": "/api/rendez-vous"}],
                          "origines": ["https://example.com"]}},
     "event": {"type": "web.request", "id": "…", "method": "GET", "path": "/api/tarifs/vidange", "query": {"jour": "2026-12-20"},
               "headers": {"accept-language": "fr", "content-type": "application/json", "user-agent": "…"}, "body": None,
-              "visitor": "v_3f9a…", "origin": "https://example.com", "timezone": "Africa/Lome", "now": 1797000000},
+              "visitor": "v_3f9a…", "origin": "https://example.com", "language": "fr", "timezone": "Africa/Lome", "now": 1797000000},
     "answer": {"status": 200, "json": "…"},
     "rules": "status: a whole number from 200 to 599, except 204 and 304; json: required, null allowed, 64 KB at most; "
              "nothing else (no etat, no header).",
@@ -705,10 +714,6 @@ ERRORS = [
      "fix": "Ask Technas for access to the pilot; if the network failed, run the same command again"},
     {"code": "invalid_request", "where": "server, SDK", "meaning": "An argument is wrong.", "fix": "Fix the field named in the message"},
     {"code": "rate_limited", "where": "server", "meaning": "Too many calls.", "fix": "Wait a minute, then run the same command again"},
-    {"code": "port_busy", "where": "command", "meaning": "technas run --web could not open the port on this machine.",
-     "fix": "Choose another port: technas run . --web --port 8788"},
-    {"code": "not_a_web_app", "where": "command", "meaning": "technas run --web was given the folder of a bot.",
-     "fix": "Play a bot with: technas run . --message \"…\"; a web app is written with technas.web (technas init --web)"},
     {"code": "io", "where": "command", "meaning": "A file or a folder could not be read or written.", "fix": "Check the path and its permissions"},
 ]
 
@@ -976,7 +981,8 @@ def text(parser: argparse.ArgumentParser) -> str:
             out.append(f"  .{member['signature']}" + (f"\n        {member['summary']}" if member["summary"] else ""))
     out += ["", "Exceptions:"] + [f"  {e['name']}: {e['summary']}" for e in web["exceptions"]]
     out += ["", "What Technas answers by itself, without calling your code:"]
-    out += [f"- {alone['status']}: {alone['when']}." for alone in web["alone"]]
+    out += [f"- {alone['status']}" + (f" {{\"error\": \"{alone['error']}\", \"message\": \"{alone['message']}\"}}" if "error" in alone else "")
+            + f": {alone['when']}." for alone in web["alone"]]
     out.append("Its own errors are {\"error\": \"<code>\", \"message\": \"<a sentence>\"}. Every answer carries: "
                + "; ".join(web["headers"]) + ".")
     out += ["", "The limits of the web:"] + [f"- {limit['text']}" for limit in web["limits"]]
