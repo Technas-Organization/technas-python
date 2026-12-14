@@ -248,7 +248,7 @@ def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_fo
     code, out, err, _ = _run(["--help"])
     assert (code, err) == (0, "") and _run(["-h"])[1] == out
     lines = out.splitlines()
-    assert lines[0] == f"Technas {technas.__version__} · host the code of your WhatsApp bot · New here? Run: technas guide"
+    assert lines[0] == f"Technas {technas.__version__} · host the code of your bot · New here? Run: technas guide"
     assert lines[1] == "usage: technas [--json] [--no-color] <command>"
     assert [line.split("  ")[0] for line in lines if line[:1].isupper() and "  " in line] == ["Write", "Try", "Ship", "Watch"]
     assert "Write  on this machine, no secret" in lines and "Ship  at Technas, with TECHNAS_SECRET" in lines
