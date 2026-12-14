@@ -2,15 +2,16 @@
 
     from technas import Technas
     t = Technas()                                   # reads TECHNAS_SECRET
-    fn = t.functions.deploy("./suivi_commande")     # reads technas.json, zips the folder, puts it in service
+    fn = t.functions.deploy("./suivi_commande")     # loads the bot, installs its packages, zips, puts it in service
     t.functions.secrets.put(fn.name, {"CLE_API": "…"})
-    run = t.functions.invoke(fn.name, {"type": "whatsapp.message", "text": "42", "from": "22890000000", "name": "Awa"})
+    run = t.functions.invoke(fn.name, message_event("42"))
     t.functions.logs(fn.name)                       # the last runs
     t.functions.rollback(fn.name)                   # back to the previous version
 
-A function is a folder: ``technas.json`` (the manifest, keys in French like the flows) and your code,
-which exports ``handle(event, ctx)``. The same things from a terminal: the ``technas`` command
-(``technas init``, ``technas deploy``…).
+A function is a folder: ``technas.json`` (the runtime and the entry file) and your code, written with
+``technas.bot`` (``Bot``, ``Reply``…). Before deploying: ``check("./suivi_commande")`` verifies everything
+and sends nothing; ``run_local("./suivi_commande", message_event("42"))`` plays the bot on your machine.
+The same things from a terminal: the ``technas`` command (``technas guide`` tells everything).
 
 Hosted functions are a **pilot**: access opens on request. ``unavailable`` means your account is not
 in it yet.
@@ -20,16 +21,26 @@ This module needs neither ``technas-pay`` nor ``technas-accounts``.
 
 from __future__ import annotations
 
+import ast
 import base64
 import fnmatch
+import dataclasses
+import hashlib
+import importlib.metadata
+import importlib.util
 import io
 import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Generic, List, Mapping, Optional, Tuple, TypeVar, Union
+from typing import Any, Callable, Dict, Generic, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
 import httpx
 
@@ -37,8 +48,8 @@ from ._version import __version__
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "Log", "Invocation",
-    "read_manifest", "pack", "message_event",
-    "MANIFEST", "MAX_ARCHIVE_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
+    "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
+    "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
 
 DEFAULT_BASE_URL = "https://pay-api.technas.fr"
@@ -50,18 +61,34 @@ _USER_AGENT = f"technas-python/{__version__}"
 #: The manifest file, at the root of the folder you deploy.
 MANIFEST = "technas.json"
 #: The limits of the archive, checked before any call.
-MAX_ARCHIVE_BYTES = 1024 * 1024
-MAX_FILES = 200
+MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
+MAX_UNPACKED_BYTES = 50 * 1024 * 1024
+MAX_FILES = 5000
 RUNTIMES = ("python", "node")
 EVENTS = ("whatsapp.message", "connector.tool")
-MAX_TIMEOUT_S = 6
+MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 30
+#: With tools (``outils``), a run has 6 seconds at most.
+MAX_TOOL_TIMEOUT_S = 6
 MAX_MEMORY_MB = 128
+MAX_TOOLS = 8
+MAX_FALLBACK = 300
+#: The packages a python bot needs, installed INTO the archive by ``deploy``.
+REQUIREMENTS = "requirements.txt"
+#: Where the command keeps what it may rebuild (installed packages, the memory of local runs). Never in the archive.
+CACHE_DIR = ".technas"
+#: The server: Linux x86_64, Python 3.13. Ready-made wheels only: nothing is compiled on your machine.
+_PIP_TARGET = ("--platform", "manylinux2014_x86_64", "--python-version", "3.13", "--implementation", "cp",
+               "--only-binary=:all:", "--upgrade")
+PIP_TIMEOUT = 300.0
+#: The secret of a bot created with ``Bot(…, sdk=True)``: what ``ctx.technas`` connects with. ``deploy`` stores it.
+KEY_SECRET = "TECHNAS_SECRET"
+_COMPLETE = ".technas-complete"
 #: Putting a version in service can take a while: the deploy call waits this long (seconds).
 DEPLOY_TIMEOUT = 60.0
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 #: Never in the archive. ``node_modules`` is NOT here: your dependencies leave with your code.
-_EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv"}
+_EXCLUDED_DIRS = {".git", "__pycache__", ".venv", "venv", CACHE_DIR, ".pytest_cache"}
 _EXCLUDED_FILES = (".env*", "*.pyc", ".DS_Store")
 
 T = TypeVar("T")
@@ -204,22 +231,21 @@ def _path(name: Any, suffix: str = "") -> str:
     return f"/v1/functions/{name}{suffix}"
 
 
-# ── The folder you deploy: its manifest, its archive ─────────────────────────────────────────
+# ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
+
+_KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
+               "fuseau", "langue")
+_EXTENSIONS = {"python": ".py", "node": ".mjs"}
+
 
 def _manifest_defects(manifest: Any) -> List[str]:
     if not isinstance(manifest, dict):
-        return [f"{MANIFEST} is a JSON object: {{\"nom\": …, \"runtime\": …, \"entree\": …}}"]
+        return [f"{MANIFEST} is a JSON object: {{\"runtime\": …, \"entree\": …}}"]
     defects: List[str] = []
     nom = manifest.get("nom")
     if not isinstance(nom, str) or not _NAME_RE.fullmatch(nom):
         defects.append("`nom` is required: a lowercase letter, then 1 to 31 lowercase letters, digits or underscores")
-    if manifest.get("runtime") not in RUNTIMES:
-        defects.append("`runtime` is required: \"python\" or \"node\"")
-    entree = manifest.get("entree")
-    if not isinstance(entree, str) or not entree.strip():
-        defects.append("`entree` is required: the file that exports handle(event, ctx), e.g. \"bot.py\" or \"bot.mjs\"")
-    elif entree.startswith(("/", "\\")) or ".." in re.split(r"[\\/]", entree):
-        defects.append("`entree` is a path inside the folder")
+    defects += _file_defects(manifest)
     if "evenements" in manifest:
         events = manifest["evenements"]
         if not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
@@ -229,30 +255,67 @@ def _manifest_defects(manifest: Any) -> List[str]:
         if not isinstance(tools, list):
             defects.append("`outils` is a list of {\"nom\", \"description\", \"parametres\"}")
         else:
+            if len(tools) > MAX_TOOLS:
+                defects.append(f"`outils` has {len(tools)} tools, {MAX_TOOLS} at most")
             for i, tool in enumerate(tools):
                 if (not isinstance(tool, dict) or not isinstance(tool.get("nom"), str)
                         or not _NAME_RE.fullmatch(tool["nom"])):
                     defects.append(f"`outils[{i}].nom` is a lowercase letter, then 1 to 31 lowercase letters, digits "
                                    "or underscores")
                     continue
-                if not isinstance(tool.get("description"), str) or not tool["description"].strip():
-                    defects.append(f"`outils[{i}].description` is required: the AI reads it to know when to call the tool")
-                if "parametres" in tool and not isinstance(tool["parametres"], dict):
-                    defects.append(f"`outils[{i}].parametres` is a JSON Schema object")
+                description = tool.get("description")
+                if not isinstance(description, str) or not 10 <= len(description.strip()) <= 600:
+                    defects.append(f"`outils[{i}].description` is required, 10 to 600 characters: the AI reads it to "
+                                   "know when to call the tool")
+                if "parametres" in tool and (not isinstance(tool["parametres"], dict)
+                                             or tool["parametres"].get("type") != "object"):
+                    defects.append(f"`outils[{i}].parametres` is a JSON Schema object: {{\"type\": \"object\", "
+                                   "\"properties\": {…}}")
+            if tools and isinstance(manifest.get("evenements", ["whatsapp.message"]), list) \
+                    and "connector.tool" not in manifest.get("evenements", ["whatsapp.message"]):
+                defects.append("`evenements` must list \"connector.tool\": that is how a tool of `outils` is called")
     if "delai_s" in manifest:
         delay = manifest["delai_s"]
-        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not 0 < delay <= MAX_TIMEOUT_S:
-            defects.append(f"`delai_s` is a number of seconds, {MAX_TIMEOUT_S} at most")
+        if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not MIN_TIMEOUT_S <= delay <= MAX_TIMEOUT_S:
+            defects.append(f"`delai_s` is a number of seconds, from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S}")
+        elif delay > MAX_TOOL_TIMEOUT_S and manifest.get("outils"):
+            defects.append(f"`delai_s` is {MAX_TOOL_TIMEOUT_S} at most for a bot with tools (it is {delay:g}): the AI waits "
+                           f"for the tool. Write Bot(…, timeout={MAX_TOOL_TIMEOUT_S}) or less, or put the tools in a second bot")
     if "memoire_mo" in manifest:
         memory = manifest["memoire_mo"]
         if isinstance(memory, bool) or not isinstance(memory, int) or not 0 < memory <= MAX_MEMORY_MB:
-            defects.append(f"`memoire_mo` is a whole number, {MAX_MEMORY_MB} at most")
+            defects.append(f"`memoire_mo` is a whole number, {MAX_MEMORY_MB} at most (the memory is fixed: leave it out)")
     if "reseau" in manifest:
         hosts = manifest["reseau"]
         if not isinstance(hosts, list) or any(not isinstance(h, str) or not h.strip() or "/" in h for h in hosts):
             defects.append("`reseau` is a list of host names, e.g. [\"api.example.com\"]")
-    if "repli" in manifest and not isinstance(manifest["repli"], str):
-        defects.append("`repli` is a sentence: what the person receives when the code fails")
+    if "repli" in manifest and (not isinstance(manifest["repli"], str) or len(manifest["repli"]) > MAX_FALLBACK):
+        defects.append(f"`repli` is a sentence of {MAX_FALLBACK} characters at most: what the person receives when "
+                       "the code fails")
+    if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
+                                                or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
+        defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
+    if manifest.get("langue") is not None and (not isinstance(manifest["langue"], str)
+                                                or not re.fullmatch(r"[a-z]{2}(-[A-Z]{2})?", manifest["langue"])):
+        defects.append("`langue` is two letters (\"fr\", \"en\", \"pt\") or \"fr-FR\"")
+    defects += [f"`{key}` is not a key of {MANIFEST}: remove it (the keys: {', '.join(_KNOWN_KEYS)})"
+                for key in sorted(str(k) for k in manifest if k not in _KNOWN_KEYS)]
+    return defects
+
+
+def _file_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """What ``technas.json`` itself must say, whoever writes the rest: the runtime and the entry file."""
+    defects: List[str] = []
+    runtime = manifest.get("runtime")
+    if runtime not in RUNTIMES:
+        defects.append("`runtime` is required: \"python\" or \"node\"")
+    entree = manifest.get("entree")
+    if not isinstance(entree, str) or not entree.strip():
+        defects.append("`entree` is required: the file of the bot, e.g. \"bot.py\" or \"bot.mjs\"")
+    elif entree.startswith((".", "/", "\\")) or "/" in entree or "\\" in entree:
+        defects.append("`entree` is a file at the root of the folder, e.g. \"bot.py\"")
+    elif runtime in RUNTIMES and not entree.endswith(_EXTENSIONS[runtime]):
+        defects.append(f"`entree` ends with {_EXTENSIONS[runtime]} for the {runtime} runtime")
     return defects
 
 
@@ -260,11 +323,66 @@ def _invalid(defects: List[str]) -> FunctionsError:
     return FunctionsError("invalid_function", "Function refused before any call: " + defects[0], 0, None, defects)
 
 
+def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
+    """(whether the python code of the folder imports ``technas.bot``, what else it imports from ``technas``)."""
+    uses_bot, others = False, []
+    for relative, path in _files(root):
+        if not relative.endswith(".py") or relative.startswith("node_modules/"):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            names: List[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [f"{node.module}.{alias.name}" for alias in node.names] if node.module == "technas" else [node.module]
+            for name in names:
+                if name == "technas" or name == "technas.bot" or name.startswith("technas.bot."):
+                    uses_bot = True
+                elif name.startswith("technas."):
+                    others.append(f"{relative} imports {name}")
+    return uses_bot, others
+
+
+def _uses_bot_module(root: Path, runtime: Any) -> bool:
+    if runtime == "node":
+        return any(re.search(r"""["']technas/bot["']""", path.read_text(encoding="utf-8", errors="replace"))
+                   for relative, path in _files(root)
+                   if "/" not in relative and relative.endswith((".mjs", ".js", ".cjs")))
+    return _technas_imports(root)[0]
+
+
+def _own_technas(root: Path, runtime: Any) -> None:
+    if runtime == "python" and ((root / "technas").exists() or (root / "technas.py").exists()) and _technas_imports(root)[0]:
+        raise _invalid(["the folder has its own `technas` (folder or technas.py), and the archive needs that name "
+                        "for the module your code imports (technas.bot): rename yours"])
+
+
+@dataclass(frozen=True)
+class _Folder:
+    """What a folder holds: the manifest to send, and whether its bot asks for the whole SDK (``sdk=True``)."""
+
+    manifest: Dict[str, Any]
+    sdk: bool = False
+
+
 def read_manifest(directory: Union[str, "os.PathLike[str]"]) -> Dict[str, Any]:
-    """Read and check ``technas.json`` in this folder. Nothing here calls the network.
+    """The manifest ``deploy`` sends for this folder. Nothing here calls the network.
+
+    ``technas.json`` says the runtime and the entry file. When the entry file creates a ``Bot``
+    (``technas.bot``), everything else comes from it: the file is loaded in a process of its
+    runtime, and what the code declares wins over what ``technas.json`` says. A folder written for
+    0.5.0 (a bare ``handle`` and a complete ``technas.json``) is read as before, without running it.
 
     A missing or wrong manifest raises ``FunctionsError`` ``invalid_function`` with its ``defects``.
     """
+    return _inspect(directory).manifest
+
+
+def _inspect(directory: Union[str, "os.PathLike[str]"]) -> _Folder:
     root = Path(directory)
     if not root.is_dir():
         raise _invalid([f"{root} is not a folder"])
@@ -272,17 +390,39 @@ def read_manifest(directory: Union[str, "os.PathLike[str]"]) -> Dict[str, Any]:
     if not path.is_file():
         raise _invalid([f"{MANIFEST} is missing in {root}: run `technas init` to create it"])
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
+        written = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise _invalid([f"{MANIFEST} is not valid JSON"]) from None
+    if not isinstance(written, dict):
+        raise _invalid(_manifest_defects(written))
+    defects = _file_defects(written)
+    if not defects and not (root / written["entree"]).is_file():
+        defects.append(f"`entree`: {written['entree']} is not in the folder")
+    if not defects and _excluded(written["entree"]):
+        defects.append(f"`entree`: {written['entree']} is in a place the archive leaves out")
+    if defects:
+        # A file written in full for 0.5.0 gets all its defects at once.
+        raise _invalid((_manifest_defects(written) or defects) if "nom" in written else defects)
+    manifest, sdk = dict(written), False
+    _own_technas(root, written["runtime"])
+    if "nom" not in written or _uses_bot_module(root, written["runtime"]):
+        from . import _local  # imported here: only a folder with a Bot starts a process
+
+        try:
+            declared, sdk = _local.manifest(root, written["runtime"], written["entree"])
+        except _local.LocalError as error:
+            raise FunctionsError(error.code, error.message) from None
+        except ValueError as error:
+            raise _invalid([str(error)]) from None
+        if declared is None and "nom" not in written:
+            raise _invalid([f"{written['entree']} has a bare handle(event, ctx) and {MANIFEST} has no `nom`: create a Bot "
+                            "in the entry file (see `technas guide`), or write the full manifest in "
+                            f"{MANIFEST} (\"nom\", \"evenements\", \"outils\"…)"])
+        manifest.update(declared or {})
     defects = _manifest_defects(manifest)
-    if not defects and not (root / manifest["entree"]).is_file():
-        defects.append(f"`entree`: {manifest['entree']} is not in the folder")
-    if not defects and _excluded(manifest["entree"]):
-        defects.append(f"`entree`: {manifest['entree']} is in a place the archive leaves out")
     if defects:
         raise _invalid(defects)
-    return manifest
+    return _Folder({key: manifest[key] for key in _KNOWN_KEYS if key in manifest}, sdk)
 
 
 def _excluded(relative: str) -> bool:
@@ -308,34 +448,304 @@ def _files(root: Path) -> List[Tuple[str, Path]]:
     return sorted(found)
 
 
-def pack(directory: Union[str, "os.PathLike[str]"]) -> bytes:
-    """The zip archive ``deploy`` sends: the folder without ``.git``, ``__pycache__``, ``.venv``, ``venv``,
-    ``.env*``, ``*.pyc`` and ``.DS_Store``. ``node_modules`` is kept: dependencies leave with the code.
+def _wants_packages(text: str) -> bool:
+    """True when a requirements file names at least one package (comments and options alone install nothing)."""
+    lines = (line.split(" #")[0].strip() for line in text.splitlines())
+    return any(line and not line.startswith(("#", "-")) for line in lines)
 
-    The same folder always gives the same bytes. More than 200 files or more than 1 MB raises
-    ``FunctionsError`` ``invalid_function`` before any call.
+
+def _megabytes(size: int) -> str:
+    # Rounded up, so that a size just over a limit never reads as the limit itself.
+    hundredths = -(-size * 100 // (1024 * 1024))
+    return (f"{hundredths // 100}" if hundredths % 100 == 0 else f"{hundredths / 100:.2f}") + " MB"
+
+
+def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool = True,
+                     extra: Sequence[str] = ()) -> Optional[Path]:
+    """Install what ``requirements.txt`` lists (and ``extra`` requirements), built for the server (Linux
+    x86_64, Python 3.13), and return the folder that holds the result. ``None`` when there is nothing to install.
+
+    The server installs nothing: ``deploy`` puts the packages IN the archive. Only ready-made wheels
+    are taken (nothing is compiled on your machine), so a Mac or a Windows PC gives the same archive
+    as Linux. The result is kept in ``.technas/deps/<digest>`` and reused until the list changes;
+    ``cache=False`` installs again. Your own files are never touched.
     """
     root = Path(directory)
-    files = _files(root)
-    if len(files) > MAX_FILES:
-        raise _invalid([f"the folder has {len(files)} files, {MAX_FILES} at most (node_modules included)"])
+    path = root / REQUIREMENTS
+    content = path.read_bytes() if path.is_file() else b""
+    listed = _wants_packages(content.decode("utf-8", "replace"))
+    if not listed and not extra:
+        return None
+    what = REQUIREMENTS if listed else "the packages the SDK needs"
+    digest = hashlib.sha256((content if listed else b"") + b"\0" + "\n".join(extra).encode("utf-8") + b"\0"
+                            + " ".join(_PIP_TARGET).encode("ascii")).hexdigest()[:16]
+    target = root / CACHE_DIR / "deps" / digest
+    if cache and (target / _COMPLETE).is_file():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="installing-", dir=str(target.parent)))
+    try:
+        command = [sys.executable, "-m", "pip", "install", *(["-r", REQUIREMENTS] if listed else []), *extra,
+                   "--target", str(work), *_PIP_TARGET, "--disable-pip-version-check", "--no-input", "--quiet"]
+        try:
+            done = subprocess.run(command, cwd=str(root), capture_output=True, text=True, timeout=PIP_TIMEOUT,
+                                  env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        except subprocess.TimeoutExpired:
+            raise _invalid([f"{what}: pip did not finish within {PIP_TIMEOUT:g} seconds. Check your connection "
+                            "and run the same command again"]) from None
+        if done.returncode != 0:
+            raise _invalid([_pip_failure(done.stderr or done.stdout, what)])
+        for found in sorted(work.rglob("__pycache__"), reverse=True):
+            shutil.rmtree(found, ignore_errors=True)
+        shutil.rmtree(work / "bin", ignore_errors=True)
+        for record in work.glob("*.dist-info/RECORD"):
+            record.unlink()
+        (work / _COMPLETE).write_text(digest, encoding="ascii")
+        shutil.rmtree(target, ignore_errors=True)
+        os.replace(work, target)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return target
+
+
+def _pip_failure(output: str, what: str) -> str:
+    if "No module named pip" in output:
+        return (f"{what}: pip is missing from this Python. Run `{Path(sys.executable).name} -m ensurepip --upgrade`, "
+                "then the same command again")
+    missing = re.findall(r"No matching distribution found for (\S+)", output)
+    if missing:
+        return (f"{what}: `{missing[0]}` has no ready-made wheel for the server (Linux x86_64, Python 3.13), "
+                "or does not exist under that name and version. Pin a version that publishes one, or copy a "
+                "pure Python module into the folder")
+    lines = [line.strip() for line in output.splitlines() if line.strip() and not line.startswith(("WARNING", "[notice]"))]
+    return f"{what}: pip could not install the packages: {lines[-1] if lines else 'no reason given'}"
+
+
+def _sdk_parts() -> Tuple[List[str], List[Path]]:
+    """What ``Bot(…, sdk=True)`` adds to the archive besides ``technas`` itself: (the requirements to install as
+    wheels for the server, the folders of our own pure packages, copied from this machine)."""
+    lines: List[str] = []
+    folders: List[Path] = []
+    seen = set()
+
+    def visit(distribution: str) -> None:
+        for requirement in importlib.metadata.requires(distribution) or []:
+            if "extra ==" in requirement:
+                continue
+            name = re.match(r"[A-Za-z0-9_.\-]+", requirement)
+            if name is None:
+                continue
+            if "@" in requirement.split(";")[0]:
+                # A package of ours, installed from its repository: pure python, copied as it is here.
+                if name.group(0) in seen:
+                    continue
+                seen.add(name.group(0))
+                spec = importlib.util.find_spec(name.group(0).replace("-", "_"))
+                if spec is None or not spec.submodule_search_locations:
+                    raise _invalid([f"sdk=True: the package {name.group(0)} is not installed on this machine. "
+                                    "Reinstall technas (pip install --force-reinstall technas…), then run the same command again"])
+                folders.append(Path(list(spec.submodule_search_locations)[0]))
+                visit(name.group(0))
+            elif requirement not in lines:
+                lines.append(requirement)
+
+    try:
+        visit("technas")
+    except importlib.metadata.PackageNotFoundError:
+        raise _invalid(["sdk=True: technas is not installed as a package on this machine (pip install technas…), "
+                        "so its dependencies cannot be listed"]) from None
+    return lines, folders
+
+
+def _heaviest(packages: Optional[Path]) -> str:
+    if packages is None:
+        return ""
+    sizes: Dict[str, int] = {}
+    for relative, path in _files(packages):
+        top = relative.split("/")[0]
+        if not top.endswith(".dist-info") and top != _COMPLETE:
+            sizes[top] = sizes.get(top, 0) + path.stat().st_size
+    ranked = sorted(sizes.items(), key=lambda item: (-item[1], item[0]))[:5]
+    return ". The heaviest packages: " + ", ".join(f"{name} {_megabytes(size)}" for name, size in ranked) if ranked else ""
+
+
+def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Optional[Path]]:
+    uses_bot = _technas_imports(root)[0]
+    _own_technas(root, "python")
+    extra, ours = _sdk_parts() if sdk else ([], [])
+    packages = install_packages(root, cache=cache, extra=extra)
+    contents: Dict[str, bytes] = {}
+    if packages is not None:
+        contents.update((relative, path.read_bytes()) for relative, path in _files(packages) if relative != _COMPLETE)
+    for folder in ours:
+        contents.update((f"{folder.name}/{relative}", path.read_bytes()) for relative, path in _files(folder))
+    # Your own files come after the packages: yours win on a path that both have.
+    contents.update((relative, path.read_bytes()) for relative, path in _files(root))
+    if uses_bot or sdk:
+        # The hosted function has no SDK installed: what the code imports travels with it. Written last:
+        # a package named `technas` in requirements.txt cannot take its place.
+        for name in [n for n in contents if n == "technas.py" or n.startswith("technas/")]:
+            del contents[name]
+        here = Path(__file__).resolve().parent
+        if sdk:
+            # Bot(…, sdk=True): the whole SDK, so that ctx.technas is the same client as on this machine.
+            contents.update((f"technas/{relative}", path.read_bytes()) for relative, path in _files(here))
+        else:
+            # The one light module, standard library only.
+            contents["technas/__init__.py"] = b""
+            contents["technas/bot.py"] = (here / "bot.py").read_bytes()
+    return contents, packages
+
+
+def pack(directory: Union[str, "os.PathLike[str]"], *, cache: bool = True, sdk: Optional[bool] = None) -> bytes:
+    """The zip archive ``deploy`` sends.
+
+    In it: the folder without ``.git``, ``__pycache__``, ``.venv``, ``venv``, ``.technas``,
+    ``.pytest_cache``, ``.env*``, ``*.pyc`` and ``.DS_Store`` (``node_modules`` is kept); the packages
+    of ``requirements.txt``, installed for the server (see ``install_packages``); and, when the code
+    imports ``technas.bot``, that one module (``technas/bot.py``), because the hosted function has no
+    SDK installed. With ``Bot(…, sdk=True)`` the whole ``technas`` package and what it needs go in
+    instead (``sdk``: leave ``None`` to read it from the bot).
+
+    The same folder always gives the same bytes. More than 5,000 files, more than 10 MB zipped or
+    50 MB unzipped raises ``FunctionsError`` ``invalid_function`` before any call.
+    """
+    root = Path(directory)
+    if sdk is None:
+        sdk = False
+        if _technas_imports(root)[0] and (root / MANIFEST).is_file():
+            sdk = _inspect(root).sdk
+    contents, packages = _contents(root, cache, sdk)
+    if len(contents) > MAX_FILES:
+        raise _invalid([f"the archive has {len(contents)} files, {MAX_FILES} at most (packages and node_modules included)"
+                        + _heaviest(packages)])
+    unpacked = sum(len(data) for data in contents.values())
+    if unpacked > MAX_UNPACKED_BYTES:
+        raise _invalid([f"the archive weighs {_megabytes(unpacked)} once unzipped, {_megabytes(MAX_UNPACKED_BYTES)} at most"
+                        + _heaviest(packages)])
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for relative, path in files:
+        for relative in sorted(contents):
             info = zipfile.ZipInfo(relative, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            archive.writestr(info, path.read_bytes())
+            archive.writestr(info, contents[relative])
     data = buffer.getvalue()
     if len(data) > MAX_ARCHIVE_BYTES:
-        raise _invalid([f"the archive weighs {len(data)} bytes, {MAX_ARCHIVE_BYTES} at most (1 MB): remove what the "
-                        "code does not need"])
+        raise _invalid([f"the archive weighs {_megabytes(len(data))}, {_megabytes(MAX_ARCHIVE_BYTES)} at most: remove what "
+                        "the code does not need" + _heaviest(packages)])
     return data
 
 
-def message_event(text: str, sender: str = "22890000000", name: str = "Test") -> Dict[str, Any]:
-    """A ``whatsapp.message`` event to give to ``invoke``, as your code receives it from a real person."""
-    return {"type": "whatsapp.message", "text": text, "from": sender, "name": name}
+@dataclass(frozen=True)
+class Check:
+    """What ``check`` found: the folder is ready to deploy. Nothing was sent."""
+
+    #: The manifest ``deploy`` would send.
+    manifest: Dict[str, Any]
+    #: The archive ``deploy`` would send (zip).
+    archive: bytes = field(repr=False, default=b"")
+    #: Files in the archive.
+    files: int = 0
+    #: What is worth a look without blocking the deploy, one sentence each.
+    warnings: List[str] = field(default_factory=list)
+    #: True for ``Bot(…, sdk=True)``: the whole SDK is in the archive, and ``deploy`` stores ``TECHNAS_SECRET``.
+    sdk: bool = False
+
+    @property
+    def size(self) -> int:
+        """Bytes of the archive."""
+        return len(self.archive)
+
+
+def check(directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True) -> Check:
+    """Everything ``deploy`` verifies, without sending anything: the bot loads, its manifest and every
+    limit hold, the packages install, the archive fits. Raises ``FunctionsError`` like ``deploy``."""
+    root = Path(directory)
+    folder = _inspect(root)
+    manifest = folder.manifest
+    archive = pack(root, cache=cache, sdk=folder.sdk)
+    warnings: List[str] = []
+    if not manifest.get("repli"):
+        warnings.append("no fallback sentence: when the code fails, the person receives the default one of Technas. "
+                        "Choose yours: Bot(…, fallback=\"…\")")
+    if manifest["runtime"] == "python" and not folder.sdk:
+        warnings += [f"{found}: the hosted code only has technas.bot, so this import fails once deployed. Create the bot "
+                     "with Bot(…, sdk=True) and use ctx.technas" for found in _technas_imports(root)[1]]
+    return Check(manifest, archive, len(zipfile.ZipFile(io.BytesIO(archive)).namelist()), warnings, folder.sdk)
+
+
+def message_event(text: str = "", sender: str = "22890000000", name: str = "Test", *, choice: Optional[str] = None,
+                  state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``whatsapp.message`` event to give to ``invoke``, as your code receives it from a real person.
+
+    ``choice``: the id of the button the person picked. ``state``: the memory of the conversation to
+    start from (without it, the server uses the one it keeps for ``sender``).
+    """
+    event: Dict[str, Any] = {"type": "whatsapp.message", "text": text, "from": sender, "name": name}
+    if choice is not None:
+        event["choice"] = choice
+    if state is not None:
+        event["state"] = dict(state)
+    return event
+
+
+def tool_event(tool: str, arguments: Optional[Mapping[str, Any]] = None, sender: str = "22890000000") -> Dict[str, Any]:
+    """A ``connector.tool`` event to give to ``invoke``: the AI of a flow calls one of your tools."""
+    return {"type": "connector.tool", "outil": tool, "arguments": dict(arguments or {}), "from": sender}
+
+
+def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
+              secrets: Optional[Mapping[str, str]] = None) -> Invocation:
+    """Play one event on THIS machine, in a process of the bot's runtime: no key, no deploy, no network of ours.
+
+    A message event is completed as the server does (language and time zone of the bot, the time it
+    is, an empty memory unless ``state`` is given). The code runs with the packages of your own
+    environment. A code that crashes does not raise: read ``ok``, ``outcome`` and ``logs``.
+    """
+    root = Path(directory)
+    folder = _inspect(root)
+    manifest = folder.manifest
+    if not isinstance(event, Mapping) or event.get("type") not in EVENTS:
+        raise FunctionsError("invalid_request", "event is a JSON object with a `type` among whatsapp.message and "
+                                                "connector.tool: build it with message_event(…) or tool_event(…)")
+    if event["type"] not in manifest.get("evenements", ["whatsapp.message"]):
+        raise FunctionsError("invalid_request", f"this bot does not receive {event['type']}: "
+                             + ("add @bot.tool above a function" if event["type"] == "connector.tool"
+                                else "add @bot.on_message above a function"))
+    played = dict(event)
+    if played["type"] == "whatsapp.message":
+        for key, value in (("id", None), ("choice", None), ("country", None), ("language", manifest.get("langue")),
+                           ("timezone", manifest.get("fuseau") or "UTC"), ("now", int(time.time())), ("state", {})):
+            played.setdefault(key, value)
+    timeout = float(manifest.get("delai_s", 3))
+    given = dict(secrets or {})
+    if folder.sdk and not given.get(KEY_SECRET):
+        # ctx.technas connects with the key of this environment (a tps_test_… key is the safe one here).
+        key = next((os.environ[name] for name in SECRET_ENVS if os.environ.get(name)), None)
+        if key:
+            given[KEY_SECRET] = key
+    from . import _local
+
+    try:
+        answer = _local.spawn(root, manifest["runtime"], manifest["entree"],
+                              {"mode": "run", "event": played, "secrets": given, "timeout": timeout,
+                               "function": manifest["nom"]}, timeout + _local.LOAD_TIMEOUT)
+    except _local.LocalError as error:
+        if error.code != "timeout":
+            raise FunctionsError(error.code, error.message) from None
+        return Invocation(False, "timeout", None, None, None, error.message)
+    logs = str(answer.get("logs") or "")
+    if not answer.get("ok"):
+        error = answer.get("error") or {}
+        trace = str(error.get("trace") or "").strip() or f"{error.get('type')}: {error.get('message')}"
+        return Invocation(False, "crash", None, None, None, (logs + "\n" if logs and not logs.endswith("\n") else logs) + trace)
+    ms = answer.get("ms")
+    if isinstance(ms, int) and ms > timeout * 1000:
+        return Invocation(False, "timeout", None, ms, None,
+                          logs + f"[technas] the run took {ms} ms, more than the {timeout:g} s of the bot: once deployed "
+                                 "it is cut and the fallback is sent")
+    return Invocation(True, "ok", None, ms, answer.get("response"), logs)
 
 
 @dataclass(frozen=True)
@@ -381,6 +791,7 @@ class Functions:
         # The secret is read at the first call: importing without environment variables breaks nothing.
         self.__raw = secret
         self.__api_key: Optional[str] = None
+        self.__value: Optional[str] = None
         self.__mode: Optional[str] = None
         self._base_url = base_url.rstrip("/")
         self._http = http_client or httpx.Client(timeout=timeout)
@@ -399,7 +810,7 @@ class Functions:
             if not match:
                 # Never quote the value received: it would end up in logs.
                 raise FunctionsError("invalid_secret", f"Technas secret missing or malformed. Check the {SECRET_ENVS[0]} variable.")
-            self.__mode, self.__api_key = match.group(1), match.group(2)
+            self.__mode, self.__api_key, self.__value = match.group(1), match.group(2), raw
         return self.__api_key
 
     @property
@@ -422,17 +833,33 @@ class Functions:
             raise FunctionsError("unavailable", "Technas could not be reached") from exc
         return call.parse(_result(response.status_code, response.text, response.json))
 
-    def deploy(self, directory: Union[str, "os.PathLike[str]"] = ".") -> Function:
-        """Put the code of this folder in service, as a new version of the function named in ``technas.json``.
+    def deploy(self, directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True,
+               store_key: bool = True) -> Function:
+        """Put the code of this folder in service, as a new version of the bot it holds.
 
-        The manifest and the limits (1 MB, 200 files) are checked first: a wrong folder raises
-        ``FunctionsError`` ``invalid_function`` with ``defects`` and nothing is sent. The call can take up
-        to a minute. The previous versions stay (10 kept): ``rollback`` brings one back.
+        The bot is loaded, its manifest and the limits (10 MB, 5,000 files) are checked, and the
+        packages of ``requirements.txt`` are installed into the archive (``cache=False`` installs them
+        again): a wrong folder raises ``FunctionsError`` ``invalid_function`` with ``defects`` and
+        nothing is sent. The call can take up to a minute. The previous versions stay (10 kept):
+        ``rollback`` brings one back.
+
+        For a bot created with ``Bot(…, sdk=True)``, the secret used for this deploy is then stored as
+        the secret ``TECHNAS_SECRET`` of the bot, so that ``ctx.technas`` connects (``store_key=False``
+        leaves it to you).
         """
-        manifest = read_manifest(directory)
-        archive = base64.b64encode(pack(directory)).decode("ascii")
-        return self._send(_Call("PUT", _path(manifest["nom"]), Function.parse,
-                                {"manifest": manifest, "archive": archive}, DEPLOY_TIMEOUT))
+        return self._deploy(directory, cache, store_key)[0]
+
+    def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool) -> Tuple[Function, bool]:
+        """(the function in service, whether the bot asks for the SDK key)."""
+        folder = _inspect(directory)
+        archive = base64.b64encode(pack(directory, cache=cache, sdk=folder.sdk)).decode("ascii")
+        function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
+                                    {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+        if folder.sdk and store_key:
+            self._key()
+            names = self.secrets.put(function.name, {KEY_SECRET: self.__value or ""})
+            function = dataclasses.replace(function, secrets=names)
+        return function, folder.sdk
 
     def list(self) -> List[Function]:
         """Your functions (5 at most per account)."""
@@ -467,14 +894,15 @@ class Functions:
     def invoke(self, name: str, event: Mapping[str, Any]) -> Invocation:
         """Run the function once with this event, as WhatsApp would, and read its answer. Sends nothing to anyone.
 
-        ``event``: ``{"type": "whatsapp.message", "text": …, "from": …, "name": …}`` (see ``message_event``)
-        or ``{"type": "connector.tool", "outil": …, "arguments": {…}, "from": …}``. A code that crashes does
-        not raise: read ``ok`` and ``outcome``.
+        ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``.
+        For a message, the server completes the country, the time zone, the language and the memory of
+        the conversation as for a real person. A code that crashes does not raise: read ``ok`` and
+        ``outcome``.
         """
         path = _path(name, "/invoke")
         if not isinstance(event, Mapping) or not isinstance(event.get("type"), str):
-            raise FunctionsError("invalid_request", "event is a JSON object with a `type`, e.g. "
-                                                    "{\"type\": \"whatsapp.message\", \"text\": \"42\"}")
+            raise FunctionsError("invalid_request", "event is a JSON object with a `type`: build it with "
+                                                    "message_event(\"42\") or tool_event(\"my_tool\", {…})")
         return self._send(_Call("POST", path, Invocation.parse, {"event": dict(event)}))
 
     def close(self) -> None:

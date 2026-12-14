@@ -136,24 +136,35 @@ class AIAction(_AIActionBase, total=False):
     fonctions: List[str]
 
 
-def reply_with_function(name: str) -> AIAction:
+def _function_name(function: Any) -> str:
+    """The name of a hosted function, given as a name or as its ``Bot`` (``technas.bot``)."""
+    name = function if isinstance(function, str) else getattr(function, "name", None)
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", name):
+        raise ValueError("Give the Bot itself or its name (a lowercase letter, then 1 to 31 lowercase letters, digits "
+                         "or underscores), e.g. reply_with_function(bot) or reply_with_function(\"suivi_commande\").")
+    return name
+
+
+def reply_with_function(function: Any) -> AIAction:
     """The action to put in a step so that YOUR hosted code answers the person's message.
 
-    ``{"type": "ia", "fonction": name}``: the function receives a ``whatsapp.message`` event and returns
-    the actions to send. No model is called and no AI credit is spent. Like any ``ia`` action, it goes
-    in a step that waits for free text. If the code fails, its ``repli`` is sent: never silence.
+    ``reply_with_function(bot)`` (the ``Bot`` of ``technas.bot``, or its name) gives
+    ``{"type": "ia", "fonction": name}``: your ``@bot.on_message`` receives the message and returns the
+    reply. No model is called and no AI credit is spent. Like any ``ia`` action, it goes in a step that
+    waits for free text. If the code fails, the fallback of the bot is sent: never silence.
     """
-    return {"type": "ia", "fonction": name}
+    return {"type": "ia", "fonction": _function_name(function)}
 
 
-def ai_with_functions(*names: str) -> AIAction:
-    """The action to put in a step so that the AI answers and may call the tools of your hosted functions.
+def ai_with_functions(*functions: Any) -> AIAction:
+    """The action to put in a step so that the AI answers and may call the tools of your hosted bots.
 
-    ``{"type": "ia", "fonctions": [names]}``: each tool declared in a function's ``technas.json``
-    (``outils``) reaches your code as a ``connector.tool`` event. Add ``consigne`` to the returned dict
-    if you wish.
+    ``ai_with_functions(bot)`` (bots or names) gives ``{"type": "ia", "fonctions": [names]}``: each
+    ``@bot.tool`` is a tool the AI may call. Add ``consigne`` to the returned dict if you wish.
     """
-    return {"type": "ia", "fonctions": list(names)}
+    if not functions:
+        raise ValueError("Name at least one bot: ai_with_functions(bot).")
+    return {"type": "ia", "fonctions": [_function_name(function) for function in functions]}
 
 
 #: ``modele`` (a WhatsApp template billed by Meta) is refused to API keys, hence absent here.

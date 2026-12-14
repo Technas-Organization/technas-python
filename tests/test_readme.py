@@ -80,7 +80,15 @@ def test_hosted_functions_are_documented_from_the_empty_folder_to_the_rollback(n
     for word in ("technas.json", "handle(event, ctx)", "whatsapp.message", "connector.tool", '"fonction"', '"fonctions"',
                  "fn__", "repli", "reseau", "node_modules", "unavailable", "invalid_function", "--json"):
         assert word in text, f"{name}: {word} is missing"
-    assert "outbound network is open, declare your hosts in `reseau`" in text.lower()
+    assert "outbound network is open" in text.lower() and "network=[" in text
+    # 0.6.0: the bot is written with objects, played and checked on the machine, and explained by the command itself.
+    for word in ("technas.bot", "technas guide", "technas run", "technas check", "technas mcp", "--more", "Reply.text(",
+                 "@bot.on_message", "@bot.on_choice", "@bot.tool", "handle = bot.handle", "ctx.state", "ctx.now()",
+                 "bot.test_message(", "requirements.txt", "sdk=True", "ctx.technas", "TECHNAS_SECRET", "--no-key",
+                 "technas_secrets_list", "reply_with_function(bot)", "3.13"):
+        assert word in text, f"{name}: {word} is missing"
+    for limit in ("5 000", "5,000"), ("10 Mo", "10 MB"), ("50 Mo", "50 MB"), ("1 à 30", "1 to 30"):
+        assert any(written in text for written in limit), f"{name}: the limit {limit} is missing"
     assert "pilot" in text.lower()          # « pilot » or « pilote »: access opens on request
     # A public repository: no em dash, and the infrastructure behind is nobody's business.
     assert "\u2014" not in text

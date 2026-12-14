@@ -18,6 +18,7 @@ import pytest
 from technas import Technas
 from technas.functions import (Function, Functions, FunctionsError, FunctionVersion, Invocation, Log, message_event,
                                pack, read_manifest)
+from technas import functions as functions_module
 from technas.whatsapp import ai_with_functions, reply_with_function
 
 SECRET = "tps_test_pk_demo12345678.whsec_demo"
@@ -167,7 +168,7 @@ def test_every_defect_of_the_manifest_is_listed_at_once(tmp_path):
 def test_the_defaults_are_left_to_the_server(tmp_path):
     seen: List[httpx.Request] = []
     t = _client(_ok(FUNCTION), seen)
-    short = {"nom": NAME, "runtime": "node", "entree": "bot.py"}
+    short = {"nom": NAME, "runtime": "python", "entree": "bot.py"}
     t.functions.deploy(_folder(tmp_path, short))
     assert _body(seen[0])["manifest"] == short
 
@@ -187,7 +188,9 @@ def test_a_missing_or_unreadable_manifest_is_refused_before_any_call(tmp_path):
     assert seen == []
 
 
-def test_more_than_200_files_is_refused_before_any_call(tmp_path):
+def test_more_than_5000_files_is_refused_before_any_call(tmp_path, monkeypatch):
+    assert functions_module.MAX_FILES == 5000
+    monkeypatch.setattr(functions_module, "MAX_FILES", 200)     # the same rule, without writing 5,000 files
     seen: List[httpx.Request] = []
     t = _client(_ok(FUNCTION), seen)
     root = _folder(tmp_path, **{f"data/f{i}.txt": "x" for i in range(199)})   # 199 + technas.json + bot.py = 201
@@ -199,15 +202,25 @@ def test_more_than_200_files_is_refused_before_any_call(tmp_path):
     assert len(_names(pack(root))) == 200
 
 
-def test_an_archive_over_1_mb_is_refused_before_any_call(tmp_path):
+def test_an_archive_over_10_mb_is_refused_before_any_call(tmp_path):
+    assert functions_module.MAX_ARCHIVE_BYTES == 10 * 1024 * 1024
     seen: List[httpx.Request] = []
     t = _client(_ok(FUNCTION), seen)
     root = _folder(tmp_path)
-    (root / "model.bin").write_bytes(os.urandom(1024 * 1024 + 1))   # random bytes do not compress
+    (root / "model.bin").write_bytes(os.urandom(10 * 1024 * 1024 + 1))   # random bytes do not compress
     with pytest.raises(FunctionsError) as caught:
         t.functions.deploy(root)
-    assert caught.value.code == "invalid_function" and "1 MB" in caught.value.defects[0]
+    assert caught.value.code == "invalid_function" and "10 MB at most" in caught.value.defects[0]
     assert seen == []
+
+
+def test_more_than_50_mb_once_unzipped_is_refused_before_any_call(tmp_path, monkeypatch):
+    assert functions_module.MAX_UNPACKED_BYTES == 50 * 1024 * 1024
+    monkeypatch.setattr(functions_module, "MAX_UNPACKED_BYTES", 1024 * 1024)
+    root = _folder(tmp_path, **{"zeros.txt": "0" * (1024 * 1024 + 1)})   # compresses to almost nothing
+    with pytest.raises(FunctionsError) as caught:
+        pack(root)
+    assert "once unzipped" in caught.value.defects[0]
 
 
 def test_a_function_refused_by_the_server_exposes_its_defects(tmp_path):

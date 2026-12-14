@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.5.0"` (ajoutez l'extra `[realtime]` pour le voix à voix).
+3. Installez : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.6.0"` (ajoutez l'extra `[realtime]` pour le voix à voix).
 
 ```python
 # technas_client.py
@@ -235,14 +235,20 @@ print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display
 
 **C'est un pilote** : l'accès s'ouvre sur demande. Si un appel répond `unavailable`, le compte de l'utilisateur n'y est pas encore : dites-lui de demander l'accès à Technas, n'essayez pas de contourner et ne réessayez pas en boucle.
 
+**Lisez d'abord `technas guide`** (ou `technas guide --json`, ou l'outil MCP `technas_guide`) : tout le mode d'emploi tient dedans, sans réseau, à jour avec la version installée : classes, commandes, limites, erreurs et quoi faire. Ce qui suit en est le résumé.
+
+**On écrit des objets, jamais de JSON.** Le bot s'écrit avec `technas.bot` ; `technas.json` dit seulement où est le code (`{"runtime": "python", "entree": "bot.py"}`) et vous n'y touchez pas.
+
 ### La recette, pas à pas
 
-1. **Créez le dossier** : `technas init suivi_commande --runtime python` écrit `technas.json` et `bot.py` (un bot d'exemple qui répond aux deux événements). La commande ne remplace jamais un fichier existant. Le nom : une minuscule, puis 1 à 31 minuscules, chiffres ou tirets bas.
-2. **Écrivez la logique** dans `bot.py` : la fonction `handle(event, ctx)` (tableau ci-dessous). Les hôtes que le code appelle vont dans `reseau` du manifeste ; les outils que l'IA peut appeler vont dans `outils`.
-3. **Déposez** : `technas deploy suivi_commande`. Le manifeste et les limites sont vérifiés avant tout envoi ; en cas de refus, la commande sort avec 1 et écrit un défaut par ligne : corrigez-les tous, puis redéposez.
-4. **Posez les secrets** dont le code a besoin (`ctx.secrets`) : `technas secrets set suivi_commande CLE_API`. **La valeur ne va jamais en argument** : elle est lue sur l'entrée standard (`technas secrets set suivi_commande CLE_API < cle.txt`, ou `printf %s "$CLE_API" | technas secrets set suivi_commande CLE_API`), ou demandée sans écho au terminal. Ne connaissez pas la valeur ? Demandez à l'utilisateur de lancer la commande lui-même. N'écrivez jamais un secret dans `technas.json`, dans le code ni dans un fichier versionné.
-5. **Essayez sans WhatsApp** : `technas invoke suivi_commande --message "42"` joue la fonction une fois et écrit sa réponse et son journal ; code de sortie 1 si le code a échoué. Pour un outil : `technas invoke suivi_commande '{"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"}'`.
-6. **Posez l'action dans le parcours**, dans une étape qui attend un texte libre (jamais l'étape de départ), puis `validate` et `put` comme pour tout parcours :
+1. **Créez le dossier** : `technas init suivi_commande` écrit `technas.json`, `bot.py` et `.gitignore`. La commande ne remplace jamais un fichier existant. `technas init suivi_commande --more` écrit le modèle complet et commenté (plusieurs messages, lien, choix, mémoire, passage de main, outils typés, secret, appel sortant, `ctx.technas`) avec ses essais `test_bot.py` : partez de lui dès que le bot fait plus qu'une réponse. Le nom : une minuscule, puis 1 à 31 minuscules, chiffres ou tirets bas.
+2. **Écrivez la logique** dans `bot.py` avec `Bot`, `Reply`, `@bot.on_message`, `@bot.on_choice`, `@bot.tool` (ci-dessous). Gardez la dernière ligne `handle = bot.handle` : Technas appelle `handle(event, ctx)`.
+3. **Jouez-le sur la machine**, sans clé ni déploiement : `technas run suivi_commande --message "42"`, `--choice oui`, `--tool etat_commande --arg numero=42`. La mémoire de la conversation est gardée entre deux lancements (`--state '{}'` repart de zéro).
+4. **Vérifiez** : `technas check suivi_commande` fait tout ce que `deploy` vérifie et n'envoie rien. En cas de refus, la commande sort avec 1 et écrit un défaut par ligne, puis `fix:` : corrigez-les tous.
+5. **Déposez** : `technas deploy suivi_commande` (il faut `TECHNAS_SECRET`).
+6. **Les secrets** que le code lit avec `ctx.secret("CLE_API")` : `technas secrets set suivi_commande CLE_API`. **La valeur ne va jamais en argument et ne passe jamais par vous, l'agent** : elle est lue sur l'entrée standard (`technas secrets set suivi_commande CLE_API < cle.txt`) ou demandée sans écho au terminal. Donnez la commande à l'utilisateur, il la lance lui-même. N'écrivez jamais un secret dans le code ni dans un fichier versionné. Pour un essai local : `technas run suivi_commande --message "42" --secret CLE_API=valeur-de-test`.
+7. **Essayez la version en service** : `technas invoke suivi_commande --message "42"` ou `--tool etat_commande --arg numero=42` ; code de sortie 1 si le code a échoué.
+8. **Posez le bot dans le parcours**, dans une étape qui attend un texte libre (jamais l'étape de départ), puis `validate` et `put` comme pour tout parcours :
 
 ```python
 # scripts/whatsapp_flow.py : le code hébergé répond aux messages de l'étape « suivi »
@@ -266,58 +272,84 @@ t.whatsapp.flows.put(pilot.phone_number_id, flow)
 print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display_number}.")
 ```
 
-7. **Suivez** : `technas logs suivi_commande -n 20` (issue, durée, ce que `ctx.log` a écrit).
-8. **Revenez en arrière** si une version se comporte mal : `technas rollback suivi_commande` (la précédente) ou `technas rollback suivi_commande 2` ; `technas versions suivi_commande` liste celles qui sont gardées.
+9. **Suivez** : `technas logs suivi_commande -n 20` (issue, durée, ce que `ctx.log` a écrit).
+10. **Revenez en arrière** si une version se comporte mal : `technas rollback suivi_commande` (la précédente) ou `technas rollback suivi_commande 2` ; `technas versions suivi_commande` liste celles qui sont gardées.
 
-Donnez ensuite à l'utilisateur la phrase `test <code>` à écrire au numéro pilote. Ne prétendez pas avoir testé sur WhatsApp vous-même : `invoke` prouve le code, pas la conversation.
+Donnez ensuite à l'utilisateur la phrase `test <code>` à écrire au numéro pilote. Ne prétendez pas avoir testé sur WhatsApp vous-même : `run` et `invoke` prouvent le code, pas la conversation.
 
 ### Ce que le développeur écrit
 
-Un dossier : `technas.json` (le manifeste, clés françaises) et le code.
-
-```json
-{ "nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
-  "evenements": ["whatsapp.message", "connector.tool"],
-  "outils": [{ "nom": "etat_commande", "description": "Donne l'état d'une commande à partir de son numéro.",
-               "parametres": { "type": "object", "properties": { "numero": { "type": "string" } }, "required": ["numero"] } }],
-  "delai_s": 3, "memoire_mo": 128, "reseau": ["api.example.com"],
-  "repli": "Un instant, je reviens vers vous." }
-```
-
-`nom`, `runtime` (`python` ou `node`) et `entree` sont obligatoires. Défauts : `evenements` `["whatsapp.message"]`, `outils` `[]`, `delai_s` 3 (6 au plus), `memoire_mo` 128 (128 au plus), `reseau` `[]`. `repli` : la phrase envoyée quand le code échoue.
-
 ```python
 # bot.py
-def handle(event, ctx):
-    if event["type"] == "whatsapp.message":
-        ctx.log("message", event["text"])
-        return {"actions": [{"type": "texte", "texte": f"Commande {event['text']} : en préparation."}]}
-    if event["type"] == "connector.tool" and event["outil"] == "etat_commande":
-        return {"contenu": {"numero": event["arguments"]["numero"], "etat": "en préparation"}}
-    return {"actions": [{"type": "humain"}]}
+from technas.bot import Bot, Context, Message, Reply
+
+bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.", timeout=3)
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    if not message.text.isdigit():
+        return Reply.text(f"Bonjour {message.name} ! Écrivez votre numéro de commande.")
+    ctx.state["order"] = message.text                       # retenu pour le message suivant
+    return (Reply.text(f"Commande {message.text} : en préparation.")
+            .link("Suivre ma commande", button="Ouvrir", url=f"https://example.com/c/{message.text}")
+            .choices("On vous la livre ?", oui="Oui", non="Non"))
+
+
+@bot.on_choice("oui")
+def delivery(message: Message, ctx: Context) -> Reply:
+    return Reply.text(f"C'est noté pour la commande {ctx.state.get('order')}.")
+
+
+@bot.tool
+def etat_commande(numero: str, ctx: Context) -> dict:
+    """L'état d'une commande, par son numéro.
+
+    numero: Le numéro de la commande
+    """
+    return {"numero": numero, "etat": "en préparation"}
+
+
+handle = bot.handle
 ```
 
-`ctx.secrets` (un dictionnaire), `ctx.log(...)`, `ctx.deadline`, `ctx.function`, `ctx.version`.
+| Objet | Ce qu'il offre |
+|---|---|
+| `Bot(name, fallback=None, timeout=3, timezone="Africa/Lome", language="fr", network=(), sdk=False)` | `@bot.on_message`, `@bot.on_choice("oui", …)`, `@bot.tool`, `bot.handle`, `bot.manifest()`, `bot.test_message(text, choice=, state=, sender=, secrets=, technas=)`, `bot.test_tool(name, **arguments)` |
+| `Message` | `.text`, `.sender`, `.name`, `.choice`, `.id`, `.country`, `.language` |
+| `Reply` | `Reply.text(…)`, `.text(…)`, `.link(text, button=, url=)`, `.choices(question, oui="Oui", non="Non")`, `.handoff(…)` ; lecture : `.texts`, `.links`, `.offered`, `.hands_off` |
+| `Context` | `ctx.secret(name)`, `ctx.state`, `ctx.now()`, `ctx.timezone`, `ctx.log(…)`, `ctx.remaining()`, `ctx.function`, `ctx.version`, `ctx.technas` |
+| `ToolResult(content, links=(Link(text, button=, url=),))`, `Choice(id, title)` | Le résultat d'un outil avec des boutons ; un choix nommé |
+| `BotError` : `ReplyError`, `ToolError`, `StateError`, `MissingSecret` | Levées à la construction, avec la phrase qui dit quoi faire |
 
-| Votre code reçoit | Quand | Il rend |
-|---|---|---|
-| `{"type": "whatsapp.message", "text": "…", "from": "22890000000", "name": "Awa"}` | une personne écrit dans une étape dont l'action est `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […]}` : 1 à 5 actions parmi `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}` (2 liens au plus, un bouton de 20 signes au plus, `https://` seulement) et `{"type": "humain", "texte"}` (passe la main à votre équipe) |
-| `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | l'IA d'une étape dont l'action est `{"type": "ia", "fonctions": ["suivi_commande"]}` appelle un de vos `outils` | `{"contenu": …, "liens": […]}` : `contenu` est un texte ou un objet que l'IA lit ; `liens` (facultatif) est une liste de `{"texte", "bouton", "url"}` envoyés en boutons |
+Règles à tenir :
+
+- **Un outil se déclare par sa signature** : nom de la fonction = nom de l'outil ; première ligne de la docstring = description (10 à 600 signes) ; paramètres typés `str`, `int`, `float`, `bool`, `Optional[…]`, `Literal[…]` ; une valeur par défaut = facultatif ; une ligne `nom: texte` de la docstring décrit un paramètre ; `ctx` en dernier s'il sert.
+- **La mémoire** est `ctx.state`, un dict modifié sur place (4 096 octets de JSON, gardé un jour). `ctx.state.clear()` oublie tout. Pas de variable globale : chaque message peut arriver sur une machine neuve.
+- **L'heure** : `ctx.now()` est l'heure de la personne (fuseau du bot) ; tout le reste du serveur est en UTC.
+- **Les choix terminent la réponse** ; le bouton choisi revient dans `message.choice` et va à `@bot.on_choice(id)` s'il existe, sinon à `@bot.on_message`.
+- **Écrivez les essais** avec `bot.test_message` et `bot.test_tool` : ni clé, ni réseau.
+
+### Les paquets et `ctx.technas`
+
+- Sur le serveur : Python 3.13 (Node 22), Linux x86_64, 128 Mo, rien d'installé. `technas deploy` et `technas check` installent `requirements.txt` DANS l'archive, en roues prêtes pour le serveur (gardées dans `.technas/deps/` ; `--no-cache` réinstalle). Un paquet sans roue pour Linux x86_64 et Python 3.13 est refusé, avec son nom : épinglez une version qui en publie une. `technas run` se sert des paquets de l'environnement local.
+- Sans `sdk=True`, le code hébergé n'a que `technas.bot` : n'importez rien d'autre de `technas`.
+- `Bot(…, sdk=True)` met le SDK entier dans l'archive : `ctx.technas` est le client `Technas` déjà connecté (`ctx.technas.pay.payments.create(…)`, `ctx.technas.llm.chat(…)`, `ctx.technas.whatsapp…`). `technas deploy` pose alors lui-même la clé en secret `TECHNAS_SECRET` du bot et le dit en une ligne (`--no-key` pour refuser ; la valeur n'est jamais affichée). Chaque appel compte comme un appel du compte : mêmes quotas, mêmes crédits. En local, `technas run` prend le `TECHNAS_SECRET` du terminal (une clé `tps_test_…`) ; dans un essai, `bot.test_message(…, technas=faux)`.
 
 ### Les deux actions du parcours
 
-| Vous voulez | Action | Ce qui se passe |
+| Vous voulez | Vous écrivez | Ce qui se passe |
 |---|---|---|
-| Le code répond lui-même | `{"type": "ia", "fonction": "suivi_commande"}` | le code reçoit `whatsapp.message` et rend les actions ; aucun modèle, aucun crédit IA |
-| L'IA répond et appelle les outils du code | `{"type": "ia", "fonctions": ["suivi_commande"]}` | l'IA voit chaque outil du manifeste sous le nom `fn__<outil>` ; le code reçoit `connector.tool` et rend `contenu` |
+| Le code répond lui-même | `reply_with_function(bot)` ou `reply_with_function("suivi_commande")` | `@bot.on_message` reçoit le message et rend la réponse ; aucun modèle, aucun crédit IA |
+| L'IA répond et appelle les outils du code | `ai_with_functions(bot)` ou `ai_with_functions("suivi_commande")` | l'IA voit chaque `@bot.tool` sous le nom `fn__<outil>` et l'appelle |
 
-`from technas.whatsapp import reply_with_function, ai_with_functions` : `reply_with_function("suivi_commande")` rend `{"type": "ia", "fonction": "suivi_commande"}` ; `ai_with_functions("suivi_commande")` rend `{"type": "ia", "fonctions": ["suivi_commande"]}`.
+`from technas.whatsapp import reply_with_function, ai_with_functions`.
 
 ### Depuis le code
 
 `t.functions.deploy(directory)`, `t.functions.list()`, `t.functions.get(name)`, `t.functions.rollback(name, version=None)`, `t.functions.remove(name)`, `t.functions.secrets.put(name, values)`, `t.functions.logs(name, limit=20)`, `t.functions.invoke(name, event)`.
 
-`deploy`, `get` et `rollback` rendent un `Function` (`name`, `runtime`, `version`, `events`, `tools`, `timeout_s`, `memory_mb`, `fallback`, `updated_at`, `versions` : des `FunctionVersion` `version`, `digest`, `created_at`, `active` ; `secrets` : des noms) ; `list` en rend la liste ; `remove` rend `True` ; `secrets.put` rend les noms posés ; `logs` rend des `Log` (`at`, `version`, `event`, `outcome`, `ms`, `lines`) ; `invoke` rend une `Invocation` (`ok`, `outcome`, `version`, `ms`, `response`, `logs`). `from technas.functions import message_event` fabrique l'événement d'un message : `message_event("42")`.
+`deploy`, `get` et `rollback` rendent un `Function` (`name`, `runtime`, `version`, `events`, `tools`, `timeout_s`, `memory_mb`, `fallback`, `updated_at`, `versions` : des `FunctionVersion` `version`, `digest`, `created_at`, `active` ; `secrets` : des noms) ; `list` en rend la liste ; `remove` rend `True` ; `secrets.put` rend les noms posés ; `logs` rend des `Log` (`at`, `version`, `event`, `outcome`, `ms`, `lines`) ; `invoke` rend une `Invocation` (`ok`, `outcome`, `version`, `ms`, `response`, `logs`). `from technas.functions import message_event, tool_event, run_local, check` : `message_event("42", choice=None, state=None)` et `tool_event("etat_commande", {"numero": "42"})` fabriquent les événements ; `run_local(directory, event)` joue le bot sur la machine ; `check(directory)` vérifie sans rien envoyer.
 
 `deploy` attend jusqu'à 60 secondes. Placez ces appels dans un script de déploiement, jamais dans une route publique.
 
@@ -325,26 +357,45 @@ def handle(event, ctx):
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `technas init [dossier] --runtime python\|node` | Crée `technas.json` et un bot d'exemple qui répond aux deux événements. Ne remplace jamais un fichier. `--name` fixe le nom (par défaut : celui du dossier) |
-| `technas deploy [dossier]` | Vérifie le manifeste et les limites, zippe le dossier, met une nouvelle version en service |
-| `technas list` | Vos fonctions |
+| `technas guide` | Tout le mode d'emploi, sans réseau. `--json` : les mêmes données pour un programme |
+| `technas init [dossier] [--runtime python\|node] [--more]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom. `--more` : le modèle complet avec ses essais |
+| `technas run [dossier] --message "42"` | Joue le bot sur la machine, sans clé. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--secret CLE=valeur` |
+| `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer |
+| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
+| `technas list` | Les bots du compte |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho au terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne ressortent jamais) |
 | `technas logs <nom> [-n 20]` | Les derniers passages : issue, durée, ce que `ctx.log` a écrit |
-| `technas invoke <nom> '<json>'` / `technas invoke <nom> --message "42"` | Joue la fonction une fois avec cet événement (ou un `whatsapp.message` portant ce texte). N'envoie rien à personne |
-| `technas remove <nom>` | Supprime la fonction, ses versions et ses secrets |
+| `technas invoke <nom> --message "42"` | Joue une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, ou l'événement en JSON. N'envoie rien à personne |
+| `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
+| `technas mcp` | Les mêmes commandes en serveur MCP (entrée et sortie standard) |
 
-`--json` rend ce que l'API a rendu (à préférer quand c'est vous, l'agent, qui lisez la sortie). Code de sortie : 0 réussi, 1 erreur, 2 ligne de commande fausse. Le secret vient de `TECHNAS_SECRET`. Ni lui ni la valeur d'un secret de fonction ne sont jamais affichés : ne les affichez pas non plus.
+`--json` rend ce que l'API a rendu (à préférer quand c'est vous, l'agent, qui lisez la sortie) ; une erreur y porte `code`, `message`, `defects` et `fix`. Code de sortie : 0 réussi, 1 erreur, 2 ligne de commande fausse. Le secret vient de `TECHNAS_SECRET`. Ni lui ni la valeur d'un secret du bot ne sont jamais affichés : ne les affichez pas non plus.
+
+**Serveur MCP** : `{"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}`. Outils : `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`, `technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`, `technas_remove`, `technas_secrets_list`. **Aucun outil ne pose un secret** : donnez à l'utilisateur la commande `technas secrets set <nom> <CLE>`.
 
 ### Repli, limites, réseau
 
-- **Le repli** : si le code plante, traîne ou rend autre chose que le tableau, la personne reçoit `repli` et le passage paraît dans `logs` (`crash`, `timeout`, `memory`, `invalid_response`). Écrivez toujours un `repli` : le bot ne reste jamais muet.
-- **L'archive** : 1 Mo et 200 fichiers au plus. Sont laissés de côté `.git`, `__pycache__`, `.venv`, `venv`, `.env*`, `*.pyc`, `.DS_Store` et les liens ; `node_modules` est **inclus** s'il existe (les dépendances partent avec le code : gardez-les légères).
-- 5 fonctions par compte, 10 versions gardées, 20 secrets de 4 Ko, 6 secondes et 128 Mo par passage, une réponse de 64 Ko au plus.
-- Depuis le code : `texte`, `lien` (2 au plus) et `humain`. Pas de `choix`, de `media` ni de `paiement` en v1 : gardez-les dans le parcours.
-- **Réseau** : *outbound network is open, declare your hosts in `reseau`* (le réseau sortant est ouvert ; déclarez quand même chaque hôte que le code appelle).
+- **Le repli** : si le code plante, traîne ou répond mal, la personne reçoit le `fallback` du bot (`repli` sur le fil) et le passage paraît dans `logs` (`crash`, `timeout`, `memory`, `invalid_response`). Écrivez toujours un `fallback` : le bot ne reste jamais muet.
+- **L'archive** : 10 Mo zippée, 50 Mo dépliée et 5 000 fichiers au plus, paquets compris. Sont laissés de côté `.git`, `__pycache__`, `.venv`, `venv`, `.technas`, `.pytest_cache`, `.env*`, `*.pyc`, `.DS_Store` et les liens ; `node_modules` est **inclus** s'il existe.
+- 5 bots par compte, 10 versions gardées, 20 secrets de 4 Ko, 128 Mo par passage, une réponse de 64 Ko au plus.
+- **Le délai** : `timeout` de 1 à 30 secondes (3 par défaut), **6 au plus si le bot a des outils** (`@bot.tool`).
+- Une réponse : 5 actions au plus, un texte de 3 500 signes, 2 liens (`https://`, bouton de 20 signes), 1 à 3 choix (titre de 20 signes). 8 outils par bot.
+- Depuis le code : texte, lien, choix et passage de main. Les médias et le paiement en étape restent dans le parcours.
+- **Réseau** : *outbound network is open* (le réseau sortant est ouvert) ; nommez chaque hôte que le code appelle dans `Bot(network=["api.example.com"])` (`reseau` sur le fil).
+
+### Le format du fil (référence, à ne pas écrire à la main)
+
+`Bot`, `Reply` et `ToolResult` le produisent. Un bot écrit pour la 0.5.0 (un `handle(event, ctx)` nu et un `technas.json` complet) s'en sert encore et se déploie sans changement.
+
+| Le code reçoit | Quand | Il rend |
+|---|---|---|
+| `{"type": "whatsapp.message", "text", "from", "name", "id", "choice", "country", "language", "timezone", "now", "state"}` | une personne écrit dans une étape dont l'action est `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […], "etat": {…}}` : 1 à 5 actions parmi `texte`, `lien`, `choix`, `humain` ; `etat` remplace la mémoire (`null` l'efface) |
+| `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | l'IA d'une étape dont l'action est `{"type": "ia", "fonctions": ["suivi_commande"]}` appelle un outil | `{"contenu": …, "liens": […]}` |
+
+Manifeste envoyé par `deploy` : `nom`, `runtime`, `entree`, `evenements`, `outils`, `delai_s`, `reseau`, `repli`, `fuseau`, `langue`.
 
 ### Erreurs
 
@@ -352,8 +403,8 @@ def handle(event, ctx):
 
 | `error.code` | Que faire |
 |---|---|
-| `invalid_function` | Corriger chaque ligne de `error.defects` (manifeste, limites, code refusé), puis redéposer. Levée avant tout appel quand c'est le dossier qui est faux |
-| `not_found` | Nom mal formé, ou fonction inconnue de ce compte et de ce mode (test/réel) |
+| `invalid_function` | Corriger chaque ligne de `error.defects` (bot qui ne se charge pas, limites, paquet sans roue, code refusé), puis `technas check`. Levée avant tout appel quand c'est le dossier qui est faux |
+| `not_found` | Nom mal formé, ou bot inconnu de ce compte et de ce mode (test/réel) |
 | `unavailable` | Le compte n'est pas encore dans le pilote : le dire à l'utilisateur. Avec `status` 0 : Technas injoignable, refaire le même appel |
 | `invalid_request` | Corriger les champs de `error.errors` |
 | `rate_limited` | Ralentir, réessayer |
@@ -456,7 +507,7 @@ Toujours côté serveur, toujours une constante (`Model.FAST`, `Voice.ALBA`…).
 
 ### Sa propre logique derrière le bot WhatsApp
 
-Le bot doit lire une commande, calculer un devis ou appeler l'API de l'utilisateur : c'est une **fonction hébergée** (`t.functions.deploy("./suivi_commande")`, ou la commande `technas deploy`), posée dans le parcours par `{"type": "ia", "fonction": "suivi_commande"}`. La recette pas à pas est dans [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot). En pilote : si l'appel répond `unavailable`, le compte n'y est pas encore, dites-le à l'utilisateur.
+Le bot doit lire une commande, calculer un devis ou appeler l'API de l'utilisateur : c'est une **fonction hébergée** : un bot écrit avec `technas.bot`, essayé par `technas run`, déposé par `technas deploy` (ou `t.functions.deploy("./suivi_commande")`), posé dans le parcours par `reply_with_function(bot)`. La recette pas à pas est dans [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot). En pilote : si l'appel répond `unavailable`, le compte n'y est pas encore, dites-le à l'utilisateur.
 
 ### Automatiser un process d'entreprise
 

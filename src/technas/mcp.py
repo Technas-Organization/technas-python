@@ -1,0 +1,268 @@
+"""``technas mcp``: the ``technas`` command for an agent, as an MCP server on standard input and output.
+
+    {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
+
+JSON-RPC 2.0, one message per line (``initialize``, ``ping``, ``tools/list``, ``tools/call``). Written
+by hand on the standard library: no dependency. Each tool runs the command of the same name with
+``--json`` and returns what it printed.
+
+No tool sets a secret: the value of a secret must never pass through an agent. The agent gives the
+person the command to run (``technas secrets set <name> <KEY>``), and the person runs it.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Mapping, Optional, TextIO
+
+from ._version import __version__
+
+__all__ = ["serve", "TOOLS", "Tool"]
+
+#: The versions of the protocol this server speaks; the first is the one offered to an unknown client.
+PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+_NAME = {"type": "string", "description": "The name of the bot: a lowercase letter, then 1 to 31 lowercase letters, "
+                                          "digits or underscores", "pattern": "^[a-z][a-z0-9_]{1,31}$"}
+_DIRECTORY = {"type": "string", "description": "The folder of the bot (absolute, or relative to where the server runs)"}
+_SENDER = {"type": "string", "description": "The number of the person, digits only (default 22890000000)"}
+_PLAY: Dict[str, Any] = {
+    "message": {"type": "string", "description": "A person writes this text"},
+    "choice": {"type": "string", "description": "A person picks this choice (the id given to Reply.choices)"},
+    "state": {"type": "object", "description": "The memory of the conversation to start from"},
+    "tool": {"type": "string", "description": "The AI calls this tool (instead of message or choice)"},
+    "arguments": {"type": "object", "description": "The arguments of the tool, e.g. {\"numero\": \"42\"}"},
+    "sender": _SENDER,
+}
+SECRET_REFUSAL = ("No MCP tool sets a secret: its value must never pass through an agent. Ask the person to run this "
+                  "in their own terminal (the value is read on standard input, never an argument):\n"
+                  "    technas secrets set {name} {key}\n"
+                  "To remove one: technas secrets unset {name} {key}. To see the names: the technas_secrets_list tool.")
+
+
+class _Refused(Exception):
+    """A tool call that cannot run, said in one sentence the agent can act on."""
+
+
+def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Optional[str]:
+    value = arguments.get(key)
+    if value is None or value == "":
+        if required:
+            raise _Refused(f"`{key}` is required.")
+        return None
+    if not isinstance(value, str):
+        raise _Refused(f"`{key}` is a string.")
+    if value.startswith("-"):
+        raise _Refused(f"`{key}` cannot start with a dash.")
+    return value
+
+
+def _play(arguments: Mapping[str, Any]) -> List[str]:
+    argv: List[str] = []
+    for key in ("message", "choice", "tool", "sender"):
+        value = arguments.get(key)
+        if value is not None:
+            if not isinstance(value, str):
+                raise _Refused(f"`{key}` is a string.")
+            argv.append(f"--{key}={value}")
+    if arguments.get("state") is not None:
+        if not isinstance(arguments["state"], dict):
+            raise _Refused("`state` is an object.")
+        argv.append("--state=" + json.dumps(arguments["state"], ensure_ascii=False))
+    given = arguments.get("arguments") or {}
+    if not isinstance(given, dict):
+        raise _Refused("`arguments` is an object, e.g. {\"numero\": \"42\"}.")
+    for key, value in given.items():
+        # The bot reads a text as the type the tool declares.
+        argv.append(f"--arg={key}=" + (value if isinstance(value, str) else json.dumps(value)))
+    return argv
+
+
+@dataclass(frozen=True)
+class Tool:
+    """One MCP tool: the command it runs, and what it takes."""
+
+    name: str
+    description: str
+    properties: Dict[str, Any]
+    argv: Callable[[Mapping[str, Any]], List[str]] = field(repr=False, compare=False, default=lambda a: [])
+    required: tuple = ()
+    #: True when the tool changes nothing, here or at Technas.
+    read_only: bool = False
+    #: True when what it does cannot be undone.
+    destructive: bool = False
+
+    def describe(self) -> Dict[str, Any]:
+        schema: Dict[str, Any] = {"type": "object", "properties": self.properties, "additionalProperties": False}
+        if self.required:
+            schema["required"] = list(self.required)
+        return {"name": self.name, "description": self.description, "inputSchema": schema,
+                "annotations": {"readOnlyHint": self.read_only, "destructiveHint": self.destructive}}
+
+
+TOOLS: List[Tool] = [
+    Tool("technas_guide",
+         "Read this first. The whole guide to hosted WhatsApp bots, offline: how to write a bot with technas.bot (Bot, "
+         "Reply, tools, memory, choices), every command, every limit, every error and what to do about it.",
+         {"format": {"type": "string", "enum": ["text", "json"], "description": "text (default) or json (the same as data)"}},
+         lambda a: ["guide"] + (["--json"] if a.get("format") == "json" else []), read_only=True),
+    Tool("technas_init",
+         "Create a bot to start from in a folder: technas.json and its code. Never replaces a file. `more` writes the "
+         "complete, commented model (several messages, link, choices, memory, hand-off, typed tools, secret, outbound "
+         "call, tests).",
+         {"directory": _DIRECTORY, "runtime": {"type": "string", "enum": ["python", "node"]},
+          "name": {**_NAME, "description": "The name of the bot (default: the name of the folder)"},
+          "more": {"type": "boolean", "description": "Write the complete, commented model"}},
+         lambda a: ["init", _word(a, "directory") or "."]
+         + ([f"--runtime={_word(a, 'runtime')}"] if a.get("runtime") else [])
+         + ([f"--name={_word(a, 'name')}"] if a.get("name") else []) + (["--more"] if a.get("more") is True else []),
+         required=("directory",)),
+    Tool("technas_check",
+         "Verify everything deploy verifies for the bot of a folder (it loads, manifest, limits, packages, archive) "
+         "and send nothing. Run it after each change, before technas_deploy.",
+         {"directory": _DIRECTORY}, lambda a: ["check", _word(a, "directory") or "."], required=("directory",),
+         read_only=True),
+    Tool("technas_run",
+         "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
+         "`tool` with `arguments`. The memory of the conversation is kept between two runs (per sender) unless `state` "
+         "is given. Secrets are not taken here: a bot that reads one is run by the person, with "
+         "`technas run <folder> --secret KEY=test-value`.",
+         {"directory": _DIRECTORY, **_PLAY}, lambda a: ["run", _word(a, "directory") or "."] + _play(a),
+         required=("directory",)),
+    Tool("technas_deploy",
+         "Put the bot of a folder in service, as a new version (needs TECHNAS_SECRET). Run technas_check first.",
+         {"directory": _DIRECTORY,
+          "no_key": {"type": "boolean", "description": "For a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot"}},
+         lambda a: ["deploy", _word(a, "directory") or "."] + (["--no-key"] if a.get("no_key") is True else []),
+         required=("directory",)),
+    Tool("technas_list", "The bots in service on this account.", {}, lambda a: ["list"], read_only=True),
+    Tool("technas_versions", "The versions kept for a bot, and the one in service.", {"name": _NAME},
+         lambda a: ["versions", _word(a, "name") or ""], required=("name",), read_only=True),
+    Tool("technas_rollback", "Put an earlier version of a bot back in service (default: the previous one).",
+         {"name": _NAME, "version": {"type": "integer", "minimum": 1, "description": "The version to go back to"}},
+         lambda a: ["rollback", _word(a, "name") or ""] + ([str(_whole(a, "version"))] if a.get("version") is not None else []),
+         required=("name",)),
+    Tool("technas_logs", "The last runs of a bot: outcome, duration, what ctx.log wrote.",
+         {"name": _NAME, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many runs (default 20)"}},
+         lambda a: ["logs", _word(a, "name") or ""] + (["-n", str(_whole(a, "limit"))] if a.get("limit") is not None else []),
+         required=("name",), read_only=True),
+    Tool("technas_invoke",
+         "Run the version in service once, as WhatsApp would, and read its answer. Sends nothing to anyone. Give "
+         "`message` and/or `choice`, or `tool` with `arguments`.",
+         {"name": _NAME, **_PLAY}, lambda a: ["invoke", _word(a, "name") or ""] + _play(a), required=("name",)),
+    Tool("technas_remove", "Delete a bot, its versions and its secrets. This cannot be undone: ask the person first.",
+         {"name": _NAME}, lambda a: ["remove", _word(a, "name") or ""], required=("name",), destructive=True),
+    Tool("technas_secrets_list",
+         "The NAMES of the secrets of a bot (never their values). To set one, the person runs "
+         "`technas secrets set <name> <KEY>` in their own terminal: no tool does it.",
+         {"name": _NAME}, lambda a: ["secrets", "list", _word(a, "name") or ""], required=("name",), read_only=True),
+]
+
+
+def _whole(arguments: Mapping[str, Any], key: str) -> int:
+    value = arguments.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise _Refused(f"`{key}` is a whole number, 1 or more.")
+    return value
+
+
+class _Empty(io.StringIO):
+    def isatty(self) -> bool:
+        return False
+
+
+def _call(name: Any, arguments: Any, functions: Any) -> Dict[str, Any]:
+    """Run one tool and return an MCP tool result."""
+    def result(text: str, failed: bool = False) -> Dict[str, Any]:
+        return {"content": [{"type": "text", "text": text}], "isError": failed}
+
+    if not isinstance(arguments, dict):
+        return result("`arguments` is an object.", True)
+    if isinstance(name, str) and name.startswith("technas_secret") and name != "technas_secrets_list":
+        return result(SECRET_REFUSAL.format(name=arguments.get("name") if isinstance(arguments.get("name"), str) else "<name>",
+                                            key=arguments.get("key") if isinstance(arguments.get("key"), str) else "<KEY>"), True)
+    tool = next((t for t in TOOLS if t.name == name), None)
+    if tool is None:
+        raise LookupError(f"Unknown tool: {name!r}. The tools: {', '.join(t.name for t in TOOLS)}")
+    unknown = sorted(k for k in arguments if k not in tool.properties)
+    if unknown:
+        hint = " A secret never goes through a tool." if any("secret" in k.lower() for k in unknown) else ""
+        return result(f"{tool.name} does not take `{unknown[0]}`. It takes: {', '.join(tool.properties) or 'nothing'}.{hint}", True)
+    try:
+        argv = tool.argv(arguments)
+    except _Refused as refused:
+        return result(f"{tool.name}: {refused}", True)
+    from .cli import main  # imported here: the command imports this module
+
+    as_text = tool.name == "technas_guide" and "--json" not in argv
+    stdout, stderr = io.StringIO(), io.StringIO()
+    code = main(argv + ([] if as_text or "--json" in argv else ["--json"]), functions=functions, stdin=_Empty(""),
+                stdout=stdout, stderr=stderr)
+    printed = stdout.getvalue().strip()
+    if code == 0:
+        return result(printed or "{}")
+    # A run that failed still printed its answer (outcome, logs): the agent needs both.
+    return result("\n".join(part for part in (printed, stderr.getvalue().strip()) if part), True)
+
+
+def _answer(message: Any, functions: Any) -> Optional[Dict[str, Any]]:
+    """The response to one JSON-RPC message, or ``None`` for a notification."""
+    def error(code: int, text: str, identifier: Any = None) -> Dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": identifier, "error": {"code": code, "message": text}}
+
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
+        return error(-32600, "Invalid request: a JSON-RPC 2.0 object with a method is expected",
+                     message.get("id") if isinstance(message, dict) else None)
+    if "id" not in message:
+        return None     # a notification (notifications/initialized, notifications/cancelled…): nothing to answer
+    identifier, method = message["id"], message["method"]
+    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+
+    def done(value: Dict[str, Any]) -> Dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": identifier, "result": value}
+
+    if method == "initialize":
+        wanted = params.get("protocolVersion")
+        return done({"protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
+                     "capabilities": {"tools": {"listChanged": False}},
+                     "serverInfo": {"name": "technas", "title": "Technas hosted bots", "version": __version__},
+                     "instructions": "Write, try and host the code of a WhatsApp bot at Technas. Call technas_guide "
+                                     "first. Work in this order: technas_init, edit the code, technas_run, "
+                                     "technas_check, technas_deploy, technas_invoke, technas_logs. Never ask for, read "
+                                     "or write the value of a secret: give the person the command "
+                                     "`technas secrets set <name> <KEY>` to run themselves."})
+    if method == "ping":
+        return done({})
+    if method == "tools/list":
+        return done({"tools": [tool.describe() for tool in TOOLS]})
+    if method == "tools/call":
+        try:
+            return done(_call(params.get("name"), params.get("arguments") or {}, functions))
+        except LookupError as unknown:
+            return error(-32602, str(unknown), identifier)
+        except Exception as failure:  # the server must answer whatever a tool does
+            return done({"content": [{"type": "text", "text": f"{type(failure).__name__}: the tool failed. "
+                                                              "Run the same command in a terminal to see why."}],
+                         "isError": True})
+    return error(-32601, f"Method not found: {method}", identifier)
+
+
+def serve(stdin: TextIO, stdout: TextIO, *, functions: Any = None) -> int:
+    """Answer JSON-RPC messages, one per line, until standard input closes. ``functions``: for tests."""
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError:
+            answer: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None,
+                                                "error": {"code": -32700, "message": "Parse error: one JSON message per line"}}
+        else:
+            answer = _answer(message, functions)
+        if answer is not None:
+            stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
+            stdout.flush()
+    return 0

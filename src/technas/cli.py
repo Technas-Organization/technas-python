@@ -1,15 +1,20 @@
-"""The ``technas`` command: host the code of your WhatsApp bot from a terminal.
+"""The ``technas`` command: write, try and host the code of your WhatsApp bot from a terminal.
 
-    technas init my_bot --runtime python     # technas.json and an example bot (never replaces a file)
+    technas guide                            # everything, offline (--json: the same as data)
+    technas init my_bot                      # an example bot (never replaces a file; --more: every case)
+    technas run my_bot --message "42"        # play it HERE: no key, no deploy
+    technas check my_bot                     # everything deploy verifies, nothing sent
     technas deploy my_bot                    # a new version in service
     technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
-    technas invoke my_bot --message "42"     # run it once, as WhatsApp would
+    technas invoke my_bot --message "42"     # run the version in service once, as WhatsApp would
     technas logs my_bot -n 20
     technas rollback my_bot
+    technas mcp                              # the same commands for an agent (MCP server on stdio)
 
-The secret comes from ``TECHNAS_SECRET``, like the rest of the SDK. ``--json`` prints what the API
-returned, for a program. The exit code is 0 when it worked, 1 on an error, 2 on a wrong command line.
-Neither your Technas secret nor the value of a function secret is ever printed.
+The secret comes from ``TECHNAS_SECRET``, like the rest of the SDK. ``--json`` prints the result as
+data, for a program. The exit code is 0 when it worked, 1 on an error, 2 on a wrong command line.
+An error says what is wrong, then what to do. Neither your Technas secret nor the value of a
+function secret is ever printed.
 """
 
 from __future__ import annotations
@@ -23,84 +28,16 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Sequence, TextIO
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TextIO
 
+from . import _guide, _templates
 from ._version import __version__
-from .functions import EVENTS, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions, FunctionsError, message_event
+from .functions import (CACHE_DIR, KEY_SECRET, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions, FunctionsError, check,
+                        message_event, run_local, tool_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
-
-_FALLBACK = "Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant."
-
-_TOOL = {
-    "nom": "etat_commande",
-    "description": "Donne l'état d'une commande à partir de son numéro.",
-    "parametres": {"type": "object",
-                   "properties": {"numero": {"type": "string", "description": "Le numéro de la commande"}},
-                   "required": ["numero"]},
-}
-
-_BOT_PYTHON = '''"""The code of your WhatsApp bot, hosted by Technas. Put it in service: technas deploy
-
-Technas calls handle(event, ctx) for each event named in technas.json.
-ctx.secrets: what `technas secrets set` stored. ctx.log(...): what `technas logs` shows.
-"""
-
-
-def handle(event, ctx):
-    if event["type"] == "whatsapp.message":
-        # A person wrote to the bot: answer with 1 to 5 actions.
-        text = (event.get("text") or "").strip()
-        ctx.log("message", text)
-        if not text.isdigit():
-            return {"actions": [{"type": "texte", "texte": "Bonjour ! Écrivez votre numéro de commande."}]}
-        return {"actions": [{"type": "texte", "texte": f"Commande {text} : {order_state(text)}."}]}
-
-    if event["type"] == "connector.tool" and event["outil"] == "etat_commande":
-        # The AI of the flow calls one of the tools declared in technas.json.
-        number = str(event["arguments"].get("numero", ""))
-        return {"contenu": {"numero": number, "etat": order_state(number)}}
-
-    return {"actions": [{"type": "humain", "texte": "Je préviens l'équipe."}]}
-
-
-def order_state(number):
-    # Replace with your own logic: a call to your API (declare its host in `reseau`), a computation…
-    return "en préparation"
-'''
-
-_BOT_NODE = '''// The code of your WhatsApp bot, hosted by Technas. Put it in service: technas deploy
-//
-// Technas calls handle(event, ctx) for each event named in technas.json.
-// ctx.secrets: what `technas secrets set` stored. ctx.log(...): what `technas logs` shows.
-
-export async function handle(event, ctx) {
-  if (event.type === "whatsapp.message") {
-    // A person wrote to the bot: answer with 1 to 5 actions.
-    const text = (event.text ?? "").trim();
-    ctx.log("message", text);
-    if (!/^[0-9]+$/.test(text)) {
-      return { actions: [{ type: "texte", texte: "Bonjour ! Écrivez votre numéro de commande." }] };
-    }
-    return { actions: [{ type: "texte", texte: `Commande ${text} : ${orderState(text)}.` }] };
-  }
-
-  if (event.type === "connector.tool" && event.outil === "etat_commande") {
-    // The AI of the flow calls one of the tools declared in technas.json.
-    const number = String(event.arguments?.numero ?? "");
-    return { contenu: { numero: number, etat: orderState(number) } };
-  }
-
-  return { actions: [{ type: "humain", texte: "Je préviens l'équipe." }] };
-}
-
-function orderState(number) {
-  // Replace with your own logic: a call to your API (declare its host in `reseau`), a computation…
-  return "en préparation";
-}
-'''
-
-_ENTRIES = {"python": ("bot.py", _BOT_PYTHON), "node": ("bot.mjs", _BOT_NODE)}
+_SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+_STATE_FILE = "state.json"
 
 
 class _Usage(Exception):
@@ -130,12 +67,13 @@ class _Out:
             text = json.dumps(_plain(data), ensure_ascii=False, indent=2)
         print(self._clean(text), file=self._stdout)
 
-    def fail(self, code: str, message: str, defects: Sequence[str] = ()) -> int:
+    def fail(self, code: str, message: str, defects: Sequence[str] = (), fix: Optional[str] = None) -> int:
+        """What is wrong (the code, the message, one defect per line), then what to do."""
         if self.as_json:
-            text = json.dumps({"error": {"code": code, "message": message, "defects": list(defects)}},
+            text = json.dumps({"error": {"code": code, "message": message, "defects": list(defects), "fix": fix}},
                               ensure_ascii=False, indent=2)
         else:
-            text = "\n".join([f"error: {code}: {message}"] + [f"- {d}" for d in defects])
+            text = "\n".join([f"error: {code}: {message}"] + [f"- {d}" for d in defects] + ([f"fix: {fix}"] if fix else []))
         print(self._clean(text), file=self._stderr)
         return 1
 
@@ -163,7 +101,7 @@ def _summary(fn: Function) -> str:
     return f"{fn.name}  " + "  ".join(parts)
 
 
-# ── The commands ─────────────────────────────────────────────────────────────────────────────
+# ── The commands that stay on this machine ───────────────────────────────────────────────────
 
 def _init(args: argparse.Namespace, out: _Out) -> int:
     root = Path(args.directory)
@@ -172,12 +110,11 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
         if args.name:
             raise _Usage("--name is a lowercase letter, then 1 to 31 lowercase letters, digits or underscores")
         name = "my_bot"
-    entry, code = _ENTRIES[args.runtime]
-    manifest = {"nom": name, "runtime": args.runtime, "entree": entry, "evenements": list(EVENTS),
-                "outils": [_TOOL], "delai_s": 3, "memoire_mo": 128, "reseau": [], "repli": _FALLBACK}
+    entry, files = _templates.files(args.runtime, name, args.more)
+    manifest = json.dumps({"runtime": args.runtime, "entree": entry}, indent=2) + "\n"
     root.mkdir(parents=True, exist_ok=True)
     created, kept = [], []
-    for filename, content in ((MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"), (entry, code)):
+    for filename, content in [(MANIFEST, manifest)] + files:
         path = root / filename
         try:
             # "x": the file is created only if it does not exist. An existing file is never replaced.
@@ -188,14 +125,163 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
             kept.append(filename)
     lines = [f"created {root / f}" for f in created] + [f"kept {root / f} (already there)" for f in kept]
     if created:
-        lines.append(f"Next: technas deploy {args.directory}")
-    out.say("\n".join(lines), {"directory": str(root), "name": name, "created": created, "kept": kept})
+        where = args.directory
+        if args.runtime == "node":
+            lines.append(f"First: npm install technas   (in {where})")
+        lines += [f"Try it here: technas run {where} --message \"42\"", f"Check it:    technas check {where}",
+                  f"Deploy it:   technas deploy {where}", "Everything:  technas guide"]
+    out.say("\n".join(lines), {"directory": str(root), "name": name, "runtime": args.runtime, "entry": entry,
+                               "created": created, "kept": kept})
     return 0
 
 
+def _pairs(values: Optional[Sequence[str]], flag: str) -> Dict[str, str]:
+    pairs: Dict[str, str] = {}
+    for value in values or ():
+        key, sign, rest = value.partition("=")
+        if not sign or not key.strip():
+            # Not echoed: with --secret it may hold a value.
+            raise _Usage(f"{flag} is written key=value, e.g. {flag} " + ("CLE_API=test" if flag == "--secret" else "numero=42"))
+        pairs[key.strip()] = rest
+    return pairs
+
+
+def _object(text: str, flag: str) -> Dict[str, Any]:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        raise _Usage(f"{flag} is a JSON object, e.g. {flag} '{{\"step\": \"address\"}}'")
+    return value
+
+
+def _event(args: argparse.Namespace) -> Dict[str, Any]:
+    """The event the command line describes: a message, a choice, a tool call, or (invoke) raw JSON."""
+    raw = getattr(args, "event", None)
+    message = args.message is not None or args.choice is not None
+    given = [raw is not None, message, args.tool is not None]
+    if sum(given) != 1:
+        raise _Usage("say what to play, one of: --message \"text\" (and/or --choice id), or --tool name --arg key=value"
+                     + (", or the event as JSON" if hasattr(args, "event") else ""))
+    if args.arg and args.tool is None:
+        raise _Usage("--arg goes with --tool: --tool etat_commande --arg numero=42")
+    if args.state is not None and not message:
+        raise _Usage("--state goes with --message or --choice: it is the memory of a conversation")
+    if raw is not None:
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            raise _Usage("the event is not valid JSON. Prefer --message \"42\" or --tool name --arg key=value") from None
+        if not isinstance(event, dict):
+            raise _Usage("the event is a JSON object. Prefer --message \"42\" or --tool name --arg key=value")
+        return event
+    if args.tool is not None:
+        return tool_event(args.tool, _pairs(args.arg, "--arg"), args.sender)
+    return message_event(args.message or "", args.sender, args.sender_name, choice=args.choice,
+                         state=_object(args.state, "--state") if args.state is not None else None)
+
+
+def _memory(root: Path) -> Dict[str, Any]:
+    try:
+        kept = json.loads((root / CACHE_DIR / _STATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> None:
+    kept = _memory(root)
+    if state:
+        kept[sender] = dict(state)
+    else:
+        kept.pop(sender, None)
+    folder = root / CACHE_DIR
+    folder.mkdir(exist_ok=True)
+    (folder / _STATE_FILE).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _answer_lines(run: Any, where: str) -> List[str]:
+    lines = [f"{run.outcome or ('ok' if run.ok else 'failed')}  {where}  {run.ms if run.ms is not None else '-'} ms"]
+    if run.response is not None:
+        lines.append(json.dumps(run.response, ensure_ascii=False, indent=2))
+    if run.logs:
+        lines += ["logs:"] + [f"  {line}" for line in run.logs.splitlines()]
+    return lines
+
+
+def _run(args: argparse.Namespace, out: _Out) -> int:
+    root = Path(args.directory)
+    secrets = _pairs(args.secret, "--secret")
+    for key, value in secrets.items():
+        out.hide(value)
+        if not _SECRET_NAME_RE.fullmatch(key):
+            raise _Usage("the name of a secret is capital letters, digits and underscores, e.g. --secret CLE_API=test")
+    event = _event(args)
+    conversation = event.get("type") == "whatsapp.message"
+    sender = str(event.get("from") or "")
+    if conversation:
+        if "state" in event:
+            _remember(root, sender, event["state"])        # --state replaces the memory kept
+        else:
+            event["state"] = _memory(root).get(sender) or {}
+    run = run_local(root, event, secrets=secrets)
+    lines = _answer_lines(run, "local")
+    if conversation and run.ok and isinstance(run.response, dict) and "etat" in run.response:
+        _remember(root, sender, run.response["etat"])
+        lines.append(f"memory kept in {root / CACHE_DIR / _STATE_FILE} for the next run (start over: --state '{{}}')"
+                     if run.response["etat"] else "memory of the conversation: forgotten")
+    if not run.ok and not out.as_json:
+        lines.append("fix: read the last line above, correct the code, run the same command again.")
+    out.say("\n".join(lines), run)
+    return 0 if run.ok else 1
+
+
+def _size(count: int) -> str:
+    return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
+
+
+def _check(args: argparse.Namespace, out: _Out) -> int:
+    found = check(args.directory, cache=not args.no_cache)
+    manifest = found.manifest
+    tools = [f"{tool['nom']}({', '.join((tool.get('parametres') or {}).get('properties') or {})})"
+             for tool in manifest.get("outils") or []]
+    rows = [("runtime", f"{manifest['runtime']} ({manifest['entree']})"),
+            ("events", ", ".join(manifest.get("evenements") or ["whatsapp.message"])),
+            ("tools", ", ".join(tools) or "none"),
+            ("timeout", f"{manifest.get('delai_s', 3):g} s"),
+            ("network", ", ".join(manifest.get("reseau") or []) or "no host named"),
+            ("clock", f"{manifest.get('fuseau') or 'the time zone of each number'}, language {manifest.get('langue') or 'not set'}"),
+            ("fallback", manifest.get("repli") or "the default sentence of Technas"),
+            ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
+             else "technas.bot only (Bot(…, sdk=True) adds ctx.technas)"),
+            ("archive", f"{found.files} files, {_size(found.size)} of {_size(10 * 1024 * 1024)}")]
+    lines = [f"{manifest['nom']} is ready to deploy. Nothing was sent."] + [f"  {name:<9} {value}" for name, value in rows]
+    lines += [f"warning: {warning}" for warning in found.warnings]
+    lines.append(f"Next: technas deploy {args.directory}")
+    out.say("\n".join(lines), {"ok": True, "manifest": manifest, "archive": {"bytes": found.size, "files": found.files},
+                               "sdk": found.sdk, "warnings": found.warnings})
+    return 0
+
+
+def _guide_command(args: argparse.Namespace, out: _Out) -> int:
+    parser = _parser()
+    out.say(_guide.text(parser).rstrip("\n"), _guide.data(parser) if out.as_json else None)
+    return 0
+
+
+# ── The commands that call Technas ───────────────────────────────────────────────────────────
+
 def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
-    fn = functions.deploy(args.directory)
-    out.say(f"Deployed {_summary(fn)}\nTry it: technas invoke {fn.name} --message \"42\"", fn)
+    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key)
+    lines = [f"Deployed {_summary(fn)}"]
+    if sdk and KEY_SECRET in fn.secrets:
+        lines.append(f"{KEY_SECRET} stored as a secret of this bot, so ctx.technas works")
+    elif sdk:
+        lines.append(f"{KEY_SECRET} is not a secret of this bot yet, and ctx.technas needs it: "
+                     f"technas secrets set {fn.name} {KEY_SECRET}")
+    lines.append(f"Try it: technas invoke {fn.name} --message \"42\"")
+    out.say("\n".join(lines), fn)
     return 0
 
 
@@ -266,23 +352,8 @@ def _logs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 
 
 def _invoke(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
-    if (args.event is None) == (args.message is None):
-        raise _Usage("give the event as JSON, or --message \"text\" (one of the two)")
-    if args.message is not None:
-        event = message_event(args.message)
-    else:
-        try:
-            event = json.loads(args.event)
-        except ValueError:
-            raise _Usage("the event is not valid JSON, e.g. '{\"type\": \"whatsapp.message\", \"text\": \"42\"}'") from None
-        if not isinstance(event, dict):
-            raise _Usage("the event is a JSON object")
-    run = functions.invoke(args.name, event)
-    lines = [f"{run.outcome or ('ok' if run.ok else 'failed')}  v{run.version}  {run.ms if run.ms is not None else '-'} ms",
-             json.dumps(run.response, ensure_ascii=False, indent=2)]
-    if run.logs:
-        lines += ["logs:"] + [f"  {line}" for line in run.logs.splitlines()]
-    out.say("\n".join(lines), run)
+    run = functions.invoke(args.name, _event(args))
+    out.say("\n".join(_answer_lines(run, f"v{run.version}")), run)
     return 0 if run.ok else 1
 
 
@@ -299,51 +370,115 @@ class _Parser(argparse.ArgumentParser):
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
-                        help="print what the API returned, as JSON")
-    parser = _Parser(prog="technas", parents=[common],
-                     description="Host the code of your WhatsApp bot at Technas. The secret is read from "
-                                 f"{SECRET_ENVS[0]}. Pilot: access opens on request.")
+                        help="print the result as JSON, for a program")
+    parser = _Parser(prog="technas", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
+                     description="New here? Run `technas guide`: everything, offline, from the empty folder to the rollback.\n\n"
+                                 "Write, try and host the code of your WhatsApp bot at Technas. The secret is read from "
+                                 f"{SECRET_ENVS[0]}.\nPilot: access opens on request.",
+                     epilog="examples:\n  technas init my_bot\n  technas run my_bot --message \"42\"\n  technas check my_bot\n"
+                            "  technas deploy my_bot\n  technas <command> --help")
     parser.add_argument("--version", action="version", version=f"technas {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="command", parser_class=_Parser)
 
-    def add(name: str, help_: str) -> argparse.ArgumentParser:
-        return commands.add_parser(name, help=help_, description=help_, parents=[common])
+    def add(group: Any, name: str, help_: str, examples: Sequence[str]) -> argparse.ArgumentParser:
+        sub = group.add_parser(name, help=help_, description=help_, parents=[common],
+                               formatter_class=argparse.RawDescriptionHelpFormatter,
+                               epilog="examples:\n" + "\n".join(f"  {example}" for example in examples))
+        sub.examples = list(examples)
+        return sub
 
-    init = add("init", "create technas.json and an example bot (never replaces a file)")
-    init.add_argument("directory", nargs="?", default=".")
-    init.add_argument("--runtime", choices=RUNTIMES, default="python")
-    init.add_argument("--name", help="the name of the function (default: the name of the folder)")
+    def playable(sub: argparse.ArgumentParser, state_help: str) -> None:
+        sub.add_argument("--message", metavar="TEXT", help="a person writes this text")
+        sub.add_argument("--choice", metavar="ID", help="a person picks this choice (the id given to Reply.choices)")
+        sub.add_argument("--state", metavar="JSON", help=state_help)
+        sub.add_argument("--tool", metavar="NAME", help="the AI calls this tool")
+        sub.add_argument("--arg", metavar="KEY=VALUE", action="append",
+                         help="one argument of the tool (repeat it); the bot reads the text as the declared type")
+        sub.add_argument("--sender", metavar="NUMBER", default="22890000000",
+                         help="the number of the person, digits only (default 22890000000)")
+        sub.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
 
-    deploy = add("deploy", "put the code of a folder in service, as a new version")
-    deploy.add_argument("directory", nargs="?", default=".")
+    guide = add(commands, "guide", "print the whole guide, offline: classes, commands, limits, errors and what to do",
+                ["technas guide", "technas guide --json"])
+    del guide
 
-    add("list", "your functions")
-    add("versions", "the versions kept for a function").add_argument("name")
+    init = add(commands, "init", "create a bot to start from: technas.json and its code (never replaces a file)",
+               ["technas init my_bot", "technas init my_bot --more", "technas init my_bot --runtime node --name suivi_commande"])
+    init.add_argument("directory", nargs="?", default=".", help="the folder to create or fill (default: here)")
+    init.add_argument("--runtime", choices=RUNTIMES, default="python", help="python (default) or node")
+    init.add_argument("--name", help="the name of the bot (default: the name of the folder)")
+    init.add_argument("--more", action="store_true",
+                      help="the complete, commented model: several messages, link, choices, memory of the conversation, "
+                           "hand-off, typed tools, secret, logs, outbound call, error caught, and its tests")
 
-    rollback = add("rollback", "put an earlier version back in service (default: the previous one)")
-    rollback.add_argument("name")
-    rollback.add_argument("version", nargs="?", type=int)
+    run = add(commands, "run", "play the bot of a folder on THIS machine: no key, no deploy",
+              ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui",
+               "technas run my_bot --message \"42\" --secret CLE_API=test",
+               "technas run my_bot --tool etat_commande --arg numero=42", "technas run my_bot --message \"Bonjour\" --state '{}'"])
+    run.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
+    playable(run, "the memory of the conversation to start from, as JSON. Without it, the memory of the last run is "
+                  "reused (kept in .technas/state.json, per sender); --state '{}' starts over")
+    run.add_argument("--secret", metavar="KEY=VALUE", action="append",
+                     help="a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`")
 
-    secrets = add("secrets", "what the code reads in ctx.secrets")
+    checked = add(commands, "check", "verify everything deploy verifies (the bot loads, manifest, limits, packages, "
+                                     "archive) and send nothing", ["technas check my_bot", "technas check my_bot --json"])
+    checked.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
+    checked.add_argument("--no-cache", action="store_true", help="install the packages of requirements.txt again")
+
+    deploy = add(commands, "deploy", "put the bot of a folder in service, as a new version",
+                 ["technas deploy my_bot", "technas deploy my_bot --no-cache"])
+    deploy.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
+    deploy.add_argument("--no-cache", action="store_true", help="install the packages of requirements.txt again")
+    deploy.add_argument("--no-key", action="store_true",
+                        help="for a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot")
+
+    add(commands, "list", "your bots in service", ["technas list", "technas list --json"])
+    add(commands, "versions", "the versions kept for a bot, and the one in service",
+        ["technas versions my_bot"]).add_argument("name", help="the name of the bot")
+
+    rollback = add(commands, "rollback", "put an earlier version back in service (default: the previous one)",
+                   ["technas rollback my_bot", "technas rollback my_bot 2"])
+    rollback.add_argument("name", help="the name of the bot")
+    rollback.add_argument("version", nargs="?", type=int, help="the version to go back to (see technas versions)")
+
+    secrets = commands.add_parser("secrets", help="what the code reads with ctx.secret(\"KEY\")",
+                                  description="what the code reads with ctx.secret(\"KEY\")", parents=[common])
     actions = secrets.add_subparsers(dest="action", metavar="set|unset|list", parser_class=_Parser)
-    for action, help_ in (("set", "set a secret: the value is read on standard input, never an argument"),
-                          ("unset", "remove a secret"), ("list", "the names of the secrets (never their values)")):
-        sub = actions.add_parser(action, help=help_, description=help_, parents=[common])
-        sub.add_argument("name")
+    for action, help_, examples in (
+            ("set", "set a secret: the value is read on standard input, never an argument",
+             ["technas secrets set my_bot CLE_API < key.txt", "printf %s \"$CLE_API\" | technas secrets set my_bot CLE_API",
+              "technas secrets set my_bot CLE_API     (asks for the value without showing it)"]),
+            ("unset", "remove a secret", ["technas secrets unset my_bot CLE_API"]),
+            ("list", "the names of the secrets (never their values)", ["technas secrets list my_bot"])):
+        sub = add(actions, action, help_, examples)
+        sub.add_argument("name", help="the name of the bot")
         if action != "list":
-            sub.add_argument("key")
+            sub.add_argument("key", help="the name of the secret, e.g. CLE_API")
 
-    logs = add("logs", "the last runs of a function")
-    logs.add_argument("name")
+    logs = add(commands, "logs", "the last runs of a bot: outcome, duration, what ctx.log wrote",
+               ["technas logs my_bot", "technas logs my_bot -n 5 --json"])
+    logs.add_argument("name", help="the name of the bot")
     logs.add_argument("-n", type=int, default=20, help="how many runs (default 20)")
 
-    invoke = add("invoke", "run a function once with an event, and print its answer")
-    invoke.add_argument("name")
-    invoke.add_argument("event", nargs="?", help="the event, as JSON")
-    invoke.add_argument("--message", help="a whatsapp.message event with this text")
+    invoke = add(commands, "invoke", "run the version in service once, as WhatsApp would, and print its answer "
+                                     "(sends nothing to anyone)",
+                 ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui",
+                  "technas invoke my_bot --tool etat_commande --arg numero=42"])
+    invoke.add_argument("name", help="the name of the bot")
+    invoke.add_argument("event", nargs="?", help="the event as raw JSON (prefer --message or --tool)")
+    playable(invoke, "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)")
 
-    add("remove", "delete a function, its versions and its secrets").add_argument("name")
+    add(commands, "remove", "delete a bot, its versions and its secrets", ["technas remove my_bot"]) \
+        .add_argument("name", help="the name of the bot")
+    add(commands, "mcp", "serve these commands to an agent: an MCP server on standard input and output "
+                         "(no tool sets a secret)", ["technas mcp"])
     return parser
+
+
+_LOCAL = {"init": _init, "run": _run, "check": _check, "guide": _guide_command}
+_REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
+           "logs": _logs, "invoke": _invoke}
 
 
 def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions] = None,
@@ -358,30 +493,31 @@ def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions]
     try:
         args = parser.parse_args(arguments)
         if args.command is None or (args.command == "secrets" and args.action is None):
-            raise _Usage("a command is missing. Try: technas --help")
-        if args.command == "init":
-            return _init(args, out)
+            raise _Usage("a command is missing. Start with: technas guide")
+        if args.command in _LOCAL:
+            return _LOCAL[args.command](args, out)
+        if args.command == "mcp":
+            from .mcp import serve  # imported here: only an agent needs it
+
+            return serve(stdin or sys.stdin, stdout or sys.stdout, functions=functions)
         client = functions or Functions()
         try:
             if args.command == "secrets":
                 return _secrets(args, out, client, stdin or sys.stdin, ask)
-            run = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
-                   "logs": _logs, "invoke": _invoke}[args.command]
-            return run(args, out, client)
+            return _REMOTE[args.command](args, out, client)
         finally:
             if functions is None:
                 client.close()
     except _Usage as usage:
-        out.fail("usage", str(usage))
+        command = next((a for a in arguments if not a.startswith("-")), None)
+        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "mcp": 0} else None
+        out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         return 2
     except FunctionsError as error:
-        message = error.message
-        if error.code == "unavailable" and error.status:
-            message = (message + " " if message else "") + \
-                "(hosted functions are a pilot: this account may not be in it yet. Ask Technas for access.)"
-        return out.fail(error.code, message, error.defects)
+        return out.fail(error.code, error.message, error.defects, fix=_guide.remedy(error.code, error.status))
     except OSError as error:
-        return out.fail("io", error.strerror or "the file or folder could not be read or written")
+        return out.fail("io", error.strerror or "the file or folder could not be read or written",
+                        fix=_guide.remedy("io"))
 
 
 if __name__ == "__main__":

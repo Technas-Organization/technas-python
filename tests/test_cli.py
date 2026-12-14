@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ import httpx
 import pytest
 
 from technas.cli import main
-from technas.functions import Functions, pack, read_manifest
+from technas.functions import Functions, FunctionsError, pack, read_manifest
 
 SECRET = "tps_test_pk_demo12345678.whsec_demo"
 NAME = "suivi_commande"
@@ -60,19 +61,36 @@ def _body(request: httpx.Request) -> Any:
 
 # ── init ─────────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("runtime, entry", [("python", "bot.py"), ("node", "bot.mjs")])
-def test_init_creates_a_folder_that_deploy_accepts(tmp_path, runtime, entry):
+def test_init_creates_a_folder_that_deploy_accepts(tmp_path):
     root = tmp_path / "Suivi-Commande"
-    code, out, err, seen = _run(["init", str(root), "--runtime", runtime])
+    code, out, err, seen = _run(["init", str(root)])
     assert (code, err, seen) == (0, "", [])
-    manifest = read_manifest(root)   # the manifest written passes the checks of deploy
-    assert (manifest["nom"], manifest["runtime"], manifest["entree"]) == ("suivi_commande", runtime, entry)
+    # technas.json only says where the code is: everything else comes from the Bot object.
+    assert json.loads((root / "technas.json").read_text(encoding="utf-8")) == {"runtime": "python", "entree": "bot.py"}
+    manifest = read_manifest(root)   # the manifest read from the code passes the checks of deploy
+    assert (manifest["nom"], manifest["runtime"], manifest["entree"]) == ("suivi_commande", "python", "bot.py")
     assert manifest["evenements"] == ["whatsapp.message", "connector.tool"] and manifest["outils"][0]["nom"] == "etat_commande"
-    assert manifest["repli"] and manifest["delai_s"] == 3 and manifest["memoire_mo"] == 128 and manifest["reseau"] == []
-    source = (root / entry).read_text(encoding="utf-8")
-    assert "handle" in source and "whatsapp.message" in source and "connector.tool" in source and "contenu" in source
-    assert f"created {root / 'technas.json'}" in out and "technas deploy" in out
-    assert len(pack(root)) < 10_000
+    assert manifest["repli"] and manifest["delai_s"] == 3 and manifest["reseau"] == []
+    assert (manifest["fuseau"], manifest["langue"]) == ("Africa/Lome", "fr") and "memoire_mo" not in manifest
+    source = (root / "bot.py").read_text(encoding="utf-8")
+    assert "handle = bot.handle" in source and "from technas.bot import" in source
+    assert '"type"' not in source and "actions" not in source      # no JSON written by hand
+    assert f"created {root / 'technas.json'}" in out and "technas deploy" in out and "technas run" in out
+    assert len(pack(root)) < 30_000
+
+
+def test_init_for_node_writes_the_object_model_and_says_what_is_missing_to_load_it(tmp_path):
+    root = tmp_path / "bot"
+    code, out, err, _ = _run(["init", str(root), "--runtime", "node", "--name", "stock"])
+    assert (code, err) == (0, "")
+    assert json.loads((root / "technas.json").read_text(encoding="utf-8")) == {"runtime": "node", "entree": "bot.mjs"}
+    source = (root / "bot.mjs").read_text(encoding="utf-8")
+    assert 'new Bot("stock"' in source and "export const handle = bot.handle" in source
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    with pytest.raises(FunctionsError) as caught:      # the node module of the SDK is not in the folder yet
+        read_manifest(root)
+    assert "npm install technas" in caught.value.defects[0]
 
 
 def test_the_python_example_bot_answers_both_events(tmp_path):
@@ -85,7 +103,7 @@ def test_the_python_example_bot_answers_both_events(tmp_path):
         log = staticmethod(lambda *_: None)
 
     message = scope["handle"]({"type": "whatsapp.message", "text": "42", "from": "22890000000", "name": "Awa"}, Ctx())
-    assert message == {"actions": [{"type": "texte", "texte": "Commande 42 : en préparation."}]}
+    assert message["actions"][0] == {"type": "texte", "texte": "Commande 42 : en préparation."}
     tool = scope["handle"]({"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "228"}, Ctx())
     assert tool == {"contenu": {"numero": "42", "etat": "en préparation"}}
 
@@ -93,15 +111,14 @@ def test_the_python_example_bot_answers_both_events(tmp_path):
 def test_init_never_replaces_a_file(tmp_path):
     root = tmp_path / "bot"
     root.mkdir()
-    (root / "technas.json").write_text("mine", encoding="utf-8")
-    (root / "bot.py").write_text("mine too", encoding="utf-8")
+    for name in ("technas.json", "bot.py", ".gitignore"):
+        (root / name).write_text("mine", encoding="utf-8")
     code, out, _, _ = _run(["init", str(root)])
     assert code == 0 and "kept" in out and "created" not in out
-    assert (root / "technas.json").read_text(encoding="utf-8") == "mine"
-    assert (root / "bot.py").read_text(encoding="utf-8") == "mine too"
+    assert [(root / name).read_text(encoding="utf-8") for name in ("technas.json", "bot.py", ".gitignore")] == ["mine"] * 3
     (root / "bot.py").unlink()
     code, out, _, _ = _run(["init", str(root), "--json"])
-    assert json.loads(out)["created"] == ["bot.py"] and json.loads(out)["kept"] == ["technas.json"]
+    assert json.loads(out)["created"] == ["bot.py"] and json.loads(out)["kept"] == ["technas.json", ".gitignore"]
     assert (root / "technas.json").read_text(encoding="utf-8") == "mine"
 
 
@@ -130,15 +147,17 @@ def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
     code, out, err, seen = _run(["deploy", str(root)])
     assert (code, out, seen) == (1, "", [])
     lines = err.splitlines()
-    assert lines[0].startswith("error: invalid_function:") and len(lines) == 3
-    assert lines[1].startswith("- `nom`") and lines[2].startswith("- `runtime`")
+    assert lines[0].startswith("error: invalid_function:") and len(lines) == 4
+    assert lines[1].startswith("- `nom`") and lines[2].startswith("- `runtime`") and lines[3].startswith("fix: ")
 
     defects = ["5 fonctions au plus par compte", "`entree` : `bot.py` n'exporte pas `handle`"]
     refused = lambda _r: httpx.Response(422, json={"code": "invalid_function", "message": "Function refused", "defects": defects})
     _run(["init", str(tmp_path / NAME)])
     code, out, err, _ = _run(["deploy", str(tmp_path / NAME), "--json"], refused)
     assert code == 1 and out == ""
-    assert json.loads(err) == {"error": {"code": "invalid_function", "message": "Function refused", "defects": defects}}
+    error = json.loads(err)["error"]
+    assert (error["code"], error["message"], error["defects"]) == ("invalid_function", "Function refused", defects)
+    assert "technas check" in error["fix"]
 
 
 def test_unavailable_says_the_account_is_not_in_the_pilot_yet(tmp_path):
@@ -168,7 +187,7 @@ def test_list_and_versions_and_rollback_and_remove():
     assert (code, out.strip(), seen[0].method) == (0, f"Removed {NAME}", "DELETE")
 
     code, _, err, _ = _run(["versions", "inconnue"], lambda _r: httpx.Response(404, json={"code": "not_found", "message": "No such function"}))
-    assert code == 1 and err.strip() == "error: not_found: No such function"
+    assert code == 1 and err.splitlines() == ["error: not_found: No such function", "fix: See the names: technas list."]
 
 
 def test_logs():
