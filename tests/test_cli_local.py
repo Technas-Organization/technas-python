@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import zipfile
@@ -90,7 +91,8 @@ def test_init_more_writes_every_case_and_the_model_passes_check_and_its_own_test
     requirements = (root / "requirements.txt").read_text(encoding="utf-8")
     assert requirements.strip() and all(line.startswith("#") or not line.strip() for line in requirements.splitlines())
     # Its own tests pass, with no key and no network.
-    done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120)
+    done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120,
+                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     assert done.returncode == 0 and "tests passed" in done.stdout, done.stdout + done.stderr
     # And it passes check: the whole SDK is packed because of sdk=True.
     code, out, err, seen = _run(["check", str(root), "--json"])
