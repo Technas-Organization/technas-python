@@ -115,7 +115,7 @@ The amount is in the main unit, **never multiplied by 100**: `5000` is 5 000 CFA
 In CFA francs, and for every mobile money payment, it is a whole number; by card it may have the decimals of its
 currency (`Currency.EUR.decimals` is 2, `Currency.XOF.decimals` is 0, `Currency.TND.decimals` is 3). XOF and XAF
 are at a fixed parity: the same amount in both. `Money` and `Customer` refuse a wrong value when they are built,
-with a sentence that says what to write. `str(Money(5000, Currency.XOF))` reads `5 000 XOF`. A bare number
+with a sentence that says what to write. `str(Money(5000, Currency.XOF))` reads `5 000 FCFA` (`Currency.XOF.label`; the code stays in `.currency`). A bare number
 (`amount=5000`, the same as `Money.cfa(5000)`) and a `dict` customer are still accepted.
 
 ## WhatsApp: the conversation your number plays

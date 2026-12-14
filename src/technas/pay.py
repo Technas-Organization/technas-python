@@ -113,6 +113,11 @@ class Currency(_Constant):
             return 0
         return 3 if self.value in _THREE_DECIMALS else 2
 
+    @property
+    def label(self) -> str:
+        """How the currency is written for a person: ``FCFA`` for the two CFA francs, the ISO code for every other one."""
+        return "FCFA" if self.value in ("XOF", "XAF") else str(self.value)
+
 
 #: The currencies whose amount is a whole number, and those with three decimals: every other one has two.
 _NO_DECIMALS = frozenset({"BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "UGX", "VND", "VUV", "XAF",
@@ -219,7 +224,8 @@ class Money:
 
     ``amount``: an ``int`` or a ``Decimal``; a ``float`` or a text only when it lands exactly on the
     decimals of the currency (``12.5``, ``"12.50"``). ``money.amount`` is always a ``Decimal``, and
-    ``money.currency`` the ``Currency``. ``str(money)`` reads ``5 000 XOF`` or ``12.50 EUR``. A
+    ``money.currency`` the ``Currency``. ``str(money)`` is what a person reads: ``5 000 FCFA`` (XOF and
+    XAF are both written FCFA, ``Currency.XOF.label``; the ISO code stays in ``money.currency``) or ``12.50 EUR``. A
     ``Money`` never changes once built.
 
     ``Money.cfa(5000)`` is an amount in CFA francs whose currency (XOF or XAF, the same amount) is
@@ -294,7 +300,11 @@ class Money:
     def __str__(self) -> str:
         if self._currency is None:
             return f"{_written(self._amount, 0)} FCFA"
-        return f"{_written(self._amount, self._currency.decimals)} {self._currency}"
+        return f"{_written(self._amount, self._currency.decimals)} {self._currency.label}"
+
+    def _with_code(self) -> str:
+        """The amount with the ISO code, for an error sentence: ``12.50 GHS``."""
+        return str(self) if self._currency is None else f"{_written(self._amount, self._currency.decimals)} {self._currency}"
 
     def __repr__(self) -> str:
         if self._currency is None:
@@ -409,7 +419,7 @@ def _amount_and_currency(amount: Any, options: Dict[str, Any], whole: bool, what
                            f"{str(given).strip().upper()}. Write it once, in the amount: {amount!r}.")
         options["currency"] = amount.currency.value
     if whole and amount.amount != amount.amount.to_integral_value():
-        raise _refused_amount(f"A mobile money {what} takes a whole amount (got {amount}): decimals are for a card "
+        raise _refused_amount(f"A mobile money {what} takes a whole amount (got {amount._with_code()}): decimals are for a card "
                               "payment, method=PaymentMethod.CARD.")
     return amount.to_wire()
 

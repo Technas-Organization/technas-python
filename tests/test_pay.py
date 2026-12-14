@@ -60,6 +60,8 @@ def test_the_currencies_are_the_ones_the_payment_service_knows_each_with_its_dec
         "BHD": 3, "JOD": 3, "KWD": 3, "OMR": 3, "TND": 3,
     }
     assert all(c.value == c.name for c in Currency)
+    # What a person reads: FCFA for the two CFA francs, the code for every other currency.
+    assert {c.name: c.label for c in Currency if c.label != c.value} == {"XOF": "FCFA", "XAF": "FCFA"} and type(Currency.EUR.label) is str
     assert Currency.XOF == "XOF" and str(Currency.EUR) == "EUR" and f"{Currency.XAF}" == "XAF" and repr(Currency.XOF) == "Currency.XOF"
 
 
@@ -86,11 +88,11 @@ def test_the_thin_client_agrees_on_the_cfa_franc_zone():
 
 def test_a_money_holds_its_amount_and_its_currency_and_reads_well():
     price = Money(5000, Currency.XOF)
-    assert (price.amount, price.currency, str(price), repr(price)) == (5000, Currency.XOF, "5 000 XOF", "Money(5000, Currency.XOF)")
+    assert (price.amount, price.currency, str(price), repr(price)) == (5000, Currency.XOF, "5 000 FCFA", "Money(5000, Currency.XOF)")
     assert isinstance(price.amount, Decimal) and price.to_wire() == 5000 and isinstance(price.to_wire(), int)
     euros = Money(12.5, Currency.EUR)
     assert (euros.amount, str(euros), euros.to_wire()) == (Decimal("12.50"), "12.50 EUR", 12.5)
-    assert str(Money(1234567, Currency.XAF)) == "1 234 567 XAF" and str(Money("1.5", Currency.TND)) == "1.500 TND"
+    assert str(Money(1234567, Currency.XAF)) == "1 234 567 FCFA" and repr(Money(5, Currency.XAF)) == "Money(5, Currency.XAF)" and str(Money("1.5", Currency.TND)) == "1.500 TND"
     assert str(Money(12, Currency.EUR)) == "12.00 EUR" and Money(12, Currency.EUR).to_wire() == 12
     # The same amount, however it was written.
     assert Money(12.5, Currency.EUR) == Money("12.50", Currency.EUR) == Money(Decimal("12.5"), Currency.EUR)
@@ -367,24 +369,28 @@ def test_the_complete_model_writes_the_currency_and_plays_the_payment(tmp_path, 
                  "# The price, with its currency written HERE: Currency.XOF is the CFA franc of West Africa (Currency.XAF",
                  "# by 100: 5000 is 5 000 CFA francs. In CFA francs it is a whole number; Money refuses anything else.",
                  "PRICE = Money(5000, Currency.XOF)\n",
+                 '# The sentence reads the same Money: "Votre commande : 5 000 FCFA." The price is written once.',
                  "                amount=PRICE,",
                  '                customer=Customer(email="client@example.com", name=message.name or "Client", phone=f"+{message.sender}"),',
                  '            return Reply.text(f"Votre commande : {PRICE}.")'):
         assert said in source, said
-    assert "5 000 FCFA" not in source and "customer={" not in source            # the price is written once
+    assert "5 000 XOF" not in source and "customer={" not in source and source.count("5 000 FCFA") == 1   # only the comment
     source = (node / "bot.mjs").read_text(encoding="utf-8")
     for said in ('import { Currency, Customer, Money } from "technas/pay";', "      const price = new Money(5000, Currency.XOF);",
                  "        amount: price,", "        customer: new Customer({ email:", "Reply.text(`Votre commande : ${price}.`)",
+                 '// The sentence reads the same Money: "Votre commande : 5 000 FCFA." The price is written once.',
                  "never multiplied"):
         assert said in source, said
-    assert "5 000 FCFA" not in source
+    assert "5 000 XOF" not in source and source.count("5 000 FCFA") == 1
+    tests = (node / "bot.test.mjs").read_text(encoding="utf-8")
+    assert 'assert.equal(paid.reply.texts[0], "Votre commande : 5 000 FCFA.");' in tests and '["5 000 FCFA", "Awa", "+22890000000"]' in tests
 
     # Played on this machine, the real client behind ctx.technas and no network: the request that leaves says the currency.
     played = subprocess.run([sys.executable, "-B", "-c", PLAY, str(python), SECRET], capture_output=True, text=True, timeout=120,
                             env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
     assert played.returncode == 0, played.stderr
     result = json.loads(played.stdout)
-    assert result["texts"] == ["Votre commande : 5 000 XOF."] and result["link"] == "https://pay.example.com/p/1"
+    assert result["texts"] == ["Votre commande : 5 000 FCFA."] and result["link"] == "https://pay.example.com/p/1"
     assert len(result["sent"]) == 1 and list(result["sent"][0]) == ["amount", "reference", "customer", "return_url", "metadata", "currency"]
     assert (result["sent"][0]["amount"], result["sent"][0]["currency"]) == (5000, "XOF")
     assert result["sent"][0]["customer"] == {"email": "client@example.com", "name": "Awa", "phone": "+22890000000"}

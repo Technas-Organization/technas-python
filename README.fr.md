@@ -118,7 +118,7 @@ Le montant est en unité principale, **jamais multiplié par 100** : `5000` vaut
 les décimales de sa devise (`Currency.EUR.decimals` vaut 2, `Currency.XOF.decimals` vaut 0,
 `Currency.TND.decimals` vaut 3). XOF et XAF sont à parité fixe : le même montant dans les deux. `Money` et
 `Customer` refusent une valeur fausse dès leur création, par une phrase qui dit quoi écrire.
-`str(Money(5000, Currency.XOF))` se lit `5 000 XOF`. Un nombre nu (`amount=5000`, la même chose que
+`str(Money(5000, Currency.XOF))` se lit `5 000 FCFA` (`Currency.XOF.label` ; le code reste dans `.currency`). Un nombre nu (`amount=5000`, la même chose que
 `Money.cfa(5000)`) et un client en `dict` restent acceptés.
 
 ## WhatsApp : la conversation que joue votre numéro

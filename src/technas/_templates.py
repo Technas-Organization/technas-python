@@ -318,7 +318,7 @@ def answer(message: Message, ctx: Context) -> Reply:
                 customer=Customer(email="client@example.com", name=message.name or "Client", phone=f"+{message.sender}"),
                 return_url="https://example.com/merci",
             )
-            # The sentence reads the same Money: "Votre commande : 5 000 XOF." The price is written once.
+            # The sentence reads the same Money: "Votre commande : 5 000 FCFA." The price is written once.
             return Reply.text(f"Votre commande : {PRICE}.").link("Régler en ligne", button="Payer", url=payment.checkout_url)
 
         # … and an answer written by the AI of Technas (paid with your AI credits, like any call of your account).
@@ -659,7 +659,7 @@ def test_the_technas_sdk_inside_the_bot_a_payment_link_and_an_answer_of_the_ai()
         llm=SimpleNamespace(chat=lambda model, messages: SimpleNamespace(content=f"{model} répond à : {messages[-1]['content']}")))
     paid = bot.test_message(Word.PAY, technas=technas, name="Awa")
     assert paid.reply.links[0].url == "https://pay.example.com/p/1"
-    assert paid.reply.texts[0] == "Votre commande : 5 000 XOF."        # the sentence and the payment read the same Money
+    assert paid.reply.texts[0] == "Votre commande : 5 000 FCFA."        # the sentence and the payment read the same Money
     assert asked[0]["amount"] == code.PRICE and code.PRICE.currency == code.Currency.XOF
     assert (asked[0]["customer"].name, asked[0]["customer"].phone) == ("Awa", "+22890000000")
 
@@ -1035,7 +1035,7 @@ bot.onMessage(async (message, ctx) => {
         customer: new Customer({ email: "client@example.com", name: message.name || "Client", phone: `+${message.sender}` }),
         returnUrl: "https://example.com/merci",
       });
-      // The sentence reads the same Money: "Votre commande : 5 000 XOF." The price is written once.
+      // The sentence reads the same Money: "Votre commande : 5 000 FCFA." The price is written once.
       return Reply.text(`Votre commande : ${price}.`).link("Régler en ligne", { button: "Payer", url: payment.checkoutUrl });
     }
 
@@ -1361,8 +1361,8 @@ test("the Technas SDK inside the bot: a payment link, and an answer of the AI", 
   };
   const paid = await bot.testMessage("payer", { technas, name: "Awa" });
   assert.equal(paid.reply.links[0].url, "https://pay.example.com/p/1");
-  assert.equal(paid.reply.texts[0], "Votre commande : 5 000 XOF.");   // the sentence and the payment read the same Money
-  assert.deepEqual([String(asked[0].amount), asked[0].customer.name, asked[0].customer.phone], ["5 000 XOF", "Awa", "+22890000000"]);
+  assert.equal(paid.reply.texts[0], "Votre commande : 5 000 FCFA.");  // the sentence and the payment read the same Money
+  assert.deepEqual([String(asked[0].amount), asked[0].customer.name, asked[0].customer.phone], ["5 000 FCFA", "Awa", "+22890000000"]);
 
   const answered = await bot.testMessage("question Livrez-vous à Kpalimé ?", { technas });
   assert.deepEqual(answered.reply.texts, ["Réponse à : Livrez-vous à Kpalimé ?"]);

@@ -51,7 +51,7 @@ SERVER = {
                "written. The amount is in the main unit, never multiplied by 100: 5000 is 5 000 CFA francs, 12.5 is "
                "12.50 euros; a whole number in CFA francs and for every mobile money payment, the decimals of the "
                "currency by card (Currency.EUR.decimals is 2). XOF and XAF: the same amount in both. Money and Customer "
-               "refuse a wrong value when they are built; str(Money(5000, Currency.XOF)) reads 5 000 XOF.",
+               "refuse a wrong value when they are built; str(Money(5000, Currency.XOF)) reads 5 000 FCFA (Currency.XOF.label; the ISO code stays in money.currency).",
 }
 
 UPDATE = {
