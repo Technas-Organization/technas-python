@@ -46,10 +46,25 @@ autre produit. Dans `technas`, un produit n'est importé qu'au moment où vous y
 ## Installer
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.6.0"
+pip install technas
 ```
 
-Python 3.9 ou plus. Votre secret vient de la [console](https://console.technas.fr)
+Python 3.9+. Vous avez la bibliothèque et la commande `technas`. Si vous ne voulez que la commande,
+ces voies marchent aussi :
+
+```bash
+brew install technas-organization/tap/technas     # macOS et Linux, avec Homebrew
+pipx install technas                              # dans son propre virtualenv
+curl -fsSL https://raw.githubusercontent.com/Technas-Organization/technas-python/main/install.sh | sh
+npm install -g technas                            # la même commande, par le paquet Node
+```
+
+Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
+il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
+si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.6.0"`).
+
+Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
 bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`.
 

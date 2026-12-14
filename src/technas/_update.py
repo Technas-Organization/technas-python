@@ -66,7 +66,7 @@ def latest(timeout: float, fetch: Optional[Callable[[float], List[str]]] = None)
 
 
 def install_spec(version: Version) -> str:
-    return f"technas @ git+https://github.com/{REPOSITORY}@v{show(version)}"
+    return f"technas=={show(version)}"
 
 
 def notice(command: Optional[str], as_json: bool, stderr: TextIO, *, now: Optional[float] = None) -> None:

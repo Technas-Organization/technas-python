@@ -12,8 +12,8 @@ requires-python = ">=3.9"
 authors = [{ name = "Technas" }]
 # The full package depends on the thin ones, never the reverse.
 dependencies = [
-  "technas-pay @ git+https://github.com/Technas-Organization/technas-pay-python@v0.7.1",
-  "technas-accounts @ git+https://github.com/Technas-Organization/technas-accounts-python@v0.1.0",
+  "technas-pay>=0.7.1,<0.8",
+  "technas-accounts>=0.1.0,<0.2",
   # technas.whatsapp, technas.functions, technas.llm and technas.speech speak HTTP themselves (no thin package yet).
   "httpx>=0.24,<1",
 ]
@@ -31,9 +31,6 @@ technas = "technas.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Technas-Organization/technas-python"
-
-[tool.hatch.metadata]
-allow-direct-references = true
 
 [tool.hatch.version]
 path = "src/technas/_version.py"
