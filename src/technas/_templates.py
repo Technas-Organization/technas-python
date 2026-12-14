@@ -67,7 +67,7 @@ PYTHON_MORE = '''"""A complete WhatsApp bot hosted by Technas: one example of ev
     technas deploy .                          put it online
     technas guide                             every class, command, limit and error
 
-A bot can be several files and folders: this one imports boutique/commandes.py, next to it.
+A bot can be several files and folders: this one imports boutique/livraison.py, next to it.
 `technas deploy` sends the whole folder.
 
 On the server: Python 3.13, the standard library, plus the packages of requirements.txt
@@ -82,7 +82,7 @@ from typing import Literal, Optional
 from technas import Model                                    # the names of the AI models of Technas
 from technas.bot import Bot, Choice, Context, Language, Message, MissingSecret, Reply, Timezone, ToolResult
 
-from boutique.commandes import CURRENCY, delivery_fee, tracking_url   # your own code, in a second file
+from boutique.livraison import CLOSES, OPENS, delivery_fees, is_open   # your own code, in a second file
 
 bot = Bot(
     # name: how this bot is called on your account. It is the name you give to `technas deploy`,
@@ -156,9 +156,6 @@ class Word:
 Detail = Literal["court", "complet"]                         # the values the AI may give to `detail` below
 FULL: Detail = "complet"
 
-OPENS = 8
-CLOSES = 18
-SATURDAY = 6
 PRICE = 5000                                                 # 5 000 FCFA
 MENU = (f"Écrivez votre numéro de commande, « {Word.DELIVERY} », « {Word.HOURS} », « {Word.PAY} » "
         f"ou « {Word.ADVISER} ».")
@@ -198,11 +195,10 @@ def answer(message: Message, ctx: Context) -> Reply:
     # The time it is for the person (the clock of the server is universal time).
     if word == Word.HOURS:
         now = ctx.now()                                      # a date and a time: .hour, .minute, .isoweekday()
-        is_open = now.isoweekday() <= SATURDAY and OPENS <= now.hour < CLOSES
         # TWO WhatsApp messages: each .text(…) is a separate message, and they are sent in this order.
         # (Each call gives back a new Reply; the one before is never changed.)
         # For ONE message on two lines, write one text with a line break: Reply.text("first line\\nsecond line").
-        return (Reply.text(f"Il est {now:%H:%M}. La boutique est {'ouverte' if is_open else 'fermée'}.")
+        return (Reply.text(f"Il est {now:%H:%M}. La boutique est {'ouverte' if is_open(now) else 'fermée'}.")
                 .text(f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h."))
 
     # Hand the conversation over to a person of your team. Nothing can follow it in the reply.
@@ -295,7 +291,7 @@ def frais_livraison(ville: str, express: Optional[bool] = None, colis: int = 1) 
     express: Livraison dans la journée
     colis: Le nombre de colis
     """
-    return {"ville": ville, "frais": delivery_fee(colis, bool(express)), "devise": CURRENCY}
+    return delivery_fees(ville, express=bool(express), parcels=colis)
 
 
 # ---- Your own API -----------------------------------------------------------------------------------
@@ -307,37 +303,43 @@ def fetch_order(number: str, ctx: Context) -> dict:
     # Stop a little before Technas does: the person then reads YOUR sentence, not the fallback.
     with urllib.request.urlopen(request, timeout=max(0.2, ctx.remaining() - 0.5)) as response:
         order = json.load(response)
-    return {"numero": number, "etat": str(order["etat"]), "url": tracking_url(number)}
+    return {"numero": number, "etat": str(order["etat"]), "url": f"https://example.com/c/{urllib.parse.quote(number, safe='')}"}
 
 
 # The one line Technas looks for. Keep it last.
 handle = bot.handle
 '''
 
-PYTHON_SHOP_INIT = '''"""Your own code next to bot.py. This empty file makes the folder importable: from boutique.commandes import …"""
+PYTHON_SHOP_INIT = '''"""Your own code next to bot.py. This empty file makes the folder importable: from boutique.livraison import …"""
 '''
 
-PYTHON_SHOP = '''"""Your own code, in a second file: bot.py imports it with `from boutique.commandes import …`.
+PYTHON_SHOP = '''"""A second file of the bot. The whole folder travels when you deploy: split your code as you like,
+in files and in folders, and import them from bot.py:
 
-A bot can be as many files and folders as you like: `technas deploy` sends the whole folder, and
-`technas run` finds them the same way.
+    from boutique.livraison import delivery_fees
+
+Nothing here knows about Technas: plain functions, easy to test alone.
 """
 
-import urllib.parse
+from datetime import datetime
 
-DELIVERY = 1000          # FCFA for one parcel
-EXPRESS = 2000           # FCFA for one parcel delivered the same day
-CURRENCY = "XOF"
+OPENS = 8                # the hours of the shop, from Monday to Saturday
+CLOSES = 18
+SATURDAY = 6
+
+CURRENCY = "XOF"         # the currency the fees are counted in
+STANDARD = 1000
+EXPRESS = 2000
 
 
-def tracking_url(number: str) -> str:
-    """The page where a person follows an order."""
-    return f"https://example.com/c/{urllib.parse.quote(number, safe='')}"
+def is_open(now: datetime) -> bool:
+    """Is the shop open at this moment? `now` is what ctx.now() gives: the time it is for your customers."""
+    return now.isoweekday() <= SATURDAY and OPENS <= now.hour < CLOSES
 
 
-def delivery_fee(parcels: int = 1, express: bool = False) -> int:
-    """What a delivery costs, in francs CFA."""
-    return (EXPRESS if express else DELIVERY) * parcels
+def delivery_fees(city: str, express: bool = False, parcels: int = 1) -> dict:
+    """The delivery fees to a city."""
+    return {"ville": city, "frais": (EXPRESS if express else STANDARD) * parcels, "devise": CURRENCY}
 '''
 
 PYTHON_TEST = '''"""The tests of the bot, on this machine: no network, no key, nothing sent.
@@ -711,7 +713,7 @@ def files(runtime: str, name: str, more: bool) -> Tuple[str, List[Tuple[str, str
         # The complete model is plain python (it is full of braces): only its name is filled in.
         written = [("bot.py", PYTHON_MORE.replace("__NAME__", name) if more else PYTHON.format(**fill))]
         if more:
-            written += [("boutique/__init__.py", PYTHON_SHOP_INIT), ("boutique/commandes.py", PYTHON_SHOP),
+            written += [("boutique/__init__.py", PYTHON_SHOP_INIT), ("boutique/livraison.py", PYTHON_SHOP),
                         ("test_bot.py", PYTHON_TEST), ("requirements.txt", REQUIREMENTS)]
         return "bot.py", written + [(".gitignore", GITIGNORE)]
     written = [("bot.mjs", (NODE_MORE if more else NODE).format(**fill))]

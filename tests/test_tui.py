@@ -172,52 +172,71 @@ def test_the_mcp_server_never_writes_a_control_character(tmp_path, monkeypatch):
 def test_the_signs_of_the_conventions():
     style = _style(Piped())
     assert (style.done(), style.failed(), style.warning()) == ("✓", "✗", "!")
-    assert style.status("ok", "v3", "41 ms") == "ok · v3 · 41 ms"
+    assert style.status("ok", "v3", "41 ms") == "ok · v3 · 41 ms" and style.state("a", "", None, "b") == "a · b"
     assert _tui.person(style, "Test", "livraison") == "Test › livraison"
+    assert _tui.says(style, "Bot", "one\ntwo") == ["Bot › one", "      two"]
     assert _tui.buttons(style, ["Oui, livrez-moi", "Non merci"]) == "[ Oui, livrez-moi ]  [ Non merci ]"
+    assert _tui.buttons(style, ["Oui", "Non"], 0) == "[▸Oui ]  [ Non ]"                 # the one the keyboard is on
     assert _tui.bar(style, 5, 10) == "████░░░░" and _tui.bar(style, 0, 10) == "░░░░░░░░" and _tui.bar(style, 1, 10_000) == "█░░░░░░░"
-    assert _tui.SPINNER == "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+    assert _tui.SPINNER == "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" and _tui.BAR_WIDTH == 8
+    assert _tui.memory(style, {"step": "waiting_number", "order": "42"}) == "memory · step=waiting_number, order=42"
+    assert _tui.memory(style, {}) == "memory · forgotten" and _tui.memory(style, None) == "memory · forgotten"
+    assert (_tui.duration(41.4), _tui.duration(999.4), _tui.duration(3210)) == ("41 ms", "999 ms", "3.2 s")
     coloured = _style()
-    assert coloured.status("crash", "v3") == "\x1b[31mcrash\x1b[0m\x1b[2m · v3\x1b[0m"
+    assert coloured.status("crash", "v3") == "\x1b[31mcrash\x1b[0m · v3"
+    # ok green, crash and timeout red, everything else yellow.
     assert coloured.outcome("unavailable") == "\x1b[33munavailable\x1b[0m" and coloured.outcome("ok") == "\x1b[32mok\x1b[0m"
+    assert coloured.outcome("timeout") == "\x1b[31mtimeout\x1b[0m" and coloured.outcome("memory") == "\x1b[33mmemory\x1b[0m"
 
 
-def test_a_step_is_one_line_with_a_check_and_its_duration_out_of_a_terminal():
+def test_out_of_a_terminal_the_steps_are_written_only_once_the_command_worked():
     written: List[str] = []
-    failed: List[str] = []
-    ticks = iter([0.0, 0.25, 1.0, 1.0])
-    live = _tui.Live(_style(Piped()), written.append, failed.append, clock=lambda: next(ticks))
+    ticks = iter([0.0, 0.25, 1.0, 1.0, 2.0, 2.0])
+    live = _tui.Live(_style(Piped()), written.append, clock=lambda: next(ticks))
     with live.step("Read the bot") as step:
         step.note("passing by")
-        step.detail("suivi_commande")
-    assert written == ["✓ Read the bot  suivi_commande  250 ms\n"] and failed == []
+        step.detail("suivi_commande · python (bot.py)")
+    with live.step("Install the packages") as step:
+        step.detail("none to install")
+        step.timed = False
+    assert written == []                                   # held: nothing can be redrawn here
+    live.flush()
+    assert written == ["✓ Read the bot · suivi_commande · python (bot.py) · 250 ms\n", "✓ Install the packages · none to install\n"]
     with pytest.raises(ValueError):
         with live.step("Pack"):
             raise ValueError("too big")
-    assert failed == ["✗ Pack\n"] and len(written) == 1
+    live.flush()
+    assert len(written) == 2                               # a step that fails writes nothing: the error says it all
 
 
-def test_a_step_moves_in_a_terminal_then_leaves_the_same_line():
+def test_a_step_moves_in_a_terminal_then_leaves_the_same_line_and_a_failure_stays_in_red():
     written: List[str] = []
-    live = _tui.Live(_style(), written.append, written.append)
+    live = _tui.Live(_style(), written.append)
     with live.step("Send") as step:
         step.note("soon")
         import time
         time.sleep(_tui.FRAME * 3)
     drawn = "".join(written)
-    assert "⠋" in drawn and "\r\x1b[2K" in drawn
-    assert _tui.strip(written[-1]).startswith("✓ Send  ") and written[-1].endswith("\n")
+    assert "⠋ Send" in _tui.strip(drawn) and " Send · soon" in _tui.strip(drawn) and "\r\x1b[2K" in drawn
+    assert _tui.strip(written[-1]).startswith("✓ Send · ") and written[-1].endswith("\n")
+    with pytest.raises(ValueError):
+        with live.step("Pack"):
+            raise ValueError("too big")
+    assert written[-1].startswith("\x1b[31m✗\x1b[0m Pack · ")
 
 
-def test_a_tree_a_table_and_a_box():
+def test_a_tree_a_table_and_a_frame():
     style = _style(Piped())
-    assert _tui.tree(style, "essai", [("technas.json", ""), ("boutique/__init__.py", ""), ("boutique/commandes.py", ""),
-                                      (".gitignore", "kept (already there)")]) == [
-        "essai/", "├── technas.json", "├── boutique/", "│   ├── __init__.py", "│   └── commandes.py",
-        "└── .gitignore  kept (already there)"]
+    assert _tui.tree(style, "essai", [("technas.json", ""), ("boutique/__init__.py", ""), ("boutique/livraison.py", ""),
+                                      ("test_bot.py", ""), (".gitignore", "kept (already there)")]) == [
+        "essai/", "├─ technas.json", "├─ boutique/", "│  ├─ __init__.py", "│  └─ livraison.py", "├─ test_bot.py",
+        "└─ .gitignore   kept (already there)"]
+    assert _tui.tree(style, "essai/", [("bot.py", ""), ("boutique/livraison.py", "")]) == [
+        "essai/", "├─ bot.py", "└─ boutique/", "   └─ livraison.py"]
     assert _tui.table(style, [("runtime", "python (bot.py)"), ("fallback", "…")]) == ["  runtime   python (bot.py)", "  fallback  …"]
-    assert _tui.box(style, "Next", [("Try it", "technas run essai"), ("Check it", "technas check essai")]) == [
-        "╭─ Next", "│  Try it    technas run essai", "│  Check it  technas check essai", "╰─"]
+    assert _tui.box(style, "Next", ["Try it here: technas run essai", "Check it:    technas check essai"]) == [
+        "Next", "│ Try it here: technas run essai", "│ Check it:    technas check essai"]
+    assert _tui.margin(style, ["memory · forgotten"]) == ["  │ memory · forgotten"]
 
 
 def test_a_reply_reads_as_a_conversation():
@@ -225,44 +244,59 @@ def test_a_reply_reads_as_a_conversation():
     event = {"type": "whatsapp.message", "text": "42", "name": "Awa"}
     response = {"actions": [{"type": "texte", "texte": "Commande 42 : expédiée."},
                             {"type": "lien", "texte": "Suivre ma commande", "bouton": "Ouvrir", "url": "https://example.com/c/42"},
-                            {"type": "choix", "texte": "On vous la livre ?", "options": [{"id": "oui", "titre": "Oui"}, {"id": "non", "titre": "Non"}]}]}
+                            {"type": "choix", "texte": "On vous la livre ?", "options": [{"id": "oui", "titre": "Oui"}, {"id": "non", "titre": "Non"}]}],
+                "etat": {"order": "42"}}
     assert _tui.said(style, event) + _tui.answer(style, response) == [
         "Awa › 42", "Bot › Commande 42 : expédiée.", "Bot › Suivre ma commande", "      [Ouvrir] https://example.com/c/42",
-        "Bot › On vous la livre ?", "      [ Oui ]  [ Non ]"]
+        "Bot › On vous la livre ?", "      [ Oui ]  [ Non ]", "memory · order=42"]
     assert _tui.offered(response) == [("oui", "Oui"), ("non", "Non")]
     assert _tui.said(style, {"type": "whatsapp.message", "text": "", "choice": "oui", "name": "Awa"}) == ["Awa › [ oui ]"]
-    assert _tui.answer(style, {"actions": [{"type": "humain", "texte": "Un conseiller arrive."}]}) == [
-        "Bot › Un conseiller arrive.", "      ! handed over to a person of your team"]
+    assert _tui.said(style, {"type": "whatsapp.message", "text": "Oui", "choice": "oui"}) == ["Test › Oui  [ oui ]"]
+    assert _tui.answer(style, {"actions": [{"type": "humain", "texte": "Un conseiller arrive."}], "etat": {}}) == [
+        "Bot › Un conseiller arrive.", "      handed over to a person of your team", "memory · forgotten"]
     tool = {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}}
     assert _tui.said(style, tool) == ["AI › etat_commande(numero=42)"]
     assert _tui.answer(style, {"contenu": {"numero": "42", "etat": "expédiée"},
                                "liens": [{"texte": "Suivre", "bouton": "Ouvrir", "url": "https://example.com/c/42"}]}) == [
-        "  numero: 42", "  etat: expédiée", "  Suivre", "  [Ouvrir] https://example.com/c/42"]
+        "  numero: 42", "  etat: expédiée", "Bot › Suivre", "      [Ouvrir] https://example.com/c/42"]
+    assert _tui.answer(style, {"contenu": ["a", {"b": 1}]}) == ["  - a", '  - {"b": 1}'] and _tui.answer(style, {"contenu": "x\ny"}) == ["  x", "  y"]
+    # A shape Technas does not know: shown as it is.
+    assert _tui.answer(style, {"actions": [{"type": "autre"}]}) == ['{', '  "actions": [', '    {', '      "type": "autre"', '    }', '  ]', '}']
+    assert _tui.answer(style, None) == []
     assert _tui.summary({"step": "waiting_number", "order": "42"}) == "step=waiting_number, order=42"
 
 
 def test_a_choice_with_the_arrows_and_without_a_keyboard():
     style = _style(Piped())
     written: List[str] = []
-    picked = _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["down", "enter"]), "Language", ["python", "node"])
-    assert picked == 1 and written == ["✓ Language  node\n"]
-    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["down", "down"]), "Language", ["python", "node"]) == 0
-    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["escape"]), "", ["Oui", "Non"], inline=True, escape=True) is None
+    picked = _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["right", "enter"]), "Language", ["python", "node"])
+    assert picked == (1, "") and written == ["✓ Language · node\n"]
+    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["down", "\t"]), "Language", ["python", "node"])[0] == 0
+    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["2"]), "Language", ["python", "node"])[0] == 1
+    # The buttons of a conversation: Escape, or the first character typed, lets the person write instead.
+    written.clear()
+    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["escape"]), "", ["Oui", "Non"], who="Test") == (None, "")
+    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["b"]), "", ["Oui", "Non"], who="Test") == (None, "b")
+    assert _tui.select(style, written.append, Piped(""), _tui.ScriptedKeys(["right"]), "", ["Oui", "Non"], who="Test") == (1, "")
+    assert written[-1] == "Test › [ Non ]\n"
     # No keyboard to read key by key (an old console): the question is asked in a line.
     written.clear()
-    assert _tui.select(style, written.append, Piped("2\n"), None, "Language", ["python", "node"]) == 1
-    assert written == ["Language (1 python, 2 node) [1] "]
-    assert _tui.select(style, written.append, Piped("node\n"), None, "Language", ["python", "node"]) == 1
-    assert _tui.select(style, written.append, Piped("\n"), None, "Language", ["python", "node"]) == 0
+    assert _tui.select(style, written.append, Piped("2\n"), None, "Language", ["python", "node"])[0] == 1
+    assert written == ["? Language (1 python, 2 node) [1] ", "✓ Language · node\n"]
+    assert _tui.select(style, written.append, Piped("node\n"), None, "Language", ["python", "node"])[0] == 1
+    assert _tui.select(style, written.append, Piped("\n"), None, "Language", ["python", "node"])[0] == 0
+    written.clear()
     assert _tui.ask(style, written.append, Piped("\n"), "Name of the bot", "my_bot") == "my_bot"
+    assert written == ["? Name of the bot (my_bot) "]
     assert _tui.ask(style, written.append, Piped("stock\n"), "Name of the bot", "my_bot") == "stock"
 
 
-def test_the_arrows_redraw_the_choices_in_a_terminal():
+def test_the_arrows_redraw_the_choices_on_one_line_in_a_terminal():
     written: List[str] = []
-    assert _tui.select(_style(), written.append, Piped(""), _tui.ScriptedKeys(["down", "enter"]), "Language", ["python", "node"]) == 1
-    drawn = "".join(written)
-    assert "\x1b[3A" in drawn and _tui.strip(written[-1]) == "✓ Language  node\n"
+    assert _tui.select(_style(), written.append, Piped(""), _tui.ScriptedKeys(["right", "enter"]), "Language", ["python", "node"])[0] == 1
+    assert _tui.strip(written[0]) == "\r? Language  [▸python ]  [ node ]  (arrows, then enter)"
+    assert _tui.strip(written[1]) == "\r? Language  [ python ]  [▸node ]  (arrows, then enter)"
+    assert _tui.strip(written[-1]) == "\r✓ Language · node\n" and "\x1b[2K" in written[-1]
 
 
 def test_the_keyboard_is_none_when_keys_cannot_be_read_one_by_one():

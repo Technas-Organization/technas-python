@@ -273,8 +273,8 @@ Five things to know before you write:
   `Reply.text("A").text("B")` sends two messages. For one message on two lines, write one text with a
   line break: `Reply.text("A\nB")`. A `Reply` never changes: each call gives back a new one.
 - **A bot can be several files and folders**: the whole folder is packed. Put a folder next to
-  `bot.py` and import it (`from boutique.commandes import tracking_url`); for Node, import your files
-  with a relative path (`import { x } from "./boutique/commandes.mjs"`). `technas init --more` shows it,
+  `bot.py` and import it (`from boutique.livraison import delivery_fees`); for Node, import your files
+  with a relative path (`import { deliveryFees } from "./boutique/livraison.mjs"`). `technas init --more` shows it,
   in a bot named `mon_bot_exhaustif`.
 
 Tests need no key and no network:

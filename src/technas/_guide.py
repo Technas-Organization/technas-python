@@ -78,8 +78,8 @@ WRITING = {
                 "line break: Reply.text(\"A\\nB\"). A Reply never changes: each call (.text, .link, .choices, .handoff) "
                 "gives back a NEW Reply, so keep what the call returns.",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
-             "way. Python: put a folder next to bot.py and import it (from boutique.commandes import tracking_url). "
-             "Node: import your files with a relative path (import { x } from \"./boutique/commandes.mjs\"). "
+             "way. Python: put a folder next to bot.py and import it (from boutique.livraison import delivery_fees). "
+             "Node: import your files with a relative path (import { x } from \"./boutique/livraison.mjs\"). "
              "technas init --more shows it.",
     "terminal": "In a terminal the command draws: colours, live steps, a conversation for run and invoke. Colours are cut "
                 "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "

@@ -98,7 +98,7 @@ class _Out:
         else:
             style = self.err_style
             text = "\n".join([f"{style.red('error:')} {style.bold(code + ':')} {message}"] + [f"- {d}" for d in defects]
-                             + ([f"{style.dim('fix:')} {fix}"] if fix else []))
+                             + ([f"{style.bold('fix:')} {fix}"] if fix else []))
         print(self._clean(text), file=self._stderr)
         return 1
 
@@ -117,13 +117,13 @@ def _when(epoch: Any) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch)) + "Z"
 
 
-def _summary(fn: Function) -> str:
+def _summary(fn: Function, style: Optional[_tui.Style] = None) -> str:
     parts = [f"v{fn.version}" if fn.version is not None else "no version", fn.runtime or "-"]
     if fn.events:
         parts.append("events: " + ", ".join(fn.events))
     if fn.tools:
         parts.append("tools: " + ", ".join(fn.tools))
-    return f"{fn.name}  " + "  ".join(parts)
+    return f"{style.bold(fn.name) if style else fn.name}  " + "  ".join(parts)
 
 
 # ── The commands that stay on this machine ───────────────────────────────────────────────────
@@ -131,23 +131,23 @@ def _summary(fn: Function) -> str:
 #: Where `technas init --more` writes when no folder is named, and the name of the bot it holds.
 COMPLETE_MODEL = "mon_bot_exhaustif"
 _NAME_RULE = "a lowercase letter, then 1 to 31 lowercase letters, digits or underscores"
-_MODELS = ("simple: one message and one tool", "complete: every case, commented, with its tests")
+_MODELS = ("simple", "complete")
 
 
 def _questions(out: _Out) -> Tuple[str, str, bool]:
     """`technas init` alone, in a terminal: the name, the language, the model. (name, runtime, complete)"""
     style = out.style
-    out.show(_tui.header(style, __version__) + "\n\n")
+    out.show(style.state(style.bold("Technas"), "a new bot") + "\n")
     for _ in range(3):
         name = _tui.ask(style, out.show, out.stdin, "Name of the bot", "my_bot")
         if _NAME_RE.fullmatch(name):
+            _tui.answered(style, out.show, "Name of the bot", name, over=True)
             break
-        out.show(f"{style.warning()} {_NAME_RULE}, e.g. suivi_commande\n")
+        out.show(f"{style.yellow(style.sign('warning') + ' ' + _NAME_RULE)}\n")
     else:
         raise _Usage(f"the name of a bot is {_NAME_RULE}")
-    runtime = RUNTIMES[_tui.select(style, out.show, out.stdin, out.keys, "Language", list(RUNTIMES)) or 0]
-    complete = _tui.select(style, out.show, out.stdin, out.keys, "Model", list(_MODELS)) == 1
-    out.show("\n")
+    runtime = RUNTIMES[_tui.select(style, out.show, out.stdin, out.keys, "Language", list(RUNTIMES))[0] or 0]
+    complete = _tui.select(style, out.show, out.stdin, out.keys, "Model", list(_MODELS))[0] == 1
     return name, runtime, complete
 
 
@@ -181,17 +181,23 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
             created.append(filename)
         except FileExistsError:
             kept.append(filename)
-    lines = ([] if asked else [_tui.header(style, __version__), ""])
-    lines += _tui.tree(style, str(root), [(f, "kept (already there)" if f in kept else "") for f in [MANIFEST] + [f for f, _ in files]])
+    lines = [] if asked else [style.state(style.bold("Technas"), f"bot {style.bold(name)}",
+                                          runtime + (", the complete model" if more else ""))]
+    lines += [""] + _tui.tree(style, str(root), [(f, "kept (already there)" if f in kept else "") for f in [MANIFEST] + [f for f, _ in files]])
     if created:
-        where = directory
-        rows = [("First", f"cd {where} && npm install technas")] if runtime == "node" else []
-        rows += [("Try it here", f"technas run {where} --message \"{'livraison' if more and runtime == 'python' else '42'}\""),
-                 ("Talk to it", f"technas chat {where}"), ("Check it", f"technas check {where}"),
-                 ("Deploy it", f"technas deploy {where}"), ("Everything", "technas guide")]
-        lines += [""] + _tui.box(style, "Next", rows)
-    else:
-        lines += ["", style.dim("Nothing to write: every file was already there.")]
+        where, python = directory, runtime == "python"
+        first = "livraison" if more and python else "42"
+        tests = "python test_bot.py" if python else "node --test"
+        hint = "(in the folder)" if python else "(in the folder, with technas installed in the project)"
+        todo = [] if python else ["First: npm install technas   (the node package: the bot imports technas/bot)"]
+        todo += [f"Try it here: {style.bold(f'technas run {where} --message {chr(34)}{first}{chr(34)}')}",
+                 f"Talk to it:  {style.bold(f'technas chat {where}')}",
+                 f"Check it:    {style.bold(f'technas check {where}')}",
+                 f"Deploy it:   {style.bold(f'technas deploy {where}')}"]
+        if more:
+            todo.append(f"Its tests:   {style.bold(tests)}   {style.dim(hint)}")
+        todo.append(f"Everything:  {style.bold('technas guide')}")
+        lines += [""] + _tui.box(style, "Next", todo)
     out.say("\n".join(lines), {"directory": str(root), "name": name, "runtime": runtime, "entry": entry,
                                "created": created, "kept": kept})
     return 0
@@ -263,35 +269,20 @@ def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> No
     (folder / _STATE_FILE).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _played(out: _Out, event: Mapping[str, Any], run: Any, where: str, memory: Optional[str] = None) -> List[str]:
-    """One run as a conversation: who wrote, what the bot answers, the memory, then the status line and the logs."""
-    style = out.style
-    lines = _tui.said(style, event)
-    if run.response is not None:
-        lines += _tui.answer(style, run.response)
-    if memory is None and run.ok and isinstance(run.response, dict) and "etat" in run.response:
-        kept = run.response["etat"]
-        memory = f"memory kept: {_tui.summary(kept)}" if kept else "memory of the conversation: forgotten"
-    if memory:
-        lines.append(style.dim(memory))
-    lines.append(style.status(run.outcome or ("ok" if run.ok else "failed"), where, _tui.duration(run.ms)))
-    return lines + _tui.journal(style, run.logs)
-
-
 def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run: Any, where: str,
-              memory: Optional[str] = None) -> int:
-    if getattr(args, "raw", False) and not out.as_json:
-        # The answer of the code alone, as it travels: for a program that wants no envelope.
-        if run.response is not None:
-            out.say(json.dumps(run.response, ensure_ascii=False, indent=2))
-        if not run.ok:
-            out.beside("\n".join([out.err_style.status(run.outcome or "failed", where, _tui.duration(run.ms))]
-                                 + _tui.journal(out.err_style, run.logs)) + "\n")
+              more: Sequence[str] = ()) -> int:
+    """One run, as the person lives it: who spoke, what the bot answered, then the state and the logs."""
+    if getattr(args, "raw", False):
+        # What travels to Technas, and nothing else: already data, whatever --json says.
+        print(out._clean(json.dumps(run.response, ensure_ascii=False, indent=2)), file=out._stdout)
         return 0 if run.ok else 1
-    lines = _played(out, event, run, where, memory)
-    if not run.ok:
-        lines.append(f"{out.style.dim('fix:')} read the last line above, correct the code, run the same command again.")
-    out.say("\n".join(lines), run)
+    style = out.style
+    lines = _tui.said(style, event) + _tui.answer(style, run.response)
+    lines.append(style.status(run.outcome or ("ok" if run.ok else "failed"), where,
+                              style.dim(_tui.duration(run.ms)) if run.ms is not None else ""))
+    if run.logs:
+        lines += [style.dim("logs:")] + _tui.journal(style, run.logs)
+    out.say("\n".join(lines + list(more)), run)
     return 0 if run.ok else 1
 
 
@@ -316,49 +307,48 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
         else:
             event["state"] = _memory(root).get(sender) or {}
     run = run_local(root, event, secrets=secrets)
-    memory = None
+    more = []
     if conversation and run.ok and isinstance(run.response, dict) and "etat" in run.response:
         kept = run.response["etat"]
         _remember(root, sender, kept)
-        memory = (f"memory kept in {root / CACHE_DIR / _STATE_FILE}: {_tui.summary(kept)} (start over: --state '{{}}')"
-                  if kept else "memory of the conversation: forgotten")
-    return _show_run(out, args, event, run, "local", memory)
+        more.append(out.style.dim(f"memory kept in {root / CACHE_DIR / _STATE_FILE} for the next run (start over: --state '{{}}')"
+                                  if kept else "memory of the conversation: forgotten"))
+    if not run.ok:
+        more.append(f"{out.style.bold('fix:')} read the last line above, correct the code, run the same command again.")
+    return _show_run(out, args, event, run, "local", more)
 
 
 def _chat(args: argparse.Namespace, out: _Out) -> int:
     """A conversation with the bot of a folder, on this machine: write, pick a button, read the memory
     and the logs in the margin, until Ctrl-C."""
     if not out.interactive:
-        return out.fail("not_a_terminal", "technas chat is a conversation you type in a terminal, and this is not one.",
-                        fix="From a script or an agent, play one message at a time: technas run <folder> --message \"…\".")
+        return out.fail("not_a_terminal", "`technas chat` is a live conversation: it needs a terminal, on the input and on "
+                        "the output, and no --json.",
+                        fix=f"Play one message instead: technas run {args.directory} --message \"…\" (add --json for a program).")
     style, root, sender, who = out.style, Path(args.directory), args.sender, args.sender_name
     secrets = _test_secrets(args, out)
-    name = _functions.read_manifest(root)["nom"]            # a folder that does not load says so before the first word
-    margin = "      " + style.sign("rule")
-    out.show("\n".join([_tui.header(style, __version__),
-                        f"Talking to {style.bold(name)} on this machine: no key, no deploy.",
-                        style.dim("Write a message, then Enter. /reset forgets the conversation. Ctrl-C leaves."), "", ""]))
+    manifest = _functions.read_manifest(root)               # a folder that does not load says so before the first word
+    out.show("\n".join([style.state(style.bold("Technas chat"), style.bold(manifest["nom"]), "on this machine, nothing is sent"),
+                        style.dim("Write a message and press enter. /reset forgets the memory, Ctrl-C leaves."), "", ""]))
     state: Dict[str, Any] = _memory(root).get(sender) or {}
-    if state:
-        out.show(style.dim(f"{margin}memory  {_tui.summary(state)}") + "\n")
-    live = _tui.Live(style, out.show, out.beside)
+    live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
+    turns = 0
     try:
         while True:
             choice: Optional[str] = None
-            text = ""
+            text, begun = "", ""
             if pending and out.keys is not None:
-                picked = _tui.select(style, out.show, out.stdin, out.keys, "", [title for _, title in pending],
-                                     inline=True, escape=True)
+                picked, begun = _tui.select(style, out.show, out.stdin, out.keys, "", [title for _, title in pending], who=who)
                 if picked is not None:
-                    choice, text = pending[picked]
-                    out.show(_tui.person(style, who, _tui.buttons(style, [text])) + "\n")
+                    choice, text = pending[picked]          # as WhatsApp sends a button: its title as the text, its id as the choice
             if choice is None:
-                out.show(_tui.person(style, who, ""))
+                out.show(_tui.person(style, who, begun))
                 line = _tui.read_line(out.stdin)
                 if line is None:
+                    out.show("\n")
                     break
-                text = line.strip()
+                text = (begun + line).strip()
                 if not text:
                     continue
                 if text in ("/quit", "/exit"):
@@ -366,43 +356,51 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                 if text == "/reset":
                     state, pending = {}, []
                     _remember(root, sender, None)
-                    out.show(style.dim(f"{margin}memory  forgotten") + "\n")
+                    out.show("\n".join(_tui.margin(style, [style.state("memory", "forgotten")])) + "\n")
                     continue
-                if pending and text.isdigit() and 1 <= int(text) <= len(pending):
+                if pending and out.keys is None and text.isdigit() and 1 <= int(text) <= len(pending):
                     choice, text = pending[int(text) - 1]       # no keys to read one by one: the number of the button
-            with live.step("…", transient=True):
+            with live.step(f"{_tui.BOT} is writing", transient=True):
                 run = run_local(root, message_event(text, sender, who, choice=choice, state=state), secrets=secrets)
-            lines = _tui.answer(style, run.response) if run.response is not None else []
-            lines.append(f"{style.dim(margin)}{style.status(run.outcome or ('ok' if run.ok else 'failed'), _tui.duration(run.ms))}")
-            pending = []
-            if run.ok and isinstance(run.response, dict):
-                if "etat" in run.response:
-                    state = dict(run.response["etat"] or {})
-                    _remember(root, sender, state)
-                    lines.append(style.dim(f"{margin}memory  {_tui.summary(state) if state else 'forgotten'}"))
-                pending = _tui.offered(run.response)
-                if pending and out.keys is None:
-                    lines.append(style.dim(f"{margin}to pick a button, write its number (1 to {len(pending)})"))
-            lines += _tui.journal(style, run.logs, margin + "log     ")
-            out.show("\n".join(lines) + "\n")
+            turns += 1
+            kept = isinstance(run.response, dict) and "etat" in run.response
+            lines = _tui.answer(style, run.response)
+            # The memory goes to the margin with the logs: what the person reads stays on its own.
+            aside = [_tui.strip(lines.pop())] if kept else []
+            aside += [style.state("log", line) for line in run.logs.splitlines() if line]
+            lines += _tui.margin(style, aside)
+            rule = f"  {style.dim(style.sign('rule'))} "
+            lines.append(rule + style.status(run.outcome or ("ok" if run.ok else "failed"),
+                                             style.dim(_tui.duration(run.ms)) if run.ms is not None else ""))
+            if not run.ok:
+                lines.append(rule + style.yellow(f"{style.sign('warning')} the person would receive the fallback: "
+                                                 f"{manifest.get('repli') or 'the default sentence of Technas'}"))
+            pending = _tui.offered(run.response) if run.ok else []
+            if run.ok and kept:
+                state = dict(run.response["etat"] or {})
+                _remember(root, sender, state)
+            if pending and out.keys is None:
+                lines += _tui.margin(style, [f"to pick a button, write its number (1 to {len(pending)})"])
+            out.show("\n".join(lines + [""]) + "\n")
     except (KeyboardInterrupt, EOFError):
-        pass
-    out.show("\n" + style.dim(f"Left. The memory of the conversation is kept in {root / CACHE_DIR / _STATE_FILE}.") + "\n")
+        out.show("\n")
+    out.show(style.dim(style.state("Conversation over", f"{turns} message{'' if turns == 1 else 's'}",
+                                   f"next: technas check {args.directory}")) + "\n")
     return 0
 
 
-def _size(count: int) -> str:
-    return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
+_size = _functions._size
 
-
-#: The steps of check and deploy, as the person reads them.
-_STEPS = {"read": "Read the bot", "install": "Install the packages", "pack": "Pack", "send": "Send and put in service",
-          "key": "Store the key"}
+#: The steps of check, deploy and upgrade, as the person reads them.
+_STEPS = {"read": "Read the bot", "install": "Install the packages", "pack": "Pack", "send": "Send", "serve": "Put in service",
+          "key": "Store the key", "latest": "Read the latest version", "upgrade": "Install with pip"}
 #: One of these ends a deploy. Never with --json, never with TECHNAS_PLAIN=1.
-_CLOSING = ("Live. Somebody is about to say hello.", "In service. The kettle can go on.",
-            "Shipped. Your bot never sleeps, you may.", "It answers now, even on Sundays.",
-            "Deployed. No server was harmed.", "Out there. Go and write to it.",
-            "Done. That was the hard part, the rest is conversation.")
+_CLOSING = ("It is live. WhatsApp will not know what hit it.",
+            "In service. Go write it a message, it gets lonely.",
+            "Shipped. The bot says thanks, in under three seconds.",
+            "Deployed. No server was harmed: there was none to mind.",
+            "Up and answering. You may now take the credit.",
+            "Live. If it misbehaves: technas rollback, and nobody saw a thing.")
 
 
 class _Steps(_functions._Watch):
@@ -410,7 +408,7 @@ class _Steps(_functions._Watch):
 
     def __init__(self, out: _Out) -> None:
         self._out = out
-        self._live = _tui.Live(out.style, out.show, out.beside)
+        self._live = _tui.Live(out.style, out.show)
         self._step: Optional[_tui.Step] = None
 
     @contextlib.contextmanager
@@ -426,23 +424,42 @@ class _Steps(_functions._Watch):
         if self._step is not None:
             self._step.note(text)
 
-    def detail(self, text: str) -> None:
+    def detail(self, *parts: str) -> None:
         if self._step is not None:
-            self._step.detail(text)
+            style = self._out.style
+            # The first part of what was read is the name of the bot: a name is bold.
+            first = style.bold(parts[0]) if len(parts) > 1 and parts[0] else (parts[0] if parts else "")
+            self._step.detail(style.state(first, *parts[1:]))
+
+    def untimed(self) -> None:
+        if self._step is not None:
+            self._step.timed = False
 
     def weigh(self, size: int, files: int) -> None:
         style = self._out.style
-        self.detail(f"{_tui.bar(style, size, MAX_ARCHIVE_BYTES)} {_size(size)} of {_size(MAX_ARCHIVE_BYTES)}"
-                    f"{style.sign('dot')}{files} files")
+        if self._step is not None:
+            self._step.detail(style.state(f"{_tui.bar(style, size, MAX_ARCHIVE_BYTES)} {_size(size)} of {_size(MAX_ARCHIVE_BYTES)}",
+                                          f"{files} files"))
+
+    def shown(self) -> None:
+        """The command worked: the steps held (when nothing could be redrawn) are written now."""
+        self._live.flush()
 
 
-def _watch(out: _Out) -> _functions._Watch:
-    return _functions._Watch() if out.as_json else _Steps(out)
+class _Silent(_functions._Watch):
+    def shown(self) -> None:
+        pass
+
+
+def _watch(out: _Out) -> Any:
+    return _Silent() if out.as_json else _Steps(out)
 
 
 def _check(args: argparse.Namespace, out: _Out) -> int:
     style = out.style
-    found = _functions._check(args.directory, not args.no_cache, _watch(out))
+    watch = _watch(out)
+    found = _functions._check(args.directory, not args.no_cache, watch)
+    watch.shown()
     manifest = found.manifest
     tools = [f"{tool['nom']}({', '.join((tool.get('parametres') or {}).get('properties') or {})})"
              for tool in manifest.get("outils") or []]
@@ -455,10 +472,10 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
             ("fallback", manifest.get("repli") or "the default sentence of Technas"),
             ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
              else "technas.bot only (Bot(…, sdk=True) adds ctx.technas)"),
-            ("archive", f"{found.files} files, {_size(found.size)} of {_size(10 * 1024 * 1024)}")]
-    lines = ["", f"{style.bold(manifest['nom'])} {style.green('is ready to deploy.')} Nothing was sent."] + _tui.table(style, rows)
+            ("archive", f"{found.files} files, {_size(found.size)} of {_size(MAX_ARCHIVE_BYTES)}")]
+    lines = ["", f"{style.done()} {style.bold(manifest['nom'])} is ready to deploy. Nothing was sent."] + _tui.table(style, rows)
     lines += [f"{style.warning()} {warning}" for warning in found.warnings]
-    lines.append(f"{style.dim('Next:')} {style.bold('technas deploy ' + args.directory)}")
+    lines.append(style.dim(f"Next: technas deploy {args.directory}"))
     out.say("\n".join(lines), {"ok": True, "manifest": manifest, "archive": {"bytes": found.size, "files": found.files},
                                "sdk": found.sdk, "warnings": found.warnings})
     return 0
@@ -470,37 +487,48 @@ def _guide_command(args: argparse.Namespace, out: _Out) -> int:
     return 0
 
 
-#: The commands of the help, by what the person is doing.
-GROUPS: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = (
-    ("Write", (("init", "create a bot to start from (--more: every case, commented, with its tests)"),
-               ("guide", "the whole guide, offline: classes, commands, limits, errors"),
-               ("mcp", "serve these commands to a coding agent"),
-               ("upgrade", "install the latest technas"))),
-    ("Try", (("run", "play one message on this machine: no key, no deploy"),
-             ("chat", "talk with the bot on this machine: write, pick a button, until Ctrl-C"),
-             ("check", "verify everything deploy verifies, and send nothing"))),
-    ("Ship", (("deploy", "put the bot of a folder in service, as a new version"),
-              ("secrets", "set, unset or list what the code reads with ctx.secret"),
-              ("rollback", "put an earlier version back in service"),
-              ("remove", "delete a bot, its versions and its secrets"))),
-    ("Watch", (("list", "your bots in service"),
-               ("versions", "the versions kept for a bot, and the one in service"),
-               ("logs", "the last runs of a bot (--follow: as they come)"),
-               ("invoke", "run the version in service once, as WhatsApp would"))),
+#: The commands of the help, by what one does with them: (name and arguments, what it does).
+GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
+    ("Write", "on this machine, no secret", (
+        ("guide", "the whole guide: steps, classes, commands, limits, errors"),
+        ("init [directory] [--runtime node|python] [--name NAME] [--more]",
+         "create technas.json and a bot (never replaces a file); --more: every case, commented.\n"
+         "Without argument, on a terminal: it asks"),
+        ("mcp", "serve these commands to a coding agent, as an MCP server"))),
+    ("Try", "on this machine, no secret (invoke: the version in service)", (
+        ("run [directory] --message \"42\"",
+         "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)"),
+        ("chat [directory]", "talk to the bot here, live: write, pick a button, see its memory and its journal"),
+        ("check [directory]", "everything deploy checks, without sending"),
+        ("invoke <name> --message \"42\"",
+         "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>')"))),
+    ("Ship", f"at Technas, with {SECRET_ENVS[0]}", (
+        ("deploy [directory]", "put the code of a folder in service, as a new version"),
+        ("secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"),
+        ("secrets unset <name> <KEY>", "remove a secret"),
+        ("secrets list <name>", "the names of the secrets (never their values)"),
+        ("rollback <name> [version]", "put an earlier version back in service (default: the previous one)"),
+        ("remove <name>", "delete a bot, its versions and its secrets"))),
+    ("Watch", f"at Technas, with {SECRET_ENVS[0]}", (
+        ("list", "your bots"),
+        ("versions <name>", "the versions kept for a bot"),
+        ("logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"),
+        ("upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"))),
 )
-_HELP_OPTIONS = (("--json", "print the result as JSON, for a program"),
-                 ("--no-color", "no colour (also NO_COLOR=1; TECHNAS_PLAIN=1: no colour, nothing that moves, no joke)"),
-                 ("--version", "print the version"),
-                 ("--help", "this page; after a command: its options and its examples"))
-_HELP_EXAMPLES = ("technas init my_bot", f"technas init --more                      the complete model, in {COMPLETE_MODEL}/",
-                  "technas run my_bot --message \"42\"", "technas chat my_bot", "technas check my_bot",
+_HELP_EXAMPLES = ("technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"",
                   "technas deploy my_bot", "technas logs my_bot --follow")
+_HELP_OPTIONS = (("--json", "print data as JSON (errors too): never coloured"),
+                 ("--no-color", "no colour (also: NO_COLOR, TERM=dumb, CI, or an output that is not a terminal)"),
+                 ("--version", "print the version"),
+                 ("-h, --help", "print this help; after a command, its options and examples: technas run --help"))
+
+
+def _help_text(style: _tui.Style) -> str:
+    return "\n".join(_tui.help_page(style, __version__, GROUPS, _HELP_OPTIONS, _HELP_EXAMPLES))
 
 
 def _help(out: _Out) -> int:
-    lead = ["New here? Run `technas guide`: everything, offline, from the empty folder to the rollback."]
-    foot = [f"The secret is read from {SECRET_ENVS[0]}. Pilot: access opens on request."]
-    print("\n".join(_tui.help_page(out.style, __version__, lead, GROUPS, _HELP_OPTIONS, _HELP_EXAMPLES, foot)), file=out._stdout)
+    print(_help_text(out.style), file=out._stdout)
     return 0
 
 
@@ -508,17 +536,20 @@ def _help(out: _Out) -> int:
 
 def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     style = out.style
-    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, _watch(out))
-    rows = [("version", f"v{fn.version}" if fn.version is not None else "no version"), ("runtime", fn.runtime or "-"),
-            ("events", ", ".join(fn.events) or "-"), ("tools", ", ".join(fn.tools) or "none"),
-            ("secrets", ", ".join(fn.secrets) or "none")]
-    lines = ["", f"{style.bold(fn.name)} {style.green('is in service.')}"] + _tui.table(style, rows)
+    watch = _watch(out)
+    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, watch)
+    watch.shown()
+    rows = ([("events", ", ".join(fn.events))] if fn.events else []) + ([("tools", ", ".join(fn.tools))] if fn.tools else [])
+    if fn.timeout_s is not None:
+        rows.append(("timeout", f"{fn.timeout_s:g} s"))
+    deployed = style.state(style.bold(fn.name), f"v{fn.version}" if fn.version is not None else "no version", fn.runtime or "-")
+    lines = ["", f"{style.done()} Deployed {deployed}"] + (_tui.table(style, rows) if rows else [])
     if sdk and KEY_SECRET in fn.secrets:
         lines.append(f"{KEY_SECRET} stored as a secret of this bot, so ctx.technas works")
     elif sdk:
         lines.append(f"{style.warning()} {KEY_SECRET} is not a secret of this bot yet, and ctx.technas needs it: "
                      f"technas secrets set {fn.name} {KEY_SECRET}")
-    lines.append(f"{style.dim('Try it:')} {style.bold('technas invoke ' + fn.name + ' --message \"42\"')}")
+    lines.append("Try it: " + style.bold(f"technas invoke {fn.name} --message \"42\""))
     closing = _tui.closing(style, _CLOSING)
     if closing:
         lines.append(closing)
@@ -528,13 +559,13 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 
 def _list(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     found = functions.list()
-    out.say("\n".join(_summary(fn) for fn in found) or "No function yet. Start with: technas init", found)
+    out.say("\n".join(_summary(fn, out.style) for fn in found) or "No function yet. Start with: technas init", found)
     return 0
 
 
 def _versions(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     fn = functions.get(args.name)
-    lines = [f"v{v.version}  {_when(v.created_at)}  {(v.digest or '-')[:12]}{'  in service' if v.active else ''}"
+    lines = [f"v{v.version}  {_when(v.created_at)}  {(v.digest or '-')[:12]}{'  ' + out.style.green('in service') if v.active else ''}"
              for v in fn.versions]
     out.say("\n".join(lines) or f"{fn.name} has no version", fn.versions)
     return 0
@@ -542,13 +573,13 @@ def _versions(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 
 def _rollback(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     fn = functions.rollback(args.name, args.version)
-    out.say(f"{fn.name} is back on v{fn.version}", fn)
+    out.say(f"{out.style.bold(fn.name)} is back on v{fn.version}", fn)
     return 0
 
 
 def _remove(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     removed = functions.remove(args.name)
-    out.say(f"Removed {args.name}", {"removed": removed})
+    out.say(f"Removed {out.style.bold(args.name)}", {"removed": removed})
     return 0
 
 
@@ -588,7 +619,7 @@ FOLLOW_EVERY = 2.0
 
 def _log_block(style: _tui.Style, log: Any) -> str:
     head = (f"{style.dim(_when(log.at))}  v{log.version}  {log.event or '-'}  {style.outcome(log.outcome or '-')}  "
-            f"{log.ms if log.ms is not None else '-'} ms")
+            + style.dim(f"{log.ms if log.ms is not None else '-'} ms"))
     return head + "".join(f"\n{line}" for line in _tui.journal(style, log.lines))
 
 
@@ -603,7 +634,6 @@ def _logs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 def _follow(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     """The runs as they come, the oldest first, until Ctrl-C. With --json: one run per line."""
     style, seen, first = out.style, set(), True
-    out.show(style.dim(f"Following {args.name}: a look every {FOLLOW_EVERY:g} s, Ctrl-C to stop.") + "\n")
     try:
         while True:
             for log in reversed(functions.logs(args.name, args.n)):
@@ -615,8 +645,8 @@ def _follow(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
                     print(out._clean(json.dumps(_plain(log), ensure_ascii=False)), file=out._stdout, flush=True)
                 else:
                     out.show(_log_block(style, log) + "\n")
-            if first and not seen:
-                out.show(style.dim(f"{args.name} has not run yet.") + "\n")
+            if first:
+                out.beside(out.err_style.dim(f"Watching {args.name}: read again every {FOLLOW_EVERY:g} s. Ctrl-C stops.") + "\n")
             first = False
             out.sleep(FOLLOW_EVERY)
     except KeyboardInterrupt:
@@ -672,7 +702,8 @@ def _parser() -> argparse.ArgumentParser:
                          help="the number of the person, digits only (default 22890000000)")
         sub.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
         sub.add_argument("--raw", action="store_true",
-                         help="print only what the code answered, as JSON (--json: the whole run, with outcome and logs)")
+                         help="print only what the code answered, as JSON, with or without --json (without --raw, --json prints "
+                              "the whole run, with outcome and logs)")
 
     guide = add(commands, "guide", "print the whole guide, offline: classes, commands, limits, errors and what to do",
                 ["technas guide", "technas guide --json"])
@@ -770,9 +801,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _upgrade(args: argparse.Namespace, out: _Out) -> int:
-    live = _tui.Live(out.style, out.show, out.beside)
-    with live.step("Looking for the latest version", transient=True):
+    live = _tui.Live(out.style, out.show)                    # steps in a terminal only: elsewhere the lines of 0.6.0
+    with live.step(_STEPS["latest"]) as step:
         found = _update.latest(_update.UPGRADE_TIMEOUT)
+        step.detail(_update.show(found) if found is not None else "")
     if found is None:
         return out.fail("update_check", "The latest version could not be read from GitHub.",
                         fix="Check your connection and run the same command again. By hand: pip install --upgrade "
@@ -786,9 +818,10 @@ def _upgrade(args: argparse.Namespace, out: _Out) -> int:
     if args.check:
         out.say(f"technas {_update.show(found)} is available (you have {__version__}).\nUpdate: technas upgrade", result)
         return 0
-    with live.step(f"Installing technas {_update.show(found)}", transient=True) as step:
-        step.note("pip is working")
+    with live.step(_STEPS["upgrade"]) as step:
+        step.note(f"pip install technas {_update.show(found)}")
         done = _update.pip_upgrade(found)
+        step.detail(f"technas {_update.show(found)}")
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
         return out.fail("upgrade_failed", f"pip could not install technas {_update.show(found)}: "
@@ -837,11 +870,11 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         out.hide(os.environ.get(name))
     parser = _parser()
     try:
-        if [a for a in arguments if a not in ("--json", "--no-color")] in ([], ["--help"], ["-h"]):
+        if [a for a in arguments if a not in ("--json", "--no-color")] in (["--help"], ["-h"]):
             return _help(out)
         args = parser.parse_args(arguments)
         if args.command is None or (args.command == "secrets" and args.action is None):
-            raise _Usage("a command is missing. Start with: technas guide")
+            raise _Usage("a command is missing. Try: technas --help (or: technas guide)")
         if args.command in _LOCAL:
             return _LOCAL[args.command](args, out)
         if args.command == "mcp":
@@ -860,6 +893,9 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         command = next((a for a in arguments if not a.startswith("-")), None)
         known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
+        if not arguments:
+            # `technas` alone: the help follows, where the error went.
+            out.beside("\n" + _help_text(out.err_style) + "\n")
         return 2
     except FunctionsError as error:
         return out.fail(error.code, error.message, error.defects, fix=_guide.remedy(error.code, error.status))

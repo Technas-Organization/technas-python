@@ -282,8 +282,8 @@ Cinq choses à savoir avant d'écrire :
   seul texte avec un saut de ligne : `Reply.text("A\nB")`. Un `Reply` ne change jamais : chaque appel
   en rend un nouveau.
 - **Un bot peut tenir sur plusieurs fichiers et dossiers** : tout le dossier est emballé. Posez un
-  dossier à côté de `bot.py` et importez-le (`from boutique.commandes import tracking_url`) ; pour
-  Node, importez vos fichiers par un chemin relatif (`import { x } from "./boutique/commandes.mjs"`).
+  dossier à côté de `bot.py` et importez-le (`from boutique.livraison import delivery_fees`) ; pour
+  Node, importez vos fichiers par un chemin relatif (`import { deliveryFees } from "./boutique/livraison.mjs"`).
   `technas init --more` le montre, dans un bot nommé `mon_bot_exhaustif`.
 
 Les essais ne demandent ni clé ni réseau :

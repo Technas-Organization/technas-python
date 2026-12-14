@@ -67,23 +67,25 @@ def test_run_shows_the_person_the_messages_a_link_then_the_status_line(tmp_path)
     assert (code, err) == (0, "") and lines[:4] == ["Awa › 42", "Bot › Commande 42 : en préparation.", "Bot › Suivre ma commande",
                                                     "      [Ouvrir] https://example.com/c/42"]
     assert lines[4].startswith("ok · local · ") and lines[4].endswith(" ms") and "{" not in out
+    assert lines[5:] == []                                         # this bot logs nothing: no title either
 
 
 def test_run_shows_the_choices_as_buttons_and_the_memory_in_one_line(tmp_path):
     root = _bot(tmp_path, "--more")
+    kept = f"memory kept in {root / '.technas' / 'state.json'} for the next run (start over: --state '{{}}')"
     code, out, _, _ = _run(["run", str(root), "--message", "livraison"])
-    assert code == 0 and "Bot › Quel est le numéro de la commande à livrer ?" in out.splitlines()
-    assert f"memory kept in {root / '.technas' / 'state.json'}: step=waiting_number (start over: --state '{{}}')" in out.splitlines()
+    lines = out.splitlines()
+    assert code == 0 and lines[:3] == ["Test › livraison", "Bot › Quel est le numéro de la commande à livrer ?", "memory · step=waiting_number"]
+    assert lines[3].startswith("ok · local · ") and lines[4:] == ["logs:", "  message from 22890000000 livraison", kept]
     code, out, _, _ = _run(["run", str(root), "--message", "42"])
-    assert out.splitlines()[:3] == ["Test › 42", "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]"]
-    assert "step=waiting_confirmation, order=42" in out
+    assert out.splitlines()[:4] == ["Test › 42", "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
+                                    "memory · step=waiting_confirmation, order=42"]
     code, out, _, _ = _run(["run", str(root), "--choice", "oui"])
-    assert out.splitlines()[:2] == ["Test › [ oui ]", "Bot › C'est noté : la commande 42 part en livraison."]
-    assert "memory of the conversation: forgotten" in out.splitlines()
+    lines = out.splitlines()
+    assert lines[:3] == ["Test › [ oui ]", "Bot › C'est noté : la commande 42 part en livraison.", "memory · forgotten"]
+    assert lines[-1] == "memory of the conversation: forgotten" and "logs:" not in lines      # this handler logs nothing
     code, out, _, _ = _run(["run", str(root), "--message", "conseiller"])
-    assert "      ! handed over to a person of your team" in out.splitlines()
-    # The logs of the code come last, set back.
-    assert out.splitlines()[-1].startswith("  message from 22890000000")
+    assert "      handed over to a person of your team" in out.splitlines()
 
 
 def test_run_shows_the_result_of_a_tool_as_key_and_value(tmp_path):
@@ -92,12 +94,14 @@ def test_run_shows_the_result_of_a_tool_as_key_and_value(tmp_path):
     assert code == 0 and out.splitlines()[:3] == ["AI › etat_commande(numero=42)", "  numero: 42", "  etat: en préparation"]
 
 
-def test_run_raw_prints_the_answer_of_the_code_alone_and_json_the_whole_run(tmp_path):
+def test_run_raw_prints_the_answer_of_the_code_alone_whatever_json_says(tmp_path):
     root = _bot(tmp_path)
     code, out, err, _ = _run(["run", str(root), "--tool", "etat_commande", "--arg", "numero=42", "--raw"])
     assert (code, err) == (0, "") and json.loads(out) == {"contenu": {"numero": "42", "etat": "en préparation"}}
     assert out == json.dumps(json.loads(out), ensure_ascii=False, indent=2) + "\n"
-    code, out, _, _ = _run(["run", str(root), "--message", "42", "--raw", "--json"])
+    # What travels to Technas, and nothing else: already data, with or without --json.
+    assert _run(["run", str(root), "--tool", "etat_commande", "--arg", "numero=42", "--raw", "--json"])[1] == out
+    code, out, _, _ = _run(["run", str(root), "--message", "42", "--json"])
     assert list(json.loads(out)) == ["ok", "outcome", "version", "ms", "response", "logs"]
 
 
@@ -118,15 +122,16 @@ def test_invoke_reads_as_a_conversation_and_a_failed_run_says_so(tmp_path):
               "response": {"actions": [{"type": "choix", "texte": "On vous livre ?", "options": [{"id": "oui", "titre": "Oui"}]}],
                            "etat": {"order": "42"}}}
     code, out, _, _ = _run(["invoke", NAME, "--message", "livraison"], lambda _r: httpx.Response(200, json=answer))
-    assert code == 0 and out.splitlines() == ["Test › livraison", "Bot › On vous livre ?", "      [ Oui ]", "memory kept: order=42",
+    assert code == 0 and out.splitlines() == ["Test › livraison", "Bot › On vous livre ?", "      [ Oui ]", "memory · order=42",
                                               "ok · v3 · 470 ms"]
     code, out, _, _ = _run(["invoke", NAME, "--message", "x", "--raw"], lambda _r: httpx.Response(200, json=answer))
     assert code == 0 and json.loads(out) == answer["response"]
     crash = {"ok": False, "outcome": "crash", "version": 3, "ms": 9, "response": None, "logs": "KeyError: 'numero'"}
     code, out, _, _ = _run(["invoke", NAME, "--message", "42"], lambda _r: httpx.Response(200, json=crash), terminal=True)
-    assert code == 1 and "\x1b[31mcrash\x1b[0m" in out and "KeyError" in out and "fix:" in _tui.strip(out)
+    assert code == 1 and "\x1b[31mcrash\x1b[0m" in out
+    assert _tui.strip(out).splitlines() == ["Test › 42", "crash · v3 · 9 ms", "logs:", "  KeyError: 'numero'"]
     code, out, err, _ = _run(["invoke", NAME, "--message", "42", "--raw"], lambda _r: httpx.Response(200, json=crash))
-    assert (code, out) == (1, "") and "crash · v3 · 9 ms" in err and "KeyError" in err
+    assert (code, out, err) == (1, "null\n", "")
 
 
 # ── check and deploy: live steps, a table, a closing sentence ────────────────────────────────
@@ -136,22 +141,27 @@ def test_check_shows_each_step_then_the_table_and_what_to_run_next(tmp_path):
     code, out, err, seen = _run(["check", str(root)])
     lines = out.splitlines()
     assert (code, err, seen) == (0, "", [])
-    assert lines[0].startswith(f"✓ Read the bot  {NAME} (python, bot.py)  ") and lines[0].endswith(" ms")
-    assert lines[1].startswith("✓ Install the packages  nothing to install  ")
-    assert lines[2].startswith("✓ Pack  █░░░░░░░ ") and " KB of 10.0 MB · 5 files  " in lines[2]
-    assert lines[3:5] == ["", f"{NAME} is ready to deploy. Nothing was sent."]
+    assert lines[0].startswith(f"✓ Read the bot · {NAME} · python (bot.py) · ") and lines[0].endswith(" ms")
+    assert lines[1] == "✓ Install the packages · none to install"
+    assert lines[2].startswith("✓ Pack · █░░░░░░░ ") and " KB of 10.0 MB · 5 files · " in lines[2] and lines[2].endswith(" ms")
+    assert lines[3:5] == ["", f"✓ {NAME} is ready to deploy. Nothing was sent."]
+    assert [line.split()[0] for line in lines[5:14]] == ["runtime", "events", "tools", "timeout", "network", "clock", "fallback", "sdk", "archive"]
     assert "  runtime   python (bot.py)" in lines and lines[-1] == f"Next: technas deploy {root}"
+    code, coloured, _, _ = _run(["check", str(root)], terminal=True)
+    assert f"\x1b[32m✓\x1b[0m \x1b[1m{NAME}\x1b[0m is ready to deploy." in coloured and "⠋ Read the bot" in coloured
 
 
 def test_check_names_the_packages_it_installs(tmp_path):
     root = _bot(tmp_path)
     (root / "requirements.txt").write_text("petitpaquet==1.0\n", encoding="utf-8")
     code, out, _, _ = _run(["check", str(root)])
-    assert code == 0 and [l for l in out.splitlines() if l.startswith("✓ Install the packages  petitpaquet  ")]
+    assert code == 0 and [l for l in out.splitlines() if l.startswith("✓ Install the packages · petitpaquet · ")]
+    code, out, _, _ = _run(["check", str(root)])
+    assert [l for l in out.splitlines() if l.startswith("✓ Install the packages · petitpaquet (kept from the last time) · ")]
     # In a terminal the name passes by while pip works, then the same line stays.
     code, out, _, _ = _run(["check", str(root), "--no-cache"], terminal=True)
     assert code == 0 and "⠋" in out and "\r\x1b[2K" in out
-    assert [l for l in _tui.strip(out).replace("\r", "\n").splitlines() if l.startswith("✓ Install the packages  petitpaquet  ")]
+    assert [l for l in _tui.strip(out).replace("\r", "\n").splitlines() if l.startswith("✓ Install the packages · petitpaquet · ")]
 
 
 def test_pip_says_the_names_as_they_come(tmp_path):
@@ -170,14 +180,20 @@ def test_pip_says_the_names_as_they_come(tmp_path):
     assert not list((root / ".technas" / "deps").glob("*.log"))
 
 
-def test_a_step_that_fails_stays_in_red_with_what_to_do_just_below(tmp_path):
+def test_a_step_that_fails_stays_in_red_in_a_terminal_and_writes_nothing_elsewhere(tmp_path):
     root = _bot(tmp_path)
     (root / "requirements.txt").write_text("nexistepas==1.0\n", encoding="utf-8")
     code, out, err, _ = _run(["check", str(root)], terminal=True)
     plain = _tui.strip(err).splitlines()
-    assert code == 1 and "\x1b[31mInstall the packages\x1b[0m" in err
-    assert plain[0] == "✗ Install the packages" and plain[1].startswith("error: invalid_function:") and plain[-1].startswith("fix: ")
-    assert "✓ Read the bot" in _tui.strip(out) and "ready to deploy" not in out
+    assert code == 1 and plain[0].startswith("error: invalid_function:") and plain[-1].startswith("fix: ")
+    drawn = _tui.strip(out).replace("\r", "\n").splitlines()
+    assert [l for l in drawn if l.startswith("✓ Read the bot · ")] and [l for l in drawn if l.startswith("✗ Install the packages · ")]
+    assert "\x1b[31m✗\x1b[0m Install the packages" in out and "ready to deploy" not in out
+    # Out of a terminal a command that fails writes its error and nothing else, as in 0.6.0.
+    code, out, err, _ = _run(["check", str(root)])
+    assert (code, out) == (1, "") and err.startswith("error: invalid_function:") and "✗" not in err
+    code, out, err, _ = _run(["deploy", str(root)])
+    assert (code, out) == (1, "") and err.startswith("error: invalid_function:")
 
 
 def test_check_and_deploy_with_json_draw_no_step(tmp_path):
@@ -193,11 +209,11 @@ def test_deploy_shows_its_steps_a_table_and_ends_with_a_sentence_that_changes(tm
     code, out, err, seen = _run(["deploy", str(root)])
     lines = out.splitlines()
     assert (code, err, len(seen)) == (0, "", 1)
-    assert [line.split("  ")[0] for line in lines[:4]] == ["✓ Read the bot", "✓ Install the packages", "✓ Pack", "✓ Send and put in service"]
-    assert "  v3  " in lines[3] and lines[4:6] == ["", f"{NAME} is in service."]
-    assert lines[6:11] == ["  version   v3", "  runtime   python", "  events    whatsapp.message, connector.tool",
-                           "  tools     etat_commande", "  secrets   CLE_API"]
-    assert lines[11:] == [f'Try it: technas invoke {NAME} --message "42"', "Shipped. Your bot never sleeps, you may."]
+    assert [line.split(" · ")[0] for line in lines[:5]] == ["✓ Read the bot", "✓ Install the packages", "✓ Pack", "✓ Send", "✓ Put in service"]
+    assert " KB · " in lines[3] and lines[3].endswith(" ms") and lines[4] == "✓ Put in service · v3"
+    assert lines[5:7] == ["", f"✓ Deployed {NAME} · v3 · python"]
+    assert lines[7:10] == ["  events    whatsapp.message, connector.tool", "  tools     etat_commande", "  timeout   3 s"]
+    assert lines[10:] == [f'Try it: technas invoke {NAME} --message "42"', "Shipped. The bot says thanks, in under three seconds."]
     monkeypatch.setenv("TECHNAS_PLAIN", "1")
     code, out, _, _ = _run(["deploy", str(root)])
     assert out.splitlines()[-1] == f'Try it: technas invoke {NAME} --message "42"'
@@ -217,28 +233,45 @@ def test_the_closing_sentence_varies_and_never_comes_with_json(tmp_path):
 def test_deploy_draws_the_step_of_the_key_and_never_its_value(tmp_path):
     root = _bot(tmp_path, "--more")
     code, out, _, seen = _run(["deploy", str(root)])
-    assert code == 0 and len(seen) == 2 and [l for l in out.splitlines() if l.startswith("✓ Store the key  TECHNAS_SECRET  ")]
+    assert code == 0 and len(seen) == 2 and [l for l in out.splitlines() if l.startswith("✓ Store the key · TECHNAS_SECRET, for ctx.technas · ")]
     assert SECRET not in out and "whsec" not in out
 
 
 # ── the help ─────────────────────────────────────────────────────────────────────────────────
 
-def test_technas_alone_and_help_print_the_same_page_with_the_commands_by_group():
+def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_followed_by_it():
     from technas.cli import GROUPS, _parser
     import argparse
 
-    code, out, err, _ = _run([])
-    assert (code, err) == (0, "") and _run(["--help"])[1] == out == _run(["-h"])[1]
+    import technas
+
+    code, out, err, _ = _run(["--help"])
+    assert (code, err) == (0, "") and _run(["-h"])[1] == out
     lines = out.splitlines()
-    assert lines[0].startswith("Technas · hosted WhatsApp bots · ") and "technas guide" in lines[1]
-    assert [line for line in lines if line in ("Write", "Try", "Ship", "Watch")] == ["Write", "Try", "Ship", "Watch"]
-    assert "Examples" in lines and '  technas run my_bot --message "42"' in lines and "\x1b" not in out
-    # Every command of the command line is in one group, once.
+    assert lines[0] == f"Technas {technas.__version__} · host the code of your WhatsApp bot · New here? Run: technas guide"
+    assert lines[1] == "usage: technas [--json] [--no-color] <command>"
+    assert [line.split("  ")[0] for line in lines if line[:1].isupper() and "  " in line] == ["Write", "Try", "Ship", "Watch"]
+    assert "Write  on this machine, no secret" in lines and "Ship  at Technas, with TECHNAS_SECRET" in lines
+    assert "  guide                           the whole guide: steps, classes, commands, limits, errors" in lines
+    assert "  init [directory] [--runtime node|python] [--name NAME] [--more]" in lines
+    assert "                                  Without argument, on a terminal: it asks" in lines
+    assert "  logs <name> [-n 20] [--follow]  the last runs of a bot; --follow keeps watching" in lines
+    assert lines[lines.index("Examples") + 1:lines.index("Examples") + 6] == [
+        "  technas init my_bot --more", "  technas chat my_bot", '  technas run my_bot --message "42"', "  technas deploy my_bot",
+        "  technas logs my_bot --follow"]
+    assert lines.index("Examples") < lines.index("Options") and lines[-1].startswith("  -h, --help   print this help") and "\x1b" not in out
+    # Every command of the command line is in one group.
     known = next(a for a in _parser()._actions if isinstance(a, argparse._SubParsersAction)).choices
-    grouped = [name for _, commands in GROUPS for name, _ in commands]
-    assert sorted(grouped) == sorted(known) and len(set(grouped)) == len(grouped)
+    grouped = {usage.split(" ")[0] for _, _, commands in GROUPS for usage, _ in commands}
+    assert grouped == set(known)
     code, coloured, _, _ = _run(["--help"], terminal=True)
     assert "\x1b[1mWrite\x1b[0m" in coloured and _tui.strip(coloured) == out
+    # `technas` alone: a wrong command line (2), then the help, where the error went.
+    code, alone, err, _ = _run([])
+    assert (code, alone) == (2, "") and err.startswith("error: usage: a command is missing. Try: technas --help (or: technas guide)\n")
+    assert err.endswith("\n" + out)
+    code, alone, err, _ = _run(["--json"])
+    assert code == 2 and json.loads(err)["error"]["code"] == "usage"
 
 
 # ── init ─────────────────────────────────────────────────────────────────────────────────────
@@ -247,26 +280,32 @@ def test_init_shows_a_header_the_tree_of_the_files_and_the_next_commands_in_a_li
     root = tmp_path / "essai"
     code, out, err, _ = _run(["init", str(root)])
     lines = out.splitlines()
-    assert (code, err) == (0, "") and lines[0].startswith("Technas · hosted WhatsApp bots · ") and lines[1] == ""
-    assert lines[2:6] == [f"{root}/", "├── technas.json", "├── bot.py", "└── .gitignore"]
-    assert lines[6:] == ["", "╭─ Next", f'│  Try it here  technas run {root} --message "42"', f"│  Talk to it   technas chat {root}",
-                         f"│  Check it     technas check {root}", f"│  Deploy it    technas deploy {root}",
-                         "│  Everything   technas guide", "╰─"]
+    assert (code, err) == (0, "") and lines[:2] == ["Technas · bot essai · python", ""]
+    assert lines[2:6] == [f"{root}/", "├─ technas.json", "├─ bot.py", "└─ .gitignore"]
+    assert lines[6:] == ["", "Next", f'│ Try it here: technas run {root} --message "42"', f"│ Talk to it:  technas chat {root}",
+                         f"│ Check it:    technas check {root}", f"│ Deploy it:   technas deploy {root}", "│ Everything:  technas guide"]
     code, out, _, _ = _run(["init", str(root)])
-    assert code == 0 and "├── bot.py  kept (already there)" in out.splitlines() and "Next" not in out
-    assert out.splitlines()[-1] == "Nothing to write: every file was already there."
+    assert code == 0 and "├─ bot.py   kept (already there)" in out.splitlines() and "Next" not in out
+    code, out, _, _ = _run(["init", str(tmp_path / "tout"), "--more"])
+    lines = out.splitlines()
+    assert lines[0] == "Technas · bot tout · python, the complete model"
+    assert f'│ Try it here: technas run {tmp_path / "tout"} --message "livraison"' in lines
+    assert "│ Its tests:   python test_bot.py   (in the folder)" in lines
+    code, out, _, _ = _run(["init", str(tmp_path / "nn"), "--runtime", "node", "--more"])
+    assert out.splitlines()[0] == "Technas · bot nn · node, the complete model" and "│ Its tests:   node --test   (in the folder, with technas installed in the project)" in out
 
 
 def test_init_alone_in_a_terminal_asks_the_name_the_language_and_the_model(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    code, out, err, _ = _run(["init"], terminal=True, typed="Pas Un Nom\nstock\n", keys=["down", "enter", "down", "enter"])
+    code, out, err, _ = _run(["init"], terminal=True, typed="Pas Un Nom\nstock\n", keys=["right", "enter", "right", "enter"])
     plain = _tui.strip(out)
-    assert (code, err) == (0, "") and "Name of the bot (my_bot)" in plain and "a lowercase letter" in plain
-    assert "✓ Language  node" in plain and "✓ Model  complete: every case, commented, with its tests" in plain
+    assert (code, err) == (0, "") and plain.startswith("Technas · a new bot\n? Name of the bot (my_bot) ") and "! a lowercase letter" in plain
+    assert "✓ Name of the bot · stock" in plain and "✓ Language · node" in plain and "✓ Model · complete" in plain
+    assert "? Language  [▸python ]  [ node ]  (arrows, then enter)" in plain and "? Model  [ simple ]  [▸complete ]" in plain
     root = tmp_path / "stock"
     assert json.loads((root / "technas.json").read_text(encoding="utf-8")) == {"runtime": "node", "entree": "bot.mjs"}
     assert (root / "bot.test.mjs").is_file() and 'new Bot("stock"' in (root / "bot.mjs").read_text(encoding="utf-8")
-    assert "technas run stock" in plain and plain.count("hosted WhatsApp bots") == 1
+    assert "technas run stock" in plain and "Technas · bot" not in plain          # the header of the questions stands for it
     # Enter three times: every default.
     code, out, _, _ = _run(["init"], terminal=True, typed="\n", keys=["enter", "enter"])
     assert code == 0 and sorted(p.name for p in (tmp_path / "my_bot").iterdir()) == [".gitignore", "bot.py", "technas.json"]
@@ -337,21 +376,18 @@ def test_logs_follow_looks_every_two_seconds_and_prints_each_new_run_once_until_
 
     first, second = _log(1797000100, "ok", "un"), _log(1797000110, "crash", "deux")
     code, out, err, seen = _run(["logs", NAME, "--follow"], _logs([first], [second, first], [second, first]), sleep=sleep)
-    assert (code, err, waits, len(seen)) == (0, "", [2.0, 2.0, 2.0], 3)
-    assert out.splitlines() == [f"Following {NAME}: a look every 2 s, Ctrl-C to stop.",
-                                "2026-12-11 14:41:40Z  v3  whatsapp.message  ok  12 ms", "  un",
+    assert (code, waits, len(seen)) == (0, [2.0, 2.0, 2.0], 3)
+    assert err == f"Watching {NAME}: read again every 2 s. Ctrl-C stops.\n"
+    assert out.splitlines() == ["2026-12-11 14:41:40Z  v3  whatsapp.message  ok  12 ms", "  un",
                                 "2026-12-11 14:41:50Z  v3  whatsapp.message  crash  12 ms", "  deux"]
     waits.clear()
-    code, out, _, _ = _run(["logs", NAME, "-f", "--json"], _logs([first], [second, first]), sleep=sleep)
-    assert code == 0 and [json.loads(line)["lines"] for line in out.splitlines()] == ["un", "deux"]
-    waits.clear()
-    code, out, _, _ = _run(["logs", NAME, "--follow"], _logs([]), sleep=sleep)
-    assert code == 0 and out.splitlines()[1] == f"{NAME} has not run yet."
+    code, out, err, _ = _run(["logs", NAME, "-f", "--json"], _logs([first], [second, first]), sleep=sleep)
+    assert (code, err) == (0, "") and [json.loads(line)["lines"] for line in out.splitlines()] == ["un", "deux"]
 
 
 # ── upgrade and guide ────────────────────────────────────────────────────────────────────────
 
-def test_upgrade_shows_a_live_line_in_a_terminal_and_the_same_sentence_everywhere(tmp_path, monkeypatch):
+def test_upgrade_shows_its_steps_in_a_terminal_and_the_same_sentence_everywhere(tmp_path, monkeypatch):
     import subprocess
     import time
 
@@ -367,8 +403,9 @@ def test_upgrade_shows_a_live_line_in_a_terminal_and_the_same_sentence_everywher
     code, plain, err, _ = _run(["upgrade"])
     assert (code, err) == (0, "") and plain == f"technas 99.1.0 is installed (you had {technas.__version__}).\n"
     code, out, _, _ = _run(["upgrade"], terminal=True)
-    assert "Looking for the latest version" in out and "⠋" in out and "Installing technas 99.1.0" in out
-    assert _tui.strip(out).replace("\r", "\n").splitlines()[-1] == plain.strip()
+    drawn = _tui.strip(out).replace("\r", "\n").splitlines()
+    assert "⠋ Read the latest version" in drawn and [l for l in drawn if l.startswith("✓ Read the latest version · 99.1.0 · ")]
+    assert [l for l in drawn if l.startswith("✓ Install with pip · technas 99.1.0 · ")] and drawn[-1] == plain.strip()
 
 
 def test_guide_in_a_terminal_has_bold_titles_and_dim_code_and_the_same_text():
@@ -386,21 +423,28 @@ def test_chat_is_a_conversation_typed_with_buttons_picked_at_the_keyboard_and_a_
                                 keys=["enter", "right", "enter"])
     plain = _tui.strip(out).replace("\r", "\n")
     assert (code, err, seen) == (0, "", [])
-    for said in (f"Talking to {NAME} on this machine: no key, no deploy.", "Bot › Quel est le numéro de la commande à livrer ?",
-                 "      │ memory  step=waiting_number", "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
-                 "Awa › [ Oui, livrez-moi ]", "Bot › C'est noté : la commande 42 part en livraison.", "      │ memory  forgotten",
-                 "Awa › [ Non merci ]", "Bot › Très bien, la commande vous attend en boutique.", "      │ log     message from 22890000000 livraison"):
+    assert plain.startswith(f"Technas chat · {NAME} · on this machine, nothing is sent\n"
+                            "Write a message and press enter. /reset forgets the memory, Ctrl-C leaves.\n\n")
+    for said in ("Bot › Quel est le numéro de la commande à livrer ?", "  │ memory · step=waiting_number",
+                 "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
+                 "Awa › [▸Oui, livrez-moi ]  [ Non merci ]  (arrows, enter; or write)", "Awa › [ Oui, livrez-moi ]",
+                 "Bot › C'est noté : la commande 42 part en livraison.", "  │ memory · forgotten",
+                 "Awa › [ Oui, livrez-moi ]  [▸Non merci ]  (arrows, enter; or write)", "Awa › [ Non merci ]",
+                 "Bot › Très bien, la commande vous attend en boutique.", "  │ log · message from 22890000000 livraison", "⠋ Bot is writing"):
         assert said in plain, said
-    assert [line for line in plain.splitlines() if line.startswith("      │ ok · ") and line.endswith(" ms")]
+    assert [line for line in plain.splitlines() if line.startswith("  │ ok · ") and line.endswith(" ms")]
+    assert plain.splitlines()[-1] == f"Conversation over · 6 messages · next: technas check {root}"
     assert json.loads((root / ".technas" / "state.json").read_text(encoding="utf-8")) == {}
 
 
-def test_chat_escape_lets_the_person_write_instead_of_picking_and_reset_forgets(tmp_path):
+def test_chat_lets_the_person_write_instead_of_picking_and_reset_forgets(tmp_path):
     root = _bot(tmp_path, "--more")
-    code, out, _, _ = _run(["chat", str(root)], terminal=True, typed="livraison\n42\nbonjour\n/reset\nlivraison\n/quit\njamais lu\n",
-                           keys=["escape", "escape"])
+    # Buttons are offered twice: Escape the first time, the first letter of a message the second.
+    code, out, _, _ = _run(["chat", str(root)], terminal=True, typed="livraison\n42\nbonjour\n/reset\nlivraison\n42\nonjour\n/reset\nlivraison\n/quit\njamais lu\n",
+                           keys=["escape", "b"])
     plain = _tui.strip(out)
-    assert code == 0 and "      │ memory  forgotten" in plain and "jamais lu" not in plain
+    assert code == 0 and "  │ memory · forgotten" in plain and "jamais lu" not in plain
+    assert plain.count("  │ log · message from 22890000000 bonjour") == 2            # « b », then « onjour »: one message
     assert json.loads((root / ".technas" / "state.json").read_text(encoding="utf-8")) == {"22890000000": {"step": "waiting_number"}}
 
 
@@ -409,13 +453,13 @@ def test_chat_without_keys_to_read_one_by_one_takes_the_number_of_the_button(tmp
     root = _bot(tmp_path, "--more")
     code, out, _, _ = _run(["chat", str(root)], terminal=True, typed="livraison\n42\n2\n")
     assert code == 0 and "\x1b" not in out and "\r" not in out
-    assert "      │ to pick a button, write its number (1 to 2)" in out and "Bot › Très bien, la commande vous attend en boutique." in out
+    assert "  │ to pick a button, write its number (1 to 2)" in out and "Bot › Très bien, la commande vous attend en boutique." in out
 
 
 def test_chat_out_of_a_terminal_is_refused_with_what_to_do_instead(tmp_path):
     root = _bot(tmp_path)
     code, out, err, _ = _run(["chat", str(root)], typed="42\n")
-    assert (code, out) == (1, "") and err.startswith("error: not_a_terminal:") and "technas run <folder> --message" in err
+    assert (code, out) == (1, "") and err.startswith("error: not_a_terminal:") and f"technas run {root} --message" in err
     code, out, err, _ = _run(["chat", str(root), "--json"], terminal=True, typed="42\n")
     assert code == 1 and json.loads(err)["error"]["code"] == "not_a_terminal"
 
@@ -435,7 +479,8 @@ handle = bot.handle
     code, out, _, _ = _run(["chat", str(root), "--secret", "CLE_API=valeur-de-test"], terminal=True, typed="0\n1\n")
     plain = _tui.strip(out)
     assert code == 0 and "valeur-de-test" not in out and "the key is ***" in plain
-    assert "      │ crash · " in plain and "ZeroDivisionError" in plain and "Bot › 1" in plain
+    assert "  │ crash" in plain.splitlines() and "ZeroDivisionError" in plain and "Bot › 1" in plain
+    assert "  │ ! the person would receive the fallback: the default sentence of Technas" in plain
 
 
 # ── the complete model, read by a beginner ───────────────────────────────────────────────────
@@ -478,13 +523,13 @@ def test_the_complete_model_is_several_files_and_they_travel_in_the_archive(tmp_
     from technas.functions import pack
 
     root = _bot(tmp_path, "--more")
-    assert (root / "boutique" / "__init__.py").is_file() and "def tracking_url(" in (root / "boutique" / "commandes.py").read_text(encoding="utf-8")
-    assert "from boutique.commandes import" in (root / "bot.py").read_text(encoding="utf-8")
+    assert (root / "boutique" / "__init__.py").is_file() and "def delivery_fees(" in (root / "boutique" / "livraison.py").read_text(encoding="utf-8")
+    assert "from boutique.livraison import" in (root / "bot.py").read_text(encoding="utf-8")
     code, out, _, _ = _run(["init", str(tmp_path / "autre"), "--more"])
-    assert out.splitlines()[2:10] == [f"{tmp_path / 'autre'}/", "├── technas.json", "├── bot.py", "├── boutique/",
-                                      "│   ├── __init__.py", "│   └── commandes.py", "├── test_bot.py", "├── requirements.txt"]
+    assert out.splitlines()[2:10] == [f"{tmp_path / 'autre'}/", "├─ technas.json", "├─ bot.py", "├─ boutique/",
+                                      "│  ├─ __init__.py", "│  └─ livraison.py", "├─ test_bot.py", "├─ requirements.txt"]
     names = zipfile.ZipFile(_io.BytesIO(pack(root))).namelist()
-    assert "boutique/__init__.py" in names and "boutique/commandes.py" in names
+    assert "boutique/__init__.py" in names and "boutique/livraison.py" in names
     code, out, _, _ = _run(["run", str(root), "--tool", "frais_livraison", "--arg", "ville=Lomé", "--arg", "colis=3"])
     assert code == 0 and "  frais: 3000" in out.splitlines()          # computed in the second file
 
@@ -506,7 +551,7 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
     for said in ("you create ANOTHER bot", "never see it", "how long one answer may take, in seconds: you choose, from 1 to 30",
                  "the most you can choose is 6, for the whole bot (messages included)", "Timezone.AFRICA_LOME", "Language.FR",
                  "Timezone.offset(hours=1)", "follows summer time", "Each .text(…) is a separate WhatsApp message",
-                 "gives back a NEW Reply", "from boutique.commandes import", "relative path", "mon_bot_exhaustif", "technas chat",
+                 "gives back a NEW Reply", "from boutique.livraison import", "relative path", "mon_bot_exhaustif", "technas chat",
                  "--follow", "--raw", "NO_COLOR", "TECHNAS_PLAIN", "FORCE_COLOR"):
         assert said in out, said
     assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
@@ -519,7 +564,7 @@ def test_the_docs_follow_0_6_1(name):
     text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
     for said in ("Timezone.AFRICA_LOME", "Timezone.EUROPE_PARIS", "Timezone.offset(hours=1)", "Language.FR", "mon_bot_exhaustif",
                  "technas chat", "--follow", "--raw", "NO_COLOR", "TECHNAS_PLAIN", "FORCE_COLOR", "--no-color",
-                 "from boutique.commandes import" if name != "llms.txt" else "plusieurs fichiers", 'Reply.text("A\\nB")'):
+                 "from boutique.livraison import" if name != "llms.txt" else "plusieurs fichiers", 'Reply.text("A\\nB")'):
         assert said in text, f"{name}: {said}"
     for gone in ('timezone="Africa/Lome"', 'language="fr", network', "mon_bot_more"):
         assert gone not in text, f"{name}: {gone}"

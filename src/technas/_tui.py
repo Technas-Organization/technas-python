@@ -10,9 +10,13 @@ Everything is written by hand on the standard library: ANSI sequences, and the k
 #   failed          ✗  (red)
 #   warning         !  (yellow)
 #   status line     parts joined by " · "              ok · v3 · 41 ms
-#   a person        Test › text
-#   a link          [Button] https://…
-#   choices         [ Title ]  [ Title ]
+#   a person        Test › text                         the bot answers as  Bot › text, a tool call is  AI › name(args)
+#   a link          [Button] https://…                  on its own line, under the text of the bot
+#   choices         [ Title ]  [ Title ]                under the question; the one picked: [▸Title ]
+#   memory          memory · step=…, order=42           or: memory · forgotten
+#   a step          ✓ Label · detail · 212 ms           out of a terminal: written only when the command worked
+#   a tree          ├─ file   └─ file   │  (inside a folder)
+#   a frame         a title, then each line behind "│ "
 #   live indicator  braille, one frame after the other  ⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏
 #   bar             ████░░░░
 #   ANSI codes      green 32, red 31, yellow 33, dim 2, bold 1, reset 0
@@ -23,7 +27,7 @@ Everything is written by hand on the standard library: ANSI sequences, and the k
 # When colours are cut, in this order:
 #   1. --json                      always: its output does not change by one byte
 #   2. TECHNAS_PLAIN=1             no colour, no animation, no closing joke
-#   3. --no-color, NO_COLOR        no colour
+#   3. NO_COLOR, --no-color        no colour
 #   4. FORCE_COLOR=1               colours even when the output is not a terminal (never animation)
 #   5. TERM=dumb, CI, not a terminal   no colour
 # Animation and questions need a real terminal, whatever the colours. Out of a terminal nothing
@@ -48,13 +52,12 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 #: What is drawn when the terminal cannot show the real signs (an old Windows console).
 _SIGNS = {"done": "✓", "failed": "✗", "warning": "!", "dot": " · ", "says": "›", "full": "█", "empty": "░",
-          "tee": "├── ", "end": "└── ", "pipe": "│   ", "top": "╭─ ", "side": "│  ", "bottom": "╰─", "rule": "│ "}
+          "tee": "├─ ", "end": "└─ ", "pipe": "│  ", "rule": "│", "picked": "▸"}
 _PLAIN_SIGNS = {"done": "ok", "failed": "x", "warning": "!", "dot": " - ", "says": ">", "full": "#", "empty": ".",
-                "tee": "|-- ", "end": "`-- ", "pipe": "|   ", "top": "+- ", "side": "|  ", "bottom": "+-", "rule": "| "}
+                "tee": "|- ", "end": "`- ", "pipe": "|  ", "rule": "|", "picked": ">"}
 
 #: How the outcome of a run is coloured.
-_OUTCOME = {"ok": GREEN, "crash": RED, "timeout": RED, "memory": RED, "invalid_response": RED, "failed": RED,
-            "unavailable": YELLOW, "suspended": YELLOW}
+_OUTCOME = {"ok": GREEN, "crash": RED, "timeout": RED, "failed": RED}
 
 
 def strip(text: str) -> str:
@@ -163,18 +166,22 @@ class Style:
         return self.yellow(self.sign("warning"))
 
     def outcome(self, word: str) -> str:
-        code = _OUTCOME.get(word)
-        return self.paint(word, code) if code else word
+        """ok green, crash and timeout red, everything else yellow."""
+        return self.paint(word, _OUTCOME.get(word, YELLOW))
 
-    def status(self, outcome: str, *parts: str) -> str:
-        """``ok · v3 · 41 ms``: the outcome in its colour, the rest dim."""
-        return self.outcome(outcome) + "".join(self.dim(self.sign("dot") + part) for part in parts if part)
+    def state(self, *parts: Optional[str]) -> str:
+        """The parts of a state, joined: ``ok · v1 · 470 ms``. Empty parts are left out."""
+        return self.sign("dot").join(part for part in parts if part)
+
+    def status(self, outcome: str, *parts: Optional[str]) -> str:
+        """``ok · v3 · 41 ms``: the outcome in its colour, then where it ran and how long."""
+        return self.state(self.outcome(outcome), *parts)
 
 
 def duration(ms: Optional[float]) -> str:
     if ms is None:
         return "- ms"
-    return f"{int(ms)} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+    return f"{int(ms + 0.5)} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
 
 
 def bar(style: Style, part: float, whole: float, width: int = BAR_WIDTH) -> str:
@@ -186,7 +193,7 @@ def bar(style: Style, part: float, whole: float, width: int = BAR_WIDTH) -> str:
 
 def table(style: Style, rows: Sequence[Tuple[str, str]]) -> List[str]:
     """Aligned rows: the label dim, the value as it is."""
-    width = max([len(label) for label, _ in rows] + [8]) + 1
+    width = max([len(label) for label, _ in rows] + [9])
     return [f"  {style.dim(label.ljust(width))} {value}" for label, value in rows]
 
 
@@ -207,41 +214,40 @@ def tree(style: Style, root: str, files: Sequence[Tuple[str, str]]) -> List[str]
             last = index == len(items) - 1
             branch = style.dim(prefix + style.sign("end" if last else "tee"))
             if isinstance(value, dict):
-                lines.append(branch + style.bold(name))
-                walk(value, prefix + ("    " if last else style.sign("pipe")))
+                lines.append(branch + name)
+                walk(value, prefix + ("   " if last else style.sign("pipe")))
             else:
-                lines.append(branch + name + (style.dim("  " + value) if value else ""))
+                lines.append(branch + name + (f"   {style.dim(value)}" if value else ""))
 
     walk(nested, "")
     return lines
 
 
-def box(style: Style, title: str, rows: Sequence[Tuple[str, str]]) -> List[str]:
-    """A light frame around the commands to run next: (what it does, the command)."""
-    width = max([len(label) for label, _ in rows] + [0]) + 2
-    lines = [style.dim(style.sign("top")) + style.bold(title)]
-    lines += [style.dim(style.sign("side")) + style.dim(label.ljust(width)) + style.bold(command) for label, command in rows]
-    return lines + [style.dim(style.sign("bottom"))]
+def box(style: Style, title: str, lines: Sequence[str]) -> List[str]:
+    """A light frame: a title, then each line behind a thin rule. No box around."""
+    return [style.bold(title)] + [f"{style.dim(style.sign('rule'))} {line}" for line in lines]
 
 
-def header(style: Style, version: str) -> str:
-    """The short brand line above the help and ``init``."""
-    return style.bold("Technas") + style.dim(f"{style.sign('dot')}hosted WhatsApp bots{style.sign('dot')}{version}")
-
-
-def help_page(style: Style, version: str, lead: Sequence[str], groups: Sequence[Tuple[str, Sequence[Tuple[str, str]]]],
-              options: Sequence[Tuple[str, str]], examples: Sequence[str], foot: Sequence[str]) -> List[str]:
-    """The page of ``technas`` and ``technas --help``: a header, the commands by group, examples."""
-    width = max(len(name) for _, commands in groups for name, _ in commands) + 2
-    lines = [header(style, version), *lead, "", f"{style.bold('Usage')}  technas <command> [options]"
-             + style.dim("     one command: technas <command> --help")]
-    for title, commands in groups:
-        lines += ["", style.bold(title)]
-        lines += [f"  {style.green(name.ljust(width))}{summary}" for name, summary in commands]
-    lines += ["", style.bold("Options")]
-    lines += [f"  {flag.ljust(max(len(f) for f, _ in options) + 2)}{style.dim(text)}" for flag, text in options]
-    lines += ["", style.bold("Examples")] + [f"  {style.dim(example)}" for example in examples]
-    return lines + ["", *(style.dim(line) for line in foot)]
+def help_page(style: Style, version: str, groups: Sequence[Tuple[str, str, Sequence[Tuple[str, str]]]],
+              options: Sequence[Tuple[str, str]], examples: Sequence[str]) -> List[str]:
+    """The page of ``technas --help``: a short header, the commands by group, examples, options."""
+    columns = 30
+    lines = [style.state(f"{style.bold('Technas')} {version}", "host the code of your WhatsApp bot", "New here? Run: technas guide"),
+             f"{style.bold('usage:')} technas [--json] [--no-color] <command>",
+             style.dim("Everything offline: technas guide (`technas guide --json` for a program or a coding agent). "
+                       "Pilot: access opens on request.")]
+    for title, where, commands in groups:
+        lines += ["", f"{style.bold(title)}  {style.dim(where)}"]
+        for usage, text in commands:
+            first, *more = text.split("\n")
+            wide = len(usage) > columns
+            # The name of the command in bold: one word, two for `secrets set`.
+            name = " ".join(usage.split(" ")[:2 if usage.startswith("secrets ") else 1])
+            lines.append(f"  {style.bold(name)}{usage[len(name):]}" + ("" if wide else f"{' ' * (columns - len(usage))}  {first}"))
+            lines += [f"  {' ' * columns}  {following}" for following in ([first, *more] if wide else more)]
+    lines += ["", style.bold("Examples")] + [style.dim(f"  {example}") for example in examples]
+    lines += ["", style.bold("Options")] + [f"  {flag.ljust(12)} {text}" for flag, text in options]
+    return lines
 
 
 def guide(style: Style, text: str) -> str:
@@ -269,45 +275,54 @@ BOT = "Bot"
 AI = "AI"
 
 
-def _short(value: Any, limit: int = 60) -> str:
+def _short(value: Any, limit: int = 120) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def summary(state: Mapping[str, Any]) -> str:
     """The memory of a conversation in a few words: ``step=waiting_number, order=42``."""
-    return ", ".join(f"{key}={_short(value, 40)}" for key, value in state.items())
+    return _short(", ".join(f"{key}={_short(value, 40)}" for key, value in state.items()))
+
+
+def memory(style: Style, kept: Any) -> str:
+    """The memory of a conversation in one line: ``memory · step=waiting_number, order=42``, or ``memory · forgotten``."""
+    return style.dim(style.state("memory", summary(kept) if isinstance(kept, dict) and kept else "forgotten"))
+
+
+def says(style: Style, who: str, text: Any) -> List[str]:
+    """``Test › text``. The next lines of the same text are aligned under it."""
+    first, *rest = str(text if text is not None else "").splitlines() or [""]
+    under = " " * (len(who) + 3)
+    return [f"{style.bold(who)} {style.dim(style.sign('says'))} {first}"] + [under + line for line in rest]
 
 
 def person(style: Style, name: str, text: str) -> str:
-    """``Test › text``."""
+    """``Test › text``, on one line."""
     return f"{style.bold(name)} {style.dim(style.sign('says'))} {text}"
 
 
 def said(style: Style, event: Mapping[str, Any]) -> List[str]:
     """What came in: a person who writes or picks a button, or the AI that calls a tool."""
     kind = event.get("type")
-    if kind == "whatsapp.message":
-        text = str(event.get("text") or "")
-        if event.get("choice"):
-            text = (text + " " if text else "") + f"[ {event['choice']} ]"
-        return [person(style, str(event.get("name") or "Test"), text)]
     if kind == "connector.tool":
         arguments = event.get("arguments") if isinstance(event.get("arguments"), dict) else {}
-        call = f"{event.get('outil')}({', '.join(f'{key}={_short(value, 40)}' for key, value in arguments.items())})"
-        return [person(style, AI, style.bold(call))]
-    return []
+        return says(style, AI, f"{event.get('outil') or '?'}({', '.join(f'{key}={_short(value, 40)}' for key, value in arguments.items())})")
+    text = str(event.get("text") or "")
+    picked = f"[ {event['choice']} ]" if event.get("choice") is not None else ""
+    return says(style, str(event.get("name") or "Test"), f"{text}  {picked}" if text and picked else text or picked)
 
 
 def buttons(style: Style, titles: Sequence[str], current: Optional[int] = None) -> str:
-    """``[ Title ]  [ Title ]``. ``current``: the one the keyboard is on."""
+    """``[ Title ]  [ Title ]``. ``current``: the one the keyboard is on, drawn ``[▸Title ]``."""
     drawn = []
     for index, title in enumerate(titles):
-        button = f"[ {title} ]"
         if current is None:
-            drawn.append(style.bold(button))
+            drawn.append(style.bold(f"[ {title} ]"))
+        elif index == current:
+            drawn.append(style.bold(f"[{style.sign('picked')}{title} ]"))
         else:
-            drawn.append(style.bold(button) if index == current else style.dim(button))
+            drawn.append(style.dim(f"[ {title} ]"))
     return "  ".join(drawn)
 
 
@@ -316,48 +331,53 @@ def _link(style: Style, link: Mapping[str, Any]) -> str:
 
 
 def answer(style: Style, response: Any) -> List[str]:
-    """What the code answered, as the person lives it: one line per message, links, buttons, hand-off."""
-    label = f"{style.bold(BOT)} {style.dim(style.sign('says'))} "
+    """What the code answered, as the person lives it: one line per message, a link as ``[Button] url``,
+    choices as buttons, a hand-off said, the memory in one dim line; the result of a tool as ``key: value``.
+    An answer in a shape Technas does not know is shown as JSON."""
+    if response is None:
+        return []
     under = " " * (len(BOT) + 3)
+    raw = json.dumps(response, ensure_ascii=False, indent=2).split("\n")
+    if not isinstance(response, dict):
+        return raw
     lines: List[str] = []
 
-    def bubble(text: Any) -> None:
-        for index, line in enumerate(str(text or "").split("\n")):
-            lines.append((label if index == 0 else under) + line)
+    def links(found: Any) -> None:
+        for one in found if isinstance(found, list) else []:
+            if isinstance(one, dict):
+                lines.extend(says(style, BOT, one.get("texte") or "") + [under + _link(style, one)])
 
-    if isinstance(response, dict) and isinstance(response.get("actions"), list):
+    if isinstance(response.get("actions"), list):
         for action in response["actions"]:
             kind = action.get("type") if isinstance(action, dict) else None
             if kind == "texte":
-                bubble(action.get("texte"))
+                lines.extend(says(style, BOT, action.get("texte") or ""))
             elif kind == "lien":
-                bubble(action.get("texte"))
-                lines.append(under + _link(style, action))
+                links([action])
             elif kind == "choix":
-                bubble(action.get("texte"))
-                options = [o for o in action.get("options") or [] if isinstance(o, dict)]
-                lines.append(under + buttons(style, [str(o.get("titre") or "") for o in options]))
+                options = action.get("options") if isinstance(action.get("options"), list) else []
+                titles = [str(o.get("titre") or o.get("id") or "") if isinstance(o, dict) else "" for o in options]
+                lines.extend(says(style, BOT, action.get("texte") or "") + [under + buttons(style, titles)])
             elif kind == "humain":
-                bubble(action.get("texte"))
-                lines.append(under + style.yellow(f"{style.sign('warning')} handed over to a person of your team"))
+                lines.extend(says(style, BOT, action.get("texte") or "") + [under + style.yellow("handed over to a person of your team")])
             else:
-                lines.append(under + json.dumps(action, ensure_ascii=False))
+                return raw
+        if "etat" in response:
+            lines.append(memory(style, response["etat"]))
         return lines
-    if isinstance(response, dict) and "contenu" in response:
+    if "contenu" in response:
         content = response["contenu"]
-        if isinstance(content, dict):
-            lines += [f"  {style.dim(str(key) + ':')} {_short(value, 200)}" for key, value in content.items()]
+        if isinstance(content, str):
+            lines += [f"  {line}" for line in content.splitlines()]
         elif isinstance(content, list):
-            lines += [f"  {style.dim('-')} {_short(item, 200)}" for item in content]
+            lines += [f"  - {_short(item)}" for item in content]
+        elif isinstance(content, dict):
+            lines += [f"  {style.dim(str(key) + ':')} {_short(value)}" for key, value in content.items()]
         else:
-            lines += [f"  {line}" for line in str(content).split("\n")]
-        for link in response.get("liens") or []:
-            if isinstance(link, dict):
-                lines += [f"  {link.get('texte') or ''}", "  " + _link(style, link)]
+            return raw
+        links(response.get("liens"))
         return lines
-    if response is not None:
-        lines += json.dumps(response, ensure_ascii=False, indent=2).split("\n")
-    return lines
+    return raw
 
 
 def offered(response: Any) -> List[Tuple[str, str]]:
@@ -371,7 +391,12 @@ def offered(response: Any) -> List[Tuple[str, str]]:
 
 def journal(style: Style, logs: str, margin: str = "  ") -> List[str]:
     """What the code logged, dim and set back."""
-    return [style.dim(margin + line) for line in logs.splitlines()]
+    return [style.dim(margin + line) for line in logs.splitlines() if line]
+
+
+def margin(style: Style, lines: Sequence[str]) -> List[str]:
+    """Lines in a margin, behind a thin rule: the memory and the logs of a live conversation."""
+    return [f"  {style.dim(style.sign('rule') + ' ' + text)}" for text in lines]
 
 
 # ── Live steps ───────────────────────────────────────────────────────────────────────────────
@@ -383,6 +408,7 @@ class Step:
         self.label = label
         self.passing = ""
         self.kept = ""
+        self.timed = True
 
     def note(self, text: str) -> None:
         self.passing = text
@@ -392,15 +418,23 @@ class Step:
 
 
 class Live:
-    """Steps shown one line each: a live indicator while it runs, then a check and how long it took.
+    """Steps shown one line each: ``✓ label · detail · 212 ms``.
 
-    In a terminal the line moves; elsewhere it is written once, when the step ends. A step that
-    fails stays, in red, on ``fail`` (the error and what to do follow it).
+    In a terminal a live indicator turns while the step runs, and a step that fails stays as
+    ``✗ label`` in red. Elsewhere nothing can be redrawn: the finished lines are held, and ``flush``
+    writes them once the command has worked. A command that fails there writes its error and
+    nothing else, as a program expects.
     """
 
-    def __init__(self, style: Style, write: Callable[[str], None], fail: Callable[[str], None],
-                 clock: Callable[[], float] = time.monotonic) -> None:
-        self._style, self._write, self._fail, self._clock = style, write, fail, clock
+    def __init__(self, style: Style, write: Callable[[str], None], clock: Callable[[], float] = time.monotonic) -> None:
+        self._style, self._write, self._clock = style, write, clock
+        self._held: List[str] = []
+
+    def flush(self) -> None:
+        """Write the lines held while nothing could be redrawn."""
+        held, self._held = self._held, []
+        for line in held:
+            self._write(line)
 
     @contextmanager
     def step(self, label: str, *, transient: bool = False) -> Iterator[Step]:
@@ -412,8 +446,8 @@ class Live:
             def turn() -> None:
                 frame = 0
                 while not stop.is_set():
-                    passing = f"  {step.passing}" if step.passing else ""
-                    self._write(f"\r\x1b[2K{style.green(style.spinner[frame % len(style.spinner)])} {label}{style.dim(passing)}")
+                    passing = style.sign("dot") + style.dim(step.passing) if step.passing else ""
+                    self._write(f"\r\x1b[2K{style.spinner[frame % len(style.spinner)]} {label}{passing}")
                     frame += 1
                     stop.wait(FRAME)
             thread = threading.Thread(target=turn, daemon=True)
@@ -424,23 +458,29 @@ class Live:
             if thread is not None:
                 thread.join()
                 self._write("\r\x1b[2K")
+
+        def took() -> str:
+            return style.dim(duration((self._clock() - start) * 1000))
         try:
             yield step
         except BaseException:
             settle()
-            if not transient:
-                self._fail(f"{style.failed()} {style.red(label)}\n")
+            if style.animate and not transient:
+                self._write(style.state(f"{style.failed()} {label}", took()) + "\n")
             raise
         settle()
         if transient:
             return
-        took = style.dim("  " + duration((self._clock() - start) * 1000))
-        self._write(f"{style.done()} {label}" + (f"  {step.kept}" if step.kept else "") + took + "\n")
+        line = style.state(f"{style.done()} {label}", step.kept, took() if step.timed else "") + "\n"
+        if style.animate:
+            self._write(line)
+        else:
+            self._held.append(line)
 
 
 # ── The keyboard ─────────────────────────────────────────────────────────────────────────────
 
-UP, DOWN, LEFT, RIGHT, ENTER, ESCAPE = "up", "down", "left", "right", "enter", "escape"
+UP, DOWN, LEFT, RIGHT, ENTER, ESCAPE, BACKSPACE = "up", "down", "left", "right", "enter", "escape", "backspace"
 _ARROWS = {"A": UP, "B": DOWN, "C": RIGHT, "D": LEFT}
 
 
@@ -485,6 +525,12 @@ class _PosixKeys(Keys):
                 raise EOFError
             if first == b"\x03":
                 raise KeyboardInterrupt
+            if first in (b"\x7f", b"\x08"):
+                return BACKSPACE
+            # A letter with an accent is several bytes: read them all.
+            lead = first[0]
+            for _ in range(3 if lead >= 0xF0 else 2 if lead >= 0xE0 else 1 if lead >= 0xC0 else 0):
+                first += os.read(self._fd, 1)
             return first.decode("utf-8", "replace")
         finally:
             termios.tcsetattr(self._fd, termios.TCSADRAIN, before)
@@ -503,7 +549,7 @@ class _WindowsKeys(Keys):
             raise KeyboardInterrupt
         if key == "\x1a":
             raise EOFError
-        return {"\r": ENTER, "\n": ENTER, "\x1b": ESCAPE}.get(key, key)
+        return {"\r": ENTER, "\n": ENTER, "\x1b": ESCAPE, "\x08": BACKSPACE}.get(key, key)
 
 
 def keyboard(stdin: Any) -> Optional[Keys]:
@@ -538,62 +584,59 @@ def read_line(stdin: TextIO) -> Optional[str]:
 
 
 def ask(style: Style, write: Callable[[str], None], stdin: TextIO, question: str, default: str) -> str:
-    """A question answered by a line. Nothing typed: the default."""
-    write(f"{style.bold(question)} {style.dim('(' + default + ')')} ")
+    """A question answered by a line: ``? Name of the bot (my_bot) ``. Nothing typed: the default."""
+    write(f"{style.bold('?')} {question} {style.dim('(' + default + ')')} ")
     line = read_line(stdin)
     return (line or "").strip() or default
 
 
-def select(style: Style, write: Callable[[str], None], stdin: TextIO, keys: Optional[Keys], question: str,
-           options: Sequence[str], *, inline: bool = False, escape: bool = False) -> Optional[int]:
-    """One option among a few. With a keyboard: the arrows, then Enter. Without: its number on a line.
+def answered(style: Style, write: Callable[[str], None], question: str, value: str, *, over: bool = False) -> None:
+    """``✓ Question · answer``. ``over``: written over the line just typed (a terminal that redraws)."""
+    write(("\x1b[1A\r\x1b[2K" if over and style.animate else "") + style.state(f"{style.done()} {question}", style.bold(value)) + "\n")
 
-    ``inline``: the options side by side, as buttons. ``escape``: Escape answers ``None``.
+
+def select(style: Style, write: Callable[[str], None], stdin: TextIO, keys: Optional[Keys], question: str,
+           options: Sequence[str], *, who: Optional[str] = None) -> Tuple[Optional[int], str]:
+    """One option among a few, on one line: ``? Language  [▸python ]  [ node ]``. The arrows or tab
+    move, a digit picks, Enter confirms. Without keys to read one by one: its number on a line.
+
+    ``who``: the buttons of a conversation, behind ``Test › ``. There the person may also write:
+    Escape, or the first character typed, answers ``(None, that character)``.
     """
     if keys is None:
         numbered = ", ".join(f"{index + 1} {option}" for index, option in enumerate(options))
-        write(f"{style.bold(question)} {style.dim('(' + numbered + ') [1]')} ")
+        write(f"{style.bold('?')} {question} {style.dim('(' + numbered + ') [1]')} ")
         typed = (read_line(stdin) or "").strip().lower()
         if typed.isdigit() and 1 <= int(typed) <= len(options):
-            return int(typed) - 1
-        return next((index for index, option in enumerate(options) if option.lower() == typed), 0)
+            current = int(typed) - 1
+        else:
+            current = next((index for index, option in enumerate(options) if option.lower() == typed), 0)
+        answered(style, write, question, options[current], over=True)
+        return current, ""
     current = 0
-    hint = style.dim("arrows, then Enter" + (f"{style.sign('dot')}Esc to write instead" if escape else ""))
-
-    def draw() -> List[str]:
-        if inline:
-            return [f"{style.dim(style.sign('says'))} {buttons(style, options, current)}   {hint}"]
-        rows = [f"{style.green(style.sign('says'))} {style.bold(option)}" if index == current else f"  {style.dim(option)}"
-                for index, option in enumerate(options)]
-        return [f"{style.bold(question)}  {hint}"] + rows
-
-    drawn = 0
+    erase = "\r\x1b[2K" if style.animate else ""
+    prompt = f"{style.bold('?')} {question}  " if who is None else f"{style.bold(who)} {style.dim(style.sign('says'))} "
+    hint = style.dim("(arrows, then enter)" if who is None else "(arrows, enter; or write)")
     while True:
         if style.animate:
-            if drawn:
-                write(f"\x1b[{drawn}A")
-            lines = draw()
-            write("".join(f"\r\x1b[2K{line}\n" for line in lines))
-            drawn = len(lines)
+            write(f"{erase}{prompt}{buttons(style, options, current)}  {hint}")
         key = keys.read()
-        if key in (UP, LEFT, "k", "h"):
+        if key in (UP, LEFT):
             current = (current - 1) % len(options)
-        elif key in (DOWN, RIGHT, "j", "l", "\t"):
+        elif key in (DOWN, RIGHT, "\t"):
             current = (current + 1) % len(options)
-        elif key.isdigit() and 1 <= int(key) <= len(options):
+        elif len(key) == 1 and key.isdigit() and 1 <= int(key) <= len(options):
             current = int(key) - 1
-        elif key == ESCAPE and escape:
-            current = -1
-            break
         elif key == ENTER:
             break
-    if style.animate and drawn:
-        write(f"\x1b[{drawn}A" + "\r\x1b[2K\n" * drawn + f"\x1b[{drawn}A")
-    if current < 0:
-        return None
-    if not inline:
-        write(f"{style.done()} {question}  {style.bold(options[current])}\n")
-    return current
+        elif who is not None and (key == ESCAPE or (len(key) == 1 and key.isprintable())):
+            write(erase)
+            return None, "" if key == ESCAPE else key
+    if who is None:
+        write(erase + style.state(f"{style.done()} {question}", style.bold(options[current])) + "\n")
+    else:
+        write(f"{erase}{prompt}{buttons(style, [options[current]])}\n")
+    return current, ""
 
 
 def closing(style: Style, sentences: Sequence[str], pick: Optional[Callable[[Sequence[str]], str]] = None) -> Optional[str]:

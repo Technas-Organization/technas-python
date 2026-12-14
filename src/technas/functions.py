@@ -474,17 +474,24 @@ class _Watch:
 
     @contextlib.contextmanager
     def step(self, key: str) -> Iterator[None]:
-        """One step: ``read``, ``install``, ``pack``, ``send`` or ``key``."""
+        """One step: ``read``, ``install``, ``pack``, ``send``, ``serve`` or ``key``."""
         yield
 
     def note(self, text: str) -> None:
         """Something passing by during the step (the name of a package being installed)."""
 
-    def detail(self, text: str) -> None:
+    def detail(self, *parts: str) -> None:
         """What the step found, kept once it is done."""
+
+    def untimed(self) -> None:
+        """This step took no time worth saying."""
 
     def weigh(self, size: int, files: int) -> None:
         """The archive is packed: its bytes and its files."""
+
+
+def _size(count: int) -> str:
+    return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
 
 
 def _megabytes(size: int) -> str:
@@ -586,12 +593,16 @@ def _build(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
     with watch.step("read"):
         folder = _inspect(root)
         manifest = folder.manifest
-        watch.detail(f"{manifest['nom']} ({manifest['runtime']}, {manifest['entree']})")
+        watch.detail(str(manifest["nom"]), f"{manifest['runtime']} ({manifest['entree']})")
     with watch.step("install"):
+        kept = {path.parent for path in (root / CACHE_DIR / "deps").glob(f"*/{_COMPLETE}")} if cache else set()
         packages = install_packages(root, cache=cache, extra=_sdk_parts()[0] if folder.sdk else (), _watch=watch)
         names = _installed(packages)
-        watch.detail((", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")) if names
-                     else "nothing to install")
+        if names:
+            watch.detail(", ".join(names) + (" (kept from the last time)" if packages in kept else ""))
+        else:
+            watch.detail("none to install")
+            watch.untimed()
     with watch.step("pack"):
         # The packages are in the cache now, whatever `cache` said: they are not installed twice.
         archive = pack(root, cache=True, sdk=folder.sdk)
@@ -957,13 +968,16 @@ class Functions:
         with watch.step("send"):
             function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
                                         {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+            watch.detail(_size(len(packed)))
+        with watch.step("serve"):
             watch.detail(f"v{function.version}" if function.version is not None else "")
+            watch.untimed()
         if folder.sdk and store_key:
             with watch.step("key"):
                 self._key()
                 names = self.secrets.put(function.name, {KEY_SECRET: self.__value or ""})
                 function = dataclasses.replace(function, secrets=names)
-                watch.detail(KEY_SECRET)        # the name, never the value
+                watch.detail(f"{KEY_SECRET}, for ctx.technas")        # the name, never the value
         return function, folder.sdk
 
     def list(self) -> List[Function]:

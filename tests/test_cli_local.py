@@ -68,7 +68,7 @@ def test_init_writes_a_bot_that_passes_check_and_its_own_run(tmp_path):
     assert sorted(p.name for p in root.iterdir()) == [".gitignore", "bot.py", "technas.json"]
     assert ".technas/" in (root / ".gitignore").read_text(encoding="utf-8")
     code, out, err, seen = _run(["check", str(root)])
-    assert (code, err, seen) == (0, "", []) and f"{NAME} is ready to deploy. Nothing was sent." in out.splitlines()
+    assert (code, err, seen) == (0, "", []) and f"✓ {NAME} is ready to deploy. Nothing was sent." in out.splitlines()
     code, out, _, _ = _run(["run", str(root), "--message", "42"])
     assert code == 0 and "Commande 42 : en préparation." in out
 
@@ -238,8 +238,7 @@ def test_check_prints_what_deploy_would_send_and_lists_the_defects(tmp_path):
         assert row in out, row
     (root / "bot.py").write_text("from technas.bot import Bot\nbot = Bot('Mauvais')\nhandle = bot.handle\n", encoding="utf-8")
     code, out, err, seen = _run(["check", str(root)])
-    # 0.6.1: the step that failed stays, just above its error.
-    assert (code, out, seen) == (1, "", []) and err.startswith("✗ Read the bot\nerror: invalid_function:") and "fix:" in err
+    assert (code, out, seen) == (1, "", []) and err.startswith("error: invalid_function:") and "fix:" in err
     code, _, err, _ = _run(["check", str(root), "--json"])
     error = json.loads(err)["error"]
     assert code == 1 and error["code"] == "invalid_function" and error["defects"] and error["fix"]
