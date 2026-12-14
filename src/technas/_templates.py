@@ -833,13 +833,17 @@ function orderState(number) {
 export const handle = bot.handle;
 '''
 
-NODE_MORE = r'''// A complete WhatsApp bot hosted by Technas: one example of every case. Keep what you need.
+NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. Keep what you need.
 //
 //   technas chat .                            talk to it on this machine, live
 //   technas run . --message "livraison"       play one message; the memory is kept between two runs
 //   technas run . --choice oui                play a button
 //   technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
 //   technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
+//   technas run . --media ./photo.jpg --message "Ma facture"      a person sends a file, with its caption
+//   technas run . --message "catalogue"       the bot sends an image and a document
+//   technas run . --location 6.13,1.22        a person shares a place
+//   technas run . --message "Oui" --reply-to wamid.1              a person answers one message in particular
 //   technas run . --call-start                a person calls the number: the greeting
 //   technas run . --call-speech "Où est la commande 42 ?"          one turn of the call
 //   technas run . --call-end --reason silence                     the call is over
@@ -851,7 +855,7 @@ NODE_MORE = r'''// A complete WhatsApp bot hosted by Technas: one example of eve
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, Language, MissingSecret, Model, Reply, Say, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Timezone, ToolResult, t } from "technas/bot";
 
 // A bot may be split over several files and folders: the whole folder travels with it.
 // Import your own files with a relative path and their extension, as here.
@@ -877,10 +881,13 @@ export const NoAnswer = Object.freeze({ Unknown: "unknown", Unavailable: "unavai
 /** The most parcels our AI may quote alone; above, a person of the team writes the quote. */
 export const MOST_PARCELS = 10;
 /** The words a person may write, or say in a call, to reach one part of the bot. */
-const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande" });
+const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande",
+  Catalogue: "catalogue" });
+/** The files the bot sends. Each one is an https address: put your files online first, the bot sends what the address gives. */
+export const Files = Object.freeze({ Catalogue: "https://example.com/catalogue.jpg", Prices: "https://example.com/tarifs.pdf", PricesName: "tarifs.pdf" });
 const HOURS = `Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`;
 const GREETINGS = Object.freeze(["bonjour", "salut", "hello"]);
-const MENU = `Écrivez votre numéro de commande, « ${Word.Delivery} », « ${Word.Hours} », « ${Word.Pay} » ou « ${Word.Adviser} ».`;
+const MENU = `Écrivez votre numéro de commande, « ${Word.Delivery} », « ${Word.Hours} », « ${Word.Catalogue} », « ${Word.Pay} » ou « ${Word.Adviser} ».`;
 
 // ---- The bot ----------------------------------------------------------------------------------------
 
@@ -933,8 +940,36 @@ bot.onMessage(async (message, ctx) => {
     return Reply.choices(`On vous livre la commande ${text} ?`, new Choice(Pick.Yes, "Oui, livrez-moi"), new Choice(Pick.No, "Non merci"));
   }
 
+  // The person sent a file that did not reach the bot: there is no file to read, message.mediaRefused
+  // says why (the MediaRefused names). A file that did come arrives in bot.onMedia, below.
+  if (message.mediaRefused) {
+    return message.mediaRefused === MediaRefused.TooLarge ? "Ce fichier est trop lourd pour moi (16 Mo au plus). Envoyez-en un plus léger."
+      : "Je n'ai pas pu lire ce fichier. Pouvez-vous l'envoyer à nouveau ?";
+  }
+
+  // The person shared a place (the pin of a map): message.location holds where it is.
+  if (message.location) {
+    const { latitude, longitude } = message.location;
+    ctx.log("place", latitude, longitude);
+    return "Merci ! Un livreur vous dit s'il passe par cette adresse.";
+  }
+
+  // The person answered ONE message in particular: message.replyTo.id is the id of that message.
+  // message.replyTo is null when they simply wrote.
+  if (message.replyTo) ctx.log("answers the message", message.replyTo.id);
+
   // One text.
   if (GREETINGS.includes(word)) return `Bonjour ${message.name} ! ${MENU}`;
+
+  // Send files: an image, then a document. Each one is a separate message, 3 files at most in a reply.
+  // caption: the text shown under the file. name: the file name the person sees (a document only).
+  // Also: .audio(address) for a sound (no caption), .video(address, { caption }) for a video.
+  if (word === Word.Catalogue) {
+    const catalogue = Reply.image(Files.Catalogue, { caption: "Notre catalogue du mois." })
+      .document(Files.Prices, { name: Files.PricesName, caption: "Tous nos tarifs." });
+    // The person answered one message in particular: the reply is shown under that same message.
+    return message.replyTo ? catalogue.quote(message.replyTo) : catalogue;
+  }
 
   // First message of the conversation: ask, and remember where we are.
   if (word === Word.Delivery) {
@@ -994,6 +1029,29 @@ bot.onMessage(async (message, ctx) => {
   }
 
   return MENU;
+});
+
+// ---- A person sent a file ---------------------------------------------------------------------------
+// A photo, a voice note, a video, a document, a sticker: this function receives it. message.media is the
+// file, message.text its caption (empty when there is none). Because this function exists, Technas keeps
+// the files people send to this bot (24 hours, then they are erased) and hands them to it; a bot without
+// it receives no file. Play it here:   technas run . --media ./photo.jpg --message "Ma facture"
+
+bot.onMedia(async (message, ctx) => {
+  const { media } = message;
+
+  // media.kind says what it is: MediaKind.Image, Audio, Video, Document or Sticker.
+  // .quote(message) shows the answer as a reply to THAT message: the person sees which one is meant.
+  if (media.kind === MediaKind.Audio) return Reply.text("Je ne sais pas encore écouter un message vocal. Écrivez-moi, je vous réponds.").quote(message);
+
+  // The bytes of the file. Read them NOW: the link of a file lives 15 minutes after the message.
+  // Keep what you need in your own storage; never write media.url in the journal.
+  const data = await media.download();
+  ctx.log("file", media.kind, media.mime, data.length, "bytes");
+
+  const what = media.name ?? "votre fichier";                // a document has a name, a photo has none
+  const about = message.text ? ` (« ${message.text} »)` : "";
+  return Reply.text(`Bien reçu : ${what}, ${Math.ceil(data.length / 1024)} Ko${about}.`).quote(message);
 });
 
 // ---- The person picked a button ---------------------------------------------------------------------
@@ -1196,13 +1254,20 @@ export function deliveryFees(city, { express = false, parcels = 1 } = {}) {
 
 NODE_TEST = r'''// The tests of the bot, on this machine: no network, no key, nothing sent.   node --test
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { CallReason, Detail, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { MediaKind, MediaRefused } from "technas/bot";
+
+import { CallReason, Detail, Files, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
 const SECRETS = { [Secret.OrdersApiKey]: "test" };
+// The id a test gives to the message of the person: what the bot quotes when it answers that message.
+const MESSAGE_ID = "wamid.test";
 
 // The bot calls an API: the tests answer in its place.
 const realFetch = globalThis.fetch;
@@ -1279,6 +1344,48 @@ test("the tools", async () => {
   await assert.rejects(bot.testTool(Tool.DeliveryFees, {}), /`ville` is required/);
 });
 
+test("a person sends a file: the bot reads it, and answers that very message", async () => {
+  // A file of this machine stands for the photo: nothing is downloaded, nothing is sent.
+  const folder = await mkdtemp(join(tmpdir(), "bot-"));
+  try {
+    const photo = join(folder, "photo.jpg");
+    await writeFile(photo, new Uint8Array(2048));
+    const { reply } = await bot.testMedia(photo, { caption: "Ma facture", id: MESSAGE_ID });
+    assert.deepEqual(reply.texts, ["Bien reçu : photo.jpg, 2 Ko (« Ma facture »)."]);
+    assert.equal(reply.quoted, MESSAGE_ID);                              // shown as a reply to the photo
+
+    const voice = join(folder, "note.ogg");
+    await writeFile(voice, new Uint8Array(10));
+    assert.ok((await bot.testMedia(voice)).reply.texts[0].includes("message vocal"));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a file that could not come is said, with the reason", async () => {
+  const heavy = await bot.testMessage("", { mediaRefused: MediaRefused.TooLarge });
+  assert.ok(heavy.reply.texts[0].includes("trop lourd"));
+  const unread = await bot.testMessage("", { mediaRefused: MediaRefused.Unavailable });
+  assert.ok(unread.reply.texts[0].includes("à nouveau"));
+});
+
+test("« catalogue » sends an image, then a document with its name", async () => {
+  const { reply } = await bot.testMessage("catalogue");
+  assert.deepEqual(reply.attachments.map((file) => [file.kind, file.url]), [[MediaKind.Image, Files.Catalogue], [MediaKind.Document, Files.Prices]]);
+  assert.equal(reply.attachments[1].name, Files.PricesName);
+  assert.equal(reply.quoted, null);
+  const answered = await bot.testMessage("catalogue", { replyTo: MESSAGE_ID });   // the person answers one message: the reply quotes it
+  assert.equal(answered.reply.quoted, MESSAGE_ID);
+});
+
+test("a place the person shares, and an answer to one message in particular", async () => {
+  const place = await bot.testMessage("", { location: { latitude: 6.13, longitude: 1.22 } });
+  assert.ok(place.reply.texts[0].startsWith("Merci"));
+  const lines = [];
+  await bot.testMessage("Bonjour", { replyTo: MESSAGE_ID, log: (...parts) => lines.push(parts.join(" ")) });
+  assert.ok(lines.includes(`answers the message ${MESSAGE_ID}`));
+});
+
 test("the second file of the bot is plain code, tested alone", () => {
   assert.equal(deliveryFees("Kpalimé").frais, 1000);
   assert.ok(isOpen({ weekday: 1, hour: 9 }) && !isOpen({ weekday: 7, hour: 9 }));
@@ -1346,6 +1453,7 @@ test("what Technas receives: the events of the handlers, and the instructions", 
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);
+  assert.ok(bot.receivesMedia && manifest.medias);                              // the bot has onMedia: Technas hands it the files
   assert.ok(manifest.delai_s <= 6);                                             // the most for a bot that answers calls
 });
 '''
@@ -1358,7 +1466,7 @@ PACKAGE_JSON = """{{
     "test": "node --test"
   }},
   "dependencies": {{
-    "technas": "^0.7.0"
+    "technas": "^0.8.0"
   }}
 }}
 """
