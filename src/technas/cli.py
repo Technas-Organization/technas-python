@@ -44,7 +44,7 @@ from . import functions as _functions
 from .bot import CALL_REASONS, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, after_reply_event,
-                        before_reply_event, call_end_event, call_speech_event, call_start_event, message_event, run_local,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, message_event, run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
@@ -273,13 +273,13 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
-           "--call-speech \"text\", --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
+           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\"; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
-_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_end", "before_reply", "tool_call",
+_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event")
 
 
@@ -329,7 +329,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
                or args.location is not None)
     given = [name for name, there in (
         ("event", raw is not None), ("message", message), ("tool", args.tool is not None),
-        ("call_start", args.call_start), ("call_speech", args.call_speech is not None), ("call_end", args.call_end),
+        ("call_start", args.call_start), ("call_speech", args.call_speech is not None),
+        ("call_keys", args.call_keys is not None), ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
         ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None)) if there]
     if len(given) != 1:
@@ -342,6 +343,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
     for flag, value in (("--media", args.media), ("--reply-to", args.reply_to), ("--location", args.location)):
         if value is not None and kind != "message":
             raise _Usage(f"{flag} goes with a message a person sends: --message \"text\" {flag} …")
+    if args.keys_end is not None and kind != "call_keys":
+        raise _Usage("--keys-end goes with --call-keys: --call-keys 1234 --keys-end timeout")
     if args.reason is not None:
         reasons = {"call_end": CALL_REASONS, "unknown": UNKNOWN_REASONS}.get(kind)
         if reasons is None:
@@ -363,6 +366,11 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         return call_start_event(args.sender, state=state)
     if kind == "call_speech":
         return call_speech_event(args.call_speech, args.sender, state=state)
+    if kind == "call_keys":
+        try:
+            return call_keys_event(args.call_keys, args.sender, end=args.keys_end or "terminator", state=state)
+        except FunctionsError as error:
+            raise _Usage(f"--call-keys: {error.message}") from None
     if kind == "call_end":
         return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
     if kind == "before_reply":
@@ -545,7 +553,8 @@ def _origins_said(origins: Sequence[str]) -> str:
 def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str, str]) -> int:
     """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
     style = out.style
-    given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_end",
+    given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_keys",
+                               "keys_end", "call_end",
                                "before_reply", "tool_call", "after_reply", "unknown", "data", "origin", "raw", *_WEB_FLAGS)
              if getattr(args, flag, None) not in (None, False)]
     if given:
@@ -820,9 +829,13 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
         tools = len(manifest.get("outils") or [])
         carried = ([f"your {tools} tool{'' if tools == 1 else 's'}"] if tools else []) \
             + (["your instructions"] if manifest.get("consignes") else [])
-        return [("calls", "our AI answers the phone with " + " and ".join(carried))]
+        return [("calls", "our AI answers the phone with " + " and ".join(carried))] \
+            + ([("keypad", "your code answers the keys the caller types (on_call_keys)")]
+               if "call.keys" in (manifest.get("evenements") or []) else [])
+    keypad = [("keypad", "your code answers the keys the caller types (on_call_keys)")] \
+        if "call.keys" in (manifest.get("evenements") or []) else []
     if "call.speech" in (manifest.get("evenements") or []):
-        return [("calls", "your code answers each turn (on_call_speech)")]
+        return [("calls", "your code answers each turn (on_call_speech)")] + keypad
     return []
 
 
@@ -932,7 +945,8 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("run [directory] --message \"42\"",
          "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
          "a file, a quote, a place: --media FILE [--message \"CAPTION\"], --reply-to ID, --location LAT,LON\n"
-         "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
+         "a voice call: --call-start, --call-speech \"TEXT\", --call-keys 1234 [--keys-end timeout],\n"
+         "--call-end [--reason silence]\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
          "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
          "a web app: --web [--port 8787] serves it here, one line per request;\n"
@@ -1239,6 +1253,12 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--call-start", action="store_true", help="a person calls the number (@bot.on_call_start): "
                                                                    "prints the greeting. No call is placed")
         sub.add_argument("--call-speech", metavar="TEXT", help="the caller says this (@bot.on_call_speech)")
+        sub.add_argument("--call-keys", metavar="KEYS",
+                         help="the caller types these keys on the keypad (@bot.on_call_keys): 0-9 and *, without the # "
+                              "that ends them (\"\" is a # alone)")
+        sub.add_argument("--keys-end", choices=("terminator", "timeout", "max"), default=None,
+                         help="with --call-keys: how the entry ended, terminator (the caller typed #, the default), "
+                              "timeout (3 seconds without a key) or max (32 keys)")
         sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
         sub.add_argument("--reason", metavar="WHY",
                          help=f"with --call-end: {', '.join(CALL_REASONS)} (default hangup); "
@@ -1292,6 +1312,7 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
                "technas run my_bot --message \"Celle-ci\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22",
                "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+               "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
                "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
                "technas run my_bot --tool-call rembourser --arg montant=150",
                "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
@@ -1371,7 +1392,8 @@ def _parser() -> argparse.ArgumentParser:
                   "technas invoke my_bot --tool etat_commande --arg numero=42",
                   "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"",
                   "technas invoke my_bot --call-start",
-                  "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
+                  "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
+                  "technas invoke my_bot --call-end --reason silence",
                   "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
                   "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
                   "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",

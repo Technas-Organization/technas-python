@@ -64,7 +64,9 @@ def _tool(bot: Bot, name: str = "etat_commande") -> None:
 
 def test_the_constants():
     assert (Calls.AI.value, Calls.CODE.value) == ("ia", "code") and list(Calls) == [Calls.AI, Calls.CODE]
-    assert (bot_module.MAX_CALL_TOOLS, bot_module.MAX_CALL_TOOL_CALLS, module.MAX_CALL_TOOLS) == (5, 40, 5)
+    # 0.13.0: the voice carries the same 8 tools as writing (plus our hand-off): the name stays, its value follows MAX_TOOLS.
+    assert (bot_module.MAX_CALL_TOOLS, bot_module.MAX_CALL_TOOL_CALLS, module.MAX_CALL_TOOLS) == (8, 40, 8)
+    assert bot_module.MAX_CALL_TOOLS == bot_module.MAX_TOOLS == module.MAX_TOOLS
     assert module.CALL_MODES == ("code", "ia") and "Calls" in bot_module.__all__
 
 
@@ -125,16 +127,13 @@ def test_the_three_cases_the_hub_refuses_are_refused_here_first():
         bot.manifest()
     assert str(caught.value) == ("The bot 'accueil' has calls=Calls.AI and neither a tool nor instructions: our AI would have "
                                  "nothing to say on the phone. Add @bot.tool above a function, or bot.instructions(\"…\").")
-    for i in range(6):
-        _tool(bot, f"outil_{i}")
-    with pytest.raises(BotError) as caught:
-        bot.manifest()
-    assert str(caught.value) == ("The bot 'accueil' has calls=Calls.AI and 6 tools: 5 at most, because the voice carries no "
-                                 "more during a call. Keep 5, or put the others in a second bot.")
-    five = Bot("accueil", calls=Calls.AI)
-    for i in range(5):
-        _tool(five, f"outil_{i}")
-    assert len(five.manifest()["outils"]) == 5
+    # 0.13.0: 8 tools on the phone as in writing; the ninth is refused where it is declared, as always.
+    eight = Bot("accueil", calls=Calls.AI)
+    for i in range(8):
+        _tool(eight, f"outil_{i}")
+    assert len(eight.manifest()["outils"]) == 8
+    with pytest.raises(bot_module.ToolError):
+        _tool(eight, "outil_8")
     six = Bot("accueil")                                      # without calls=Calls.AI, 8 tools as before
     for i in range(8):
         _tool(six, f"outil_{i}")
@@ -167,9 +166,7 @@ BY_AI = {"nom": "accueil", "runtime": "python", "entree": "bot.py", "evenements"
     ({"outils": [], "consignes": None, "evenements": ["call.start", "call.end"]},
      "`appels` is in mode \"ia\" with neither a tool nor instructions: our AI would have nothing to say on the phone. "
      "Add @bot.tool above a function, or bot.instructions(\"…\")"),
-    ({"outils": [{**TOOL, "nom": f"outil_{i}"} for i in range(6)]},
-     "`appels` is in mode \"ia\" with 6 tools: 5 at most, because the voice carries no more during a call. Keep 5, or "
-     "put the others in a second bot"),
+    ({"outils": [{**TOOL, "nom": f"outil_{i}"} for i in range(9)]}, "`outils` has 9 tools, 8 at most"),
     ({"appels": {"mode": "auto"}}, None), ({"appels": "ia"}, None), ({"appels": {"mode": "ia", "voix": "x"}}, None),
 ])
 def test_a_manifest_in_ai_mode_is_checked_like_the_hub_checks_it(change, said):
@@ -276,19 +273,21 @@ def test_the_complete_model_shows_the_option_commented_out():
 def test_the_guide_tells_the_two_modes():
     modes = _guide.CALLS["modes"]
     assert list(modes) == ["summary", "choose", "example", "rules"]         # the keys of the node guide
-    assert [one["mode"] for one in modes["choose"]] == ["Calls.CODE", "Calls.AI"] and len(modes["rules"]) == 9
+    assert [one["mode"] for one in modes["choose"]] == ["Calls.CODE", "Calls.AI"] and len(modes["rules"]) == 11
     compile(modes["example"], "guide", "exec")
     said = " ".join(modes["rules"])
-    for words in ("declared once, for writing and for voice", "5 tools at most", "ADDED", "@bot.on_call_speech is refused",
-                  "leaves on WhatsApp during the call", "hands the caller to your team", "40 tool calls per call",
-                  "not simulated", "call.text is empty"):
+    for words in ("declared once, for writing and for voice", "same 8 tools at most as in writing", "plus our hand-off",
+                  "ADDED", "@bot.on_call_speech is refused", "leaves on WhatsApp during the call",
+                  "hands the caller to your team", "40 tool calls per call", "not simulated",
+                  "call.text is what the caller just said", "paid from the AI credits of the account",
+                  "the voice says the fallback of the bot and hangs up", "@bot.on_call_keys stays possible"):
         assert words in said, words
     code, out, _, _ = _run(["guide"])
     assert code == 0 and "Your code, or our AI with your tools" in out and "calls=Calls.AI" in out and "\u2014" not in out
     data = json.loads(_run(["guide", "--json"])[1])
     assert data["calls"]["modes"]["example"] == modes["example"]
     limits = {limit["name"]: limit["value"] for limit in data["limits"]}
-    assert (limits["call_tools"], limits["call_tool_calls"]) == (5, 40)
+    assert (limits["call_tools"], limits["call_tool_calls"], limits["call_keys"]) == (8, 40, 32)
 
 
 def test_a_function_says_when_our_ai_leads_its_calls_and_the_json_of_the_others_does_not_change():
@@ -327,19 +326,19 @@ def test_invoke_says_what_is_played_when_technas_refuses_a_turn_of_a_call():
 
 @pytest.mark.parametrize("name, said", [
     ("README.md", ("Two ways to answer the phone", "calls=Calls.AI", "calls=Calls.CODE", "declared once, for writing and",
-                   "5 tools at most", "ADDED to those of Technas", "40 tool calls per call", "not simulated")),
+                   "the same 8 tools at most as in", "ADDED to those of Technas", "40 tool calls per call", "not simulated")),
     ("README.fr.md", ("Deux façons de répondre au téléphone", "calls=Calls.AI", "calls=Calls.CODE", "une seule\nfois, pour l'écrit",
-                      "5 outils au plus", "AJOUTÉES à celles de Technas", "40 appels\n  d'outil par appel", "pas simulée")),
+                      "les 8 mêmes outils au plus qu'à l'écrit", "AJOUTÉES à celles de Technas", "40 appels\n  d'outil par appel", "pas simulée")),
     ("AGENTS.md", ("Deux modes d'appel", "calls=Calls.AI", "calls=Calls.CODE", "une seule fois pour l'écrit et pour la voix",
-                   "5 outils au plus", "AJOUTÉES à celles de Technas", "40 appels d'outil par appel", "pas simulée")),
+                   "les 8 mêmes outils au plus qu'à l'écrit", "AJOUTÉES à celles de Technas", "40 appels d'outil par appel", "pas simulée")),
     ("llms.txt", ("deux modes d'appel", "calls=Calls.AI", "calls=Calls.CODE", "une fois pour l'écrit et la voix",
-                  "5 outils au plus", "AJOUTÉES à celles de Technas", "40 appels d'outil par appel", "ne se simule pas")),
+                  "les 8 mêmes outils au plus qu'à l'écrit", "AJOUTÉES à celles de Technas", "40 appels d'outil par appel", "ne se simule pas")),
 ])
 def test_the_docs_tell_the_two_modes(name, said):
     text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
     for words in said:
         assert words in text, f"{name}: {words!r} is missing"
-    assert "—" not in text and technas.__version__ == "0.12.0"
+    assert "—" not in text and technas.__version__ == "0.13.0"
 
 
 def test_a_folder_in_ai_mode_with_a_turn_handler_is_refused_by_check(tmp_path):

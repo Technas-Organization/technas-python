@@ -57,7 +57,7 @@ __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "Log", "Invocation",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
-    "call_start_event", "call_speech_event", "call_end_event", "before_reply_event", "tool_call_event",
+    "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "web_event", "FunctionWeb", "CALL_EVENTS", "AI_EVENTS", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
@@ -76,8 +76,11 @@ MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_FILES = 5000
 RUNTIMES = ("python", "node")
-#: Voice calls: what a bot with ``@bot.on_call_start``, ``@bot.on_call_speech`` and ``@bot.on_call_end`` receives.
-CALL_EVENTS = ("call.start", "call.speech", "call.end")
+#: Voice calls: what a bot with ``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys`` and
+#: ``@bot.on_call_end`` receives.
+CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.end")
+#: How an entry on the keypad ends (``call.keys``): ``#``, 3 seconds without a key, 32 keys.
+_KEYS_ENDS = ("terminator", "timeout", "max")
 #: The Technas AI: ``@bot.before_reply``, ``@bot.on_tool_call``, ``@bot.after_reply``, ``@bot.on_unknown``.
 AI_EVENTS = ("ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown")
 #: A web app (``technas.web``): the one event it receives. A function is either a bot or a web app.
@@ -92,8 +95,8 @@ MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 30
 MAX_TOOL_TIMEOUT_S = 6
 #: Who answers a voice call (``"appels": {"mode": …}``): our AI with the tools of the bot, or its code.
 CALL_MODES = ("code", "ia")
-#: In mode ``ia``: the tools the voice carries during a call.
-MAX_CALL_TOOLS = 5
+#: In mode ``ia``: the tools the voice carries during a call, the same as in writing (plus the hand-off of Technas).
+MAX_CALL_TOOLS = 8
 #: Characters of ``consignes`` (``bot.instructions(…)``).
 MAX_INSTRUCTIONS = 2000
 #: Characters of the id of a message quoted (`reply_to`, and what `Reply.quote` sends).
@@ -468,9 +471,6 @@ def _manifest_defects(manifest: Any) -> List[str]:
         if not tools and not (isinstance(instructions, str) and instructions.strip()):
             defects.append("`appels` is in mode \"ia\" with neither a tool nor instructions: our AI would have nothing "
                            "to say on the phone. Add @bot.tool above a function, or bot.instructions(\"…\")")
-        if isinstance(tools, list) and len(tools) > MAX_CALL_TOOLS:
-            defects.append(f"`appels` is in mode \"ia\" with {len(tools)} tools: {MAX_CALL_TOOLS} at most, because the "
-                           f"voice carries no more during a call. Keep {MAX_CALL_TOOLS}, or put the others in a second bot")
     if "evenements" in manifest:
         events = manifest["evenements"]
         if events == [WEB_EVENT]:
@@ -478,6 +478,10 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
+        elif not by_ai and not wrong_calls and "call.speech" not in events and "call.keys" in events:
+            defects.append("`evenements` lists \"call.keys\" without \"call.speech\": nobody would answer what the "
+                           "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
+                           "calls=Calls.AI (our AI answers, your code answers the keys)")
         elif not by_ai and not wrong_calls and "call.speech" not in events and ("call.start" in events or "call.end" in events):
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
@@ -1203,6 +1207,23 @@ def call_speech_event(text: str, sender: str = "22890000000", *, turn: int = 1, 
     return _with_state({"type": "call.speech", "text": text, "from": sender, "turn": turn, "elapsed": elapsed}, state)
 
 
+def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "terminator", turn: int = 1, elapsed: int = 0,
+                    state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``call.keys`` event to give to ``invoke``: the caller typed ``keys`` on the keypad (``@bot.on_call_keys``).
+
+    ``keys``: among ``0-9`` and ``*``, without the ``#`` that ends the entry. ``end``: ``terminator`` (the
+    default: the caller typed ``#``), ``timeout`` or ``max``, or a ``KeysEnd``.
+    """
+    if not isinstance(keys, str) or len(keys) > 32 or any(key not in "0123456789*" for key in keys):
+        raise FunctionsError("invalid_request", "keys are among 0-9 and *, 32 at most, without the # that ends the "
+                                                "entry, e.g. \"1234\" (a # alone: \"\")")
+    end = getattr(end, "value", end)
+    if end not in _KEYS_ENDS:
+        raise FunctionsError("invalid_request", f"end is one of {', '.join(_KEYS_ENDS)} (got {end!r})")
+    return _with_state({"type": "call.keys", "keys": keys, "end": end, "from": sender, "turn": turn,
+                        "elapsed": elapsed}, state)
+
+
 def call_end_event(sender: str = "22890000000", *, reason: str = "hangup", duration: int = 0, turns: int = 0,
                    transcript: Sequence[Mapping[str, str]] = (), state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """A ``call.end`` event to give to ``invoke``: the call is over (``@bot.on_call_end``).
@@ -1302,7 +1323,7 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 
 #: What to add to the bot so that it receives an event.
 _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
-               "call.speech": "@bot.on_call_speech", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
+               "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
                WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
@@ -1311,6 +1332,7 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
                          ("location", None)),
     "call.start": (("call", "essai"),),
     "call.speech": (("call", "essai"), ("text", ""), ("turn", 1), ("elapsed", 0)),
+    "call.keys": (("call", "essai"), ("keys", ""), ("end", "terminator"), ("turn", 1), ("elapsed", 0)),
     "call.end": (("call", "essai"), ("reason", "hangup"), ("duration", 0), ("turns", 0), ("transcript", [])),
     "ai.before_reply": (("text", ""),),
     "ai.tool_call": (("arguments", {}), ("text", "")),
@@ -1566,7 +1588,7 @@ class Functions:
         """Run the function once with this event, as WhatsApp would, and read its answer. Sends nothing to anyone.
 
         ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``;
-        for a call, ``call_start_event()``, ``call_speech_event("…")``, ``call_end_event(reason="silence")``;
+        for a call, ``call_start_event()``, ``call_speech_event("…")``, ``call_keys_event("12")``, ``call_end_event(reason="silence")``;
         for the Technas AI, ``before_reply_event("…")``, ``tool_call_event("rembourser", {"montant": 150})``,
         ``after_reply_event("…")``, ``unknown_event("…")``. The server completes the country, the time
         zone, the language and the memory of the conversation as for a real person, and keeps the memory

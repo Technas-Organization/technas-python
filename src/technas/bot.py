@@ -25,10 +25,10 @@ Every limit of the platform is checked when the object is built: a mistake raise
 machine, with a sentence that says what to change. Try the bot without network or key:
 ``bot.test_message("42")`` and ``bot.test_tool("etat_commande", numero="42")``.
 
-The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_end``
-return a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
+The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``
+for the keys the caller types, ``@bot.on_call_end``; each returns a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
 ``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
-``bot.test_call_speech("…")``, ``bot.test_tool_call("rembourser", montant=150)``…
+``bot.test_call_speech("…")``, ``bot.test_call_keys("12")``, ``bot.test_tool_call("rembourser", montant=150)``…
 
 The bot also receives what people send other than text (``@bot.on_media``: a photo, a voice note, a
 document, a video; ``message.media.download()`` gives its bytes), sends some (``Reply.image(…)``,
@@ -66,7 +66,7 @@ from typing import (Any, Callable, Dict, Generic, Iterable, List, Mapping, Optio
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
-    "Say", "CallStart", "CallTurn", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded",
     "Timezone", "Language",
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
@@ -77,6 +77,7 @@ __all__ = [
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
     "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS", "Calls", "MAX_CALL_TOOLS", "MAX_CALL_TOOL_CALLS",
+    "MAX_KEYS", "KEYS_TIMEOUT",
 ]
 
 # ── The limits of the platform, checked here before anything is sent ─────────────────────────
@@ -128,9 +129,14 @@ MAX_DENY_REASON = 300
 MAX_INSTRUCTIONS = 2000
 #: Seconds a run may take once the bot answers calls or steps into the AI: nobody waits longer.
 MAX_HOOK_TIMEOUT = 6
-#: With ``Bot(…, calls=Calls.AI)``: the tools the voice carries during a call, and the tool calls of one call.
-MAX_CALL_TOOLS = 5
+#: With ``Bot(…, calls=Calls.AI)``: the tools the voice carries during a call (the same 8 as in writing, plus the
+#: hand-off of Technas), and the tool calls of one call (an entry on the keypad counts as one).
+MAX_CALL_TOOLS = MAX_TOOLS
 MAX_CALL_TOOL_CALLS = 40
+#: Keys one entry on the keypad holds (``CallKeys.keys``): past them, the entry ends with ``KeysEnd.MAX``.
+MAX_KEYS = 32
+#: Seconds without a key that end an entry on the keypad (``KeysEnd.TIMEOUT``).
+KEYS_TIMEOUT = 3
 #: Images, documents, audios and videos in one reply (they count among its actions).
 MAX_ATTACHMENTS = 3
 #: Characters of the caption under an image, a video or a document.
@@ -166,12 +172,15 @@ _CHOICE_RE = re.compile(r"[a-z0-9_]{1,40}")
 _EVENT_MESSAGE, _EVENT_TOOL = "whatsapp.message", "connector.tool"
 #: Every channel sends its messages under a type that ends like this: ``whatsapp.message``, and the next ones.
 _MESSAGE_SUFFIX = ".message"
-_CALL_START, _CALL_SPEECH, _CALL_END = "call.start", "call.speech", "call.end"
+_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END = "call.start", "call.speech", "call.keys", "call.end"
+#: The keys of a phone keypad, as ``CallKeys.keys`` holds them.
+_KEYS_RE = re.compile(r"[0-9*#]*")
 _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
 #: event → (the decorator that receives it, how its handler is written)
 _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_START: ("on_call_start", "call: CallStart, ctx: Context) -> Say"),
     _CALL_SPEECH: ("on_call_speech", "turn: CallTurn, ctx: Context) -> Say"),
+    _CALL_KEYS: ("on_call_keys", "entry: CallKeys, ctx: Context) -> Say"),
     _CALL_END: ("on_call_end", "call: CallEnd, ctx: Context) -> Optional[Reply]"),
     _AI_BEFORE: ("before_reply", "message: Message, ctx: Context) -> Optional[Reply]"),
     _AI_TOOL: ("on_tool_call", "call: ToolCall, ctx: Context) -> Optional[Decision]"),
@@ -347,6 +356,17 @@ class Calls(_Constant):
     AI = "ia"
     #: Your code answers each turn, in ``@bot.on_call_speech``. What a bot with that function does anyway.
     CODE = "code"
+
+
+class KeysEnd(_Constant):
+    """How an entry on the keypad ended: ``entry.end is KeysEnd.TERMINATOR``."""
+
+    #: The caller typed ``#``. That ``#`` is not in ``entry.keys``.
+    TERMINATOR = "terminator"
+    #: 3 seconds without a key (``KEYS_TIMEOUT``).
+    TIMEOUT = "timeout"
+    #: 32 keys were typed (``MAX_KEYS``).
+    MAX = "max"
 
 
 class MediaKind(_Constant):
@@ -680,6 +700,50 @@ class CallTurn:
     def from_event(event: Mapping[str, Any]) -> "CallTurn":
         return CallTurn(text=str(event.get("text") or ""), id=str(event.get("call") or ""),
                         turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
+                        sender=str(event.get("from") or ""), country=_optional(event, "country"),
+                        language=_optional(event, "language"))
+
+
+@dataclass(frozen=True)
+class CallKeys:
+    """The keys the caller typed on the keypad during a call: what ``@bot.on_call_keys`` receives.
+
+        entry.keys == "1234"                    # the keys, in order, without the # that ended the entry
+        entry.end is KeysEnd.TERMINATOR         # the caller typed #; or KeysEnd.TIMEOUT, KeysEnd.MAX
+        entry.digits == "1234"                  # the digits only, without * and #
+
+    A key may be a code or the number of a card: never log ``keys``, log ``len(entry.keys)``.
+    """
+
+    #: The keys typed, in order, among ``0-9``, ``*`` and ``#`` (32 at most). The ``#`` that ends the entry
+    #: is not there: a ``#`` alone gives ``""``.
+    keys: str = ""
+    #: How the entry ended: ``KeysEnd.TERMINATOR`` (``#``), ``KeysEnd.TIMEOUT`` (3 seconds without a key) or
+    #: ``KeysEnd.MAX`` (32 keys).
+    end: Union[KeysEnd, str] = KeysEnd.TIMEOUT
+    #: The call: the same ``id`` as in ``CallStart`` and ``CallEnd``.
+    id: str = ""
+    #: The turn of the call, from 1: counted with the turns of speech (a turn of speech or an entry is one turn).
+    turn: int = 1
+    #: Seconds since the call started.
+    elapsed: int = 0
+    #: The number of the caller, digits only.
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+
+    @property
+    def digits(self) -> str:
+        """The digits typed, without ``*`` and ``#``: ``"12*3"`` gives ``"123"``."""
+        return "".join(key for key in self.keys if key.isdigit())
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallKeys":
+        # A voice of before does not say how the entry ended: what it does is end it after a silence.
+        return CallKeys(keys=str(event.get("keys") or ""), end=_constant(event.get("end") or KeysEnd.TIMEOUT.value, KeysEnd),
+                        id=str(event.get("call") or ""), turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"))
 
@@ -1636,7 +1700,7 @@ class Turn:
 
 @dataclass(frozen=True)
 class Spoken:
-    """What ``bot.test_call_start`` and ``bot.test_call_speech`` return: one turn of a call."""
+    """What ``bot.test_call_start``, ``bot.test_call_speech`` and ``bot.test_call_keys`` return: one turn of a call."""
 
     #: What the voice says, and what goes with it (``.sentence``, ``.hangs_up``, ``.hands_off``, ``.texts``, ``.links``).
     say: Say
@@ -2800,9 +2864,10 @@ class Bot:
     ``team=Team(email="…")``: who is told, by e-mail, each time the bot hands a conversation over
     (``Reply.handoff``, ``Say(…).handoff()``, or the Technas AI that does not know). Without it, nobody
     is told: the hand-offs are still listed by ``technas handoffs``.
-    ``calls=Calls.AI``: our AI answers the voice calls, with the tools and the instructions of this bot (5
-    tools at most, at least one tool or instructions, no ``@bot.on_call_speech``). ``Calls.CODE``, or
-    nothing: your code answers each turn, when it has ``@bot.on_call_speech``.
+    ``calls=Calls.AI``: our AI answers the voice calls, with the tools and the instructions of this bot (the
+    same 8 tools at most as in writing, at least one tool or instructions, no ``@bot.on_call_speech``; a
+    ``@bot.on_call_keys`` stays possible). A call is paid from the AI credits of the account, as in writing.
+    ``Calls.CODE``, or nothing: your code answers each turn, when it has ``@bot.on_call_speech``.
 
     End the file with ``handle = bot.handle``: that is what Technas calls.
     """
@@ -2973,6 +3038,23 @@ class Bot:
         """
         return self._declare(_CALL_SPEECH, function)
 
+    def on_call_keys(self, function: F) -> F:
+        """Decorator: the caller typed keys on the keypad. Return what the voice answers: a ``Say`` or a ``str``.
+
+            @bot.on_call_keys
+            def keys_typed(entry: CallKeys, ctx: Context) -> Say:
+                if entry.keys == "0":
+                    return Say("Je préviens l'équipe, on vous rappelle.").handoff()
+                return Say(f"La commande {entry.digits} part demain.")
+
+        An entry ends on ``#`` (not in ``entry.keys``), after 3 seconds without a key, or at 32 keys:
+        ``entry.end`` says which. Without this function, the keys a caller types reach nobody. With
+        ``@bot.on_call_speech`` (your code answers the calls), or with ``Bot(…, calls=Calls.AI)``: then
+        your code answers the keys and our AI says what it returns. Never log ``entry.keys``: it may be
+        a code.
+        """
+        return self._declare(_CALL_KEYS, function)
+
     def on_call_end(self, function: F) -> F:
         """Decorator: the call is over (``call.reason``, ``call.duration``, ``call.transcript``).
 
@@ -3130,10 +3212,6 @@ class Bot:
         if by_ai and not self._tools and not self._instructions:
             raise BotError(f"The bot {self._name!r} has calls=Calls.AI and neither a tool nor instructions: our AI would "
                            "have nothing to say on the phone. Add @bot.tool above a function, or bot.instructions(\"…\").")
-        if by_ai and len(self._tools) > MAX_CALL_TOOLS:
-            raise BotError(f"The bot {self._name!r} has calls=Calls.AI and {len(self._tools)} tools: {MAX_CALL_TOOLS} at "
-                           f"most, because the voice carries no more during a call. Keep {MAX_CALL_TOOLS}, or put the "
-                           "others in a second bot.")
         if by_ai and not events:
             raise BotError(f"The bot {self._name!r} has instructions and nothing else: add @bot.tool above a function "
                            "(our AI calls it on the phone and in writing), @bot.on_message or @bot.on_call_start.")
@@ -3144,7 +3222,7 @@ class Bot:
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
         if _CALL_SPEECH not in self._hooks and not by_ai:
-            alone = next((event for event in (_CALL_START, _CALL_END) if event in self._hooks), None)
+            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_END) if event in self._hooks), None)
             if alone:
                 raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
                                "would answer the caller. Add @bot.on_call_speech above a function that returns a Say.")
@@ -3184,6 +3262,8 @@ class Bot:
             return self._speak(kind, CallStart.from_event(event), context).wire
         if kind == _CALL_SPEECH:
             return self._speak(kind, CallTurn.from_event(event), context).wire
+        if kind == _CALL_KEYS:
+            return self._speak(kind, CallKeys.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
@@ -3389,6 +3469,30 @@ class Bot:
         subject = CallTurn(text=text, id=call, turn=turn, elapsed=elapsed, sender=sender, country=country,
                            language=self._language)
         return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas))
+
+    def test_call_keys(self, keys: str, *, end: Union[KeysEnd, str] = KeysEnd.TERMINATOR, turn: int = 1, elapsed: int = 0,
+                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
+                       country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
+                       now: Optional[float] = None, technas: Any = None) -> Spoken:
+        """Play keys the caller types on the keypad, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
+
+            spoken = bot.test_call_keys("1234")                         # typed 1234, then #
+            spoken = bot.test_call_keys("1", end=KeysEnd.TIMEOUT)       # typed 1, then nothing for 3 seconds
+
+        ``keys``: the keys among ``0-9`` and ``*``, 32 at most, without the ``#`` that ends the entry
+        (``""`` is a ``#`` alone). ``end``: ``KeysEnd.TERMINATOR`` (the default), ``KeysEnd.TIMEOUT`` or ``KeysEnd.MAX``.
+        """
+        if not isinstance(keys, str) or not _KEYS_RE.fullmatch(keys) or "#" in keys:
+            raise BotError(f"keys={keys!r}: the keys typed, among 0-9 and *, without the # that ends the entry, e.g. "
+                           "bot.test_call_keys(\"1234\"). A # alone: bot.test_call_keys(\"\").")
+        if len(keys) > MAX_KEYS:
+            raise BotError(f"keys has {len(keys)} keys: an entry holds {MAX_KEYS} at most, then ends with KeysEnd.MAX.")
+        given = _plain(end)
+        if given not in {member.value for member in KeysEnd}:
+            raise BotError(f"end={end!r}: an entry ends with KeysEnd.TERMINATOR (#), KeysEnd.TIMEOUT or KeysEnd.MAX.")
+        subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
+                           country=country, language=self._language)
+        return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",

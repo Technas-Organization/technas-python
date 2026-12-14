@@ -322,13 +322,15 @@ def test_the_complete_model_reads_a_file_and_sends_two(tmp_path):
         assert shown in tests, shown
     photo = _photo(tmp_path)
     assert _lines(_run(["run", str(root), "--media", str(photo), "--message", "Ma facture"])[1])[:3] == [
-        "Test › [image photo.jpg · 2.0 KB] Ma facture", "Bot › Bien reçu « Ma facture » : photo.jpg, 2 Ko.", "      replying to local"]
+        "Test › [image photo.jpg · 2.0 KB] Ma facture",
+        # 0.13.0: a photo is a receipt the bot keeps at its own API; without CLE_API here, the person still gets an answer.
+        "Bot › Je n'arrive pas à garder ce reçu pour le moment. Pouvez-vous le renvoyer dans un instant ?", "      replying to local"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
 def test_the_docs_tell_0_8_0(name):
     text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
-    for said in ("@v0.12.0", "@bot.on_media", "media=True", "MediaKind.IMAGE", "MediaRefused.TOO_LARGE", "MediaError", ".quote(message)",
+    for said in ("@v0.13.0", "@bot.on_media", "media=True", "MediaKind.IMAGE", "MediaRefused.TOO_LARGE", "MediaError", ".quote(message)",
                  "message.reply_to", "message.location", "Channel.WHATSAPP", "bot.test_media(", "--media", "--reply-to",
                  "--location 6.13,1.22", "/media", "medias", "pip install technas"):
         assert said in text, f"{name}: {said}"

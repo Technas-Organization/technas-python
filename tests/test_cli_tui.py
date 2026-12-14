@@ -263,7 +263,8 @@ def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_fo
         '  technas run my_bot --call-speech "Où est ma commande ?"', "  technas run my_bot --tool-call rembourser --arg montant=150",
         "  technas deploy my_bot", "  technas logs my_bot --follow"]
     # 0.7.0: the voice call and the steps around the AI are named under Try, with what to write.
-    assert '                                  a voice call: --call-start, --call-speech "TEXT", --call-end [--reason silence]' in lines
+    assert '                                  a voice call: --call-start, --call-speech "TEXT", --call-keys 1234 [--keys-end timeout],' in lines
+    assert '                                  --call-end [--reason silence]' in lines
     assert '                                  around the AI: --before-reply "TEXT", --tool-call NAME --arg KEY=VALUE,' in lines
     assert "                                  --media https://… for a file, and the same --reply-to, --location, --call-* and AI options as run)" in lines
     # 0.8.0: a file, a quote and a place, with what to write.

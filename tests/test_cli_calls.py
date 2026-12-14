@@ -534,7 +534,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
                   "refused.denied", "changed.replaced", ".decision.allowed", ".passed", "consignes"):
         assert shown in tests, shown
     done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0 and "18 tests passed" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and "21 tests passed" in done.stdout, done.stdout + done.stderr
     # The whole call, from the terminal, with no secret: the caller always hears something.
     assert _play(root, "--call-start")["response"]["dire"].startswith("Bonjour, ici la boutique.")
     assert _play(root, "--call-speech", "La commande 42")["response"]["fin"] == "humain"       # CLE_API is not set
@@ -569,7 +569,7 @@ def test_the_guide_says_how_a_call_and_a_step_are_drawn_and_that_replace_keeps_t
                  "what you give is laid over the arguments the AI chose", "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE",
                  "The same 6 holds for a bot that answers voice calls or steps into the AI"):
         assert said in out, said
-    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.12.0"
+    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.13.0"
 
 def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails():
     code, text, err, seen = _run(["guide"])
@@ -605,9 +605,9 @@ def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails(
 
 def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.12.0"
+    assert data["version"] == technas.__version__ == "0.13.0"
     names = [c["name"] for c in data["classes"]]
-    assert names[15:] == ["Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
+    assert names[15:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
     assert {"on_call_start", "on_call_speech", "on_call_end", "before_reply", "on_tool_call", "after_reply", "on_unknown",
@@ -623,7 +623,8 @@ def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
             limits["timeout_with_calls_or_ai"], limits["call_bots"], limits["ai_reply"]) == (
         bot_module.MAX_SAY, [3, 400], 3, 300, 2000, 6, 1, 5)
     calls, ai = data["calls"], data["ai"]
-    assert [h["decorator"] for h in calls["handlers"]] == ["@bot.on_call_start", "@bot.on_call_speech", "@bot.on_call_end"]
+    assert [h["decorator"] for h in calls["handlers"]] == ["@bot.on_call_start", "@bot.on_call_speech", "@bot.on_call_keys",
+                                                         "@bot.on_call_end"]
     assert [h["decorator"] for h in ai["handlers"]] == ["@bot.before_reply", "@bot.on_tool_call", "@bot.after_reply", "@bot.on_unknown"]
     assert "account by account" in calls["status"] and len(calls["fallbacks"]) == 4 and len(ai["fallbacks"]) == 4
     assert list(calls["reasons"]) == list(bot_module.CALL_REASONS) and list(ai["unknown_reasons"]) == list(bot_module.UNKNOWN_REASONS)

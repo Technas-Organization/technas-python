@@ -67,6 +67,7 @@ PYTHON_MORE = '''"""A complete bot hosted by Technas: one example of every case.
     technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
     technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
     technas run . --call-speech "au revoir"   one turn of a voice call (no call is placed); also --call-start, --call-end
+    technas run . --call-keys 42              the caller types 42 then # on the keypad; also --keys-end timeout
     technas run . --tool-call frais_livraison --arg colis=12      what the guard decides before the AI calls a tool
     technas run . --before-reply "horaires"   a step into the Technas AI; also --after-reply "…", --unknown "…"
     technas check .                           everything deploy verifies, and nothing is sent
@@ -80,15 +81,16 @@ On the server: Python 3.13, the standard library, plus the packages of requireme
 (`technas deploy` installs them into what it sends). The clock is universal time, except ctx.now().
 """
 
+import dataclasses
 import json
 import urllib.parse
 import urllib.request
 from typing import Literal, Optional
 
 from technas import Model                                    # the names of the AI models of Technas
-from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Choice, Context, Decision, Language, MediaError,
-                         MediaKind, MediaRefused, Message, MissingSecret, Reply, Say, Team, Timezone, ToolCall,
-                         ToolResult)
+from technas.bot import (AiReply, Bot, CallEnd, CallKeys, CallStart, CallTurn, Choice, Context, Decision, KeysEnd,
+                         Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret, Reply,
+                         Say, Team, Timezone, ToolCall, ToolResult)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
 from boutique.livraison import CLOSES, OPENS, Fees, delivery_fees, is_open   # your own code, in a second file
@@ -183,6 +185,13 @@ class Word:
     GOODBYE = "au revoir"
 
 
+class Key:
+    """What a caller may type on the keypad during a call, alone, before #."""
+
+    ORDER = "1"
+    ADVISER = "0"
+
+
 class Tools:
     """The names of the tools of this bot, as our AI calls them: the names of the functions under @bot.tool."""
 
@@ -237,8 +246,14 @@ NOT_READ = "Je n'arrive pas à lire ce fichier. Pouvez-vous le renvoyer ?"
 OPENING = f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h."
 SORRY = "Je n'y arrive pas pour le moment."
 HANDED = "Un conseiller prend le relais."
-GREETING = "Bonjour, ici la boutique. Dites-moi le numéro de votre commande, ou demandez un conseiller."
+GREETING = ("Bonjour, ici la boutique. Dites le numéro de votre commande, ou tapez-le puis dièse. "
+            "Pour un conseiller, dites conseiller ou le 0.")
 NOT_HEARD = "Je n'ai pas compris. Dites le numéro de votre commande, ou demandez un conseiller."
+# What the voice says to ask for keys: the keypad is the one place where "tapez" is the right word.
+KEYPAD = (f"Pour une commande, le {Key.ORDER}. Pour un conseiller, le {Key.ADVISER}. "
+          "Ou tapez le numéro de votre commande, puis dièse.")
+NOT_KEPT = "Je n'arrive pas à garder ce reçu pour le moment. Pouvez-vous le renvoyer dans un instant ?"
+NOT_TRANSCRIBED = "J'ai bien reçu votre message vocal. Pouvez-vous me l'écrire ?"
 SIGNATURE = "Boutique Awa, service commandes"
 
 
@@ -378,17 +393,37 @@ def file_received(message: Message, ctx: Context) -> Reply:
     media = message.media                                    # the file: .kind, .mime, .size (in bytes), .name
     ctx.log("file from", message.sender, media.kind, media.mime, media.size, "bytes")   # never media.url: it opens the file
 
-    if media.kind == MediaKind.AUDIO:                        # a voice note. Also IMAGE, VIDEO, DOCUMENT, STICKER
-        # .quote(message): this reply is shown as an answer to THIS message of the person.
-        return Reply.text("J'ai bien reçu votre message vocal. Pouvez-vous me l'écrire ?").quote(message)
-
     try:
         # The file itself, as bytes: store it, send it to your own API, read it. Stop a little before
         # Technas does, as for any call that leaves this code.
         data = media.download(timeout=max(0.2, ctx.remaining() - 0.5))
     except MediaError as failure:                            # the link is too old, or the file cannot be fetched
         ctx.log("the file could not be read:", failure)
+        # .quote(message): this reply is shown as an answer to THIS message of the person.
         return Reply.text(NOT_READ).quote(message)
+
+    # A voice note: our AI writes down what was said (paid with your AI credits), and the bot answers it
+    # as if the person had written it. Never log what was said: it is the person's message.
+    if media.kind == MediaKind.AUDIO:                        # also IMAGE, VIDEO, DOCUMENT, STICKER
+        try:
+            heard = ctx.technas.speech.transcribe(data, filename=media.name or "note.ogg", content_type=media.mime,
+                                                  language=Language.FR)
+        except Exception as failure:  # no AI credit left, no TECHNAS_SECRET on this machine: ask for the text
+            ctx.log("the voice note could not be written down:", failure)
+            return Reply.text(NOT_TRANSCRIBED).quote(message)
+        said = heard.text.strip().rstrip(".!?")              # the final dot of a sentence said is dropped
+        if not said:
+            return Reply.text(NOT_TRANSCRIBED).quote(message)
+        return answer(dataclasses.replace(message, text=said, media=None), ctx)
+
+    # A photo, here a receipt: keep it at your own API (Technas erases it after 24 hours), then say so.
+    if media.kind == MediaKind.IMAGE:
+        try:
+            receipt = keep_receipt(data, media.mime, ctx)
+        except Exception as failure:  # the API is down, a secret is missing: the person still gets an answer
+            ctx.log("the receipt could not be kept:", failure)
+            return Reply.text(NOT_KEPT).quote(message)
+        return Reply.text(f"Reçu bien gardé, sous le numéro {receipt}. Merci !").quote(message)
 
     # message.text is the sentence the person wrote under the file (its caption), or "" without one.
     about = f" « {message.text} »" if message.text else ""
@@ -431,8 +466,8 @@ def frais_livraison(ville: str, express: Optional[bool] = None, colis: int = 1) 
 
 
 # ---- A person calls the number: a voice call ----------------------------------------------------------
-# Voice calls are opened account by account by Technas: until yours is open, these three functions run
-# in your tests and with `technas run . --call-speech "…"` only. A voice of Technas speaks for the bot:
+# Voice calls are opened account by account by Technas: until yours is open, these four functions run
+# in your tests and with `technas run . --call-speech "…"` or `--call-keys 42` only. A voice of Technas speaks for the bot:
 # it says the sentence you give back, and may rephrase a word. One bot per account answers the calls.
 # ctx.state is the same memory as for written messages. If this code fails or is too slow, the voice
 # says the fallback of the bot; twice in a row, it says it and hangs up.
@@ -463,6 +498,26 @@ def listen(turn: CallTurn, ctx: Context) -> Say:
     number = "".join(letter for letter in turn.text if letter.isdigit())
     if not number:
         return Say(NOT_HEARD)
+    return order_on_the_phone(number, ctx)
+
+
+# The caller typed keys on the phone keypad: this function answers them, like listen() answers words.
+# entry.keys holds them in order ("1234"), without the # that ends the entry; entry.end says how it ended: KeysEnd.TERMINATOR (#), KeysEnd.TIMEOUT (3 seconds
+# without a key) or KeysEnd.MAX (32 keys). A key may be a code: log how many, never which.
+@bot.on_call_keys
+def keys_typed(entry: CallKeys, ctx: Context) -> Say:
+    ctx.log("call", entry.id, "keys:", len(entry.keys), "ended by", entry.end)
+    if entry.keys == Key.ADVISER:
+        return Say("Je préviens l'équipe, un conseiller vous rappelle.").handoff()
+    if entry.keys == Key.ORDER or not entry.digits:
+        return Say(KEYPAD)                                   # what to type, said by the voice
+    if entry.end is not KeysEnd.TERMINATOR:                  # the caller stopped before #: maybe a digit is missing
+        return Say(f"J'ai noté {' '.join(entry.digits)}. Si c'est bien le numéro, tapez-le encore, puis dièse.")
+    return order_on_the_phone(entry.digits, ctx)
+
+
+def order_on_the_phone(number: str, ctx: Context) -> Say:
+    """What the voice says about an order, whether the caller said its number or typed it."""
     try:
         order = fetch_order(number, ctx)
     except Exception as failure:  # the API is down, a secret is missing: the caller still hears an answer
@@ -547,6 +602,15 @@ def fetch_order(number: str, ctx: Context) -> dict:
     return {"numero": number, "etat": str(order["etat"]), "url": f"https://example.com/c/{urllib.parse.quote(number, safe='')}"}
 
 
+def keep_receipt(photo: bytes, mime: str, ctx: Context) -> str:
+    """Send the photo of a receipt to your own API, which keeps it, and give back the number it gives."""
+    key = ctx.secret(Secret.API_KEY)
+    request = urllib.request.Request("https://api.example.com/receipts", data=photo, method="POST",
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": mime})
+    with urllib.request.urlopen(request, timeout=max(0.2, ctx.remaining() - 0.5)) as response:
+        return str(json.load(response)["numero"])
+
+
 # The one line Technas looks for. Keep it last.
 handle = bot.handle
 '''
@@ -603,9 +667,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bot as code
-from bot import Argument, CallReason, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
+from bot import Argument, CallReason, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
 from technas import Model
-from technas.bot import TEST_MESSAGE_ID, MediaKind, ToolError
+from technas.bot import TEST_MESSAGE_ID, KeysEnd, MediaKind, ToolError
 
 SECRETS = {Secret.API_KEY: "test"}
 MONDAY_NOON = 1797249600         # 2026-12-14 12:00 in Lomé
@@ -614,6 +678,7 @@ CALLER, VOICE = "caller", "bot"   # who speaks, in the lines of a call that is o
 
 # The bot calls an API: the tests answer in its place.
 real_fetch_order = code.fetch_order
+real_keep_receipt = code.keep_receipt
 
 
 def api(state=None):
@@ -689,16 +754,39 @@ def test_the_adviser_word_hands_over():
 def test_a_file_sent_by_a_person_is_read_and_answered_under_their_message():
     # bot.test_media plays a message that carries a file of this machine. Nothing leaves it.
     with tempfile.TemporaryDirectory() as folder:
-        photo = Path(folder, "facture.jpg")
-        photo.write_bytes(b"x" * 2048)
-        turn = bot.test_media(photo, "Ma facture")                     # the second value is the caption
-        assert turn.reply.texts == ("Bien reçu « Ma facture » : facture.jpg, 2 Ko.",)
+        document = Path(folder, "facture.pdf")
+        document.write_bytes(b"x" * 2048)
+        turn = bot.test_media(document, "Ma facture")                  # the second value is the caption
+        assert turn.reply.texts == ("Bien reçu « Ma facture » : facture.pdf, 2 Ko.",)
         assert turn.reply.quoted == TEST_MESSAGE_ID                    # the bot answered that very message
         assert "bytes" in turn.logs[-1] and "file:" not in turn.logs[-1]    # the link of a file is never logged
 
+
+def test_the_photo_of_a_receipt_is_kept_at_the_api_then_acknowledged():
+    kept = []
+    code.keep_receipt = lambda photo, mime, ctx: kept.append((len(photo), mime)) or "R-7"     # the API, answered here
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder, "recu.jpg")
+        photo.write_bytes(b"x" * 2048)
+        turn = bot.test_media(photo)
+        assert turn.reply.texts == ("Reçu bien gardé, sous le numéro R-7. Merci !",) and kept == [(2048, "image/jpeg")]
+        assert turn.reply.quoted == TEST_MESSAGE_ID
+        code.keep_receipt = real_keep_receipt
+        assert bot.test_media(photo).reply.texts == (code.NOT_KEPT,)  # no secret: the person still gets an answer
+
+
+def test_a_voice_note_is_written_down_then_answered_as_a_message():
+    # A fake client stands for ctx.technas: no audio leaves this machine, no credit is spent.
+    heard = []
+    technas = SimpleNamespace(speech=SimpleNamespace(
+        transcribe=lambda audio, **given: heard.append(given["content_type"]) or SimpleNamespace(text="Livraison.")))
+    with tempfile.TemporaryDirectory() as folder:
         note = Path(folder, "note.ogg")
         note.write_bytes(b"x")
-        assert bot.test_media(note).reply.texts[0].startswith("J'ai bien reçu votre message vocal")
+        turn = bot.test_media(note, technas=technas)
+        assert turn.reply.texts == bot.test_message(Word.DELIVERY).reply.texts and heard == ["audio/ogg"]
+        assert turn.state == {Kept.STEP: Step.WAITING_NUMBER}          # the conversation goes on, as if it was written
+        assert bot.test_media(note).reply.texts == (code.NOT_TRANSCRIBED,)   # no client here: ask for the text
 
 
 def test_the_catalogue_is_an_image_then_a_document_and_quotes_the_message_answered():
@@ -757,6 +845,18 @@ def test_a_voice_call_from_the_greeting_to_the_message_after_it():
     assert bot.test_call_speech("la commande 42").say.hands_off        # no secret: the same
 
 
+def test_the_keys_a_caller_types_are_answered_like_words():
+    assert bot.test_call_keys(Key.ORDER).say.sentence == code.KEYPAD   # 1 then #: the voice says what to type
+    assert bot.test_call_keys(Key.ADVISER).say.hands_off
+    api("expédiée")
+    typed = bot.test_call_keys("42", secrets=SECRETS)                  # 4, 2 then #
+    assert typed.say.sentence == "Votre commande est expédiée. Je vous envoie le suivi sur WhatsApp."
+    assert typed.state == {Kept.CALLED_ABOUT: "42"} and "42" not in " ".join(typed.logs)     # never the keys in a log
+    waited = bot.test_call_keys("42", end=KeysEnd.TIMEOUT, secrets=SECRETS)       # no # : the voice checks first
+    assert waited.say.sentence.startswith("J'ai noté 4 2.") and waited.state == {}
+    code.fetch_order = real_fetch_order
+
+
 def test_after_a_call_a_message_is_sent_or_not():
     after = bot.test_call_end(reason=CallReason.HANGUP, duration=42, turns=2, state={Kept.CALLED_ABOUT: "42"},
                               transcript=[(CALLER, "C'est pour la commande 42"), (VOICE, "Votre commande est expédiée.")])
@@ -804,8 +904,8 @@ def test_the_instructions_are_added_to_the_technas_ai_and_every_moment_is_declar
     assert manifest["consignes"].startswith("Vouvoie toujours.")
     assert manifest["medias"] is True                                  # @bot.on_media: Technas keeps the files people send
     assert bot.team is not None and "equipe" in manifest               # team: who is told at each hand-off
-    assert {"call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"} \\
-        <= set(manifest["evenements"])
+    assert {"call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply",
+            "ai.unknown"} <= set(manifest["evenements"])
 
 
 if __name__ == "__main__":

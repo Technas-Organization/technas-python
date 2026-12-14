@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded")
 _EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError")
 
@@ -155,13 +155,13 @@ WRITING = {
     "terminal": "In a terminal the command draws: colours, live steps, a conversation for run and invoke (a "
                 "message: Test › … then Bot › …; a file received: Test › [image photo.jpg · 120.4 KB] caption; a file "
                 "sent: Bot › [image] https://… with its caption under it; a place: Test › [location 6.13, 1.22]; "
-                "`replying to <id>` under a message that quotes another one; a call: Caller › … then Bot (voice) › …, the WhatsApp messages asked for "
+                "`replying to <id>` under a message that quotes another one; a call: Caller › … then Bot (voice) › … (keys typed: Caller › keys 1234 #), the WhatsApp messages asked for "
                 "as Bot › …, then `hangs up` or the hand-off, and its end: Call ended · reason · 95 s · 6 turns; a step "
                 "into the AI: AI › name(key=value) then ✓ allowed, ✗ denied · reason or ! replaced · key=value, and "
                 "`left to the Technas AI`, `sent as it is` or `the Technas handover is sent` when the bot lets Technas "
                 "do; under a hand-off, `handed to your team · in production the bot then stays silent for this person "
                 "for 2 hours, or until: technas handback +<number>`, then `no team declared: nobody is told` for a bot "
-                "without team). technas check ends on a table, with the rows calls, ai, instructions (yes, never the text) "
+                "without team). technas check ends on a table, with the rows calls, keypad, ai, instructions (yes, never the text) "
                 "and media for a bot that has them, and the row team (the address told at each hand-off, or `none: "
                 "nobody is told when the bot hands over`). Colours are cut "
                 "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "
@@ -229,7 +229,8 @@ handle = bot.handle      # Technas calls handle(event, ctx): keep this line
 
 EXAMPLE_CALLS = '''from typing import Optional
 
-from technas.bot import AiReply, Bot, CallEnd, CallStart, CallTurn, Context, Decision, Message, Reply, Say, ToolCall
+from technas.bot import (AiReply, Bot, CallEnd, CallKeys, CallStart, CallTurn, Context, Decision, Message, Reply, Say,
+                         ToolCall)
 
 bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
 bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.")    # ADDED to the rules of the Technas AI
@@ -246,6 +247,12 @@ def listen(turn: CallTurn, ctx: Context) -> Say:
         return Say("Merci, à bientôt.").hangup()
     return (Say("Votre commande part demain.").text("Le suivi de votre commande :")
             .link("Suivre", button="Ouvrir", url="https://example.com/c/42"))
+
+@bot.on_call_keys
+def keys_typed(entry: CallKeys, ctx: Context) -> Say:          # entry.keys: "1234", without the # that ended it
+    if entry.keys == "0":
+        return Say("Je préviens l'équipe, on vous rappelle.").handoff()
+    return Say(f"La commande {entry.digits} part demain.")
 
 @bot.on_call_end
 def after_call(call: CallEnd, ctx: Context) -> Optional[Reply]:
@@ -309,13 +316,19 @@ CALLS = {
         "rules": [
             "The tools are declared once, for writing and for voice: the same @bot.tool, called with the same checked "
             "arguments.",
-            "The same guard runs: @bot.on_tool_call decides before each tool call. During a call, call.text is empty.",
+            "The same guard runs: @bot.on_tool_call decides before each tool call. During a call, call.text is what the "
+            "caller just said.",
             "bot.instructions are ADDED to the instructions of Technas for the voice, as in writing. They never replace them.",
             "A link a tool returns leaves on WhatsApp during the call.",
             "Our AI hands the caller to your team by itself when it cannot help.",
             "@bot.on_call_start (your greeting) and @bot.on_call_end stay possible. @bot.on_call_speech is refused with "
             "Calls.AI: nobody would call it.",
-            f"{_bot.MAX_CALL_TOOLS} tools at most (the voice carries no more), at least one tool or instructions, "
+            "A call is paid from the AI credits of the account, as in writing, and stops at the same daily ceiling. When "
+            "the AI of the account is off or its credits are spent, the voice says the fallback of the bot and hangs up, "
+            "and your team is told as for a failure.",
+            "@bot.on_call_keys stays possible: your code answers the keys the caller types, and our AI says what it returns.",
+            f"The same {_bot.MAX_CALL_TOOLS} tools at most as in writing (plus our hand-off to your team), at least one "
+            "tool or instructions, "
             f"{_bot.MAX_TOOL_TIMEOUT} seconds per tool, {_bot.MAX_CALL_TOOL_CALLS} tool calls per call (past it, our AI "
             "answers with what it has).",
             "On your machine a tool is played with `technas run . --tool NAME --arg KEY=VALUE`, or bot.test_tool(name, "
@@ -331,6 +344,12 @@ CALLS = {
          "note": f"What the voice answers to what the caller just said: 1 to {_bot.MAX_SAY} characters, never nothing. "
                  f".text(…), .link(…), .image(…), .document(…), .audio(…) and .video(…) send up to {_bot.MAX_CALL_MESSAGES} WhatsApp messages to the caller during the "
                  "call; .hangup() and .handoff() end the call."},
+        {"decorator": "@bot.on_call_keys", "receives": "a CallKeys", "returns": "a Say or a str",
+         "note": f"What the voice answers to the keys the caller typed: entry.keys (0-9 and *, in order, without the # "
+                 f"that ended the entry), entry.end (KeysEnd.TERMINATOR for #, KeysEnd.TIMEOUT after {_bot.KEYS_TIMEOUT} "
+                 f"seconds without a key, KeysEnd.MAX at {_bot.MAX_KEYS} keys) and entry.digits. The same Say as "
+                 "@bot.on_call_speech. Needs @bot.on_call_speech, or calls=Calls.AI. Without it, the keys reach nobody. "
+                 "Never log entry.keys: it may be a code."},
         {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
          "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts, links and files sent to the caller on WhatsApp, or "
                  "nothing. No choices, no hand-off."},
@@ -343,7 +362,8 @@ CALLS = {
         "There is no silence event during a call. A long silence ends the call, and arrives in @bot.on_call_end with "
         "the reason \"silence\".",
         "One bot per account answers calls: a second bot with a call handler is refused at deploy.",
-        "@bot.on_call_start or @bot.on_call_end without @bot.on_call_speech is refused: nobody would answer the caller "
+        "@bot.on_call_start, @bot.on_call_keys or @bot.on_call_end without @bot.on_call_speech is refused: nobody would "
+        "answer the caller "
         "(except with calls=Calls.AI: our AI answers).",
         "ctx.state is the same memory as for written messages (same person, same 4,096 bytes, one day). A call opens "
         "the 24 hours in which the bot may write to the caller on WhatsApp.",
@@ -354,15 +374,18 @@ CALLS = {
     "fallbacks": [
         {"when": "@bot.on_call_start crashes, is too slow or answers wrong", "then": "the voice says the default greeting "
          "of Technas (\"Bonjour, je vous écoute.\", or its English version for the dialling code), and the call goes on"},
-        {"when": "@bot.on_call_speech crashes, is too slow or answers wrong",
+        {"when": "@bot.on_call_speech or @bot.on_call_keys crashes, is too slow or answers wrong",
          "then": "the voice says the fallback of the bot (Bot(fallback=…)), and the call goes on"},
-        {"when": "@bot.on_call_speech fails twice in a row",
+        {"when": "@bot.on_call_speech or @bot.on_call_keys fails twice in a row",
          "then": "the voice says the fallback and hangs up; @bot.on_call_end receives the reason \"error\""},
         {"when": "@bot.on_call_end crashes or is too slow", "then": "nothing is sent: the call is already over"},
     ],
-    "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")", "bot.test_call_end(reason=\"silence\", duration=95)",
+    "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")", "bot.test_call_keys(\"1234\")",
+            "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=\"silence\", duration=95)",
             "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
-            "technas run my_bot --call-end --reason silence", "technas invoke my_bot --call-speech \"Où est ma commande ?\""],
+            "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
+            "technas run my_bot --call-end --reason silence", "technas invoke my_bot --call-speech \"Où est ma commande ?\"",
+            "technas invoke my_bot --call-keys 1234"],
 }
 
 AI = {
@@ -429,7 +452,7 @@ WIRE = {
             "you only need it for a bare handle(event, ctx).",
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
-                 "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
+                 "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
@@ -466,6 +489,11 @@ WIRE = {
         {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
          "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only."},
+        {"event": {"type": "call.keys", "call": "k3J9xQ2mLp", "keys": "1234", "end": "terminator | timeout | max", "turn": 4,
+                   "elapsed": 50, **_COMMON},
+         "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
+         "rules": "keys: 0-9, * and # in order, 32 at most, without the # that ended the entry (a # alone: \"\"); turn: "
+                  "counted with the turns of speech. The answer is the one of call.speech."},
         {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
                    "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},
@@ -686,9 +714,14 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "timeout_with_calls_or_ai", "value": b.MAX_HOOK_TIMEOUT, "unit": "seconds",
          "text": "The longest timeout of a bot that answers calls or steps into the AI."},
         {"name": "call_tools", "value": b.MAX_CALL_TOOLS, "unit": "per bot",
-         "text": f"With calls=Calls.AI: {b.MAX_CALL_TOOLS} tools at most, the voice carries no more during a call."},
+         "text": f"With calls=Calls.AI: the same {b.MAX_CALL_TOOLS} tools at most as in writing, plus our hand-off to "
+                 "your team."},
         {"name": "call_tool_calls", "value": b.MAX_CALL_TOOL_CALLS, "unit": "per call",
-         "text": f"With calls=Calls.AI: {b.MAX_CALL_TOOL_CALLS} tool calls during one call at most."},
+         "text": f"With calls=Calls.AI: {b.MAX_CALL_TOOL_CALLS} tool calls during one call at most (an entry on the "
+                 "keypad counts as one)."},
+        {"name": "call_keys", "value": b.MAX_KEYS, "unit": "keys per entry",
+         "text": f"An entry on the keypad (@bot.on_call_keys) ends on #, after {b.KEYS_TIMEOUT} seconds without a key, or "
+                 f"at {b.MAX_KEYS} keys."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},

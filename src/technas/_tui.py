@@ -15,6 +15,7 @@ Everything is written by hand on the standard library: ANSI sequences, and the k
 #   a voice call    Caller › text                       the bot answers as  Bot (voice) › text, then the WhatsApp
 #                                                       messages it asked for as  Bot › text, then "hangs up" or the
 #                                                       hand-off. The end:  Call ended · hangup · 95 s · 6 turns
+#   keys typed      Caller › keys 1234 #                (or "(then 3 s without a key)", "(32 keys, the most)")
 #   around the AI   AI › name(args)                     then  ✓ allowed,  ✗ denied · reason,  ! replaced · key=value
 #                   AI › its answer                     then  Bot › what replaces it, or "sent as it is"
 #                   AI › does not know (reason)         then  Bot › …, or "the Technas handover is sent"
@@ -359,6 +360,10 @@ def _quoting(style: Style, quoted: Any, under: str) -> List[str]:
     return [under + style.dim(f"replying to {identifier}")] if identifier else []
 
 
+#: How keys typed on the keypad are shown, by the way the entry ended. Only on this machine, for the developer.
+_KEYS_SAID = {"terminator": "keys {} #", "timeout": "keys {} (then 3 s without a key)", "max": "keys {} (32 keys, the most)"}
+
+
 def said(style: Style, event: Mapping[str, Any]) -> List[str]:
     """What came in: a person who writes, picks a button, sends a file or a place, a caller, the AI that
     calls a tool or wrote its answer. A call that starts shows nothing: the bot speaks first."""
@@ -371,6 +376,8 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         return []
     if kind == "call.speech":
         return says(style, CALLER, text)
+    if kind == "call.keys":
+        return says(style, CALLER, _KEYS_SAID.get(str(event.get("end") or ""), "keys {}").format(event.get("keys") or ""))
     if kind == "call.end":
         return [style.state(style.bold("Call ended"), str(event.get("reason") or "hangup"), f"{event.get('duration') or 0} s",
                             f"{event.get('turns') or 0} turns")]
@@ -485,7 +492,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             lines.append(memory(style, response["etat"]))
         return lines
 
-    if kind in ("call.start", "call.speech"):
+    if kind in ("call.start", "call.speech", "call.keys"):
         if not isinstance(response.get("dire"), str):
             return raw
         lines.extend(says(style, VOICE, response["dire"]))
