@@ -604,7 +604,7 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
         assert said in out, said
     assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
     data = json.loads(_run(["guide", "--json"])[1])
-    assert list(data["writing"]) == ["name", "timeout", "constants", "messages", "media", "quote", "handoff", "channel", "files", "terminal"]
+    assert list(data["writing"]) == ["name", "timeout", "constants", "objects", "messages", "media", "quote", "handoff", "channel", "files", "terminal"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

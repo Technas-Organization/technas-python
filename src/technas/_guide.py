@@ -96,6 +96,14 @@ WRITING = {
                  "Model.FAST for the AI model, why a call ended (call.reason), why the AI did not answer "
                  "(message.reason) and the names of the tools you guard: technas init --more writes them as "
                  "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE. Only the texts people read and the hosts of network stay strings.",
+    "objects": "Return objects, not dicts: a tool may return a dataclass of yours, and ToolResult(order) and "
+               "Json(booking) take one too. It is unfolded into a JSON object when the result is built, with everything "
+               "inside it: another dataclass, a list, a constant of an Enum (its value), a datetime or a date (its ISO "
+               "text), a Decimal (a number), a Money ({\"amount\": 5000, \"currency\": \"XOF\"}). One rule for both. A "
+               "value that cannot be written as JSON is refused right there, with a sentence, not when the answer "
+               "leaves. A dict, a list and a str are still accepted and give the same answer as before. What travels "
+               "stays JSON: the object is unfolded in your own code, and that costs nothing you can measure next to "
+               "one exchange on the network.",
     "messages": "Each .text(…) is a separate message, and they are sent in the order written: "
                 "Reply.text(\"A\").text(\"B\") sends two messages. For ONE message on two lines, write one text with a "
                 "line break: Reply.text(\"A\\nB\"). A Reply never changes: each call (.text, .link, .choices, .handoff) "
@@ -524,7 +532,7 @@ WEB = {
                 "dict, a list) or None. A GET or a DELETE carries no body.",
         "answer": "Return a Json: Json(value, status=Status.OK). The value is a dataclass (unfolded into an "
                   "object), a list, a dict, a text, a number, True, False or None; a constant gives its value, a "
-                  "date its ISO text. Json.error(Status.NOT_FOUND, \"unknown service\") answers {\"error\": "
+                  "date its ISO text, a Decimal a number, a Money its amount and its currency: the rule of a ToolResult. Json.error(Status.NOT_FOUND, \"unknown service\") answers {\"error\": "
                   "\"not_found\", \"message\": \"unknown service\"}: the error is the name of the constant, in "
                   "lowercase. A status is a constant of Status, or a whole number from 200 to 599 except 204 and "
                   f"304. {_web.MAX_RESPONSE_BYTES // 1024} KB of JSON at most. No header of yours, no cookie.",
@@ -726,7 +734,7 @@ OUTCOMES = [
     {"outcome": "memory", "meaning": "The run needed more than 128 MB.", "fix": "Load less at once"},
     {"outcome": "invalid_response", "meaning": "The code returned something Technas cannot send.",
      "fix": "Return a Reply (messages), a Say (calls), call.allow() / call.deny(…) / call.replace(…) (tool guard) or a "
-            "dict, list, str or ToolResult (tools): they are checked when built"},
+            "dataclass, dict, list, str or ToolResult (tools): they are checked when built"},
     {"outcome": "suspended", "meaning": "Three failures in a row: the bot rests 30 seconds, the fallback is sent meanwhile.",
      "fix": "Fix the failure shown by technas logs, or go back: technas rollback <name>"},
     {"outcome": "unavailable", "meaning": "A call limit of the account was reached, or the host did not answer.",

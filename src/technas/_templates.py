@@ -91,7 +91,7 @@ from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Choice, Con
                          ToolResult)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
-from boutique.livraison import CLOSES, OPENS, delivery_fees, is_open   # your own code, in a second file
+from boutique.livraison import CLOSES, OPENS, Fees, delivery_fees, is_open   # your own code, in a second file
 
 bot = Bot(
     # name: how this bot is called on your account. It is the name you give to `technas deploy`,
@@ -395,7 +395,7 @@ def file_received(message: Message, ctx: Context) -> Reply:
 # In a WhatsApp flow where our AI answers, it can call these functions to get facts (a "tool").
 # The function says everything: its name is the name the AI uses, the first line of its text is what
 # the AI reads to decide when to call it, a `name: text` line explains one value, and the types say
-# what the AI must give. Give back a str, a dict, a list, or a ToolResult.
+# what the AI must give. Give back a dataclass of yours, a str, a dict, a list, or a ToolResult.
 
 @bot.tool
 def etat_commande(numero: str, detail: Detail = SHORT, *, ctx: Context) -> ToolResult:
@@ -415,13 +415,14 @@ def etat_commande(numero: str, detail: Detail = SHORT, *, ctx: Context) -> ToolR
 
 
 @bot.tool
-def frais_livraison(ville: str, express: Optional[bool] = None, colis: int = 1) -> dict:
+def frais_livraison(ville: str, express: Optional[bool] = None, colis: int = 1) -> Fees:
     """Les frais de livraison vers une ville, en francs CFA.
 
     ville: La ville de livraison
     express: Livraison dans la journée
     colis: Le nombre de colis
     """
+    # A Fees is a dataclass (boutique/livraison.py): the AI reads it as {"ville": …, "frais": …, "devise": …}.
     return delivery_fees(ville, express=bool(express), parcels=colis)
 
 
@@ -557,6 +558,7 @@ in files and in folders, and import them from bot.py:
 Nothing here knows about Technas: plain functions, easy to test alone.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 
 OPENS = 8                # the hours of the shop, from Monday to Saturday
@@ -573,9 +575,18 @@ def is_open(now: datetime) -> bool:
     return now.isoweekday() <= SATURDAY and OPENS <= now.hour < CLOSES
 
 
-def delivery_fees(city: str, express: bool = False, parcels: int = 1) -> dict:
+@dataclass(frozen=True)
+class Fees:
+    """What a delivery costs. A dataclass names its fields once: the editor completes them, a typing mistake is an error."""
+
+    ville: str
+    frais: int
+    devise: str
+
+
+def delivery_fees(city: str, express: bool = False, parcels: int = 1) -> Fees:
     """The delivery fees to a city."""
-    return {"ville": city, "frais": (EXPRESS if express else STANDARD) * parcels, "devise": CURRENCY}
+    return Fees(ville=city, frais=(EXPRESS if express else STANDARD) * parcels, devise=CURRENCY)
 '''
 
 PYTHON_TEST = '''"""The tests of the bot, on this machine: no network, no key, nothing sent.
@@ -710,7 +721,7 @@ def test_the_tools():
     unreadable = bot.test_tool(Tools.ORDER_STATE, numero="42")         # no secret: a sentence for the AI, never a crash
     assert unreadable.content == {"erreur": "La commande est illisible pour le moment : proposer un conseiller."}
 
-    fees = bot.test_tool(Tools.DELIVERY_FEES, ville="Lomé", express=True, colis=2)
+    fees = bot.test_tool(Tools.DELIVERY_FEES, ville="Lomé", express=True, colis=2)     # the Fees, as the AI reads it
     assert fees.content == {"ville": "Lomé", "frais": 4000, "devise": "XOF"}
     try:
         bot.test_tool(Tools.DELIVERY_FEES)
@@ -850,6 +861,15 @@ class Booking:
     phone: str
 
 
+@dataclass(frozen=True)
+class Booked:
+    """What POST /api/rendez-vous answers. A dataclass names its fields once; Json writes it as a JSON object."""
+
+    number: str
+    service: str
+    day: str
+
+
 # "__NAME__" is how YOU call this app on your Technas account: the name you give to `technas deploy`,
 # `technas invoke` and `technas logs`. Visitors never see it. Changing it then deploying creates
 # ANOTHER app: the old one stays in service, at its own address.
@@ -889,7 +909,7 @@ def book(request: Request, ctx: Context) -> Json:
     if not any(one["code"] == booking.service for one in PRICES):
         return Json.error(Status.NOT_FOUND, "unknown service")
     ctx.log("booking", booking.service, booking.day)        # shown by `technas logs`: never log a phone number
-    return Json({"number": request.id, "service": booking.service, "day": booking.day}, status=Status.CREATED)
+    return Json(Booked(number=request.id, service=booking.service, day=booking.day), status=Status.CREATED)
 
 
 # The one line Technas looks for. Keep it last.

@@ -58,8 +58,8 @@ from datetime import date, datetime, tzinfo
 from enum import Enum
 from typing import Any, Callable, ClassVar, Dict, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union
 
-from .bot import (MAX_HOSTS, MAX_TIMEOUT, MIN_TIMEOUT, BotError, Context, Language, Timezone, _Constant, _constant, _HOST_RE, _kind,
-                  _language_text, _NAME_RE, _plain, _settle, _takes_context, _timezone_text)
+from .bot import (MAX_HOSTS, MAX_TIMEOUT, MIN_TIMEOUT, BotError, Context, Language, Timezone, _as_json, _Constant, _constant,
+                  _HOST_RE, _kind, _language_text, _NAME_RE, _plain, _settle, _takes_context, _timezone_text)
 
 __all__ = [
     "App", "Route", "Request", "Json", "Origin", "Status", "Method", "Served",
@@ -520,34 +520,9 @@ class Request:
 # ── What the app answers ─────────────────────────────────────────────────────────────────────
 
 def _unfold(value: Any, where: str = "Json(…)") -> Any:
-    """The value as plain JSON: dataclasses become objects, constants their value, dates their ISO text."""
-    if value is None or isinstance(value, (str, bool)):
-        return value
-    if isinstance(value, Enum):
-        return _unfold(value.value, where)
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise WebError(f"{where} carries {value!r}, which JSON cannot write: send a number, or None.")
-        return value
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {item.name: _unfold(getattr(value, item.name), where) for item in dataclasses.fields(value)}
-    if isinstance(value, Mapping):
-        found: Dict[str, Any] = {}
-        for key, item in value.items():
-            key = _plain(key)
-            if not isinstance(key, str):
-                raise WebError(f"{where}: the keys of a JSON object are texts (got a {_kind(key)}: {key!r}). "
-                               "Write str(key).")
-            found[key] = _unfold(item, where)
-        return found
-    if isinstance(value, (list, tuple)):
-        return [_unfold(item, where) for item in value]
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    raise WebError(f"{where} cannot carry the type {_kind(value)}: return a dataclass, a dict, a list, a text, a number, "
-                   "True, False or None.")
+    """The value as plain JSON: dataclasses become objects, constants their value, dates their ISO text. The one
+    converter of ``technas.bot``, the same as for a ``ToolResult``."""
+    return _as_json(value, where, WebError)
 
 
 def _status(status: Any) -> int:
@@ -566,8 +541,9 @@ class Json:
         Json.error(Status.NOT_FOUND, "unknown service")          # {"error": "not_found", "message": "unknown service"}
 
     ``value``: a dataclass, a list, a dict, a text, a number, True, False or None (and any of them inside
-    the others); a constant gives its value, a date its ISO text. 64 KB of JSON at most. Nothing else
-    leaves: no header of yours, no cookie.
+    the others); a constant gives its value, a date its ISO text, a ``Decimal`` a number, a ``Money``
+    ``{"amount": …, "currency": …}``: the same rule as for a ``ToolResult``. 64 KB of JSON at most.
+    Nothing else leaves: no header of yours, no cookie.
     """
 
     __slots__ = ("_value", "_status")

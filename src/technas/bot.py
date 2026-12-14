@@ -50,13 +50,15 @@ from __future__ import annotations
 import asyncio
 import functools
 import inspect
+import dataclasses
 import json
 import re
+import sys
 import time
 import types
 import typing
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone as _utc_holder, tzinfo
+from datetime import date, datetime, timedelta, timezone as _utc_holder, tzinfo
 from enum import Enum
 from typing import (Any, Callable, Dict, Generic, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
                     cast)
@@ -223,6 +225,75 @@ def _kind(value: Any) -> str:
 def _plain(value: Any) -> Any:
     """The text behind a constant of the developer (a member of their own ``Enum``), or the value itself."""
     return value.value if isinstance(value, Enum) else value
+
+
+
+# ── A typed value, as plain JSON ─────────────────────────────────────────────────────────────
+
+_INFINITE = (float("inf"), float("-inf"))
+
+
+def _is(value: Any, module: str, name: str) -> bool:
+    """True for an instance of ``module.name``. The module is never imported from here, which keeps this file
+    quick to load: a value can only be of that class when your code imported the module already."""
+    kind = getattr(sys.modules.get(module), name, None)
+    return isinstance(kind, type) and isinstance(value, kind)
+
+
+def _decimal(value: Any) -> bool:
+    return _is(value, "decimal", "Decimal")
+
+
+def _money(value: Any) -> bool:
+    return _is(value, __name__.rpartition(".")[0] + ".pay", "Money")
+
+
+def _unfold(value: Any, where: str, error: Type[BotError]) -> Any:
+    """The value as plain JSON, the same rule wherever your code gives a value back (``ToolResult``, ``Json``):
+    a dataclass becomes an object, a constant its value, a date its ISO text, a ``Decimal`` a number, a
+    ``Money`` its amount and its currency. ``where`` names what is being built, ``error`` is what is raised."""
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, Enum):
+        return _unfold(value.value, where, error)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        if value != value or value in _INFINITE:
+            raise error(f"{where} carries {value!r}, which JSON cannot write: send a number, or None.")
+        return value
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {item.name: _unfold(getattr(value, item.name), where, error) for item in dataclasses.fields(value)}
+    if isinstance(value, Mapping):
+        found: Dict[str, Any] = {}
+        for key, item in value.items():
+            key = _plain(key)
+            if not isinstance(key, str):
+                raise error(f"{where}: the keys of a JSON object are texts (got a {_kind(key)}: {key!r}). "
+                            "Write str(key).")
+            found[key] = _unfold(item, where, error)
+        return found
+    if isinstance(value, (list, tuple)):
+        return [_unfold(item, where, error) for item in value]
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if _decimal(value):
+        if not value.is_finite():
+            raise error(f"{where} carries {value!r}, which JSON cannot write: send a number, or None.")
+        return int(value) if value == value.to_integral_value() else float(value)
+    if _money(value):
+        return {"amount": value.to_wire(), "currency": None if value.currency is None else str(value.currency.value)}
+    raise error(f"{where} cannot carry the type {_kind(value)}: return a dataclass, a dict, a list, a text, a number, "
+                "True, False or None.")
+
+
+def _as_json(value: Any, where: str, error: Type[BotError]) -> Any:
+    """``_unfold``, and a value that holds itself is refused with a sentence instead of a crash."""
+    try:
+        return _unfold(value, where, error)
+    except RecursionError:
+        raise error(f"{where} holds a value that holds itself, or is nested too deep to be written as JSON: "
+                    "return a smaller value.") from None
 
 
 def _text(value: Any, what: str, limit: int, error: Type[BotError] = ReplyError,
@@ -1191,12 +1262,19 @@ class Reply:
 class ToolResult:
     """What a tool gives back to the AI, with links to send as buttons.
 
+        return ToolResult(Order(number="42", state=State.SHIPPED))        # a dataclass of yours
         return ToolResult({"etat": "expédiée"}, links=[Link("Suivre", button="Ouvrir", url="https://…")])
 
-    A tool may also return the ``dict``, ``list`` or ``str`` directly.
+    A tool may also return the dataclass, the ``dict``, the ``list`` or the ``str`` directly.
+
+    ``content``: a dataclass of yours, a ``dict``, a ``list`` or a ``str``. A dataclass is unfolded into an
+    object when the result is built, and so is everything inside it: another dataclass, a list, a constant
+    of an ``Enum`` (its value), a ``datetime`` or a ``date`` (its ISO text), a ``Decimal`` (a number), a
+    ``Money`` (``{"amount": …, "currency": …}``). ``result.content`` is then that plain value, the one the AI
+    reads. What cannot be written as JSON is refused here, when the result is built.
     """
 
-    #: What the AI reads: a ``dict``, a ``list`` or a ``str``.
+    #: What the AI reads, as plain JSON: a ``dict``, a ``list`` or a ``str``.
     content: Any
     #: 2 links at most.
     links: Tuple[Link, ...] = ()
@@ -1206,19 +1284,29 @@ class ToolResult:
             raise ToolError("links is a list: write links=[Link(…)].")
         links = tuple(self.links)
         object.__setattr__(self, "links", links)
-        if not isinstance(self.content, (str, dict, list)):
-            hint = ("return a dict, e.g. {\"found\": False}" if self.content is None
-                    else f"wrap it, e.g. {{\"value\": …}} (got {_kind(self.content)})")
-            raise ToolError(f"A tool returns a dict, a list or a str for the AI to read: {hint}.")
-        try:
-            json.dumps(self.content)
-        except (TypeError, ValueError) as error:
-            raise ToolError(f"What a tool returns must be JSON (str, int, float, bool, None, list, dict): {error}. "
-                            "Convert dates and objects to text.") from None
+        content = self.content
+        if not self._plain_json(content):
+            if content is None or isinstance(content, (bool, int, float, Enum, date, tuple)) or _decimal(content):
+                hint = ("return a dict, e.g. {\"found\": False}" if content is None
+                        else f"wrap it, e.g. {{\"value\": …}} (got {_kind(content)})")
+                raise ToolError(f"A tool returns a dataclass, a dict, a list or a str for the AI to read: {hint}.")
+            object.__setattr__(self, "content", _as_json(content, "ToolResult(…)", ToolError))
         if any(not isinstance(link, Link) for link in links):
             raise ToolError("Each link of a ToolResult is a Link(text, button=…, url=…).")
         if len(links) > MAX_LINKS:
             raise ToolError(f"A tool result has {MAX_LINKS} links at most; this one has {len(links)}.")
+
+    @staticmethod
+    def _plain_json(content: Any) -> bool:
+        """True for what a tool always could return: a ``str``, a ``dict`` or a ``list`` that is JSON already.
+        It is kept as it is, untouched."""
+        if not isinstance(content, (str, dict, list)):
+            return False
+        try:
+            json.dumps(content)
+        except (TypeError, ValueError, RecursionError):
+            return False
+        return True
 
     def link(self, text: str, *, button: str, url: str) -> "ToolResult":
         """Add a button sent to the person under the AI's answer (``https://`` only, 2 at most). Returns a new result."""

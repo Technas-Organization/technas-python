@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.11.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.12.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -289,7 +289,7 @@ technas rollback suivi_commande     # the previous version (or: rollback suivi_c
 | `Message` | `.text`, `.sender` (the number), `.name`, `.choice` (the id of the button picked, or `None`), `.id`, `.country`, `.language`, `.channel` (`Channel.WHATSAPP`), `.media` (a `Media`, or `None`), `.media_refused`, `.reply_to` (the message answered: `.id`), `.location` (`.latitude`, `.longitude`) |
 | `Reply` | `Reply.text("…")`, then chain `.text(…)`, `.link(text, button=…, url=…)`, `.choices(question, Choice(YES, "Oui"), Choice(NO, "Non"))` (or, shorter, `oui="Oui", non="Non"`), `.handoff("…")` (hands over to your team, which is told by e-mail, and the bot stays silent for this person: see "The hand-off" below); files by their address: `.image(url, caption=…)`, `.document(url, name=…, caption=…)`, `.audio(url)`, `.video(url, caption=…)`; `.quote(message)` answers one message in particular. A handler may also return a plain `str` |
 | `Context` | `ctx.secret("CLE_API")`, `ctx.state` (the memory of the conversation: a dict you change in place, kept one day), `ctx.now()` (the time it is for the person; everything else on the server is UTC), `ctx.timezone`, `ctx.log(…)`, `ctx.remaining()`, `ctx.technas` |
-| `ToolResult(content, links=(Link(…),))` | What a tool returns when it also sends buttons. Otherwise a tool returns a `dict`, a `list` or a `str` |
+| `ToolResult(content, links=(Link(…),))` | What a tool returns when it also sends buttons. `content`: a dataclass of yours, a `dict`, a `list` or a `str`. Otherwise a tool returns one of those directly |
 
 A tool is declared by its signature: the name of the function is the name of the tool, the first
 line of the docstring is its description, each parameter is typed (`str`, `int`, `float`, `bool`,
@@ -832,6 +832,15 @@ The events of a call and of the AI have their builders too, for `run_local` and 
 `Function.instructions` is `True` when the bot adds instructions to the AI; their text never comes
 back.
 
+**Objects instead of dicts**: a tool may return a dataclass of yours, and `ToolResult(order)` and
+`Json(booking)` take one too. It is unfolded into a JSON object when the result is built, with
+everything inside it: another dataclass, a list, a constant of an `Enum` (its value), a `datetime`
+or a `date` (its ISO text), a `Decimal` (a number), a `Money`
+(`{"amount": 5000, "currency": "XOF"}`). One rule for both. A value that cannot be written as JSON is
+refused right there, with a sentence, not when the answer leaves. A `dict`, a `list` and a `str` are
+still accepted and give the same answer as before. What travels stays JSON: the object is unfolded
+in your own code, and that costs nothing you can measure next to one exchange on the network.
+
 ### The wire format (for reference)
 
 You never write this: `Bot`, `Reply`, `Say`, `ToolCall` and `ToolResult` produce it, and `technas.json` only says
@@ -945,7 +954,7 @@ header), `payload_too_large`, `bad_request`, `unavailable`.
 |---|---|
 | `App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=[…], sdk=False)` | The app. `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` (or `@app.route(Method.GET, path)`), `app.routes` (each one a `Route`), `app.manifest()`, `app.handle` |
 | `Request` | `.id`, `.method` (`Method.GET`, `Method.POST`, `Method.PUT`, `Method.PATCH`, `Method.DELETE`), `.path`, `.params`, `.query`, `.headers`, `.body`, `.visitor`, `.origin`; `request.query_as(Type)` reads the query into a dataclass |
-| `Json(value, status=Status.OK)` | What a route returns: a dataclass, a list, a dict, a text, a number, `None`. `Json.error(Status.NOT_FOUND, "unknown service")` answers `{"error": "not_found", "message": "unknown service"}` |
+| `Json(value, status=Status.OK)` | What a route returns: a dataclass, a list, a dict, a text, a number, `None`, unfolded by the same rule as a `ToolResult`. `Json.error(Status.NOT_FOUND, "unknown service")` answers `{"error": "not_found", "message": "unknown service"}` |
 | `Status` | `OK`, `CREATED`, `ACCEPTED`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `GONE`, `UNPROCESSABLE`, `TOO_MANY_REQUESTS`, `SERVER_ERROR`, `UNAVAILABLE`. A status is its number (`Status.OK == 200`); any whole number from 200 to 599 is accepted, except 204 and 304 |
 | `Origin("https://example.com")`, `Origin.local(5173)`, `Origin.ANY` | The sites whose pages may read the answers from a browser: 5 at most, or `Origin.ANY` alone. None: no page of another site reads them; a call from a server always passes |
 | `Served` | What `app.test_get(path)`, `app.test_post(path, body)`, `app.test_put`, `app.test_patch`, `app.test_delete` and `app.test_request(method, path)` return: `.status`, `.json`, `.logs`, `.ok` |
