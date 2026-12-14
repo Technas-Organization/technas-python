@@ -111,7 +111,7 @@ TOOLS: List[Tool] = [
     Tool("technas_init",
          "Create a bot to start from in a folder: technas.json and its code. Never replaces a file. `more` writes the "
          "complete, commented model (several messages, link, choices, memory, hand-off, typed tools, secret, outbound "
-         "call, tests).",
+         "call, a second file, tests), written with constants (Timezone, Language) and no magic string.",
          {"directory": _DIRECTORY, "runtime": {"type": "string", "enum": ["python", "node"]},
           "name": {**_NAME, "description": "The name of the bot (default: the name of the folder)"},
           "more": {"type": "boolean", "description": "Write the complete, commented model"}},

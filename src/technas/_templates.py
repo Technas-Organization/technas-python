@@ -57,17 +57,21 @@ handle = bot.handle
 
 PYTHON_MORE = '''"""A complete WhatsApp bot hosted by Technas: one example of every case. Keep what you need.
 
-    python test_bot.py                        its tests (test_bot.py), on this machine
-    technas run . --message "livraison"       play one message; the memory is kept between two runs
+    python test_bot.py                        check, on this machine, that the bot still answers right
+    technas chat .                            talk with it here, as on WhatsApp
+    technas run . --message "livraison"       play one message; the bot remembers the conversation for the next one
     technas run . --choice oui                play a button
     technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
     technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
-    technas check .                           everything deploy checks, nothing sent
-    technas deploy .                          put it in service
+    technas check .                           everything deploy verifies, and nothing is sent
+    technas deploy .                          put it online
     technas guide                             every class, command, limit and error
 
+A bot can be several files and folders: this one imports boutique/commandes.py, next to it.
+`technas deploy` sends the whole folder.
+
 On the server: Python 3.13, the standard library, plus the packages of requirements.txt
-(`technas deploy` installs them into the archive). The clock is universal time, except ctx.now().
+(`technas deploy` installs them into what it sends). The clock is universal time, except ctx.now().
 """
 
 import json
@@ -75,78 +79,153 @@ import urllib.parse
 import urllib.request
 from typing import Literal, Optional
 
-from technas.bot import Bot, Context, Message, MissingSecret, Reply, ToolResult
+from technas import Model                                    # the names of the AI models of Technas
+from technas.bot import Bot, Choice, Context, Language, Message, MissingSecret, Reply, Timezone, ToolResult
+
+from boutique.commandes import CURRENCY, delivery_fee, tracking_url   # your own code, in a second file
 
 bot = Bot(
+    # name: how this bot is called on your account. It is the name you give to `technas deploy`,
+    # `technas invoke`, `technas logs` and `technas remove`, and the one you write in a WhatsApp flow
+    # ("fonction": "__NAME__", or "fonctions": ["__NAME__"]). The people who write to the bot never see
+    # it. If you change it and deploy, you create ANOTHER bot: the old one stays online, with its
+    # secrets and its memory.
     "__NAME__",
-    fallback="Un conseiller vous répond dans un instant.",   # sent if this code crashes or is too slow
-    timeout=5,                                               # seconds for one run: 1 to 30, 6 at most with tools
-    timezone="Africa/Lome",                                  # what ctx.now() reads in
-    language="fr",
-    network=["api.example.com"],                             # the hosts this code calls
-    sdk=True,                                                # the Technas SDK travels with the code: ctx.technas
+    # fallback: the sentence the person receives when this code fails or answers too late.
+    fallback="Un conseiller vous répond dans un instant.",
+    # timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
+    # gets the fallback. If this bot has at least one tool called by our AI (@bot.tool), the most you
+    # can choose is 6, for the whole bot (messages included): the AI is waiting for the tool during a
+    # live conversation.
+    timeout=5,
+    # timezone: the clock ctx.now() reads. Prefer a city (Timezone.EUROPE_PARIS): it follows summer
+    # time by itself. Timezone.offset(hours=1) is a fixed distance from universal time: it never moves.
+    timezone=Timezone.AFRICA_LOME,
+    # language: the language of the bot. Your code finds it again in message.language.
+    language=Language.FR,
+    # network: every address this code calls on the internet, without https:// and without a path.
+    network=["api.example.com"],
+    # sdk: True sends the whole Technas SDK with your code, so that ctx.technas works (payments, AI,
+    # WhatsApp). False keeps what is sent small.
+    sdk=True,
 )
+
+
+# ---- The words of this bot, written once ------------------------------------------------------------
+# A constant instead of the same text in two places: the editor completes it, and a typing mistake
+# is an error you see at once, not a button that silently does nothing.
+
+class Step:
+    """Where a conversation is. Kept in ctx.state, found again at the next message of the same person."""
+
+    WAITING_NUMBER = "waiting_number"
+    WAITING_CONFIRMATION = "waiting_confirmation"
+
+
+class Kept:
+    """The names under which this bot keeps things in ctx.state."""
+
+    STEP = "step"
+    ORDER = "order"
+
+
+class Pick:
+    """The buttons. The same constant shows the button (Choice) and receives the answer (@bot.on_choice)."""
+
+    YES = "oui"
+    NO = "non"
+
+
+class Secret:
+    """The names of the secrets this code reads. Their values are set with `technas secrets set`."""
+
+    API_KEY = "CLE_API"
+
+
+class Word:
+    """What a person may write to this bot."""
+
+    GREETINGS = ("bonjour", "salut", "hello")
+    DELIVERY = "livraison"
+    HOURS = "horaires"
+    PAY = "payer"
+    ADVISER = "conseiller"
+    QUESTION = "question "
+
+
+Detail = Literal["court", "complet"]                         # the values the AI may give to `detail` below
+FULL: Detail = "complet"
 
 OPENS = 8
 CLOSES = 18
-MENU = "Écrivez votre numéro de commande, « livraison », « horaires », « payer » ou « conseiller »."
+SATURDAY = 6
+PRICE = 5000                                                 # 5 000 FCFA
+MENU = (f"Écrivez votre numéro de commande, « {Word.DELIVERY} », « {Word.HOURS} », « {Word.PAY} » "
+        f"ou « {Word.ADVISER} ».")
+SORRY = "Je n'y arrive pas pour le moment."
+HANDED = "Un conseiller prend le relais."
 
 
 # ---- A person wrote ---------------------------------------------------------------------------------
-# Return a Reply, or a str (the same as Reply.text). Raising sends the fallback.
+# Give back a Reply, or a str (the same as Reply.text). If this function raises an error, the person
+# receives the fallback.
 
 @bot.on_message
 def answer(message: Message, ctx: Context) -> Reply:
     text = message.text.strip()
     word = text.lower()
-    ctx.log("message from", message.sender, text)            # a line in `technas logs`. Never log a secret.
+    ctx.log("message from", message.sender, text)            # a line you read with `technas logs`. Never log a secret.
 
-    # A conversation in two turns. First turn below ("livraison"): the bot asks and REMEMBERS where it is.
-    # Second turn here: the next message of the same person finds ctx.state as it was left.
-    if ctx.state.get("step") == "waiting_number":
+    # A conversation in two messages. First message below (Word.DELIVERY): the bot asks a question and
+    # REMEMBERS where it is. Second message here: the same person answers, and ctx.state is as it was left.
+    if ctx.state.get(Kept.STEP) == Step.WAITING_NUMBER:
         if not text.isdigit():
             return Reply.text("Je n'ai pas reconnu ce numéro. Écrivez seulement les chiffres de la commande.")
-        ctx.state.update(step="waiting_confirmation", order=text)
-        # Buttons: 1 to 3 choices, always the last action. The pick reaches @bot.on_choice below.
-        return Reply.choices(f"On vous livre la commande {text} ?", oui="Oui, livrez-moi", non="Non merci")
+        ctx.state.update({Kept.STEP: Step.WAITING_CONFIRMATION, Kept.ORDER: text})
+        # Buttons: 1 to 3, always the last thing of a reply. The answer arrives in @bot.on_choice below.
+        return Reply.choices(f"On vous livre la commande {text} ?",
+                             Choice(Pick.YES, "Oui, livrez-moi"), Choice(Pick.NO, "Non merci"))
 
-    # One text.
-    if word in ("bonjour", "salut", "hello"):
+    # One message.
+    if word in Word.GREETINGS:
         return Reply.text(f"Bonjour {message.name} ! {MENU}")
 
-    # First turn of the conversation: ask, and remember the step.
-    if word == "livraison":
-        ctx.state["step"] = "waiting_number"
+    # First message of the conversation in two messages: ask, and remember where we are.
+    if word == Word.DELIVERY:
+        ctx.state[Kept.STEP] = Step.WAITING_NUMBER
         return Reply.text("Quel est le numéro de la commande à livrer ?")
 
-    # The local time of the conversation (the clock of the server is universal time).
-    if word == "horaires":
-        now = ctx.now()                                      # an aware datetime: .hour, .minute, .isoweekday()
-        is_open = now.isoweekday() <= 6 and OPENS <= now.hour < CLOSES
+    # The time it is for the person (the clock of the server is universal time).
+    if word == Word.HOURS:
+        now = ctx.now()                                      # a date and a time: .hour, .minute, .isoweekday()
+        is_open = now.isoweekday() <= SATURDAY and OPENS <= now.hour < CLOSES
+        # TWO WhatsApp messages: each .text(…) is a separate message, and they are sent in this order.
+        # (Each call gives back a new Reply; the one before is never changed.)
+        # For ONE message on two lines, write one text with a line break: Reply.text("first line\\nsecond line").
         return (Reply.text(f"Il est {now:%H:%M}. La boutique est {'ouverte' if is_open else 'fermée'}.")
-                .text(f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h."))   # several messages: chain .text
+                .text(f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h."))
 
-    # Hand the conversation to a person of your team. Ends the reply.
-    if word == "conseiller":
+    # Hand the conversation over to a person of your team. Nothing can follow it in the reply.
+    if word == Word.ADVISER:
         return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.")
 
     try:
         # The Technas SDK inside the bot: ctx.technas is the client Technas(), already connected
-        # (the bot is built with sdk=True; `technas deploy` stores the key). Here, a payment link…
-        if word == "payer":
+        # (because of sdk=True above; `technas deploy` stores the key). Here, a payment link…
+        if word == Word.PAY:
             payment = ctx.technas.pay.payments.create(
-                amount=5000,                                 # 5 000 FCFA
+                amount=PRICE,
                 reference=f"commande-{message.sender}-{ctx.now():%Y-%m-%d}",
                 customer={"email": "client@example.com", "name": message.name or "Client", "phone": f"+{message.sender}"},
                 return_url="https://example.com/merci",
             )
             return Reply.text("Votre commande : 5 000 FCFA.").link("Régler en ligne", button="Payer", url=payment.checkout_url)
 
-        # … and an answer written by the Technas AI (paid with your AI credits, like any call of your account).
-        if word.startswith("question "):
-            written = ctx.technas.llm.chat(messages=[
+        # … and an answer written by the AI of Technas (paid with your AI credits, like any call of your account).
+        if word.startswith(Word.QUESTION):
+            written = ctx.technas.llm.chat(model=Model.FAST, messages=[
                 {"role": "system", "content": "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne."},
-                {"role": "user", "content": text[len("question "):]},
+                {"role": "user", "content": text[len(Word.QUESTION):]},
             ])
             return Reply.text(written.content)
 
@@ -158,39 +237,41 @@ def answer(message: Message, ctx: Context) -> Reply:
     except MissingSecret as missing:
         # An error you catch lets YOU choose what the person reads, instead of the fallback.
         ctx.log("a secret is missing, run:", missing.command)
-        return Reply.text("Je n'y arrive pas pour le moment.").handoff("Un conseiller prend le relais.")
+        return Reply.text(SORRY).handoff(HANDED)
     except Exception as failure:  # the API is down, the SDK refused: the person still gets an answer
         ctx.log("a call failed:", failure)
-        return Reply.text("Je n'y arrive pas pour le moment.").handoff("Un conseiller prend le relais.")
+        return Reply.text(SORRY).handoff(HANDED)
 
     return Reply.text(MENU)
 
 
 # ---- The person picked a button ---------------------------------------------------------------------
-# One handler per choice: no `if` on message.choice. A choice without a handler reaches on_message.
+# One function per button: no `if` on message.choice. A button without its function arrives in
+# @bot.on_message above.
 
-@bot.on_choice("oui")
+@bot.on_choice(Pick.YES)
 def delivery_wanted(message: Message, ctx: Context) -> Reply:
-    order = ctx.state.get("order")
+    order = ctx.state.get(Kept.ORDER)
     ctx.state.clear()                                        # the conversation is over: forget it
     if not order:
-        return Reply.text("Quelle commande ? Écrivez « livraison ».")
+        return Reply.text(f"Quelle commande ? Écrivez « {Word.DELIVERY} ».")
     return Reply.text(f"C'est noté : la commande {order} part en livraison.")
 
 
-@bot.on_choice("non")
+@bot.on_choice(Pick.NO)
 def delivery_refused(message: Message, ctx: Context) -> Reply:
     ctx.state.clear()
     return Reply.text("Très bien, la commande vous attend en boutique.")
 
 
-# ---- Tools the AI of a flow may call ----------------------------------------------------------------
-# The signature is the declaration: the arguments arrive checked and typed. The first line of the
-# docstring is the description the AI reads; a `name: text` line describes a parameter.
-# Return a str, a dict, a list, or a ToolResult.
+# ---- What our AI may ask your code --------------------------------------------------------------------
+# In a WhatsApp flow where our AI answers, it can call these functions to get facts (a "tool").
+# The function says everything: its name is the name the AI uses, the first line of its text is what
+# the AI reads to decide when to call it, a `name: text` line explains one value, and the types say
+# what the AI must give. Give back a str, a dict, a list, or a ToolResult.
 
 @bot.tool
-def etat_commande(numero: str, detail: Literal["court", "complet"] = "court", *, ctx: Context) -> ToolResult:
+def etat_commande(numero: str, detail: Detail = "court", *, ctx: Context) -> ToolResult:
     """L'état d'une commande, par son numéro. À appeler dès qu'une personne demande où en est sa commande.
 
     numero: Le numéro de la commande, en chiffres
@@ -201,8 +282,8 @@ def etat_commande(numero: str, detail: Literal["court", "complet"] = "court", *,
     except Exception as failure:  # a missing secret too: the AI gets a sentence it can act on, never a crash
         ctx.log("order lookup failed:", failure)
         return ToolResult({"erreur": "La commande est illisible pour le moment : proposer un conseiller."})
-    content = order if detail == "complet" else {"numero": order["numero"], "etat": order["etat"]}
-    # A ToolResult adds links, sent to the person as buttons under the AI's answer.
+    content = order if detail == FULL else {"numero": order["numero"], "etat": order["etat"]}
+    # A ToolResult adds links, sent to the person as buttons under the answer of the AI.
     return ToolResult(content).link("Suivre ma commande", button="Ouvrir", url=order["url"])
 
 
@@ -214,23 +295,49 @@ def frais_livraison(ville: str, express: Optional[bool] = None, colis: int = 1) 
     express: Livraison dans la journée
     colis: Le nombre de colis
     """
-    return {"ville": ville, "frais": (2000 if express else 1000) * colis, "devise": "XOF"}
+    return {"ville": ville, "frais": delivery_fee(colis, bool(express)), "devise": CURRENCY}
 
 
 # ---- Your own API -----------------------------------------------------------------------------------
 
 def fetch_order(number: str, ctx: Context) -> dict:
-    key = ctx.secret("CLE_API")                              # set by `technas secrets set`; raises MissingSecret otherwise
+    key = ctx.secret(Secret.API_KEY)                         # set by `technas secrets set`; not set: MissingSecret
     request = urllib.request.Request(f"https://api.example.com/orders/{urllib.parse.quote(number, safe='')}",
                                      headers={"Authorization": f"Bearer {key}"})
     # Stop a little before Technas does: the person then reads YOUR sentence, not the fallback.
     with urllib.request.urlopen(request, timeout=max(0.2, ctx.remaining() - 0.5)) as response:
         order = json.load(response)
-    return {"numero": number, "etat": str(order["etat"]), "url": f"https://example.com/c/{urllib.parse.quote(number, safe='')}"}
+    return {"numero": number, "etat": str(order["etat"]), "url": tracking_url(number)}
 
 
 # The one line Technas looks for. Keep it last.
 handle = bot.handle
+'''
+
+PYTHON_SHOP_INIT = '''"""Your own code next to bot.py. This empty file makes the folder importable: from boutique.commandes import …"""
+'''
+
+PYTHON_SHOP = '''"""Your own code, in a second file: bot.py imports it with `from boutique.commandes import …`.
+
+A bot can be as many files and folders as you like: `technas deploy` sends the whole folder, and
+`technas run` finds them the same way.
+"""
+
+import urllib.parse
+
+DELIVERY = 1000          # FCFA for one parcel
+EXPRESS = 2000           # FCFA for one parcel delivered the same day
+CURRENCY = "XOF"
+
+
+def tracking_url(number: str) -> str:
+    """The page where a person follows an order."""
+    return f"https://example.com/c/{urllib.parse.quote(number, safe='')}"
+
+
+def delivery_fee(parcels: int = 1, express: bool = False) -> int:
+    """What a delivery costs, in francs CFA."""
+    return (EXPRESS if express else DELIVERY) * parcels
 '''
 
 PYTHON_TEST = '''"""The tests of the bot, on this machine: no network, no key, nothing sent.
@@ -241,10 +348,11 @@ PYTHON_TEST = '''"""The tests of the bot, on this machine: no network, no key, n
 from types import SimpleNamespace
 
 import bot as code
-from bot import bot
+from bot import Kept, Pick, Secret, Step, Word, bot
+from technas import Model
 from technas.bot import ToolError
 
-SECRETS = {"CLE_API": "test"}
+SECRETS = {Secret.API_KEY: "test"}
 MONDAY_NOON = 1797249600         # 2026-12-14 12:00 in Lomé
 MONDAY_NIGHT = 1797289200        # 2026-12-14 23:00 in Lomé
 
@@ -254,7 +362,7 @@ real_fetch_order = code.fetch_order
 
 def api(state=None):
     def fake(number, ctx):
-        ctx.secret("CLE_API")                  # the real function reads it too
+        ctx.secret(Secret.API_KEY)             # the real function reads it too
         if state is None:
             raise OSError("the API answered 500")
         return {"numero": number, "etat": state, "url": f"https://example.com/c/{number}"}
@@ -267,23 +375,23 @@ def test_a_greeting_is_answered_with_one_text():
 
 
 def test_a_conversation_in_two_turns_then_a_button():
-    turn = bot.test_message("livraison")
-    assert turn.state == {"step": "waiting_number"}
+    turn = bot.test_message(Word.DELIVERY)
+    assert turn.state == {Kept.STEP: Step.WAITING_NUMBER}
 
     turn = bot.test_message("42", state=turn.state)                    # the memory of the first turn
-    assert [choice.id for choice in turn.reply.offered] == ["oui", "non"]
-    assert turn.state == {"step": "waiting_confirmation", "order": "42"}
+    assert [choice.id for choice in turn.reply.offered] == [Pick.YES, Pick.NO]
+    assert turn.state == {Kept.STEP: Step.WAITING_CONFIRMATION, Kept.ORDER: "42"}
 
-    turn = bot.test_message("Oui, livrez-moi", choice="oui", state=turn.state)
+    turn = bot.test_message("Oui, livrez-moi", choice=Pick.YES, state=turn.state)
     assert turn.reply.texts[0] == "C'est noté : la commande 42 part en livraison."
     assert turn.state == {}                                            # forgotten
 
 
-def test_the_opening_hours_follow_the_local_time():
-    noon = bot.test_message("horaires", now=MONDAY_NOON)
+def test_the_opening_hours_follow_the_local_time_in_two_messages():
+    noon = bot.test_message(Word.HOURS, now=MONDAY_NOON)
     assert noon.reply.texts[0] == "Il est 12:00. La boutique est ouverte."
-    night = bot.test_message("horaires", now=MONDAY_NIGHT)
-    assert night.reply.texts[0].endswith("La boutique est fermée.") and len(night.reply.texts) == 2
+    night = bot.test_message(Word.HOURS, now=MONDAY_NIGHT)
+    assert night.reply.texts[0].endswith("La boutique est fermée.") and len(night.reply.texts) == 2   # two .text: two messages
 
 
 def test_an_order_number_is_read_at_the_api_and_a_link_follows():
@@ -307,17 +415,17 @@ def test_the_technas_sdk_inside_the_bot_a_payment_link_and_an_answer_of_the_ai()
     technas = SimpleNamespace(
         pay=SimpleNamespace(payments=SimpleNamespace(
             create=lambda **given: asked.append(given) or SimpleNamespace(checkout_url="https://pay.example.com/p/1"))),
-        llm=SimpleNamespace(chat=lambda messages: SimpleNamespace(content=f"Réponse à : {messages[-1]['content']}")))
-    paid = bot.test_message("payer", technas=technas, name="Awa")
+        llm=SimpleNamespace(chat=lambda model, messages: SimpleNamespace(content=f"{model} répond à : {messages[-1]['content']}")))
+    paid = bot.test_message(Word.PAY, technas=technas, name="Awa")
     assert paid.reply.links[0].url == "https://pay.example.com/p/1"
-    assert (asked[0]["amount"], asked[0]["customer"]["name"], asked[0]["customer"]["phone"]) == (5000, "Awa", "+22890000000")
+    assert (asked[0]["amount"], asked[0]["customer"]["name"], asked[0]["customer"]["phone"]) == (code.PRICE, "Awa", "+22890000000")
 
-    answered = bot.test_message("question Livrez-vous à Kpalimé ?", technas=technas)
-    assert answered.reply.texts == ("Réponse à : Livrez-vous à Kpalimé ?",)
+    answered = bot.test_message(Word.QUESTION + "Livrez-vous à Kpalimé ?", technas=technas)
+    assert answered.reply.texts == (f"{Model.FAST} répond à : Livrez-vous à Kpalimé ?",)
 
 
-def test_conseiller_hands_over():
-    assert bot.test_message("conseiller").reply.hands_off
+def test_the_adviser_word_hands_over():
+    assert bot.test_message(Word.ADVISER).reply.hands_off
 
 
 def test_the_tools():
@@ -399,18 +507,39 @@ NODE_MORE = '''// Your WhatsApp bot, hosted by Technas: every case, commented. K
 // Put it online:  technas deploy .   then   technas secrets set {name} CLE_API
 // Everything:     technas guide
 //
+// A bot can be several files and folders: import yours with a relative path (import … from "./boutique/x.mjs").
+// `technas deploy` sends the whole folder.
+//
 // On the server: Node 22. The clock is UTC, except ctx.now().
 
-import {{ Bot, Link, Reply, ToolResult, t }} from "technas/bot";
+import {{ Bot, Language, Link, Reply, Timezone, ToolResult, t }} from "technas/bot";
 
 const API = "https://api.example.com";
 
+// The words of this bot, written once: the editor completes them, and a typing mistake shows at once.
+export const Step = Object.freeze({{ ADDRESS: "address" }});            // where a conversation is (kept in ctx.state)
+export const Pick = Object.freeze({{ YES: "oui", NO: "non" }});         // the buttons: shown and received with the same constant
+export const Secret = Object.freeze({{ API_KEY: "CLE_API" }});          // the secrets this code reads
+
+// The name ("{name}"): how this bot is called on your account. It is the name you give to
+// `technas deploy`, `technas invoke`, `technas logs` and `technas remove`, and the one you write in a
+// WhatsApp flow ("fonction": "{name}"). The people who write to the bot never see it. If you change it
+// and deploy, you create ANOTHER bot: the old one stays online, with its secrets and its memory.
 export const bot = new Bot("{name}", {{
-  fallback: "{fallback}",   // sent when the code crashes, is too slow or answers wrong
-  timeout: 5,                       // seconds per run: 1 to 30, 6 at most with tools
-  timezone: "Africa/Lome",          // the time zone of ctx.now()
-  language: "fr",                   // handed back in message.language
-  network: ["api.example.com"],     // every host the code calls
+  // fallback: the sentence the person receives when this code fails or answers too late.
+  fallback: "{fallback}",
+  // timeout: how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person
+  // gets the fallback. If this bot has at least one tool called by our AI (bot.tool), the most you can
+  // choose is 6, for the whole bot (messages included): the AI is waiting for the tool during a live
+  // conversation.
+  timeout: 5,
+  // timezone: the clock ctx.now() reads. Prefer a city (Timezone.EuropeParis): it follows summer time
+  // by itself. Timezone.offset(1) is a fixed distance from universal time: it never moves.
+  timezone: Timezone.AfricaLome,
+  // language: the language of the bot. Your code finds it again in message.language.
+  language: Language.Fr,
+  // network: every address this code calls on the internet, without https:// and without a path.
+  network: ["api.example.com"],
 }});
 
 export class OrderNotFound extends Error {{}}
@@ -419,7 +548,7 @@ export class OrderNotFound extends Error {{}}
 export const api = {{
   async fetchOrder(number, ctx) {{
     const response = await fetch(`${{API}}/orders/${{number}}`, {{
-      headers: {{ Authorization: `Bearer ${{ctx.secret("CLE_API")}}` }},          // read at the last moment
+      headers: {{ Authorization: `Bearer ${{ctx.secret(Secret.API_KEY)}}` }},     // read at the last moment
       signal: AbortSignal.timeout(Math.max(500, (ctx.remaining() - 0.5) * 1000)),  // never longer than what is left
     }});
     if (response.status === 404) throw new OrderNotFound(number);
@@ -436,7 +565,7 @@ bot.onMessage(async (message, ctx) => {{
 
   // A conversation in two steps. Step 2: the bot asked for an address, this message is the answer.
   // ctx.state is the memory of THIS conversation: change it in place, it is kept for the next message.
-  if (ctx.state.step === "address") {{
+  if (ctx.state.step === Step.ADDRESS) {{
     for (const key of Object.keys(ctx.state)) delete ctx.state[key];   // the conversation is over: forget everything
     return Reply.text(`Merci ${{message.name}} ! Livraison prévue à l'adresse : ${{text}}.`);
   }}
@@ -465,20 +594,22 @@ bot.onMessage(async (message, ctx) => {{
     return Reply.text("Notre service de commandes ne répond pas.").handoff("Je préviens un conseiller.");
   }}
 
-  // Several messages, a link, then a question with buttons. The buttons end the reply.
+  // Several things in one reply: a text, a link, then a question with buttons. The buttons end the reply.
+  // Each .text(…) is a separate WhatsApp message, sent in this order (each call gives back a new Reply).
+  // For ONE message on two lines, write one text with a line break: Reply.text("first line\\nsecond line").
   ctx.state.order = text;                                   // remembered for the answer to the question
   return Reply.text(`Commande ${{text}} : ${{order.etat}}.`)
     .link("Suivre ma commande", {{ button: "Ouvrir", url: `https://example.com/c/${{text}}` }})
-    .choices("On vous la livre à domicile ?", {{ oui: "Oui", non: "Non" }});
+    .choices("On vous la livre à domicile ?", {{ [Pick.YES]: "Oui", [Pick.NO]: "Non" }});
 }});
 
 // Step 1 of the two-step conversation: ask, and remember what we wait for.
-bot.onChoice("oui", (message, ctx) => {{
-  ctx.state.step = "address";
+bot.onChoice(Pick.YES, (message, ctx) => {{
+  ctx.state.step = Step.ADDRESS;
   return Reply.text(`Très bien. À quelle adresse livrer la commande ${{ctx.state.order ?? ""}} ?`);
 }});
 
-bot.onChoice("non", (message, ctx) => {{
+bot.onChoice(Pick.NO, (message, ctx) => {{
   for (const key of Object.keys(ctx.state)) delete ctx.state[key];
   return Reply.text("Entendu, elle vous attend en boutique.");
 }});
@@ -528,12 +659,12 @@ NODE_TEST = '''// The tests of the bot: no key, no network.   node --test
 import assert from "node:assert/strict";
 import {{ test }} from "node:test";
 
-import {{ api, bot, OrderNotFound }} from "./bot.mjs";
+import {{ api, bot, OrderNotFound, Pick, Secret, Step }} from "./bot.mjs";
 
-const secrets = {{ CLE_API: "test" }};
+const secrets = {{ [Secret.API_KEY]: "test" }};
 
 api.fetchOrder = async (number, ctx) => {{      // the tests never call the real API
-  ctx.secret("CLE_API");
+  ctx.secret(Secret.API_KEY);
   if (number === "404") throw new OrderNotFound(number);
   return {{ numero: number, etat: "expédiée" }};
 }};
@@ -548,8 +679,8 @@ test("an order, then a delivery in two steps", async () => {{
   assert.match(turn.reply.texts[0], /expédiée/);
   assert.deepEqual(turn.state, {{ order: "42" }});
 
-  turn = await bot.testMessage("Oui", {{ choice: "oui", state: turn.state }});   // the same person picks « Oui »
-  assert.equal(turn.state.step, "address");
+  turn = await bot.testMessage("Oui", {{ choice: Pick.YES, state: turn.state }});   // the same person picks « Oui »
+  assert.equal(turn.state.step, Step.ADDRESS);
 
   turn = await bot.testMessage("12 rue du Commerce, Lomé", {{ state: turn.state }});
   assert.match(turn.reply.texts[0], /12 rue du Commerce/);
@@ -567,7 +698,7 @@ PACKAGE_JSON = """{{
   "private": true,
   "type": "module",
   "dependencies": {{
-    "technas": "^0.6.0"
+    "technas": "^0.6.1"
   }}
 }}
 """
@@ -580,7 +711,8 @@ def files(runtime: str, name: str, more: bool) -> Tuple[str, List[Tuple[str, str
         # The complete model is plain python (it is full of braces): only its name is filled in.
         written = [("bot.py", PYTHON_MORE.replace("__NAME__", name) if more else PYTHON.format(**fill))]
         if more:
-            written += [("test_bot.py", PYTHON_TEST), ("requirements.txt", REQUIREMENTS)]
+            written += [("boutique/__init__.py", PYTHON_SHOP_INIT), ("boutique/commandes.py", PYTHON_SHOP),
+                        ("test_bot.py", PYTHON_TEST), ("requirements.txt", REQUIREMENTS)]
         return "bot.py", written + [(".gitignore", GITIGNORE)]
     written = [("bot.mjs", (NODE_MORE if more else NODE).format(**fill))]
     if more:

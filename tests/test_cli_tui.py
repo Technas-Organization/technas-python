@@ -296,7 +296,8 @@ def test_init_more_without_a_name_writes_mon_bot_exhaustif(tmp_path, monkeypatch
     code, out, _, _ = _run(["init", "--more", "--json"], terminal=True)
     created = json.loads(out)
     assert code == 0 and (created["directory"], created["name"]) == ("mon_bot_exhaustif", "mon_bot_exhaustif")
-    assert 'Bot(\n    "mon_bot_exhaustif"' in (tmp_path / "mon_bot_exhaustif" / "bot.py").read_text(encoding="utf-8")
+    source = (tmp_path / "mon_bot_exhaustif" / "bot.py").read_text(encoding="utf-8")
+    assert '\n    "mon_bot_exhaustif",\n' in source and '"fonction": "mon_bot_exhaustif"' in source
     assert list(json.loads(out)) == ["directory", "name", "runtime", "entry", "created", "kept"]     # the shape of 0.6.0
 
 
@@ -435,3 +436,90 @@ handle = bot.handle
     plain = _tui.strip(out)
     assert code == 0 and "valeur-de-test" not in out and "the key is ***" in plain
     assert "      │ crash · " in plain and "ZeroDivisionError" in plain and "Bot › 1" in plain
+
+
+# ── the complete model, read by a beginner ───────────────────────────────────────────────────
+
+def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp_path):
+    import re
+
+    root = _bot(tmp_path, "--more")
+    source = (root / "bot.py").read_text(encoding="utf-8")
+    assert "timezone=Timezone.AFRICA_LOME" in source and "language=Language.FR" in source and "model=Model.FAST" in source
+    assert "from technas.bot import" in source and "Timezone" in source and "from technas import Model" in source
+    for magic in ('timezone="', 'language="', '@bot.on_choice("', 'oui="', 'ctx.secret("', 'ctx.state["', 'ctx.state.get("',
+                  '== "livraison"', '== "waiting'):
+        assert magic not in source, magic
+    # Each word of the developer is written once, in a constant (the text at the top only shows commands).
+    source = source[source.index('"""', 3) + 3:]
+    for once in ('"waiting_number"', '"waiting_confirmation"', '"oui"', '"non"', '"CLE_API"', '"livraison"', '"step"', '"order"'):
+        assert source.count(once) == 1, once
+    assert "@bot.on_choice(Pick.YES)" in source and "Choice(Pick.YES," in source and "ctx.secret(Secret.API_KEY)" in source
+    # In Bot(…) every parameter has its comment, the name first.
+    call = source[source.index("bot = Bot("):source.index("\n)\n", source.index("bot = Bot("))]
+    commented = re.findall(r"    # (\w+): ", call)
+    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk"]
+    assert "you create ANOTHER bot: the old one stays online, with its\n    # secrets and its memory." in call
+    assert "The people who write to the bot never see" in call and f'"fonction": "{NAME}"' in call
+    for sentence in ("how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person",
+                     "gets the fallback. If this bot has at least one tool called by our AI (@bot.tool), the most you",
+                     "can choose is 6, for the whole bot (messages included): the AI is waiting for the tool during a",
+                     "Prefer a city (Timezone.EUROPE_PARIS): it follows summer"):
+        assert sentence in call, sentence
+    # Several messages: said in plain words where the model does it.
+    assert "each .text(…) is a separate message, and they are sent in this order" in source
+    assert "Each call gives back a new Reply" in source and 'Reply.text("first line\\nsecond line")' in source
+
+
+def test_the_complete_model_is_several_files_and_they_travel_in_the_archive(tmp_path):
+    import io as _io
+    import zipfile
+
+    from technas.functions import pack
+
+    root = _bot(tmp_path, "--more")
+    assert (root / "boutique" / "__init__.py").is_file() and "def tracking_url(" in (root / "boutique" / "commandes.py").read_text(encoding="utf-8")
+    assert "from boutique.commandes import" in (root / "bot.py").read_text(encoding="utf-8")
+    code, out, _, _ = _run(["init", str(tmp_path / "autre"), "--more"])
+    assert out.splitlines()[2:10] == [f"{tmp_path / 'autre'}/", "├── technas.json", "├── bot.py", "├── boutique/",
+                                      "│   ├── __init__.py", "│   └── commandes.py", "├── test_bot.py", "├── requirements.txt"]
+    names = zipfile.ZipFile(_io.BytesIO(pack(root))).namelist()
+    assert "boutique/__init__.py" in names and "boutique/commandes.py" in names
+    code, out, _, _ = _run(["run", str(root), "--tool", "frais_livraison", "--arg", "ville=Lomé", "--arg", "colis=3"])
+    assert code == 0 and "  frais: 3000" in out.splitlines()          # computed in the second file
+
+
+def test_a_reply_is_never_changed_each_text_is_one_more_message():
+    from technas.bot import Reply
+
+    first = Reply.text("A")
+    second = first.text("B")
+    assert first is not second and first.texts == ("A",) and second.texts == ("A", "B")
+    assert second.to_wire() == {"actions": [{"type": "texte", "texte": "A"}, {"type": "texte", "texte": "B"}]}
+    assert Reply.text("A\nB").to_wire() == {"actions": [{"type": "texte", "texte": "A\nB"}]}
+    with pytest.raises(Exception):
+        first.actions = ()          # type: ignore[misc]
+
+
+def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_files():
+    code, out, _, _ = _run(["guide"])
+    for said in ("you create ANOTHER bot", "never see it", "how long one answer may take, in seconds: you choose, from 1 to 30",
+                 "the most you can choose is 6, for the whole bot (messages included)", "Timezone.AFRICA_LOME", "Language.FR",
+                 "Timezone.offset(hours=1)", "follows summer time", "Each .text(…) is a separate WhatsApp message",
+                 "gives back a NEW Reply", "from boutique.commandes import", "relative path", "mon_bot_exhaustif", "technas chat",
+                 "--follow", "--raw", "NO_COLOR", "TECHNAS_PLAIN", "FORCE_COLOR"):
+        assert said in out, said
+    assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
+    data = json.loads(_run(["guide", "--json"])[1])
+    assert list(data["writing"]) == ["name", "timeout", "constants", "messages", "files", "terminal"]
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
+def test_the_docs_follow_0_6_1(name):
+    text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+    for said in ("Timezone.AFRICA_LOME", "Timezone.EUROPE_PARIS", "Timezone.offset(hours=1)", "Language.FR", "mon_bot_exhaustif",
+                 "technas chat", "--follow", "--raw", "NO_COLOR", "TECHNAS_PLAIN", "FORCE_COLOR", "--no-color",
+                 "from boutique.commandes import" if name != "llms.txt" else "plusieurs fichiers", 'Reply.text("A\\nB")'):
+        assert said in text, f"{name}: {said}"
+    for gone in ('timezone="Africa/Lome"', 'language="fr", network', "mon_bot_more"):
+        assert gone not in text, f"{name}: {gone}"
