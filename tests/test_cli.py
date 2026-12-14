@@ -1,0 +1,276 @@
+"""The ``technas`` command: what it sends, what it prints, its exit codes, and what it never prints."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable, List, Optional, Tuple
+
+import httpx
+import pytest
+
+from technas.cli import main
+from technas.functions import Functions, pack, read_manifest
+
+SECRET = "tps_test_pk_demo12345678.whsec_demo"
+NAME = "suivi_commande"
+VALUE = "sk_live_tres_secret_9f3a"
+FUNCTION = {
+    "name": NAME, "runtime": "python", "version": 3, "events": ["whatsapp.message", "connector.tool"],
+    "tools": ["etat_commande"], "timeout_s": 3, "memory_mb": 128, "fallback": "Un instant.", "updated_at": 1797000000,
+    "versions": [{"version": 3, "digest": "abc123abc123abc123", "created_at": 1797000000, "active": True},
+                 {"version": 2, "digest": "def456", "created_at": 1796000000, "active": False}],
+    "secrets": ["CLE_API"],
+}
+
+
+class Piped(io.StringIO):
+    def isatty(self) -> bool:
+        return False
+
+
+class Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _run(argv: List[str], answer: Optional[Callable[[httpx.Request], httpx.Response]] = None, stdin: Any = None,
+         ask: Optional[Callable[[str], str]] = None) -> Tuple[int, str, str, List[httpx.Request]]:
+    seen: List[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return (answer or (lambda _r: httpx.Response(200, json=FUNCTION)))(request)
+
+    functions = Functions(SECRET, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    stdout, stderr = io.StringIO(), io.StringIO()
+    options: dict = {"functions": functions, "stdin": stdin or Piped(""), "stdout": stdout, "stderr": stderr}
+    if ask is not None:
+        options["ask"] = ask
+    code = main(argv, **options)
+    return code, stdout.getvalue(), stderr.getvalue(), seen
+
+
+def _body(request: httpx.Request) -> Any:
+    return json.loads(request.content)
+
+
+# ── init ─────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("runtime, entry", [("python", "bot.py"), ("node", "bot.mjs")])
+def test_init_creates_a_folder_that_deploy_accepts(tmp_path, runtime, entry):
+    root = tmp_path / "Suivi-Commande"
+    code, out, err, seen = _run(["init", str(root), "--runtime", runtime])
+    assert (code, err, seen) == (0, "", [])
+    manifest = read_manifest(root)   # the manifest written passes the checks of deploy
+    assert (manifest["nom"], manifest["runtime"], manifest["entree"]) == ("suivi_commande", runtime, entry)
+    assert manifest["evenements"] == ["whatsapp.message", "connector.tool"] and manifest["outils"][0]["nom"] == "etat_commande"
+    assert manifest["repli"] and manifest["delai_s"] == 3 and manifest["memoire_mo"] == 128 and manifest["reseau"] == []
+    source = (root / entry).read_text(encoding="utf-8")
+    assert "handle" in source and "whatsapp.message" in source and "connector.tool" in source and "contenu" in source
+    assert f"created {root / 'technas.json'}" in out and "technas deploy" in out
+    assert len(pack(root)) < 10_000
+
+
+def test_the_python_example_bot_answers_both_events(tmp_path):
+    _run(["init", str(tmp_path / "bot")])
+    scope: dict = {}
+    exec(compile((tmp_path / "bot" / "bot.py").read_text(encoding="utf-8"), "bot.py", "exec"), scope)
+
+    class Ctx:
+        secrets: dict = {}
+        log = staticmethod(lambda *_: None)
+
+    message = scope["handle"]({"type": "whatsapp.message", "text": "42", "from": "22890000000", "name": "Awa"}, Ctx())
+    assert message == {"actions": [{"type": "texte", "texte": "Commande 42 : en préparation."}]}
+    tool = scope["handle"]({"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "228"}, Ctx())
+    assert tool == {"contenu": {"numero": "42", "etat": "en préparation"}}
+
+
+def test_init_never_replaces_a_file(tmp_path):
+    root = tmp_path / "bot"
+    root.mkdir()
+    (root / "technas.json").write_text("mine", encoding="utf-8")
+    (root / "bot.py").write_text("mine too", encoding="utf-8")
+    code, out, _, _ = _run(["init", str(root)])
+    assert code == 0 and "kept" in out and "created" not in out
+    assert (root / "technas.json").read_text(encoding="utf-8") == "mine"
+    assert (root / "bot.py").read_text(encoding="utf-8") == "mine too"
+    (root / "bot.py").unlink()
+    code, out, _, _ = _run(["init", str(root), "--json"])
+    assert json.loads(out)["created"] == ["bot.py"] and json.loads(out)["kept"] == ["technas.json"]
+    assert (root / "technas.json").read_text(encoding="utf-8") == "mine"
+
+
+def test_init_takes_a_name_and_refuses_a_wrong_one(tmp_path):
+    code, _, _, _ = _run(["init", str(tmp_path / "a"), "--name", "stock"])
+    assert code == 0 and read_manifest(tmp_path / "a")["nom"] == "stock"
+    code, _, err, _ = _run(["init", str(tmp_path / "b"), "--name", "Stock!"])
+    assert code == 2 and "--name" in err and not (tmp_path / "b").exists()
+
+
+# ── deploy ───────────────────────────────────────────────────────────────────────────────────
+
+def test_deploy_sends_the_folder_and_says_what_is_in_service(tmp_path):
+    _run(["init", str(tmp_path / NAME)])
+    code, out, err, seen = _run(["deploy", str(tmp_path / NAME)])
+    assert (code, err) == (0, "")
+    assert (seen[0].method, seen[0].url.path) == ("PUT", f"/v1/functions/{NAME}")
+    assert set(_body(seen[0])) == {"manifest", "archive"}
+    assert out.startswith(f"Deployed {NAME}  v3  python") and "tools: etat_commande" in out
+
+
+def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
+    root = tmp_path / "bot"
+    root.mkdir()
+    (root / "technas.json").write_text(json.dumps({"nom": "X", "runtime": "php", "entree": "bot.py"}), encoding="utf-8")
+    code, out, err, seen = _run(["deploy", str(root)])
+    assert (code, out, seen) == (1, "", [])
+    lines = err.splitlines()
+    assert lines[0].startswith("error: invalid_function:") and len(lines) == 3
+    assert lines[1].startswith("- `nom`") and lines[2].startswith("- `runtime`")
+
+    defects = ["5 fonctions au plus par compte", "`entree` : `bot.py` n'exporte pas `handle`"]
+    refused = lambda _r: httpx.Response(422, json={"code": "invalid_function", "message": "Function refused", "defects": defects})
+    _run(["init", str(tmp_path / NAME)])
+    code, out, err, _ = _run(["deploy", str(tmp_path / NAME), "--json"], refused)
+    assert code == 1 and out == ""
+    assert json.loads(err) == {"error": {"code": "invalid_function", "message": "Function refused", "defects": defects}}
+
+
+def test_unavailable_says_the_account_is_not_in_the_pilot_yet(tmp_path):
+    off = lambda _r: httpx.Response(503, json={"code": "unavailable", "message": "Functions are off"})
+    code, out, err, _ = _run(["list"], off)
+    assert code == 1 and out == "" and err.startswith("error: unavailable: Functions are off") and "pilot" in err
+
+
+# ── list, versions, rollback, remove, logs ───────────────────────────────────────────────────
+
+def test_list_and_versions_and_rollback_and_remove():
+    code, out, _, seen = _run(["list"], lambda _r: httpx.Response(200, json={"functions": [FUNCTION]}))
+    assert code == 0 and out.startswith(f"{NAME}  v3  python") and seen[0].url.path == "/v1/functions"
+    code, out, _, _ = _run(["list"], lambda _r: httpx.Response(200, json={"functions": []}))
+    assert code == 0 and "technas init" in out
+
+    code, out, _, seen = _run(["versions", NAME])
+    assert code == 0 and seen[0].url.path == f"/v1/functions/{NAME}"
+    assert out.splitlines() == ["v3  2026-12-11 14:40:00Z  abc123abc123  in service", "v2  2026-11-30 00:53:20Z  def456"]
+
+    code, out, _, seen = _run(["rollback", NAME], lambda _r: httpx.Response(200, json={**FUNCTION, "version": 2}))
+    assert (code, out.strip(), _body(seen[0])) == (0, f"{NAME} is back on v2", {})
+    code, _, _, seen = _run(["rollback", NAME, "2"])
+    assert code == 0 and seen[0].url.path.endswith("/rollback") and _body(seen[0]) == {"version": 2}
+
+    code, out, _, seen = _run(["remove", NAME], lambda _r: httpx.Response(200, json={"removed": True}))
+    assert (code, out.strip(), seen[0].method) == (0, f"Removed {NAME}", "DELETE")
+
+    code, _, err, _ = _run(["versions", "inconnue"], lambda _r: httpx.Response(404, json={"code": "not_found", "message": "No such function"}))
+    assert code == 1 and err.strip() == "error: not_found: No such function"
+
+
+def test_logs():
+    logs = {"logs": [{"at": 1797000100, "version": 3, "event": "whatsapp.message", "outcome": "crash", "ms": 12,
+                      "lines": "message 42\nKeyError: 'numero'"}]}
+    code, out, _, seen = _run(["logs", NAME, "-n", "5"], lambda _r: httpx.Response(200, json=logs))
+    assert code == 0 and seen[0].url.query == b"limit=5"
+    assert out.splitlines() == ["2026-12-11 14:41:40Z  v3  whatsapp.message  crash  12 ms", "  message 42", "  KeyError: 'numero'"]
+    code, out, _, seen = _run(["logs", NAME, "--json"], lambda _r: httpx.Response(200, json=logs))
+    assert seen[0].url.query == b"limit=20" and json.loads(out)[0]["outcome"] == "crash"
+
+
+# ── secrets ──────────────────────────────────────────────────────────────────────────────────
+
+def test_secrets_set_reads_the_value_on_standard_input_and_never_prints_it():
+    names = lambda _r: httpx.Response(200, json={"secrets": ["CLE_API"]})
+    code, out, err, seen = _run(["secrets", "set", NAME, "CLE_API"], names, stdin=Piped(VALUE + "\n"))
+    assert (code, err) == (0, "")
+    assert (seen[0].method, seen[0].url.path) == ("PUT", f"/v1/functions/{NAME}/secrets")
+    assert _body(seen[0]) == {"values": {"CLE_API": VALUE}}
+    assert out.strip() == f"CLE_API set on {NAME}. Secrets: CLE_API"
+    assert VALUE not in out + err
+
+
+def test_secrets_set_asks_without_echo_on_a_terminal():
+    asked: List[str] = []
+    code, out, err, seen = _run(["secrets", "set", NAME, "CLE_API", "--json"],
+                                lambda _r: httpx.Response(200, json={"secrets": ["CLE_API"]}),
+                                stdin=Terminal(""), ask=lambda prompt: (asked.append(prompt), VALUE)[1])
+    assert code == 0 and asked == ["Value of CLE_API (hidden): "]
+    assert _body(seen[0]) == {"values": {"CLE_API": VALUE}} and json.loads(out) == {"secrets": ["CLE_API"]}
+    assert VALUE not in out + err
+
+
+def test_the_value_of_a_secret_is_never_an_argument_and_never_empty():
+    code, out, err, seen = _run(["secrets", "set", NAME, "CLE_API", VALUE])
+    assert (code, seen) == (2, []) and VALUE not in out + err
+    code, _, err, seen = _run(["secrets", "set", NAME, "CLE_API"], stdin=Piped(""))
+    assert (code, seen) == (2, []) and "standard input" in err
+
+
+def test_a_server_that_echoes_the_value_or_the_key_does_not_make_the_command_print_it(monkeypatch):
+    monkeypatch.setenv("TECHNAS_SECRET", SECRET)
+    echo = lambda r: httpx.Response(422, json={"code": "invalid_request", "message": f"bad value {VALUE} for key {SECRET}",
+                                               "defects": [f"{VALUE} is too long"]})
+    for extra in ([], ["--json"]):
+        code, out, err, _ = _run(["secrets", "set", NAME, "CLE_API"] + extra, echo, stdin=Piped(VALUE))
+        assert code == 1 and VALUE not in out + err and SECRET not in out + err and "***" in err
+
+
+def test_secrets_unset_and_list():
+    code, out, _, seen = _run(["secrets", "unset", NAME, "ANCIENNE"], lambda _r: httpx.Response(200, json={"secrets": []}))
+    assert code == 0 and _body(seen[0]) == {"values": {"ANCIENNE": None}}
+    assert out.strip() == f"ANCIENNE unset on {NAME}. Secrets: none"
+    code, out, _, seen = _run(["secrets", "list", NAME])
+    assert (code, out.strip(), seen[0].method, seen[0].url.path) == (0, "CLE_API", "GET", f"/v1/functions/{NAME}")
+
+
+# ── invoke ───────────────────────────────────────────────────────────────────────────────────
+
+def test_invoke_with_a_message_or_with_json():
+    answer = {"ok": True, "outcome": "ok", "version": 3, "ms": 41,
+              "response": {"actions": [{"type": "texte", "texte": "Commande 42 : en préparation."}]}, "logs": "message 42\n"}
+    code, out, err, seen = _run(["invoke", NAME, "--message", "42"], lambda _r: httpx.Response(200, json=answer))
+    assert (code, err) == (0, "")
+    assert (seen[0].method, seen[0].url.path) == ("POST", f"/v1/functions/{NAME}/invoke")
+    assert _body(seen[0]) == {"event": {"type": "whatsapp.message", "text": "42", "from": "22890000000", "name": "Test"}}
+    assert out.splitlines()[0] == "ok  v3  41 ms" and "Commande 42 : en préparation." in out and "  message 42" in out
+
+    event = {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"}
+    code, out, _, seen = _run(["invoke", NAME, json.dumps(event), "--json"], lambda _r: httpx.Response(200, json=answer))
+    assert code == 0 and _body(seen[0]) == {"event": event} and json.loads(out)["response"] == answer["response"]
+
+
+def test_invoke_exits_1_when_the_code_failed_and_2_on_a_wrong_event():
+    crash = {"ok": False, "outcome": "crash", "version": 3, "ms": 9, "response": None, "logs": "KeyError: 'numero'"}
+    code, out, _, _ = _run(["invoke", NAME, "--message", "42"], lambda _r: httpx.Response(200, json=crash))
+    assert code == 1 and out.splitlines()[0] == "crash  v3  9 ms" and "KeyError" in out
+    for argv in (["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"]):
+        code, out, err, seen = _run(argv)
+        assert (code, out, seen) == (2, "", []) and err.startswith("error: usage:")
+
+
+# ── The command line itself ──────────────────────────────────────────────────────────────────
+
+def test_a_wrong_command_line_exits_2():
+    for argv in ([], ["frobnicate"], ["secrets"], ["secrets", "set", NAME], ["rollback", NAME, "two"], ["logs"]):
+        code, out, err, seen = _run(argv)
+        assert (code, out, seen) == (2, "", []) and err.startswith("error: usage:"), argv
+
+
+def test_without_a_secret_the_command_says_which_variable_and_quotes_nothing(tmp_path, monkeypatch):
+    monkeypatch.delenv("TECHNAS_SECRET", raising=False)
+    monkeypatch.setenv("TECHNAS_PAY_SECRET", "a-wrong-value-that-must-not-show")
+    stdout, stderr = io.StringIO(), io.StringIO()
+    code = main(["list"], stdout=stdout, stderr=stderr)
+    assert code == 1 and "TECHNAS_SECRET" in stderr.getvalue() and stderr.getvalue().startswith("error: invalid_secret")
+    assert "a-wrong-value" not in stdout.getvalue() + stderr.getvalue()
+
+
+def test_the_command_is_installed_and_runs_as_a_module():
+    out = subprocess.run([sys.executable, "-m", "technas", "--version"], capture_output=True, text=True, check=True).stdout
+    assert out.startswith("technas 0.")
+    pyproject = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'technas = "technas.cli:main"' in pyproject

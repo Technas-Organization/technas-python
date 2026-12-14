@@ -10,6 +10,7 @@ import pytest
 
 import technas
 from technas import Technas
+from technas.functions import Functions
 from technas.llm import Llm
 from technas.speech import Speech
 
@@ -30,9 +31,9 @@ def _parts(name: str) -> "tuple[str, str, str]":
     return text, intro, first_example
 
 
-def test_the_guard_sees_the_five_products():
-    assert PRODUCTS == ["accounts", "llm", "pay", "speech", "whatsapp"]
-    assert "chat" in _public(Llm) and "synthesize" in _public(Speech)
+def test_the_guard_sees_the_six_products():
+    assert PRODUCTS == ["accounts", "functions", "llm", "pay", "speech", "whatsapp"]
+    assert "chat" in _public(Llm) and "synthesize" in _public(Speech) and "deploy" in _public(Functions)
 
 
 @pytest.mark.parametrize("readme", READMES)
@@ -46,11 +47,12 @@ def test_every_product_is_in_the_first_example_and_in_the_table(readme):
 
 
 @pytest.mark.parametrize("readme", READMES)
-def test_every_method_of_llm_and_speech_and_every_exported_name_is_documented(readme):
+def test_every_method_of_functions_llm_and_speech_and_every_exported_name_is_documented(readme):
     text, _, _ = _parts(readme)
     table = "\n".join(line for line in text.splitlines() if line.startswith("| `t."))
-    rows = {p: next(line for line in table.splitlines() if line.startswith(f"| `t.{p}`")) for p in ("llm", "speech")}
+    rows = {p: next(line for line in table.splitlines() if line.startswith(f"| `t.{p}`")) for p in ("functions", "llm", "speech")}
     missing = [f"llm.{m}" for m in _public(Llm) if f"`{m}`" not in rows["llm"]]
+    missing += [f"functions.{m}" for m in _public(Functions) + ["secrets.put"] if f"`{m}`" not in rows["functions"]]
     missing += [f"speech.{m}" for m in _public(Speech) if f"`{m}`" not in rows["speech"]]
     missing += [n for n in technas.__all__ if not n.startswith("_") and f"`{n}" not in text and f" {n}" not in text]
     assert not missing, f"{readme}: not documented: {missing}"
@@ -65,3 +67,21 @@ def test_the_opening_line_names_every_family_and_the_install_line_is_this_versio
     assert not missing, f"{readme}: the opening does not name {missing}"
     assert "https://technas.fr/sdk" in intro
     assert f"technas-python@v{technas.__version__}" in text
+
+
+COMMANDS = ["technas init", "technas deploy", "technas list", "technas versions", "technas rollback", "technas secrets set",
+            "technas secrets unset", "technas secrets list", "technas logs", "technas invoke", "technas remove"]
+
+
+@pytest.mark.parametrize("name", READMES + ["AGENTS.md", "llms.txt"])
+def test_hosted_functions_are_documented_from_the_empty_folder_to_the_rollback(name):
+    text = (ROOT / name).read_text(encoding="utf-8")
+    assert [c for c in COMMANDS if c not in text] == []
+    for word in ("technas.json", "handle(event, ctx)", "whatsapp.message", "connector.tool", '"fonction"', '"fonctions"',
+                 "fn__", "repli", "reseau", "node_modules", "unavailable", "invalid_function", "--json"):
+        assert word in text, f"{name}: {word} is missing"
+    assert "outbound network is open, declare your hosts in `reseau`" in text.lower()
+    assert "pilot" in text.lower()          # « pilot » or « pilote »: access opens on request
+    # A public repository: no em dash, and the infrastructure behind is nobody's business.
+    assert "\u2014" not in text
+    assert [w for w in ("AWS", "Lambda", "Amazon") if w in text] == []

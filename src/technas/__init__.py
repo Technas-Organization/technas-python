@@ -6,11 +6,12 @@
                                     customer={"email": "awa@example.com"}, return_url="https://shop.example/thanks")
     user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
     t.whatsapp.flows.put("1234567890", flow)        # the conversation a WhatsApp number plays
+    t.functions.deploy("./my_bot")                  # your own code behind the bot, hosted by Technas
     answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
     heard = t.speech.transcribe(open("note.ogg", "rb"))  # speech-to-text, text-to-speech, voice-to-voice
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
-adds this entry point, plus ``t.whatsapp``, ``t.llm`` and ``t.speech`` (no thin package yet). A product
+adds this entry point, plus ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` (no thin package yet). A product
 module is imported the first time you touch it: using ``t.accounts`` only never loads the payment
 code. If you want one product and nothing else,
 install its thin package instead.
@@ -25,6 +26,7 @@ from ._version import __version__
 from .names import Model, Voice
 
 if TYPE_CHECKING:
+    from .functions import Functions
     from .llm import Llm
     from .pay import Pay
     from .speech import Speech
@@ -36,7 +38,7 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.llm`` and ``t.speech`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
                  http_client: Any = None) -> None:
@@ -52,6 +54,7 @@ class Technas:
         self._pay: Any = None
         self._accounts: Any = None
         self._whatsapp: Any = None
+        self._functions: Any = None
         self._llm: Any = None
         self._speech: Any = None
 
@@ -91,6 +94,15 @@ class Technas:
         return self._whatsapp
 
     @property
+    def functions(self) -> "Functions":
+        """The code of your WhatsApp bot, hosted by Technas: ``deploy``, ``invoke``, ``logs``, ``rollback``, ``secrets``."""
+        if self._functions is None:
+            from .functions import Functions  # imported here: loads neither payments nor accounts
+
+            self._functions = Functions(self._resolved_secret(), **self._options)
+        return self._functions
+
+    @property
     def llm(self) -> "Llm":
         """AI answers paid in AI credits: ``models()``, ``balance()``, ``chat()``, ``stream()``."""
         if self._llm is None:
@@ -109,7 +121,7 @@ class Technas:
         return self._speech
 
     def close(self) -> None:
-        for product in (self._pay, self._accounts, self._whatsapp, self._llm, self._speech):
+        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech):
             if product is not None:
                 product.close()
 

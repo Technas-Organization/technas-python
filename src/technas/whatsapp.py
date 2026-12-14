@@ -32,7 +32,7 @@ __all__ = [
     "Line", "Lines", "Validation", "FlowState",
     "Flow", "Step", "Action", "TextAction", "ChoiceAction", "Choice", "MediaAction", "LinkAction",
     "PaymentAction", "HumanAction", "AIAction",
-    "Connector", "LineConnector", "LineConnectors", "salon_flow",
+    "Connector", "LineConnector", "LineConnectors", "salon_flow", "reply_with_function", "ai_with_functions",
 ]
 
 DEFAULT_BASE_URL = "https://pay-api.technas.fr"
@@ -128,6 +128,32 @@ class AIAction(_AIActionBase, total=False):
     #: The question answered when the person reached this step by a button (nothing typed),
     #: 300 characters at most. What the person types always comes first.
     question: str
+    #: YOUR code answers instead of the AI: the name of a hosted function (``t.functions.deploy``) that
+    #: receives the message and returns the actions to send. No model, no AI credit. See ``reply_with_function``.
+    fonction: str
+    #: Hosted functions whose tools the AI may call here (seen by the model as ``fn__<tool>``).
+    #: See ``ai_with_functions``.
+    fonctions: List[str]
+
+
+def reply_with_function(name: str) -> AIAction:
+    """The action to put in a step so that YOUR hosted code answers the person's message.
+
+    ``{"type": "ia", "fonction": name}``: the function receives a ``whatsapp.message`` event and returns
+    the actions to send. No model is called and no AI credit is spent. Like any ``ia`` action, it goes
+    in a step that waits for free text. If the code fails, its ``repli`` is sent: never silence.
+    """
+    return {"type": "ia", "fonction": name}
+
+
+def ai_with_functions(*names: str) -> AIAction:
+    """The action to put in a step so that the AI answers and may call the tools of your hosted functions.
+
+    ``{"type": "ia", "fonctions": [names]}``: each tool declared in a function's ``technas.json``
+    (``outils``) reaches your code as a ``connector.tool`` event. Add ``consigne`` to the returned dict
+    if you wish.
+    """
+    return {"type": "ia", "fonctions": list(names)}
 
 
 #: ``modele`` (a WhatsApp template billed by Meta) is refused to API keys, hence absent here.

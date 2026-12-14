@@ -1,6 +1,6 @@
 # Technas for Python
 
-Payments, user accounts, WhatsApp flows, AI and voice behind **one client and one secret**.
+Payments, user accounts, WhatsApp flows, your bot's code hosted for you, AI and voice behind **one client and one secret**.
 [Lire en français](README.fr.md). What people build with it: [technas.fr/sdk](https://technas.fr/sdk).
 
 ```python
@@ -19,6 +19,8 @@ user = t.accounts.users.resolve(phone="+22890123456", proof="verified")
 check = t.accounts.tokens.verify(access_token)
 
 t.whatsapp.flows.put(t.whatsapp.lines.list().lines[0].phone_number_id, flow)   # the conversation a WhatsApp number plays
+
+t.functions.deploy("./suivi_commande")           # your own code behind the bot, hosted by Technas (pilot)
 
 answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
@@ -42,7 +44,7 @@ alone never loads the payment code).
 ## Install
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.4.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.5.0"
 ```
 
 Python 3.9+. Your secret comes from the [console](https://console.technas.fr) (**Developers ›
@@ -62,6 +64,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
 | `Model` / `Voice` | The names of the models and of the voices, as constants |
@@ -139,6 +142,156 @@ print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_numbe
   number is not your app's, or nothing stored for `remove`), `line_taken`, `too_large` (over
   192 KB), `invalid_flow` and `invalid_connector` (read `defects`), `invalid_request` (read `errors`), `rate_limited`,
   `unavailable`. A `phone_number_id` that is not 5 to 30 digits raises `not_found` before any call.
+
+## Host your bot's code
+
+> **Pilot.** Hosted functions open on request: ask Technas to add your account. Until then every
+> call answers `unavailable`, which means your account is not in the pilot yet.
+
+A flow is data. When the bot needs YOUR logic (look up an order, compute a quote, call your own
+API), write a function: Technas hosts it and runs it on each message. No server to keep up, no
+webhook to receive. From an empty folder to a bot that answers:
+
+```bash
+export TECHNAS_SECRET=tps_test_…                       # the same secret as the rest of the SDK
+technas init suivi_commande --runtime python           # technas.json and bot.py; never replaces a file
+technas deploy suivi_commande                          # zips the folder, puts version 1 in service
+technas secrets set suivi_commande CLE_API < cle.txt   # the value comes on standard input, never as an argument
+technas invoke suivi_commande --message "42"           # runs it once, as WhatsApp would: the answer and the logs
+```
+
+`pip install` puts the `technas` command on your PATH (`python -m technas` works too). It needs nothing more than the package. `--runtime node` works just as well: the command deploys either.
+
+Then put the action in a flow, in a step that waits for free text (`from technas.whatsapp import reply_with_function, ai_with_functions`):
+
+```python
+from technas import Technas
+from technas.whatsapp import reply_with_function
+
+t = Technas()
+flow = {
+    "depart": "accueil",
+    "etapes": {
+        "accueil": {"actions": [{"type": "texte", "texte": "Bonjour ! Quel est votre numéro de commande ?"}],
+                    "suite": {"*": "suivi"}},
+        "suivi": {"actions": [reply_with_function("suivi_commande")], "suite": {"*": "suivi"}},
+    },
+}
+lines = t.whatsapp.lines.list()
+pilot = next(n for n in lines.lines if n.pilot)          # test mode: the shared pilot number
+t.whatsapp.flows.put(pilot.phone_number_id, flow)
+```
+
+Watch it, and go back when a version misbehaves:
+
+```bash
+technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote
+technas versions suivi_commande
+technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
+```
+
+### What you write
+
+A folder with `technas.json` (the manifest, keys in French like the flows) and your code:
+
+```json
+{ "nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
+  "evenements": ["whatsapp.message", "connector.tool"],
+  "outils": [{ "nom": "etat_commande", "description": "Donne l'état d'une commande à partir de son numéro.",
+               "parametres": { "type": "object", "properties": { "numero": { "type": "string" } }, "required": ["numero"] } }],
+  "delai_s": 3, "memoire_mo": 128, "reseau": ["api.example.com"],
+  "repli": "Un instant, je reviens vers vous." }
+```
+
+`nom` (a lowercase letter, then 1 to 31 lowercase letters, digits or underscores), `runtime`
+(`python` or `node`) and `entree` are required. The rest has defaults: `evenements`
+`["whatsapp.message"]`, `outils` `[]`, `delai_s` 3, `memoire_mo` 128, `reseau` `[]`.
+
+The entry file exports `handle(event, ctx)`:
+
+```python
+# bot.py
+def handle(event, ctx):
+    if event["type"] == "whatsapp.message":
+        ctx.log("message", event["text"])
+        return {"actions": [{"type": "texte", "texte": f"Commande {event['text']} : en préparation."}]}
+    if event["type"] == "connector.tool" and event["outil"] == "etat_commande":
+        return {"contenu": {"numero": event["arguments"]["numero"], "etat": "en préparation"}}
+    return {"actions": [{"type": "humain"}]}
+```
+
+`ctx.secrets` is what `secrets set` stored, `ctx.log(...)` is what `logs` shows; `ctx.deadline`,
+`ctx.function` and `ctx.version` are there too.
+
+| Your code receives | When | It returns |
+|---|---|---|
+| `{"type": "whatsapp.message", "text": "…", "from": "22890000000", "name": "Awa"}` | a person writes in a step whose action is `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […]}`: 1 to 5 actions among `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}` (2 links at most, a button of 20 characters at most, `https://` only) and `{"type": "humain", "texte"}` (hands over to your team) |
+| `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | the AI of a step whose action is `{"type": "ia", "fonctions": ["suivi_commande"]}` calls one of your `outils` | `{"contenu": …, "liens": […]}`: `contenu` is a text or an object the AI reads; `liens` (optional) is a list of `{"texte", "bouton", "url"}` sent as buttons |
+
+### Two ways to use it in a flow
+
+- **Your code answers**: `reply_with_function("suivi_commande")` gives `{"type": "ia", "fonction": "suivi_commande"}`. No model
+  is called and no AI credit is spent.
+- **The AI answers and calls your tools**: `ai_with_functions("suivi_commande")` gives `{"type": "ia", "fonctions": ["suivi_commande"]}`.
+  The model sees each of your `outils` as `fn__<tool>` (here `fn__etat_commande`).
+
+### The fallback: never silent
+
+If the code crashes, takes too long or returns something else than the table above, the person
+receives the `repli` of the manifest, and the run shows in `logs` with its outcome (`crash`,
+`timeout`, `memory`, `invalid_response`). The bot does not stay mute.
+
+### Limits (v1)
+
+- The archive: 1 MB and 200 files at most, checked before anything is sent. Left out: `.git`,
+  `__pycache__`, `.venv`, `venv`, `.env*`, `*.pyc`, `.DS_Store` and links. `node_modules` is
+  **included** when it exists: dependencies leave with the code.
+- 5 functions per account, 10 versions kept per function, 20 secrets of 4 KB each.
+- A run: 6 seconds at most (`delai_s`, 3 by default), 128 MB, an answer of 64 KB at most.
+- From code: text, link and hand-over. No choices, media or payment yet: keep those in the flow.
+- Outbound network is open, declare your hosts in `reseau`.
+
+### From code, and from the terminal
+
+`t.functions` does what the command does.
+
+```python
+from technas import Technas
+from technas.functions import FunctionsError, message_event
+
+t = Technas()
+try:
+    fn = t.functions.deploy("./suivi_commande")          # Function: name, version, events, tools, versions, secrets…
+except FunctionsError as e:
+    raise SystemExit("\n".join([e.code, *e.defects]))    # invalid_function: what to fix, one sentence each
+t.functions.secrets.put(fn.name, {"CLE_API": "…", "ANCIENNE": None})   # None removes; only the names come back
+run = t.functions.invoke(fn.name, message_event("42"))   # Invocation: ok, outcome, ms, response, logs
+for log in t.functions.logs(fn.name, limit=20):          # Log: at, version, event, outcome, ms, lines
+    print(log.outcome, log.ms, log.lines)
+t.functions.rollback(fn.name)                            # or rollback(fn.name, 2)
+t.functions.list(); t.functions.get(fn.name); t.functions.remove(fn.name)
+```
+
+| Command | What it does |
+|---|---|
+| `technas init [directory] --runtime python\|node` | Creates `technas.json` and an example bot that answers both events. Never replaces a file. `--name` sets the name (default: the folder's) |
+| `technas deploy [directory]` | Checks the manifest and the limits, zips the folder, puts a new version in service |
+| `technas list` | Your functions |
+| `technas versions <name>` | The versions kept, and the one in service |
+| `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
+| `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
+| `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
+| `technas logs <name> [-n 20]` | The last runs: outcome, duration, what `ctx.log` wrote |
+| `technas invoke <name> '<json>'` / `technas invoke <name> --message "42"` | Runs the function once with this event (or a `whatsapp.message` with this text). Sends nothing to anyone |
+| `technas remove <name>` | Deletes the function, its versions and its secrets |
+
+Every command takes `--json` (what the API returned, for a program) and exits 0 when it worked,
+1 on an error, 2 on a wrong command line. An error prints `error: <code>: <message>`, then one
+defect per line. Neither your Technas secret nor the value of a function secret is ever printed.
+
+Errors are `FunctionsError` (`from technas.functions import FunctionsError`): `invalid_function` (read `defects`; raised before any call
+when the folder itself is wrong), `not_found`, `unavailable` (your account is not in the pilot yet),
+`invalid_request`, `rate_limited`.
 
 ## AI: answers, speech and voice to voice
 
