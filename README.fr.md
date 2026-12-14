@@ -46,7 +46,7 @@ autre produit. Dans `technas`, un produit n'est importé qu'au moment où vous y
 ## Installer
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.6.0"
+pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.7.0"
 ```
 
 Python 3.9 ou plus. Votre secret vient de la [console](https://console.technas.fr)
@@ -308,6 +308,164 @@ Si le code plante, traîne ou répond mal, la personne reçoit le `fallback` du 
 phrase par défaut), et l'exécution paraît dans `logs` avec son issue (`crash`, `timeout`, `memory`,
 `invalid_response`). Le bot ne reste pas muet.
 
+### Appels vocaux
+
+> **Ouverts compte par compte.** Technas ouvre les appels vocaux sur un numéro à la demande. Tant
+> que le vôtre n'est pas ouvert, aucun appel n'arrive au bot : écrivez les fonctions et essayez-les
+> sur votre machine, comme ci-dessous.
+
+Le même bot répond aux appels passés à votre numéro WhatsApp. Votre code rend ce que dit la voix,
+avec un `Say` :
+
+```python
+from typing import Optional
+
+from technas.bot import Bot, CallEnd, CallStart, CallTurn, Context, Reply, Say
+
+bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
+
+@bot.on_call_start
+def pick_up(call: CallStart, ctx: Context) -> Say:
+    return Say("Bonjour, ici la boutique. Je vous écoute.")              # l'accueil : 3 à 400 signes
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:                        # turn.text : ce que la personne vient de dire
+    if "conseiller" in turn.text.lower():
+        return Say("Je préviens l'équipe, on vous rappelle.").handoff()  # termine l'appel, prévient votre équipe
+    if "au revoir" in turn.text.lower():
+        return Say("Merci, à bientôt.").hangup()                         # le dit, puis raccroche
+    return (Say("Votre commande part demain.")                           # 600 signes au plus, jamais vide
+            .text("Le suivi de votre commande :")                        # envoyés sur WhatsApp pendant l'appel
+            .link("Suivre", button="Ouvrir", url="https://example.com/c/42"))
+
+@bot.on_call_end
+def after_call(call: CallEnd, ctx: Context) -> Optional[Reply]:         # call.reason, .duration, .turns, .transcript
+    return Reply.text(f"Merci pour votre appel ({call.duration} s).")    # envoyé sur WhatsApp ; None n'envoie rien
+
+handle = bot.handle
+```
+
+| Objet | À quoi il sert |
+|---|---|
+| `Say("…")` | Ce que dit la voix dans un tour de parole. `.text(…)` et `.link(text, button=…, url=…)` envoient des messages WhatsApp à l'appelant pendant l'appel (3 au plus, 2 liens). `.hangup()` dit la phrase puis raccroche ; `.handoff()` la dit, termine l'appel et prévient votre équipe. Rien ne les suit. Une fonction peut rendre un simple `str` |
+| `CallStart` | `.id` (l'appel), `.sender`, `.country`, `.language` |
+| `CallTurn` | `.text` (ce que la personne a dit), `.turn` (à partir de 1), `.elapsed` (secondes depuis le début), `.id`, `.sender`, `.country`, `.language` |
+| `CallEnd` | `.reason` (`hangup`, `silence`, `bot`, `handoff`, `limit`, `error`), `.duration` (secondes), `.turns`, `.transcript` (les 40 dernières `Line(who, text)`, `who` valant `"caller"` ou `"bot"`), `.id`, `.sender` |
+
+`ctx.state` est la même mémoire que pour les messages écrits, et `ctx.secret`, `ctx.now()`,
+`ctx.technas` marchent comme dans `@bot.on_message`. Essayez un appel sans passer d'appel :
+
+```python
+from bot import bot
+
+assert bot.test_call_start().say.sentence.startswith("Bonjour")                      # .say, .state, .logs
+spoken = bot.test_call_speech("au revoir", turn=2, elapsed=30)
+assert spoken.say.hangs_up and spoken.say.sentence == "Merci, à bientôt."
+after = bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?"), ("bot", "Bonjour.")])
+assert after.reply.texts == ("Merci pour votre appel (95 s).",)                      # .reply vaut None quand rien n'est envoyé
+```
+
+Ce qui est vrai aujourd'hui, dit simplement :
+
+- **La voix est un modèle qui dit ce que vous rendez.** Elle peut reformuler un mot. Il n'y a pas
+  de mode mot pour mot.
+- **Pas de transfert vers un téléphone.** `.handoff()` dit la phrase, termine l'appel et prévient
+  votre équipe, comme un passage de main écrit. Dites dans la phrase que quelqu'un rappelle ou écrit.
+- **Le silence arrive à la fin.** Il n'y a pas d'événement de silence pendant l'appel : un long
+  silence termine l'appel, et `@bot.on_call_end` reçoit la raison `silence`.
+- **Un seul bot par compte répond aux appels.** Un second bot qui déclare une fonction d'appel est
+  refusé au déploiement. `@bot.on_call_start` ou `@bot.on_call_end` sans `@bot.on_call_speech` est
+  refusé aussi : personne ne répondrait.
+- Technas termine un appel qui dure trop longtemps, avec la raison `limit`.
+
+Quand le bot échoue pendant un appel, c'est Technas qui décide, jamais l'appelant :
+
+| Ce qui échoue | Ce que reçoit l'appelant |
+|---|---|
+| `@bot.on_call_start` plante, traîne ou répond mal | L'accueil par défaut de Technas, et l'appel continue |
+| `@bot.on_call_speech` plante, traîne ou répond mal | La voix dit le `fallback` du bot, et l'appel continue |
+| `@bot.on_call_speech` échoue deux fois de suite | La voix dit le `fallback` et raccroche ; `@bot.on_call_end` reçoit la raison `error` |
+| `@bot.on_call_end` plante ou traîne | Rien n'est envoyé : l'appel est déjà fini |
+
+### Points de reprise sur notre IA
+
+Dans une étape de parcours faite avec `ai_with_functions(bot)`, c'est l'IA de Technas qui répond.
+Votre bot reprend la main à quatre moments, et ajoute ses propres consignes :
+
+```python
+from typing import Optional
+
+from technas.bot import AiReply, Bot, Context, Decision, Message, Reply, ToolCall
+
+bot = Bot("garde", fallback="Un conseiller vous répond dans un instant.")
+bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.")   # AJOUTÉES aux règles de Technas
+
+@bot.before_reply
+def before(message: Message, ctx: Context) -> Optional[Reply]:            # avant que l'IA réponde
+    if message.text.strip().lower() == "horaires":
+        return Reply.text("Ouvert de 8 h à 18 h.")                         # l'IA n'est pas appelée
+    return None
+
+@bot.on_tool_call
+def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:            # avant chaque outil que l'IA appelle
+    if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
+        return call.deny("Un remboursement de plus de 100 est fait par une personne.")
+    return call.allow()                                                    # ou call.replace(montant=50) ; None permet
+
+@bot.after_reply
+def sign(reply: AiReply, ctx: Context) -> Optional[str]:                  # avant l'envoi ; None : inchangée
+    return reply.text + "\n\nBoutique Awa"
+
+@bot.on_unknown
+def unknown(message: Message, ctx: Context) -> Optional[Reply]:           # l'IA ne répond pas ; None : notre renvoi
+    return Reply.text("Je note votre question.").handoff("Un conseiller vous écrit.")
+
+handle = bot.handle
+```
+
+| Fonction | Reçoit | Si elle rend `None` | Si elle rend quelque chose |
+|---|---|---|---|
+| `@bot.before_reply` | `Message` | L'IA répond | Un `Reply` ou un `str` : le bot répond, l'IA n'est pas appelée, aucun crédit IA n'est dépensé |
+| `@bot.on_tool_call` | `ToolCall` : `.tool`, `.arguments` (en lecture), `.text` (la question) | L'outil est appelé | `call.allow()` ; `call.deny("pourquoi")` : l'outil n'est pas appelé et l'IA lit la raison (300 signes au plus) ; `call.replace(montant=50)` : l'outil est appelé avec cet argument changé (`call.replace({…})` donne tous les arguments) |
+| `@bot.after_reply` | `AiReply` : `.text` (la réponse), `.question`, `.tools` (les outils appelés) | La réponse part telle quelle | Un `Reply` ou un `str` part à sa place |
+| `@bot.on_unknown` | `Message`, avec `.reason` : `unknown`, `unavailable`, `no_credits` ou `off` | Le renvoi à l'équipe de Technas part | Un `Reply` ou un `str` : le bot prend la suite |
+
+- Ce que rendent ces fonctions : 1 à 5 textes, liens et un passage de main. Pas de choix.
+- `call.tool` est le nom de votre outil sans préfixe (`etat_commande`), ou le nom complet d'un outil
+  d'un connecteur de Technas (`agenda__creer`).
+- Le bot qui reprend la main est le **premier** nommé dans `ai_with_functions(…)` qui déclare une
+  de ces fonctions. Il peut n'avoir aucun outil.
+- Chaque reprise est une exécution de votre bot : elle compte dans les appels de votre compte (60
+  par minute, 2 000 par jour). Aucune reprise ne dépense de crédit IA par elle-même.
+
+`bot.instructions("…")` (une fois, 1 à 2 000 signes) **ajoute** vos consignes après les règles de
+Technas, comme consignes de votre entreprise. Elles ne les remplacent jamais, et ces règles ne se
+lisent pas et ne se changent pas. Les vôtres sont gardées aussi secrètes que les nôtres : une
+réponse qui en reprend sept mots de suite est retenue, et l'API dit seulement si un bot a des
+consignes (`Function.instructions`), jamais leur texte.
+
+Essayez les quatre reprises sans appeler de modèle :
+
+```python
+from bot import bot
+
+assert bot.test_before_reply("horaires").reply.texts == ("Ouvert de 8 h à 18 h.",)
+assert bot.test_before_reply("Où est ma commande ?").passed                          # l'IA répond
+decision = bot.test_tool_call("rembourser", montant=150).decision                    # l'outil n'est pas lancé
+assert decision.denied and decision.reason.startswith("Un remboursement")
+assert bot.test_after_reply("Elle part demain.", question="Où est ma commande ?").reply.texts[0].endswith("Boutique Awa")
+assert bot.test_unknown("Vous livrez sur Mars ?", reason="unknown").reply.hands_off
+```
+
+Quand une reprise échoue, c'est Technas qui décide :
+
+| Ce qui échoue | Ce qui se passe |
+|---|---|
+| `@bot.before_reply` plante ou traîne | L'IA répond |
+| `@bot.on_tool_call` plante ou traîne | L'outil n'est **pas** appelé, et l'IA apprend que le service ne répond pas : une garde qui tombe ne laisse pas passer ce qu'elle devait arrêter |
+| `@bot.after_reply` plante ou traîne | La réponse de l'IA part telle quelle |
+| `@bot.on_unknown` plante ou traîne | Le renvoi à l'équipe de Technas part |
+
 ### Limites
 
 - L'archive : 10 Mo zippée, 50 Mo dépliée et 5 000 fichiers au plus, paquets compris, vérifiés
@@ -315,11 +473,15 @@ phrase par défaut), et l'exécution paraît dans `logs` avec son issue (`crash`
   `.pytest_cache`, `.env*`, `*.pyc`, `.DS_Store` et les liens. `node_modules` est **inclus**.
 - 5 bots par compte, 10 versions gardées par bot, 20 secrets de 4 Ko chacun.
 - Une exécution : 1 à 30 secondes (`timeout`, 3 par défaut), 6 au plus pour un bot qui a des
-  outils ; 128 Mo ; une réponse de 64 Ko au plus.
+  outils, des fonctions d'appel ou des points de reprise ; 128 Mo ; une réponse de 64 Ko au plus.
 - Une réponse : 5 actions au plus ; un texte de 3 500 signes ; 2 liens (`https://`, un bouton de 20
   signes) ; 1 à 3 choix (un titre de 20 signes), qui terminent la réponse.
 - `ctx.state` : 4 096 octets de JSON, gardés un jour après le dernier message.
 - Outils : 8 par bot, une description de 10 à 600 signes.
+- Un appel : un accueil de 3 à 400 signes ; 1 à 600 signes dits par tour de parole ; 3 messages
+  WhatsApp (textes et liens) par tour et après l'appel ; un seul bot par compte.
+- Un point de reprise : 1 à 5 textes, liens et un passage de main, pas de choix ; une raison de
+  refus de 300 signes ; des consignes de 1 à 2 000 signes, une fois par bot.
 - Depuis le code : texte, lien, choix et passage de main. Les médias et le paiement restent dans
   le parcours.
 - Le réseau sortant est ouvert (*outbound network is open*) : nommez chaque hôte que le code
@@ -331,7 +493,7 @@ phrase par défaut), et l'exécution paraît dans `logs` avec son issue (`crash`
 |---|---|
 | `technas guide` | Tout le guide, sans réseau. `--json` pour un programme |
 | `technas init [dossier] [--runtime python\|node] [--more]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom (par défaut : celui du dossier). `--more` : le modèle complet, commenté, avec ses tests |
-| `technas run [dossier] --message "42"` | Joue le bot sur votre machine : ni clé, ni déploiement. Aussi `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. La mémoire de la conversation est gardée entre deux lancements dans `.technas/state.json` |
+| `technas run [dossier] --message "42"` | Joue le bot sur votre machine : ni clé, ni déploiement. Aussi `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. Un appel : `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Un point de reprise : `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]`. Aucun appel n'est passé, aucun modèle n'est appelé. La mémoire de la conversation est gardée entre deux lancements dans `.technas/state.json` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie (le bot se charge, manifeste, limites, paquets, archive), et rien n'est envoyé |
 | `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
 | `technas list` | Vos bots |
@@ -340,7 +502,7 @@ phrase par défaut), et l'exécution paraît dans `logs` avec son issue (`crash`
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho dans un terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
 | `technas logs <nom> [-n 20]` | Les dernières exécutions : issue, durée, ce que `ctx.log` a écrit |
-| `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, ou l'événement en JSON. N'envoie rien à personne |
+| `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, les options d'appel et de reprise de `run` (`--call-start`, `--call-speech`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), ou l'événement en JSON. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
 | `technas upgrade [--check]` | Installe la dernière version de `technas` avec le Python qui lance la commande. `--check` dit seulement s'il y en a une |
 | `technas mcp` | Les mêmes commandes pour un agent de code, en serveur MCP sur l'entrée et la sortie standard |
@@ -367,19 +529,25 @@ Ses outils sont `technas_guide`, `technas_init`, `technas_check`, `technas_run`,
 `technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
 `technas_remove` et `technas_secrets_list`. Aucun outil ne pose un secret : sa valeur ne doit jamais
 passer par un agent, qui vous donne donc la commande `technas secrets set <nom> <CLE>` à lancer.
+`technas_run` et `technas_invoke` jouent aussi un appel (`call_start`, `call_speech`, `call_end`,
+`reason`) et un point de reprise (`before_reply`, `tool_call` avec `arguments`, `after_reply`,
+`unknown`).
 
 `t.functions` fait ce que fait la commande :
 
 ```python
 from technas import Technas
-from technas.functions import FunctionsError, check, message_event, run_local, tool_event
+from technas.functions import (FunctionsError, call_speech_event, check, message_event, run_local, tool_call_event,
+                               tool_event)
 
 run = run_local("./suivi_commande", message_event("42"))     # sur cette machine : Invocation(ok, outcome, ms, response, logs)
+run_local("./accueil", call_speech_event("Où est ma commande ?"))        # un tour de parole ; aucun appel n'est passé
+run_local("./accueil", tool_call_event("rembourser", {"montant": 150}))  # ce que décide la garde ; l'outil n'est pas lancé
 check("./suivi_commande")                                    # lève FunctionsError avec .defects quand quelque chose ne va pas
 
 t = Technas()
 try:
-    fn = t.functions.deploy("./suivi_commande")          # Function : name, version, events, tools, versions, secrets…
+    fn = t.functions.deploy("./suivi_commande")          # Function : name, version, events, tools, versions, secrets, instructions…
 except FunctionsError as e:
     raise SystemExit("\n".join([e.code, *e.defects]))    # invalid_function : quoi corriger, une phrase par défaut
 t.functions.secrets.put(fn.name, {"CLE_API": "…", "ANCIENNE": None})   # None retire ; seuls les noms reviennent
@@ -394,9 +562,16 @@ Les erreurs sont des `FunctionsError` (`from technas.functions import FunctionsE
 avant tout appel quand le dossier lui-même est faux), `not_found`, `unavailable` (votre compte n'est
 pas encore dans le pilote), `invalid_request`, `rate_limited`.
 
+Les événements d'un appel et de l'IA ont aussi leurs constructeurs, pour `run_local` et `invoke` :
+`call_start_event()`, `call_speech_event("…", turn=1, elapsed=0)`, `call_end_event(reason="silence")`,
+`before_reply_event("…")`, `tool_call_event("rembourser", {"montant": 150})`,
+`after_reply_event("réponse", text="question")`, `unknown_event("…", reason="unknown")`.
+`Function.instructions` vaut `True` quand le bot ajoute des consignes à l'IA ; leur texte ne
+ressort jamais.
+
 ### Le format du fil (pour référence)
 
-Vous n'écrivez jamais ceci : `Bot`, `Reply` et `ToolResult` le produisent, et `technas.json` dit
+Vous n'écrivez jamais ceci : `Bot`, `Reply`, `Say`, `ToolCall` et `ToolResult` le produisent, et `technas.json` dit
 seulement où est le code (`{"runtime": "python", "entree": "bot.py"}`). C'est ce que Technas envoie
 et lit, clés en français comme les parcours, et ce qu'utilise encore un bot écrit pour la 0.5.0 (un
 `handle(event, ctx)` nu avec un `technas.json` complet) : un tel bot se déploie sans changement.
@@ -406,8 +581,20 @@ et lit, clés en français comme les parcours, et ce qu'utilise encore un bot é
 | `{"type": "whatsapp.message", "text", "from", "name", "id", "choice", "country", "language", "timezone", "now", "state"}` | une personne écrit dans une étape dont l'action est `{"type": "ia", "fonction": "suivi_commande"}` | `{"actions": […], "etat": {…}}` : 1 à 5 actions parmi `{"type": "texte", "texte"}`, `{"type": "lien", "texte", "bouton", "url"}`, `{"type": "choix", "texte", "options": [{"id", "titre"}]}` et `{"type": "humain", "texte"}` ; `etat` remplace la mémoire (`null` l'efface) |
 | `{"type": "connector.tool", "outil": "etat_commande", "arguments": {…}, "from": "…"}` | l'IA d'une étape dont l'action est `{"type": "ia", "fonctions": ["suivi_commande"]}` appelle un de vos outils | `{"contenu": …, "liens": […]}` |
 
+| `{"type": "call.start", "call"}` | une personne appelle le numéro | `{"dire": "…"}` : 3 à 400 signes |
+| `{"type": "call.speech", "call", "text", "turn", "elapsed"}` | la personne vient de parler | `{"dire": "…", "fin": "raccrocher" \| "humain", "actions": […]}` : `dire` de 1 à 600 signes, obligatoire ; 0 à 3 actions `texte` ou `lien` |
+| `{"type": "call.end", "call", "reason", "duration", "turns", "transcript": [{"who", "text"}]}` | l'appel est fini | `{"actions": […]}` : 0 à 3 actions `texte` ou `lien` ; `{}` est valable |
+| `{"type": "ai.before_reply", "text"}` | avant que l'IA d'une étape `{"type": "ia", "fonctions": […]}` réponde | `{"passer": true}` ou `{"actions": […]}` : 1 à 5 actions `texte`, `lien`, `humain` |
+| `{"type": "ai.tool_call", "tool", "arguments", "text"}` | avant chaque outil que l'IA appelle | `{"decision": "permettre"}`, `{"decision": "refuser", "raison": "…"}` ou `{"decision": "modifier", "arguments": {…}}` |
+| `{"type": "ai.after_reply", "text", "reply", "tools"}` | l'IA a écrit sa réponse | `{"passer": true}` ou `{"actions": […]}` |
+| `{"type": "ai.unknown", "text", "reason"}` | l'IA ne répond pas | `{"passer": true}` ou `{"actions": […]}` |
+
+Chaque événement d'appel et d'IA porte aussi `from`, `country`, `language`, `timezone`, `now` et
+`state`, et chaque réponse accepte `etat`.
+
 Le manifeste envoyé par `deploy` : `nom`, `runtime`, `entree`, `evenements`, `outils`
-(`nom`, `description`, `parametres`), `delai_s`, `reseau`, `repli`, `fuseau`, `langue`.
+(`nom`, `description`, `parametres`), `delai_s`, `reseau`, `repli`, `fuseau`, `langue`, `consignes`
+(ce qu'ajoute `bot.instructions(…)`).
 
 ## IA : réponses, voix et voix à voix
 

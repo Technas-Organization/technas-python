@@ -49,6 +49,8 @@ from ._version import __version__
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "Log", "Invocation",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
+    "call_start_event", "call_speech_event", "call_end_event", "before_reply_event", "tool_call_event",
+    "after_reply_event", "unknown_event", "CALL_EVENTS", "AI_EVENTS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
 
@@ -65,10 +67,16 @@ MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_FILES = 5000
 RUNTIMES = ("python", "node")
-EVENTS = ("whatsapp.message", "connector.tool")
+#: Voice calls: what a bot with ``@bot.on_call_start``, ``@bot.on_call_speech`` and ``@bot.on_call_end`` receives.
+CALL_EVENTS = ("call.start", "call.speech", "call.end")
+#: The Technas AI: ``@bot.before_reply``, ``@bot.on_tool_call``, ``@bot.after_reply``, ``@bot.on_unknown``.
+AI_EVENTS = ("ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown")
+EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS
 MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 30
-#: With tools (``outils``), a run has 6 seconds at most.
+#: With tools (``outils``), calls (``call.*``) or steps into the AI (``ai.*``), a run has 6 seconds at most.
 MAX_TOOL_TIMEOUT_S = 6
+#: Characters of ``consignes`` (``bot.instructions(…)``).
+MAX_INSTRUCTIONS = 2000
 MAX_MEMORY_MB = 128
 MAX_TOOLS = 8
 MAX_FALLBACK = 300
@@ -130,6 +138,8 @@ class Function:
     versions: List[FunctionVersion] = field(default_factory=list)
     #: The NAMES of the secrets set. Their values never come back.
     secrets: List[str] = field(default_factory=list)
+    #: True when the bot adds its own instructions to the Technas AI (``bot.instructions(…)``). The text never comes back.
+    instructions: bool = False
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Function":
@@ -138,7 +148,8 @@ class Function:
                         timeout_s=raw.get("timeout_s"), memory_mb=raw.get("memory_mb"), fallback=raw.get("fallback"),
                         updated_at=raw.get("updated_at"),
                         versions=[FunctionVersion.parse(x) for x in raw.get("versions") or []],
-                        secrets=[str(x) for x in raw.get("secrets") or []])
+                        secrets=[str(x) for x in raw.get("secrets") or []],
+                        instructions=raw.get("instructions") is True)
 
 
 @dataclass(frozen=True)
@@ -148,7 +159,7 @@ class Log:
     #: Epoch seconds.
     at: Optional[int] = None
     version: Optional[int] = None
-    #: ``whatsapp.message`` or ``connector.tool``.
+    #: ``whatsapp.message``, ``connector.tool``, a ``call.*`` or an ``ai.*`` event.
     event: Optional[str] = None
     #: ``ok``, ``crash``, ``timeout``, ``memory``, ``invalid_response``, ``suspended`` or ``unavailable``.
     outcome: Optional[str] = None
@@ -171,7 +182,7 @@ class Invocation:
     outcome: Optional[str] = None
     version: Optional[int] = None
     ms: Optional[int] = None
-    #: What ``handle`` returned (``{"actions": […]}`` or ``{"contenu": …}``).
+    #: What ``handle`` returned, in the wire format (``{"actions": […]}``, ``{"contenu": …}``, ``{"dire": …}``…).
     response: Any = None
     logs: str = ""
 
@@ -234,7 +245,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue")
+               "fuseau", "langue", "consignes")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -249,7 +260,10 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if "evenements" in manifest:
         events = manifest["evenements"]
         if not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
-            defects.append("`evenements` is a list among \"whatsapp.message\" and \"connector.tool\"")
+            defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
+        elif "call.speech" not in events and ("call.start" in events or "call.end" in events):
+            defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
+                           "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
     if "outils" in manifest:
         tools = manifest["outils"]
         if not isinstance(tools, list):
@@ -281,6 +295,11 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif delay > MAX_TOOL_TIMEOUT_S and manifest.get("outils"):
             defects.append(f"`delai_s` is {MAX_TOOL_TIMEOUT_S} at most for a bot with tools (it is {delay:g}): the AI waits "
                            f"for the tool. Write Bot(…, timeout={MAX_TOOL_TIMEOUT_S}) or less, or put the tools in a second bot")
+        elif delay > MAX_TOOL_TIMEOUT_S and isinstance(manifest.get("evenements"), list) \
+                and any(e in CALL_EVENTS + AI_EVENTS for e in manifest["evenements"]):
+            defects.append(f"`delai_s` is {MAX_TOOL_TIMEOUT_S} at most for a bot that answers calls or steps into the AI "
+                           f"(it is {delay:g}): a person waits on the line or for the AI. Write Bot(…, "
+                           f"timeout={MAX_TOOL_TIMEOUT_S}) or less")
     if "memoire_mo" in manifest:
         memory = manifest["memoire_mo"]
         if isinstance(memory, bool) or not isinstance(memory, int) or not 0 < memory <= MAX_MEMORY_MB:
@@ -292,6 +311,11 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if "repli" in manifest and (not isinstance(manifest["repli"], str) or len(manifest["repli"]) > MAX_FALLBACK):
         defects.append(f"`repli` is a sentence of {MAX_FALLBACK} characters at most: what the person receives when "
                        "the code fails")
+    if "consignes" in manifest and (not isinstance(manifest["consignes"], str)
+                                    or not 1 <= len(manifest["consignes"].strip()) <= MAX_INSTRUCTIONS
+                                    or len(manifest["consignes"]) > MAX_INSTRUCTIONS):
+        defects.append(f"`consignes` is a text of 1 to {MAX_INSTRUCTIONS:,} characters: what bot.instructions(…) adds "
+                       "to the Technas AI, after its own rules")
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
                                                 or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
         defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
@@ -701,28 +725,110 @@ def tool_event(tool: str, arguments: Optional[Mapping[str, Any]] = None, sender:
     return {"type": "connector.tool", "outil": tool, "arguments": dict(arguments or {}), "from": sender}
 
 
+def _with_state(event: Dict[str, Any], state: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    if state is not None:
+        event["state"] = dict(state)
+    return event
+
+
+def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``call.start`` event to give to ``invoke``: a person calls the number (``@bot.on_call_start``)."""
+    return _with_state({"type": "call.start", "from": sender}, state)
+
+
+def call_speech_event(text: str, sender: str = "22890000000", *, turn: int = 1, elapsed: int = 0,
+                      state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``call.speech`` event to give to ``invoke``: the caller just said ``text`` (``@bot.on_call_speech``)."""
+    return _with_state({"type": "call.speech", "text": text, "from": sender, "turn": turn, "elapsed": elapsed}, state)
+
+
+def call_end_event(sender: str = "22890000000", *, reason: str = "hangup", duration: int = 0, turns: int = 0,
+                   transcript: Sequence[Mapping[str, str]] = (), state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``call.end`` event to give to ``invoke``: the call is over (``@bot.on_call_end``).
+
+    ``reason``: ``hangup``, ``silence``, ``bot``, ``handoff``, ``limit`` or ``error``.
+    ``transcript``: ``[{"who": "caller", "text": "…"}, {"who": "bot", "text": "…"}]``.
+    """
+    return _with_state({"type": "call.end", "from": sender, "reason": reason, "duration": duration, "turns": turns,
+                        "transcript": [dict(line) for line in transcript]}, state)
+
+
+def before_reply_event(text: str, sender: str = "22890000000", name: str = "Test", *,
+                       state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """An ``ai.before_reply`` event to give to ``invoke``: a message is about to reach the Technas AI (``@bot.before_reply``)."""
+    return _with_state({"type": "ai.before_reply", "text": text, "from": sender, "name": name}, state)
+
+
+def tool_call_event(tool: str, arguments: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", *,
+                    text: str = "", state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """An ``ai.tool_call`` event to give to ``invoke``: the Technas AI is about to call ``tool`` (``@bot.on_tool_call``).
+
+    ``text``: what the person asked. The tool itself is not run.
+    """
+    return _with_state({"type": "ai.tool_call", "tool": tool, "arguments": dict(arguments or {}), "text": text,
+                        "from": sender}, state)
+
+
+def after_reply_event(reply: str, sender: str = "22890000000", *, text: str = "", tools: Sequence[str] = (),
+                      state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """An ``ai.after_reply`` event to give to ``invoke``: the Technas AI wrote ``reply`` (``@bot.after_reply``).
+
+    ``text``: what the person asked. ``tools``: the tools the AI called to answer.
+    """
+    return _with_state({"type": "ai.after_reply", "text": text, "reply": reply, "tools": [str(tool) for tool in tools],
+                        "from": sender}, state)
+
+
+def unknown_event(text: str, sender: str = "22890000000", name: str = "Test", *, reason: str = "unknown",
+                  state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """An ``ai.unknown`` event to give to ``invoke``: the Technas AI does not answer ``text`` (``@bot.on_unknown``).
+
+    ``reason``: ``unknown``, ``unavailable``, ``no_credits`` or ``off``.
+    """
+    return _with_state({"type": "ai.unknown", "text": text, "reason": reason, "from": sender, "name": name}, state)
+
+
+#: What to add to the bot so that it receives an event.
+_DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
+               "call.speech": "@bot.on_call_speech", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
+               "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown"}
+#: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
+_EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
+    "whatsapp.message": (("id", None), ("choice", None)),
+    "call.start": (("call", "essai"),),
+    "call.speech": (("call", "essai"), ("text", ""), ("turn", 1), ("elapsed", 0)),
+    "call.end": (("call", "essai"), ("reason", "hangup"), ("duration", 0), ("turns", 0), ("transcript", [])),
+    "ai.before_reply": (("text", ""),),
+    "ai.tool_call": (("arguments", {}), ("text", "")),
+    "ai.after_reply": (("text", ""), ("reply", ""), ("tools", [])),
+    "ai.unknown": (("text", ""), ("reason", "unknown")),
+}
+
+
 def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
               secrets: Optional[Mapping[str, str]] = None) -> Invocation:
     """Play one event on THIS machine, in a process of the bot's runtime: no key, no deploy, no network of ours.
 
-    A message event is completed as the server does (language and time zone of the bot, the time it
-    is, an empty memory unless ``state`` is given). The code runs with the packages of your own
+    The event is completed as the server does (language and time zone of the bot, the time it is, an
+    empty memory unless ``state`` is given). The code runs with the packages of your own
     environment. A code that crashes does not raise: read ``ok``, ``outcome`` and ``logs``.
+    No call is placed and no model is called: a call or AI event only runs YOUR handler.
     """
     root = Path(directory)
     folder = _inspect(root)
     manifest = folder.manifest
     if not isinstance(event, Mapping) or event.get("type") not in EVENTS:
-        raise FunctionsError("invalid_request", "event is a JSON object with a `type` among whatsapp.message and "
-                                                "connector.tool: build it with message_event(…) or tool_event(…)")
+        raise FunctionsError("invalid_request", "event is a JSON object with a `type` among " + ", ".join(EVENTS)
+                             + ": build it with message_event(…), tool_event(…), call_speech_event(…), "
+                               "before_reply_event(…) and the like")
     if event["type"] not in manifest.get("evenements", ["whatsapp.message"]):
         raise FunctionsError("invalid_request", f"this bot does not receive {event['type']}: "
-                             + ("add @bot.tool above a function" if event["type"] == "connector.tool"
-                                else "add @bot.on_message above a function"))
+                                                f"add {_DECORATORS[event['type']]} above a function")
     played = dict(event)
-    if played["type"] == "whatsapp.message":
-        for key, value in (("id", None), ("choice", None), ("country", None), ("language", manifest.get("langue")),
-                           ("timezone", manifest.get("fuseau") or "UTC"), ("now", int(time.time())), ("state", {})):
+    if played["type"] != "connector.tool":
+        for key, value in _EVENT_DEFAULTS[played["type"]] + (
+                ("country", None), ("language", manifest.get("langue")), ("timezone", manifest.get("fuseau") or "UTC"),
+                ("now", int(time.time())), ("state", {})):
             played.setdefault(key, value)
     timeout = float(manifest.get("delai_s", 3))
     given = dict(secrets or {})
@@ -900,10 +1006,13 @@ class Functions:
     def invoke(self, name: str, event: Mapping[str, Any]) -> Invocation:
         """Run the function once with this event, as WhatsApp would, and read its answer. Sends nothing to anyone.
 
-        ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``.
-        For a message, the server completes the country, the time zone, the language and the memory of
-        the conversation as for a real person. A code that crashes does not raise: read ``ok`` and
-        ``outcome``.
+        ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``;
+        for a call, ``call_start_event()``, ``call_speech_event("…")``, ``call_end_event(reason="silence")``;
+        for the Technas AI, ``before_reply_event("…")``, ``tool_call_event("rembourser", {"montant": 150})``,
+        ``after_reply_event("…")``, ``unknown_event("…")``. The server completes the country, the time
+        zone, the language and the memory of the conversation as for a real person, and keeps the memory
+        the code returns. No call is placed and no model is called. A code that crashes does not raise:
+        read ``ok`` and ``outcome``.
         """
         path = _path(name, "/invoke")
         if not isinstance(event, Mapping) or not isinstance(event.get("type"), str):

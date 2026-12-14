@@ -16,7 +16,9 @@ from . import functions as _functions
 from ._version import __version__
 
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
-_CLASSES = ("Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Turn", "Tool", "Parameter")
+_CLASSES = ("Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Turn", "Tool", "Parameter",
+            "Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall",
+            "ToolCall", "Decision", "AiReply", "Hooked", "Guarded")
 _EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
@@ -35,7 +37,7 @@ SERVER = {
            "connects with the secret TECHNAS_SECRET of the bot, which `technas deploy` stores by itself (--no-key "
            "leaves it to you; the value is never shown). Each call to a Technas service from the bot counts as a call "
            "of your account: same quotas, same credits. Its network timeout is what is left of the run, and a run has "
-           "30 seconds at most (6 with tools). On your machine, `technas run` gives ctx.technas the TECHNAS_SECRET of your terminal "
+           "30 seconds at most (6 with tools, calls or steps into the AI). On your machine, `technas run` gives ctx.technas the TECHNAS_SECRET of your terminal "
            "(use a tps_test_… key), and a test gives a stand-in: bot.test_message(…, technas=fake).",
 }
 
@@ -55,7 +57,8 @@ UPDATE = {
 STEPS = [
     {"do": "Create the bot (never replaces a file; --more writes every case, commented, with its tests)",
      "command": "technas init suivi_commande"},
-    {"do": "Write your logic in bot.py with Bot, Reply, @bot.on_message, @bot.tool", "command": None},
+    {"do": "Write your logic in bot.py with Bot, Reply, @bot.on_message, @bot.tool (and, when you need them, the voice "
+           "calls and the steps into the Technas AI: sections 5 and 6)", "command": None},
     {"do": "Play it on your machine: no key, no deploy", "command": "technas run suivi_commande --message \"42\""},
     {"do": "Verify everything deploy verifies, without sending anything", "command": "technas check suivi_commande"},
     {"do": "Set your Technas secret (tps_test_… for the sandbox)", "command": "export TECHNAS_SECRET=tps_test_…"},
@@ -97,22 +100,165 @@ def etat_commande(numero: str, ctx: Context) -> dict:
 handle = bot.handle      # Technas calls handle(event, ctx): keep this line
 '''
 
+EXAMPLE_CALLS = '''from typing import Optional
+
+from technas.bot import AiReply, Bot, CallEnd, CallStart, CallTurn, Context, Decision, Message, Reply, Say, ToolCall
+
+bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
+bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.")    # ADDED to the rules of the Technas AI
+
+@bot.on_call_start
+def pick_up(call: CallStart, ctx: Context) -> Say:
+    return Say("Bonjour, ici la boutique. Je vous écoute.")
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:
+    if "conseiller" in turn.text.lower():
+        return Say("Je préviens l'équipe, on vous rappelle.").handoff()
+    if "au revoir" in turn.text.lower():
+        return Say("Merci, à bientôt.").hangup()
+    return (Say("Votre commande part demain.").text("Le suivi de votre commande :")
+            .link("Suivre", button="Ouvrir", url="https://example.com/c/42"))
+
+@bot.on_call_end
+def after_call(call: CallEnd, ctx: Context) -> Optional[Reply]:
+    return Reply.text(f"Merci pour votre appel ({call.duration} s).")
+
+@bot.before_reply
+def before(message: Message, ctx: Context) -> Optional[Reply]:      # None: the Technas AI answers
+    if message.text.strip().lower() == "horaires":
+        return Reply.text("Ouvert de 8 h à 18 h.")
+    return None
+
+@bot.on_tool_call
+def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:
+    if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
+        return call.deny("Un remboursement de plus de 100 est fait par une personne.")
+    return call.allow()                                             # or call.replace(montant=50); None allows
+
+@bot.after_reply
+def sign(reply: AiReply, ctx: Context) -> Optional[str]:            # None: sent unchanged
+    return reply.text + "\\n\\nBoutique Awa"
+
+@bot.on_unknown
+def unknown(message: Message, ctx: Context) -> Optional[Reply]:     # None: the hand-off of Technas
+    return Reply.text("Je note votre question.").handoff("Un conseiller vous écrit.")
+
+handle = bot.handle
+'''
+
+CALLS = {
+    "summary": "The same bot answers the voice calls placed to your WhatsApp numbers: it returns what the voice says.",
+    "status": "Voice calls are opened account by account by Technas. Until yours is open, no call reaches the bot: "
+              "write and try the handlers with bot.test_call_…, `technas run --call-speech` and `technas invoke`, "
+              "then ask Technas to open calls on your number.",
+    "handlers": [
+        {"decorator": "@bot.on_call_start", "receives": "a CallStart", "returns": "a Say or a str",
+         "note": f"The greeting: one sentence of {_bot.MIN_GREETING} to {_bot.MAX_GREETING} characters. Optional: without "
+                 "it, Technas says a default greeting."},
+        {"decorator": "@bot.on_call_speech", "receives": "a CallTurn", "returns": "a Say or a str",
+         "note": f"What the voice answers to what the caller just said: 1 to {_bot.MAX_SAY} characters, never nothing. "
+                 f".text(…) and .link(…) send up to {_bot.MAX_CALL_MESSAGES} WhatsApp messages to the caller during the "
+                 "call; .hangup() and .handoff() end the call."},
+        {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
+         "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts and links sent to the caller on WhatsApp, or "
+                 "nothing. No choices, no hand-off."},
+    ],
+    "honest": [
+        "The voice is a model that says what the bot returns: it may rephrase a word. There is no word-for-word mode.",
+        "There is no transfer of the call to a phone. Say(…).handoff() says the sentence, ends the call, and tells your "
+        "team as a written hand-off does: say in the sentence that someone calls or writes back.",
+        "There is no silence event during a call. A long silence ends the call, and arrives in @bot.on_call_end with "
+        "the reason \"silence\".",
+        "One bot per account answers calls: a second bot with a call handler is refused at deploy.",
+        "@bot.on_call_start or @bot.on_call_end without @bot.on_call_speech is refused: nobody would answer the caller.",
+        "ctx.state is the same memory as for written messages (same person, same 4,096 bytes, one day). A call opens "
+        "the 24 hours in which the bot may write to the caller on WhatsApp.",
+        "Technas ends a call that lasts too long, with the reason \"limit\".",
+    ],
+    "reasons": {"hangup": "the caller hung up", "silence": "nobody spoke for a long time", "bot": "Say(…).hangup()",
+                "handoff": "Say(…).handoff()", "limit": "the longest call was reached", "error": "the bot failed twice in a row"},
+    "fallbacks": [
+        {"when": "@bot.on_call_start crashes, is too slow or answers wrong", "then": "the voice says the default greeting "
+         "of Technas (\"Bonjour, je vous écoute.\", or its English version for the dialling code), and the call goes on"},
+        {"when": "@bot.on_call_speech crashes, is too slow or answers wrong",
+         "then": "the voice says the fallback of the bot (Bot(fallback=…)), and the call goes on"},
+        {"when": "@bot.on_call_speech fails twice in a row",
+         "then": "the voice says the fallback and hangs up; @bot.on_call_end receives the reason \"error\""},
+        {"when": "@bot.on_call_end crashes or is too slow", "then": "nothing is sent: the call is already over"},
+    ],
+    "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")", "bot.test_call_end(reason=\"silence\", duration=95)",
+            "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+            "technas run my_bot --call-end --reason silence", "technas invoke my_bot --call-speech \"Où est ma commande ?\""],
+}
+
+AI = {
+    "summary": "In a flow step built with ai_with_functions(bot), the Technas AI answers. Your bot steps in at four "
+               "moments, and adds its own instructions.",
+    "who": "The bot that steps in is the FIRST one named in ai_with_functions(…) that declares one of the four "
+           "handlers. It may have no tool at all. The instructions are those of the first bot named that has some.",
+    "handlers": [
+        {"decorator": "@bot.before_reply", "receives": "a Message", "returns": "a Reply, a str or None",
+         "none": "the AI answers", "else": "the bot answers; the AI is not called and no AI credit is spent"},
+        {"decorator": "@bot.on_tool_call", "receives": "a ToolCall",
+         "returns": "call.allow(), call.deny(reason), call.replace(…) or None",
+         "none": "the tool is called as the AI asked",
+         "else": f"deny: the tool is not called and the AI reads the reason ({_bot.MAX_DENY_REASON} characters at most); "
+                 "replace: the tool is called with the arguments you give. call.tool is the name of your tool without "
+                 "prefix (etat_commande), or the full name of a tool of a Technas connector (agenda__creer)"},
+        {"decorator": "@bot.after_reply", "receives": "an AiReply", "returns": "a Reply, a str or None",
+         "none": "the answer of the AI leaves unchanged", "else": "what you return is sent in its place"},
+        {"decorator": "@bot.on_unknown", "receives": "a Message (with .reason)", "returns": "a Reply, a str or None",
+         "none": "the hand-off of Technas is sent", "else": "the bot takes over"},
+    ],
+    "replies": f"What these handlers return: 1 to {_bot.MAX_ACTIONS} texts, links and a hand-off. No choices.",
+    "instructions": f"bot.instructions(\"…\"), once, 1 to {_bot.MAX_INSTRUCTIONS:,} characters. Your text is ADDED after "
+                    "the rules of Technas, as the instructions of your company. It never replaces them, and the rules of "
+                    "Technas cannot be read or changed. Yours are kept as secret as ours: an answer that repeats seven "
+                    "words in a row of them is held back. The API only says whether a bot has instructions "
+                    "(Function.instructions), never their text.",
+    "cost": "Each step is one run of your bot: it counts in the calls of your account (60 a minute, 2,000 a day). No "
+            "step spends an AI credit by itself.",
+    "unknown_reasons": {"unknown": "the AI does not know", "unavailable": "the AI could not be reached",
+                        "no_credits": "the account has no AI credit left", "off": "the AI is switched off for the account"},
+    "fallbacks": [
+        {"when": "@bot.before_reply crashes or is too slow", "then": "the AI answers"},
+        {"when": "@bot.on_tool_call crashes or is too slow",
+         "then": "the tool is NOT called, and the AI is told the service does not answer: a guard that falls never "
+                 "lets through what it had to stop"},
+        {"when": "@bot.after_reply crashes or is too slow", "then": "the answer of the AI leaves unchanged"},
+        {"when": "@bot.on_unknown crashes or is too slow", "then": "the hand-off of Technas is sent"},
+    ],
+    "try": ["bot.test_before_reply(\"horaires\")", "bot.test_tool_call(\"rembourser\", montant=150)",
+            "bot.test_after_reply(\"Votre commande part demain.\", question=\"Où est ma commande ?\")",
+            "bot.test_unknown(\"Vous livrez sur Mars ?\", reason=\"unknown\")",
+            "technas run my_bot --before-reply \"horaires\"", "technas run my_bot --tool-call rembourser --arg montant=150",
+            "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
+            "technas run my_bot --unknown \"Vous livrez sur Mars ?\""],
+}
+
 FLOW = [
     {"want": "Your code answers the message", "python": "reply_with_function(bot)  # or the name",
      "action": {"type": "ia", "fonction": "suivi_commande"}, "note": "No model is called, no AI credit is spent."},
     {"want": "The AI answers and calls your tools", "python": "ai_with_functions(bot)  # or names",
      "action": {"type": "ia", "fonctions": ["suivi_commande"]},
-     "note": "The model sees each tool as fn__<tool>, e.g. fn__etat_commande."},
+     "note": "The model sees each tool as fn__<tool>, e.g. fn__etat_commande. This is also where @bot.before_reply, "
+             "@bot.on_tool_call, @bot.after_reply, @bot.on_unknown and bot.instructions(…) apply."},
 ]
+
+_COMMON = {"from": "22890000000", "country": "TG", "language": "fr", "timezone": "Africa/Lome", "now": 1797000000,
+           "state": {}}
 
 WIRE = {
     "note": "What travels between Technas and your code. The objects of technas.bot write and read it for you; "
             "you only need it for a bare handle(event, ctx).",
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
-                 "evenements": ["whatsapp.message", "connector.tool"],
+                 "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.end",
+                                "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
-                 "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr"},
+                 "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
+                 "consignes": "…"},
     "events": [
         {"event": {"type": "whatsapp.message", "id": None, "text": "42", "choice": None, "from": "22890000000",
                    "name": "Awa", "country": "TG", "language": "fr", "timezone": "Africa/Lome", "now": 1797000000,
@@ -127,6 +273,31 @@ WIRE = {
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},
+        {"event": {"type": "call.start", "call": "k3J9xQ2mLp", **_COMMON},
+         "answer": {"dire": "…", "etat": {}},
+         "rules": "dire: 3 to 400 characters, required."},
+        {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
+         "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
+         "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte and lien only."},
+        {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
+                   "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
+         "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},
+         "rules": "actions: 0 to 3, texte and lien only; an empty object is valid. transcript: the last 40 lines, 300 "
+                  "characters each."},
+        {"event": {"type": "ai.before_reply", "text": "…", **_COMMON},
+         "answer": {"passer": True}, "or": {"actions": [{"type": "texte", "texte": "…"}]},
+         "rules": "passer: the AI answers; actions: 1 to 5, texte, lien and humain, sent in place of the AI."},
+        {"event": {"type": "ai.tool_call", "tool": "etat_commande", "arguments": {"numero": "42"}, "text": "…", **_COMMON},
+         "answer": {"decision": "permettre"},
+         "or": [{"decision": "refuser", "raison": "…"}, {"decision": "modifier", "arguments": {"numero": "42"}}],
+         "rules": "raison: 300 characters at most, given to the AI."},
+        {"event": {"type": "ai.after_reply", "text": "…", "reply": "…", "tools": ["etat_commande"], **_COMMON},
+         "answer": {"passer": True}, "or": {"actions": [{"type": "texte", "texte": "…"}]},
+         "rules": "passer: the answer leaves unchanged; actions: 1 to 5, texte, lien and humain, sent in its place."},
+        {"event": {"type": "ai.unknown", "text": "…", "reason": "unknown | unavailable | no_credits | off", **_COMMON},
+         "answer": {"passer": True}, "or": {"actions": [{"type": "humain", "texte": "…"}]},
+         "rules": "passer: the hand-off of Technas is sent; actions: 1 to 5, texte, lien and humain. etat is accepted in "
+                  "every answer."},
     ],
     "ctx": ["secrets", "log(...)", "deadline", "function", "version"],
 }
@@ -146,9 +317,12 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "versions", "value": 10, "unit": "kept", "text": "10 versions kept per bot, for rollback."},
         {"name": "timeout", "value": [b.MIN_TIMEOUT, b.MAX_TIMEOUT], "unit": "seconds",
          "text": f"A run: {b.MIN_TIMEOUT} to {b.MAX_TIMEOUT} seconds (Bot(timeout=…), 3 by default), "
-                 f"{b.MAX_TOOL_TIMEOUT} at most for a bot with tools (@bot.tool)."},
+                 f"{b.MAX_TOOL_TIMEOUT} at most for a bot with tools (@bot.tool), calls (@bot.on_call_…) or steps into "
+                 "the AI (@bot.before_reply, @bot.on_tool_call, @bot.after_reply, @bot.on_unknown)."},
         {"name": "timeout_with_tools", "value": b.MAX_TOOL_TIMEOUT, "unit": "seconds",
          "text": "The longest timeout of a bot that has tools."},
+        {"name": "timeout_with_calls_or_ai", "value": b.MAX_HOOK_TIMEOUT, "unit": "seconds",
+         "text": "The longest timeout of a bot that answers calls or steps into the AI."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},
@@ -168,6 +342,21 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "tools", "value": b.MAX_TOOLS, "unit": "per bot",
          "text": f"Tools: {b.MAX_TOOLS} per bot, a description of {b.MIN_DESCRIPTION} to {b.MAX_DESCRIPTION} characters, "
                  f"parameters of {b.MAX_SCHEMA:,} characters of JSON at most."},
+        {"name": "say", "value": b.MAX_SAY, "unit": "characters",
+         "text": f"A voice call: what the voice says in one turn has 1 to {b.MAX_SAY} characters; the greeting "
+                 f"{b.MIN_GREETING} to {b.MAX_GREETING}; {b.MAX_CALL_MESSAGES} WhatsApp messages (texts and links, "
+                 f"{b.MAX_LINKS} links) during a turn or after the call; no choices and no written hand-off there."},
+        {"name": "greeting", "value": [b.MIN_GREETING, b.MAX_GREETING], "unit": "characters", "text": "The greeting of a call."},
+        {"name": "call_messages", "value": b.MAX_CALL_MESSAGES, "unit": "per turn",
+         "text": "WhatsApp messages sent during a call turn, or after the call."},
+        {"name": "call_bots", "value": 1, "unit": "per account", "text": "One bot per account answers voice calls."},
+        {"name": "ai_reply", "value": b.MAX_ACTIONS, "unit": "per reply",
+         "text": f"A step into the AI (before_reply, after_reply, on_unknown) returns 1 to {b.MAX_ACTIONS} texts, links "
+                 "and a hand-off: no choices."},
+        {"name": "deny_reason", "value": b.MAX_DENY_REASON, "unit": "characters",
+         "text": f"The reason of call.deny(…): {b.MAX_DENY_REASON} characters at most."},
+        {"name": "instructions", "value": b.MAX_INSTRUCTIONS, "unit": "characters",
+         "text": f"bot.instructions(…): once per bot, 1 to {b.MAX_INSTRUCTIONS:,} characters, added after the rules of Technas."},
         {"name": "fallback", "value": b.MAX_FALLBACK, "unit": "characters",
          "text": f"The fallback sentence: {b.MAX_FALLBACK} characters at most."},
         {"name": "network", "value": b.MAX_HOSTS, "unit": "hosts",
@@ -211,7 +400,8 @@ OUTCOMES = [
      "fix": "Give outbound calls a timeout of ctx.remaining(), or raise timeout (6 at most)"},
     {"outcome": "memory", "meaning": "The run needed more than 128 MB.", "fix": "Load less at once"},
     {"outcome": "invalid_response", "meaning": "The code returned something Technas cannot send.",
-     "fix": "Return a Reply (messages) or a dict, list, str or ToolResult (tools): they are checked when built"},
+     "fix": "Return a Reply (messages), a Say (calls), call.allow() / call.deny(…) / call.replace(…) (tool guard) or a "
+            "dict, list, str or ToolResult (tools): they are checked when built"},
     {"outcome": "suspended", "meaning": "Three failures in a row: the bot rests 30 seconds, the fallback is sent meanwhile.",
      "fix": "Fix the failure shown by technas logs, or go back: technas rollback <name>"},
     {"outcome": "unavailable", "meaning": "A call limit of the account was reached, or the host did not answer.",
@@ -320,7 +510,8 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
     return {
         "version": __version__,
         "summary": "Host the code of your WhatsApp bot at Technas: write it with objects (technas.bot), try it on your "
-                   "machine, deploy it with one command. Pilot: access opens on request.",
+                   "machine, deploy it with one command. The same bot answers written messages, voice calls (opened "
+                   "account by account) and steps into the Technas AI. Pilot: access opens on request.",
         "steps": STEPS,
         "example": EXAMPLE,
         "commands": commands(parser),
@@ -334,6 +525,8 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
                                     "is its description; a `name: text` line of the docstring describes a parameter; a "
                                     "default value makes it optional; ctx, when wanted, comes last."},
         "flow": FLOW,
+        "calls": {**CALLS, "example": EXAMPLE_CALLS},
+        "ai": AI,
         "server": SERVER,
         "limits": limits(),
         "errors": ERRORS,
@@ -386,34 +579,59 @@ def text(parser: argparse.ArgumentParser) -> str:
     for way in guide["flow"]:
         out.append(f"  {way['want']}: {way['python']}. {way['note']}")
 
-    title("5. On the server")
+    title("5. Voice calls")
+    calls = guide["calls"]
+    out += [calls["summary"], calls["status"], "", *("    " + line for line in calls["example"].splitlines()), ""]
+    out += [f"  {h['decorator']} receives {h['receives']}, returns {h['returns']}. {h['note']}" for h in calls["handlers"]]
+    out += ["", "What is true today:"] + [f"- {line}" for line in calls["honest"]]
+    out.append("Why a call ended (call.reason): " + "; ".join(f"{k} ({v})" for k, v in calls["reasons"].items()) + ".")
+    out += ["", "When the bot fails during a call (Technas decides, never the caller):"]
+    out += [f"- {f['when']}: {f['then']}." for f in calls["fallbacks"]]
+    out += ["", "Try it, with no call placed:"] + [f"    {line}" for line in calls["try"]]
+
+    title("6. Steps into the Technas AI")
+    ai = guide["ai"]
+    out += [ai["summary"], ai["who"], ""]
+    out += [f"  {h['decorator']} receives {h['receives']}, returns {h['returns']}. None: {h['none']}. Otherwise: {h['else']}."
+            for h in ai["handlers"]]
+    out += [ai["replies"], "", ai["instructions"], ai["cost"],
+            "Why the AI did not answer (message.reason): " + "; ".join(f"{k} ({v})" for k, v in ai["unknown_reasons"].items()) + ".",
+            "", "When the bot fails in a step (Technas decides):"]
+    out += [f"- {f['when']}: {f['then']}." for f in ai["fallbacks"]]
+    out += ["", "Try it, with no model called:"] + [f"    {line}" for line in ai["try"]]
+
+    title("7. On the server")
     server = guide["server"]
     out += [f"Python {server['python']} or Node {server['node']}, {server['architecture']}, {server['memory_mb']} MB.",
             f"The clock: {server['clock']}.", server["packages"], server["module"], server["sdk"],
             "When the code crashes, is too slow or answers wrong, the person receives the fallback of the bot: never silence."]
 
-    title("6. The limits")
+    title("8. The limits")
     out += [f"- {limit['text']}" for limit in guide["limits"] if limit["text"].count(" ") > 4]
 
-    title("7. Errors and what to do")
+    title("9. Errors and what to do")
     out += [f"- {error['code']} ({error['where']}): {error['meaning']} Do: {error['fix']}." for error in guide["errors"]]
     out += ["", "The outcome of a run (technas logs, technas invoke):"]
     out += [f"- {o['outcome']}: {o['meaning']}" + (f" Do: {o['fix']}." if o["fix"] else "") for o in guide["outcomes"]]
 
-    title("8. From an agent (MCP)")
+    title("10. From an agent (MCP)")
     import json
     out += ["technas mcp   is an MCP server on standard input and output. Configuration:",
             "    " + json.dumps(guide["mcp"]["config"], ensure_ascii=False), guide["mcp"]["note"]]
 
-    title("9. Staying up to date")
+    title("11. Staying up to date")
     out.append(guide["update"]["note"])
 
-    title("10. The wire format")
+    title("12. The wire format")
     wire = guide["wire"]
     out += [wire["note"], "technas.json: " + json.dumps(wire["technas.json"]),
             "The manifest sent (written by the Bot): " + json.dumps(wire["manifest"], ensure_ascii=False)]
     for exchange in wire["events"]:
+        others = exchange.get("or")
         out += ["Receives: " + json.dumps(exchange["event"], ensure_ascii=False),
-                "Answers:  " + json.dumps(exchange["answer"], ensure_ascii=False), "          " + exchange["rules"]]
+                "Answers:  " + json.dumps(exchange["answer"], ensure_ascii=False)]
+        out += ["      or: " + json.dumps(other, ensure_ascii=False)
+                for other in (others if isinstance(others, list) else [others] if others else [])]
+        out.append("          " + exchange["rules"])
     out.append("A bare handle receives ctx with: " + ", ".join(wire["ctx"]) + ".")
     return "\n".join(out) + "\n"

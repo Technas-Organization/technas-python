@@ -25,6 +25,11 @@ Every limit of the platform is checked when the object is built: a mistake raise
 machine, with a sentence that says what to change. Try the bot without network or key:
 ``bot.test_message("42")`` and ``bot.test_tool("etat_commande", numero="42")``.
 
+The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_end``
+return a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
+``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
+``bot.test_call_speech("…")``, ``bot.test_tool_call("rembourser", montant=150)``…
+
 This file travels with your code: ``technas deploy`` copies it into the archive, because the hosted
 function does not have the SDK. It therefore imports the standard library only.
 """
@@ -46,10 +51,14 @@ from typing import (Any, Callable, Dict, Generic, Iterable, List, Mapping, Optio
 
 __all__ = [
     "Bot", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
+    "Say", "CallStart", "CallTurn", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Spoken", "AfterCall", "Hooked", "Guarded",
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_CHOICE_TEXT", "MAX_CHOICE_TITLE",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES",
+    "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
+    "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS",
 ]
 
 # ── The limits of the platform, checked here before anything is sent ─────────────────────────
@@ -87,6 +96,25 @@ MAX_RESPONSE_BYTES = 64 * 1024
 #: Bytes of the memory of one conversation, as JSON. It is kept one day after the last message.
 MAX_STATE_BYTES = 4096
 
+#: Characters of what the voice says in one turn of a call.
+MAX_SAY = 600
+#: Characters of the greeting of a call (what ``@bot.on_call_start`` returns).
+MIN_GREETING, MAX_GREETING = 3, 400
+#: WhatsApp messages (texts and links) sent during a call turn, or after the call.
+MAX_CALL_MESSAGES = 3
+#: Characters of the reason given to the AI when a tool call is denied.
+MAX_DENY_REASON = 300
+#: Characters of ``bot.instructions(…)``.
+MAX_INSTRUCTIONS = 2000
+#: Seconds a run may take once the bot answers calls or steps into the AI: nobody waits longer.
+MAX_HOOK_TIMEOUT = 6
+#: Why a call ended (``CallEnd.reason``): the caller hung up, a long silence, the bot hung up
+#: (``Say(…).hangup()``), the bot handed over (``Say(…).handoff()``), the longest call was reached, a failure.
+CALL_REASONS = ("hangup", "silence", "bot", "handoff", "limit", "error")
+#: Why the AI did not answer (``message.reason`` in ``@bot.on_unknown``): it does not know, it could not be
+#: reached, the account has no AI credit left, the AI is switched off for the account.
+UNKNOWN_REASONS = ("unknown", "unavailable", "no_credits", "off")
+
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _SECRET_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _HOST_RE = re.compile(r"[a-z0-9.-]+\.[a-z]{2,}")
@@ -95,6 +123,18 @@ _CHOICE_RE = re.compile(r"[a-z0-9_]{1,40}")
 _TIMEZONE_RE = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}")
 _LANGUAGE_RE = re.compile(r"[a-z]{2}(-[A-Z]{2})?")
 _EVENT_MESSAGE, _EVENT_TOOL = "whatsapp.message", "connector.tool"
+_CALL_START, _CALL_SPEECH, _CALL_END = "call.start", "call.speech", "call.end"
+_AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
+#: event → (the decorator that receives it, how its handler is written)
+_HOOKS: Dict[str, Tuple[str, str]] = {
+    _CALL_START: ("on_call_start", "call: CallStart, ctx: Context) -> Say"),
+    _CALL_SPEECH: ("on_call_speech", "turn: CallTurn, ctx: Context) -> Say"),
+    _CALL_END: ("on_call_end", "call: CallEnd, ctx: Context) -> Optional[Reply]"),
+    _AI_BEFORE: ("before_reply", "message: Message, ctx: Context) -> Optional[Reply]"),
+    _AI_TOOL: ("on_tool_call", "call: ToolCall, ctx: Context) -> Optional[Decision]"),
+    _AI_AFTER: ("after_reply", "reply: AiReply, ctx: Context) -> Optional[Reply]"),
+    _AI_UNKNOWN: ("on_unknown", "message: Message, ctx: Context) -> Optional[Reply]"),
+}
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -138,11 +178,12 @@ def _kind(value: Any) -> str:
     return type(value).__name__
 
 
-def _text(value: Any, what: str, limit: int, error: Type[BotError] = ReplyError) -> str:
+def _text(value: Any, what: str, limit: int, error: Type[BotError] = ReplyError,
+          empty: str = "WhatsApp refuses an empty message. Write at least one word.") -> str:
     if not isinstance(value, str):
         raise error(f"{what} is a str, not {_kind(value)}: write str(value) or an f-string.")
     if not value.strip():
-        raise error(f"{what} is empty: WhatsApp refuses an empty message. Write at least one word.")
+        raise error(f"{what} is empty: {empty}")
     if len(value) > limit:
         raise error(f"{what} has {len(value):,} characters, {limit:,} at most: shorten it"
                     + (", or split it in two .text(…)." if limit == MAX_TEXT else "."))
@@ -169,16 +210,138 @@ class Message:
     country: Optional[str] = None
     #: The language of the bot (``Bot(language=…)``).
     language: Optional[str] = None
+    #: In ``@bot.on_unknown`` only, why the AI did not answer: ``"unknown"`` (it does not know),
+    #: ``"unavailable"``, ``"no_credits"`` or ``"off"``. ``None`` everywhere else.
+    reason: Optional[str] = None
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "Message":
-        """The message carried by a ``whatsapp.message`` event."""
-        def optional(key: str) -> Optional[str]:
-            value = event.get(key)
-            return str(value) if value not in (None, "") else None
+        """The message carried by a ``whatsapp.message``, ``ai.before_reply`` or ``ai.unknown`` event."""
         return Message(text=str(event.get("text") or ""), sender=str(event.get("from") or ""),
-                       name=str(event.get("name") or ""), choice=optional("choice"), id=optional("id"),
-                       country=optional("country"), language=optional("language"))
+                       name=str(event.get("name") or ""), choice=_optional(event, "choice"), id=_optional(event, "id"),
+                       country=_optional(event, "country"), language=_optional(event, "language"),
+                       reason=_optional(event, "reason"))
+
+
+def _optional(event: Mapping[str, Any], key: str) -> Optional[str]:
+    value = event.get(key)
+    return str(value) if value not in (None, "") else None
+
+
+def _count(event: Mapping[str, Any], key: str, default: int = 0) -> int:
+    value = event.get(key)
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+@dataclass(frozen=True)
+class CallStart:
+    """A person calls the number of the bot: what ``@bot.on_call_start`` receives."""
+
+    #: The call, an opaque text of 10 characters: the same in every event of this call.
+    id: str = ""
+    #: The number of the caller, digits only.
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallStart":
+        return CallStart(id=str(event.get("call") or ""), sender=str(event.get("from") or ""),
+                         country=_optional(event, "country"), language=_optional(event, "language"))
+
+
+@dataclass(frozen=True)
+class CallTurn:
+    """What the caller just said: what ``@bot.on_call_speech`` receives."""
+
+    #: What the person said, as the voice heard it (1,000 characters at most).
+    text: str = ""
+    #: The call: the same ``id`` as in ``CallStart`` and ``CallEnd``.
+    id: str = ""
+    #: The turn of speech, from 1.
+    turn: int = 1
+    #: Seconds since the call started.
+    elapsed: int = 0
+    #: The number of the caller, digits only.
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallTurn":
+        return CallTurn(text=str(event.get("text") or ""), id=str(event.get("call") or ""),
+                        turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
+                        sender=str(event.get("from") or ""), country=_optional(event, "country"),
+                        language=_optional(event, "language"))
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line of the transcript of a call."""
+
+    #: ``"caller"`` or ``"bot"``.
+    who: str
+    #: What was said (300 characters at most).
+    text: str = ""
+
+
+@dataclass(frozen=True)
+class CallEnd:
+    """The call is over: what ``@bot.on_call_end`` receives."""
+
+    #: The call: the same ``id`` as in ``CallStart``.
+    id: str = ""
+    #: ``"hangup"`` (the caller hung up), ``"silence"`` (nobody spoke for a long time), ``"bot"``
+    #: (``Say(…).hangup()``), ``"handoff"`` (``Say(…).handoff()``), ``"limit"`` (the longest call) or ``"error"``.
+    reason: str = "hangup"
+    #: Seconds the call lasted.
+    duration: int = 0
+    #: Turns of speech.
+    turns: int = 0
+    #: The last 40 lines of the call, oldest first.
+    transcript: Tuple[Line, ...] = ()
+    #: The number of the caller, digits only.
+    sender: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "transcript", tuple(self.transcript))
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallEnd":
+        said = event.get("transcript")
+        lines = tuple(Line(str(line.get("who") or ""), str(line.get("text") or ""))
+                      for line in (said if isinstance(said, list) else []) if isinstance(line, Mapping))
+        return CallEnd(id=str(event.get("call") or ""), reason=str(event.get("reason") or "hangup"),
+                       duration=_count(event, "duration"), turns=_count(event, "turns"), transcript=lines,
+                       sender=str(event.get("from") or ""))
+
+
+@dataclass(frozen=True)
+class AiReply:
+    """What the Technas AI is about to send: what ``@bot.after_reply`` receives."""
+
+    #: The answer of the AI.
+    text: str = ""
+    #: What the person asked.
+    question: str = ""
+    #: The tools the AI called to answer, in order.
+    tools: Tuple[str, ...] = ()
+    #: The number of the person, digits only.
+    sender: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "tools", tuple(self.tools))
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "AiReply":
+        tools = event.get("tools")
+        return AiReply(text=str(event.get("reply") or ""), question=str(event.get("text") or ""),
+                       tools=tuple(str(tool) for tool in (tools if isinstance(tools, list) else [])),
+                       sender=str(event.get("from") or ""))
 
 
 class Context:
@@ -395,7 +558,7 @@ class Choice:
 
 
 @dataclass(frozen=True)
-class _Say:
+class _Text:
     text: str
 
     def __post_init__(self) -> None:
@@ -437,7 +600,7 @@ class _Ask:
         return {"type": "choix", "texte": self.text, "options": [choice.to_wire() for choice in self.choices]}
 
 
-_Action = Union[_Say, Link, _Handoff, _Ask]
+_Action = Union[_Text, Link, _Handoff, _Ask]
 
 
 class _TextCall(typing.Protocol):
@@ -475,7 +638,7 @@ class Reply:
     def __post_init__(self) -> None:
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
-        if any(not isinstance(action, (_Say, Link, _Handoff, _Ask)) for action in actions):
+        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask)) for action in actions):
             raise ReplyError("Build a reply with Reply.text(…), .link(…), .choices(…) and .handoff(…).")
         for action in actions[:-1]:
             if isinstance(action, _Handoff):
@@ -495,7 +658,7 @@ class Reply:
 
     def _add_text(self, text: str) -> "Reply":
         """Add one message. ``Reply.text("…")`` starts a reply, ``.text("…")`` adds a second message."""
-        return self._then(_Say(text))
+        return self._then(_Text(text))
 
     def _add_handoff(self, text: str) -> "Reply":
         """Hand the conversation over to a person of your team, with this sentence. Ends the reply."""
@@ -523,8 +686,11 @@ class Reply:
         """What a handler may return: a ``Reply``, or a ``str`` (the same as ``Reply.text(str)``)."""
         if isinstance(value, Reply):
             return value
+        if isinstance(value, Say):
+            raise ReplyError("The handler returned a Say, and nobody is on a call here: return a Reply, "
+                             "e.g. Reply.text(\"…\").")
         if isinstance(value, str):
-            return Reply((_Say(value),))
+            return Reply((_Text(value),))
         if value is None:
             raise ReplyError("The handler returned nothing: return a Reply, e.g. return Reply.text(\"Bonjour !\").")
         raise ReplyError(f"The handler returned a {_kind(value)}: return a Reply (Reply.text(…)) or a str. "
@@ -557,8 +723,7 @@ class Reply:
         if all(isinstance(action, Link) for action in self.actions):
             raise ReplyError("A reply needs at least one text, question or hand-off: a link alone says nothing. "
                              "Write Reply.text(\"…\").link(…).")
-        return {"actions": [{"type": "lien", **action.to_wire()} if isinstance(action, Link) else action.to_wire()
-                            for action in self.actions]}
+        return {"actions": _wire_actions(self.actions)}
 
 
 @dataclass(frozen=True)
@@ -610,6 +775,254 @@ class ToolResult:
         return wire
 
 
+# ── A voice call: what the voice says ─────────────────────────────────────────────────────────
+
+_HANGUP, _HANDOFF = "hangup", "handoff"
+_ENDS = {_HANGUP: "raccrocher", _HANDOFF: "humain"}
+
+
+@dataclass(frozen=True)
+class Say:
+    """What the voice says to the caller, in one turn of a call. Each call returns a new ``Say``.
+
+        Say("Votre commande part demain.")
+        Say("Merci, à bientôt.").hangup()
+        Say("Je préviens l'équipe, on vous rappelle.").handoff()
+        Say("Je vous envoie le suivi.").link("Suivre ma commande", button="Ouvrir", url="https://…")
+
+    600 characters at most (400 for the greeting of ``@bot.on_call_start``), never empty: a call is
+    never silent. ``.text(…)`` and ``.link(…)`` send WhatsApp messages to the caller during the call,
+    3 at most. ``.hangup()`` and ``.handoff()`` end the call: nothing follows them. The voice is a
+    model that says what you return: it may rephrase a word.
+    """
+
+    #: What the voice says.
+    sentence: str
+    #: ``None`` (the call goes on), ``"hangup"`` or ``"handoff"``. Set by ``.hangup()`` and ``.handoff()``.
+    end: Optional[str] = None
+    #: The WhatsApp messages sent to the caller with this turn. Added by ``.text(…)`` and ``.link(…)``.
+    messages: Tuple[Any, ...] = ()
+
+    def __post_init__(self) -> None:
+        _text(self.sentence, "What a Say says", MAX_SAY,
+              empty="a call is never silent. Write the sentence the voice says, e.g. Say(\"Je vous écoute.\").")
+        if self.end not in (None, _HANGUP, _HANDOFF):
+            raise ReplyError("End a call with Say(\"…\").hangup() or Say(\"…\").handoff().")
+        messages = tuple(self.messages)
+        object.__setattr__(self, "messages", messages)
+        if any(not isinstance(message, (_Text, Link)) for message in messages):
+            raise ReplyError("During a call, a Say sends texts and links only: Say(\"…\").text(\"…\").link(…). "
+                             "No choices; to hand over, end with .handoff().")
+        if len(messages) > MAX_CALL_MESSAGES:
+            raise ReplyError(f"A Say sends {MAX_CALL_MESSAGES} WhatsApp messages at most (texts and links together); "
+                             f"this is the {len(messages)}th. Put several sentences in one text.")
+        if sum(1 for message in messages if isinstance(message, Link)) > MAX_LINKS:
+            raise ReplyError(f"A Say sends {MAX_LINKS} links at most. Keep the two that matter, or write the "
+                             "address in a text.")
+
+    def _open(self, what: str) -> None:
+        if self.end is not None:
+            raise ReplyError(f"Nothing can follow .{self.end}(): it ends the call. Put {what} BEFORE it, "
+                             f"e.g. Say(\"…\").text(\"…\").{self.end}().")
+
+    def text(self, text: str) -> "Say":
+        """Send this WhatsApp message to the caller during the call (3 messages at most, links included)."""
+        self._open(".text(…) and .link(…)")
+        return Say(self.sentence, None, self.messages + (_Text(text),))
+
+    def link(self, text: str, *, button: str, url: str) -> "Say":
+        """Send a button that opens a page to the caller, on WhatsApp, during the call (``https://`` only)."""
+        self._open(".text(…) and .link(…)")
+        return Say(self.sentence, None, self.messages + (Link(text, button, url),))
+
+    def hangup(self) -> "Say":
+        """The voice says the sentence, then hangs up. Ends the call: nothing follows."""
+        self._open("the other calls")
+        return Say(self.sentence, _HANGUP, self.messages)
+
+    def handoff(self) -> "Say":
+        """The voice says the sentence, the call ends, and your team is told, as for a written hand-off.
+
+        The call is NOT transferred to a phone: say in the sentence that someone calls or writes back.
+        """
+        self._open("the other calls")
+        return Say(self.sentence, _HANDOFF, self.messages)
+
+    @staticmethod
+    def of(value: Any) -> "Say":
+        """What a call handler may return: a ``Say``, or a ``str`` (the same as ``Say(str)``)."""
+        if isinstance(value, Say):
+            return value
+        if isinstance(value, str):
+            return Say(value)
+        if value is None:
+            raise ReplyError("The handler returned nothing, and a call is never silent: return a Say, "
+                             "e.g. return Say(\"Je vous écoute.\").")
+        if isinstance(value, Reply):
+            raise ReplyError("The handler returned a Reply, and the person is on a call: return a Say, e.g. "
+                             "Say(\"…\"). Its .text(…) and .link(…) send WhatsApp messages during the call.")
+        raise ReplyError(f"The handler returned a {_kind(value)}: return a Say (Say(\"…\")) or a str.")
+
+    @property
+    def hangs_up(self) -> bool:
+        """True when the voice hangs up after the sentence."""
+        return self.end == _HANGUP
+
+    @property
+    def hands_off(self) -> bool:
+        """True when the call ends and your team is told."""
+        return self.end == _HANDOFF
+
+    @property
+    def texts(self) -> Tuple[str, ...]:
+        """The WhatsApp texts sent with this turn (not the sentence said: that is ``.sentence``)."""
+        return tuple(message.text for message in self.messages if isinstance(message, _Text))
+
+    @property
+    def links(self) -> Tuple[Link, ...]:
+        """The links sent on WhatsApp with this turn."""
+        return tuple(message for message in self.messages if isinstance(message, Link))
+
+    def to_wire(self) -> Dict[str, Any]:
+        """The answer in the format Technas reads: ``{"dire": …, "fin": …, "actions": […]}``."""
+        wire: Dict[str, Any] = {"dire": self.sentence}
+        if self.end is not None:
+            wire["fin"] = _ENDS[self.end]
+        if self.messages:
+            wire["actions"] = _wire_actions(self.messages)
+        return wire
+
+
+def _wire_actions(actions: Iterable[Any]) -> List[Dict[str, Any]]:
+    return [{"type": "lien", **action.to_wire()} if isinstance(action, Link) else action.to_wire() for action in actions]
+
+
+# ── The Technas AI: what a guard decides about a tool call ───────────────────────────────────
+
+_ALLOW, _DENY, _REPLACE = "allow", "deny", "replace"
+
+
+def _arguments(value: Any, what: str) -> Dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise BotError(f"{what} are an object, e.g. {{\"montant\": 50}}, not {_kind(value)}.")
+    try:
+        copied = json.loads(json.dumps(dict(value), ensure_ascii=False))
+    except (TypeError, ValueError) as error:
+        raise BotError(f"{what} must be JSON (str, int, float, bool, None, list, dict): {error}.") from None
+    if not isinstance(copied, dict):
+        raise BotError(f"{what} are an object, e.g. {{\"montant\": 50}}.")
+    return cast(Dict[str, Any], copied)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What ``@bot.on_tool_call`` decides. Built by ``call.allow()``, ``call.deny("…")`` and ``call.replace(…)``."""
+
+    #: ``"allow"``, ``"deny"`` or ``"replace"``.
+    kind: str = _ALLOW
+    #: For ``"deny"``: the sentence given back to the AI, which then answers the person with it in mind.
+    reason: Optional[str] = None
+    #: For ``"replace"``: the arguments the tool is called with.
+    arguments: Optional[Mapping[str, Any]] = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in (_ALLOW, _DENY, _REPLACE):
+            raise BotError("Decide with call.allow(), call.deny(\"…\") or call.replace(…).")
+        if self.kind == _DENY:
+            _text(self.reason, "The reason of call.deny(…)", MAX_DENY_REASON, BotError,
+                  empty="the AI needs it to answer the person. Write one sentence, e.g. "
+                        "call.deny(\"Un remboursement de plus de 100 est fait par une personne.\").")
+        elif self.reason is not None:
+            raise BotError("Only call.deny(\"…\") takes a reason.")
+        if self.kind == _REPLACE:
+            object.__setattr__(self, "arguments",
+                               types.MappingProxyType(_arguments(self.arguments, "The arguments of call.replace(…)")))
+        elif self.arguments is not None:
+            raise BotError("Only call.replace(…) takes arguments.")
+
+    @property
+    def allowed(self) -> bool:
+        """True when the tool is called as the AI asked."""
+        return self.kind == _ALLOW
+
+    @property
+    def denied(self) -> bool:
+        """True when the tool is NOT called: the AI receives ``reason``."""
+        return self.kind == _DENY
+
+    @property
+    def replaced(self) -> bool:
+        """True when the tool is called with other arguments."""
+        return self.kind == _REPLACE
+
+    def to_wire(self) -> Dict[str, Any]:
+        """The answer in the format Technas reads: ``{"decision": …}``."""
+        if self.kind == _DENY:
+            return {"decision": "refuser", "raison": self.reason}
+        if self.kind == _REPLACE:
+            return {"decision": "modifier", "arguments": dict(self.arguments or {})}
+        return {"decision": "permettre"}
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """The Technas AI is about to call a tool: what ``@bot.on_tool_call`` receives, and decides about.
+
+        return call.allow()                      # the tool is called (returning None does the same)
+        return call.deny("Un remboursement de plus de 100 est fait par une personne.")
+        return call.replace(montant=50)          # the tool is called with montant=50, the rest unchanged
+    """
+
+    #: The name of the tool: yours without prefix (``etat_commande``), or the full name of a tool of a
+    #: Technas connector (``agenda__creer``).
+    tool: str = ""
+    #: The arguments the AI gives, read-only. Change them with ``call.replace(…)``.
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    #: What the person asked.
+    text: str = ""
+    #: The number of the person, digits only.
+    sender: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "arguments", types.MappingProxyType(_arguments(self.arguments, "The arguments of a tool call")))
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "ToolCall":
+        given = event.get("arguments")
+        return ToolCall(tool=str(event.get("tool") or ""), arguments=given if isinstance(given, Mapping) else {},
+                        text=str(event.get("text") or ""), sender=str(event.get("from") or ""))
+
+    def allow(self) -> Decision:
+        """Let the AI call the tool as it asked."""
+        return Decision(_ALLOW)
+
+    def deny(self, reason: str) -> Decision:
+        """Stop the call. ``reason`` (300 characters at most) goes back to the AI, which answers the person."""
+        return Decision(_DENY, reason=reason)
+
+    def replace(self, arguments: Optional[Mapping[str, Any]] = None, /, **named: Any) -> Decision:
+        """Let the AI call the tool with other arguments.
+
+        ``call.replace(montant=50)`` changes ``montant`` and keeps the other arguments.
+        ``call.replace({"montant": 50})`` gives the whole set: an argument left out is gone.
+        """
+        if arguments is None and not named:
+            raise BotError("call.replace(…) needs what to change, e.g. call.replace(montant=50). To change "
+                           "nothing: call.allow().")
+        base = _arguments(arguments, "The arguments of call.replace(…)") if arguments is not None else dict(self.arguments)
+        return Decision(_REPLACE, arguments={**base, **named})
+
+    @staticmethod
+    def decided(value: Any, call: "ToolCall") -> Decision:
+        """What ``@bot.on_tool_call`` may return: a ``Decision``, or ``None`` (the same as ``call.allow()``)."""
+        if value is None:
+            return call.allow()
+        if isinstance(value, Decision):
+            return value
+        raise BotError(f"@bot.on_tool_call returned a {_kind(value)}: return call.allow(), call.deny(\"…\") or "
+                       "call.replace(…). Returning nothing allows the call.")
+
+
 @dataclass(frozen=True)
 class Turn:
     """What ``bot.test_message`` returns: one exchange, as the person would live it."""
@@ -617,6 +1030,65 @@ class Turn:
     #: What the bot answers.
     reply: Reply
     #: The memory of the conversation after this message: give it to the next ``test_message(state=…)``.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Spoken:
+    """What ``bot.test_call_start`` and ``bot.test_call_speech`` return: one turn of a call."""
+
+    #: What the voice says, and what goes with it (``.sentence``, ``.hangs_up``, ``.hands_off``, ``.texts``, ``.links``).
+    say: Say
+    #: The memory of the conversation after this turn: give it to the next ``test_…(state=…)``.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AfterCall:
+    """What ``bot.test_call_end`` returns."""
+
+    #: The WhatsApp messages sent to the caller after the call, or ``None`` when the bot sends nothing.
+    reply: Optional[Reply] = None
+    #: The memory of the conversation after the call.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Hooked:
+    """What ``bot.test_before_reply``, ``bot.test_after_reply`` and ``bot.test_unknown`` return."""
+
+    #: What the bot sends in place of the AI, or ``None`` when it lets the AI go on.
+    reply: Optional[Reply] = None
+    #: True when the bot stepped aside: the AI answers (before), its answer leaves unchanged (after),
+    #: the hand-off of Technas is sent (unknown).
+    passed: bool = True
+    #: The memory of the conversation after this run.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Guarded:
+    """What ``bot.test_tool_call`` returns."""
+
+    #: What was decided: ``.allowed``, ``.denied`` (with ``.reason``) or ``.replaced`` (with ``.arguments``).
+    decision: Decision
+    #: The memory of the conversation after this run.
     state: Dict[str, Any] = field(default_factory=dict)
     #: What the handler logged.
     logs: Tuple[str, ...] = ()
@@ -873,7 +1345,8 @@ class Bot:
     ``name``: a lowercase letter, then 1 to 31 lowercase letters, digits or underscores.
     ``fallback``: the sentence the person receives when the code crashes, is too slow or answers
     wrong (300 characters at most; Technas has a default one). ``timeout``: 1 to 30 seconds per run (3 by default), 6 at most
-    when the bot has tools (``@bot.tool``).
+    when the bot has tools (``@bot.tool``), answers calls (``@bot.on_call_…``) or steps into the Technas AI
+    (``@bot.before_reply``, ``@bot.on_tool_call``, ``@bot.after_reply``, ``@bot.on_unknown``).
     ``timezone``: the IANA time zone of ``ctx.now()`` (``None``: the one of the person's number).
     ``language``: ``"fr"`` or ``"fr-FR"``, handed back in ``message.language``.
     ``network``: the hosts your code calls, e.g. ``["api.example.com"]``.
@@ -923,6 +1396,8 @@ class Bot:
         self._on_message: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._tools: Dict[str, Tool] = {}
+        self._hooks: Dict[str, Tuple[_Handler, bool]] = {}
+        self._instructions: Optional[str] = None
 
     def __repr__(self) -> str:
         return f"Bot({self._name!r}, tools={list(self._tools)})"
@@ -964,14 +1439,129 @@ class Bot:
     # ── Declaring ────────────────────────────────────────────────────────────────────────────
 
     @staticmethod
-    def _handler(function: Any, decorator: str) -> Tuple[_Handler, bool]:
+    def _handler(function: Any, decorator: str, shape: str = "message: Message, ctx: Context) -> Reply") -> Tuple[_Handler, bool]:
+        subject = shape.split(":")[0]
         if not callable(function):
-            raise BotError(f"Write {decorator} right above a function: def answer(message, ctx): …")
+            raise BotError(f"Write {decorator} right above a function: def answer({subject}, ctx): …")
         own, context, _ = _takes_context(function, f"The handler `{getattr(function, '__name__', '?')}`")
         if len(own) != 1:
-            raise BotError(f"The handler `{function.__name__}` takes the message, then optionally the context: "
-                           f"def {function.__name__}(message: Message, ctx: Context) -> Reply.")
+            raise BotError(f"The handler `{function.__name__}` takes the {subject}, then optionally the context: "
+                           f"def {function.__name__}({shape}.")
         return function, context is not None
+
+    def _declare(self, event: str, function: F) -> F:
+        decorator, shape = _HOOKS[event]
+        if event in self._hooks:
+            raise BotError(f"A bot has ONE @bot.{decorator} (already `{self._hooks[event][0].__name__}`): "
+                           "branch inside it.")
+        if self._timeout > MAX_HOOK_TIMEOUT:
+            raise BotError(f"The bot {self._name!r} has timeout={self._timeout:g} and @bot.{decorator}: a bot that "
+                           f"answers calls or steps into the AI has {MAX_HOOK_TIMEOUT} seconds at most, because a person "
+                           f"waits on the line or for the AI. Write timeout={MAX_HOOK_TIMEOUT} or less, or put the "
+                           "slow work in a second bot.")
+        self._hooks[event] = self._handler(function, f"@bot.{decorator} (without parentheses)", shape)
+        return function
+
+    # Voice calls. They are opened account by account by Technas: until then no call reaches the bot.
+
+    def on_call_start(self, function: F) -> F:
+        """Decorator: a person calls the number. Return the greeting the voice says: a ``Say`` or a ``str``.
+
+            @bot.on_call_start
+            def pick_up(call: CallStart, ctx: Context) -> Say:
+                return Say("Bonjour, ici la boutique. Je vous écoute.")
+
+        3 to 400 characters, one sentence only (no ``.hangup()``, no message). Without this handler the
+        greeting is the default one of Technas. Needs ``@bot.on_call_speech``.
+        """
+        return self._declare(_CALL_START, function)
+
+    def on_call_speech(self, function: F) -> F:
+        """Decorator: the caller just said something. Return what the voice answers: a ``Say`` or a ``str``.
+
+            @bot.on_call_speech
+            def listen(turn: CallTurn, ctx: Context) -> Say:
+                if "au revoir" in turn.text.lower():
+                    return Say("Merci, à bientôt.").hangup()
+                return Say("Votre commande part demain.")
+
+        Never nothing: a call is never silent. ``ctx.state`` is the same memory as for written messages.
+        One bot per account answers calls.
+        """
+        return self._declare(_CALL_SPEECH, function)
+
+    def on_call_end(self, function: F) -> F:
+        """Decorator: the call is over (``call.reason``, ``call.duration``, ``call.transcript``).
+
+            @bot.on_call_end
+            def after(call: CallEnd, ctx: Context) -> Optional[Reply]:
+                return Reply.text(f"Merci pour votre appel ({call.duration} s).")
+
+        Return ``None``, or a ``Reply`` of 3 texts and links at most, sent to the caller on WhatsApp.
+        A long silence ends the call and arrives here, with the reason ``"silence"``.
+        Needs ``@bot.on_call_speech``.
+        """
+        return self._declare(_CALL_END, function)
+
+    # The Technas AI (a flow step built with ai_with_functions): where your code steps in.
+
+    def before_reply(self, function: F) -> F:
+        """Decorator: runs before the Technas AI answers a message. Return ``None`` and the AI answers;
+        return a ``Reply`` (or a ``str``) and the bot answers instead: the AI is not called, no AI credit is spent.
+
+            @bot.before_reply
+            def before(message: Message, ctx: Context) -> Optional[Reply]:
+                if message.text.strip().lower() == "horaires":
+                    return Reply.text("Ouvert de 8 h à 18 h.")
+        """
+        return self._declare(_AI_BEFORE, function)
+
+    def on_tool_call(self, function: F) -> F:
+        """Decorator: runs before each tool the Technas AI calls. Decide: ``call.allow()`` (or ``None``),
+        ``call.deny("why")`` or ``call.replace(montant=50)``.
+
+            @bot.on_tool_call
+            def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:
+                if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
+                    return call.deny("Un remboursement de plus de 100 est fait par une personne.")
+
+        When this guard crashes or is too slow, the tool is NOT called.
+        """
+        return self._declare(_AI_TOOL, function)
+
+    def after_reply(self, function: F) -> F:
+        """Decorator: runs after the Technas AI wrote its answer, before it is sent. Return ``None`` and it
+        leaves unchanged; return a ``Reply`` (or a ``str``) and that is sent instead.
+
+            @bot.after_reply
+            def sign(reply: AiReply, ctx: Context) -> str:
+                return reply.text + "\n\nBoutique Awa"
+        """
+        return self._declare(_AI_AFTER, function)
+
+    def on_unknown(self, function: F) -> F:
+        """Decorator: the Technas AI does not answer (``message.reason``: ``"unknown"``, ``"unavailable"``,
+        ``"no_credits"`` or ``"off"``). Return ``None`` and the hand-off of Technas is sent; return a
+        ``Reply`` (or a ``str``) and the bot takes over.
+
+            @bot.on_unknown
+            def unknown(message: Message, ctx: Context) -> Optional[Reply]:
+                return Reply.text("Je note votre question.").handoff("Un conseiller vous écrit.")
+        """
+        return self._declare(_AI_UNKNOWN, function)
+
+    def instructions(self, text: str) -> None:
+        """Add your own instructions to the Technas AI, once: ``bot.instructions("Vouvoie toujours.")``.
+
+        1 to 2,000 characters. They are ADDED after the rules of Technas, as the instructions of your
+        company: they never replace those rules, and neither yours nor ours are ever shown to the
+        person. They apply where the bot is named in ``ai_with_functions(…)``.
+        """
+        if self._instructions is not None:
+            raise BotError("bot.instructions(…) is called ONCE per bot: put everything in one text.")
+        _text(text, "bot.instructions(…)", MAX_INSTRUCTIONS, BotError,
+              empty="write what the AI must follow, e.g. bot.instructions(\"Vouvoie toujours.\").")
+        self._instructions = text.strip()
 
     def on_message(self, function: F) -> F:
         """Decorator: this function answers what a person writes. It returns a ``Reply`` (or a ``str``).
@@ -1031,9 +1621,17 @@ class Bot:
     def manifest(self) -> Dict[str, Any]:
         """What ``technas deploy`` sends for this bot, in the format Technas reads. Nothing to write by hand."""
         events = ([_EVENT_MESSAGE] if self._on_message or self._on_choice else []) + ([_EVENT_TOOL] if self._tools else [])
+        events += [event for event in _HOOKS if event in self._hooks]
         if not events:
-            raise BotError(f"The bot {self._name!r} does nothing yet: add @bot.on_message (it answers messages) "
-                           "or @bot.tool (the AI calls it).")
+            raise BotError(f"The bot {self._name!r} does nothing yet: add @bot.on_message (it answers messages), "
+                           "@bot.tool (the AI calls it), @bot.on_call_speech (it answers calls) or @bot.before_reply "
+                           "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
+                                                             if self._instructions else ""))
+        if _CALL_SPEECH not in self._hooks:
+            alone = next((event for event in (_CALL_START, _CALL_END) if event in self._hooks), None)
+            if alone:
+                raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
+                               "would answer the caller. Add @bot.on_call_speech above a function that returns a Say.")
         manifest: Dict[str, Any] = {"nom": self._name, "runtime": "python", "evenements": events,
                                     "outils": [tool.to_wire() for tool in self._tools.values()],
                                     "delai_s": self._timeout, "reseau": list(self._network)}
@@ -1043,6 +1641,8 @@ class Bot:
             manifest["fuseau"] = self._timezone
         if self._language:
             manifest["langue"] = self._language
+        if self._instructions:
+            manifest["consignes"] = self._instructions
         return manifest
 
     # ── Running ──────────────────────────────────────────────────────────────────────────────
@@ -1058,8 +1658,20 @@ class Bot:
         if kind == _EVENT_TOOL:
             return _weigh(self._call(event.get("outil"), event.get("arguments") or {}, context, strict=False).to_wire(),
                           ToolError)
-        raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE} and {_EVENT_TOOL}. "
-                       "Update the technas package if Technas added an event.")
+        if kind == _CALL_START:
+            return self._speak(kind, CallStart.from_event(event), context).wire
+        if kind == _CALL_SPEECH:
+            return self._speak(kind, CallTurn.from_event(event), context).wire
+        if kind == _CALL_END:
+            return self._after_call(CallEnd.from_event(event), context).wire
+        if kind in (_AI_BEFORE, _AI_UNKNOWN):
+            return self._hooked(kind, Message.from_event(event), context).wire
+        if kind == _AI_AFTER:
+            return self._hooked(kind, AiReply.from_event(event), context).wire
+        if kind == _AI_TOOL:
+            return self._guarded(ToolCall.from_event(event), context).wire
+        raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
+                       f"{', '.join(_HOOKS)}. Update the technas package if Technas added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:
         chosen = self._on_choice.get(message.choice) if message.choice else None
@@ -1076,6 +1688,65 @@ class Bot:
         if send:
             wire["etat"] = state
         return Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError))
+
+    def _play(self, event: str, subject: Any, context: Context) -> Any:
+        handler = self._hooks.get(event)
+        if handler is None:
+            raise BotError(f"The bot {self._name!r} received {event} and has no @bot.{_HOOKS[event][0]}: add one.")
+        function, takes_context = handler
+        return _settle(function(subject, context) if takes_context else function(subject))
+
+    @staticmethod
+    def _closed(wire: Dict[str, Any], context: Context) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """(the answer with the memory in it, the memory)."""
+        send, state = context._state_to_wire()
+        if send:
+            wire["etat"] = state
+        return _weigh(wire, ReplyError), state or {}
+
+    def _speak(self, event: str, subject: Any, context: Context) -> Spoken:
+        say = Say.of(self._play(event, subject, context))
+        if event == _CALL_START:
+            if say.end is not None or say.messages:
+                raise ReplyError("The greeting of a call is one sentence: no .hangup(), .handoff(), .text(…) or "
+                                 ".link(…) in @bot.on_call_start. They belong to @bot.on_call_speech.")
+            if not MIN_GREETING <= len(say.sentence.strip()) or len(say.sentence) > MAX_GREETING:
+                raise ReplyError(f"The greeting of a call has {MIN_GREETING} to {MAX_GREETING} characters; this one "
+                                 f"has {len(say.sentence.strip()):,}. Say who answers and that you listen.")
+        wire, state = self._closed(say.to_wire(), context)
+        return Spoken(say, state, context.lines, wire)
+
+    def _after_call(self, call: CallEnd, context: Context) -> AfterCall:
+        value = self._play(_CALL_END, call, context)
+        if isinstance(value, Say):
+            raise ReplyError("@bot.on_call_end returned a Say, and the call is over: nobody hears it. Return "
+                             "Reply.text(\"…\") to write to the caller on WhatsApp, or None.")
+        reply = None if value is None else Reply.of(value)
+        wire: Dict[str, Any] = {}
+        if reply is not None:
+            if any(not isinstance(action, (_Text, Link)) for action in reply.actions):
+                raise ReplyError("After a call, the bot sends texts and links only: no .choices(…) and no "
+                                 ".handoff(…) in @bot.on_call_end. To hand over, end the call with Say(\"…\").handoff().")
+            if len(reply.actions) > MAX_CALL_MESSAGES:
+                raise ReplyError(f"After a call, the bot sends {MAX_CALL_MESSAGES} WhatsApp messages at most (texts and "
+                                 f"links together); this reply has {len(reply.actions)}.")
+            wire = reply.to_wire()
+        wire, state = self._closed(wire, context)
+        return AfterCall(reply, state, context.lines, wire)
+
+    def _hooked(self, event: str, subject: Any, context: Context) -> Hooked:
+        value = self._play(event, subject, context)
+        reply = None if value is None else Reply.of(value)
+        if reply is not None and reply.offered:
+            raise ReplyError(f"No .choices(…) in what @bot.{_HOOKS[event][0]} returns: texts, links and a hand-off "
+                             "only. Ask the question in a text and read the answer typed.")
+        wire, state = self._closed({"passer": True} if reply is None else reply.to_wire(), context)
+        return Hooked(reply, reply is None, state, context.lines, wire)
+
+    def _guarded(self, call: ToolCall, context: Context) -> Guarded:
+        decision = ToolCall.decided(self._play(_AI_TOOL, call, context), call)
+        wire, state = self._closed(decision.to_wire(), context)
+        return Guarded(decision, state, context.lines, wire)
 
     def _call(self, name: Any, arguments: Any, context: Context, *, strict: bool) -> ToolResult:
         tool = self._tools.get(name) if isinstance(name, str) else None
@@ -1115,3 +1786,121 @@ class Bot:
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
+
+    def _local(self, state: Optional[Mapping[str, Any]], secrets: Optional[Mapping[str, str]], now: Optional[float],
+               technas: Any) -> Context:
+        return Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
+                             timezone=self._timezone, now=now, sdk=self._sdk, technas=technas)
+
+    def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
+                        country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
+                        now: Optional[float] = None, technas: Any = None) -> Spoken:
+        """Play the start of a call, here: ``bot.test_call_start().say.sentence`` is the greeting.
+
+        Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``. No call is placed, nothing is heard.
+        """
+        subject = CallStart(id=call, sender=sender, country=country, language=self._language)
+        return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas))
+
+    def test_call_speech(self, text: str, *, turn: int = 1, elapsed: int = 0, sender: str = "22890000000",
+                         state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
+                         secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                         technas: Any = None) -> Spoken:
+        """Play one thing the caller says, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
+
+            spoken = bot.test_call_speech("au revoir")
+            assert spoken.say.hangs_up and spoken.say.sentence == "Merci, à bientôt."
+            spoken = bot.test_call_speech("ma commande", turn=2, state=spoken.state)     # the next turn
+        """
+        subject = CallTurn(text=text, id=call, turn=turn, elapsed=elapsed, sender=sender, country=country,
+                           language=self._language)
+        return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas))
+
+    def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
+                      sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",
+                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                      technas: Any = None) -> AfterCall:
+        """Play the end of a call, here. Returns an ``AfterCall``: ``.reply`` (or ``None``), ``.state``, ``.logs``.
+
+            after = bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?"), ("bot", "Bonjour.")])
+
+        ``reason``: ``"hangup"``, ``"silence"``, ``"bot"``, ``"handoff"``, ``"limit"`` or ``"error"``.
+        ``transcript``: ``Line("caller", "…")`` objects, or ``("caller", "…")`` pairs.
+        """
+        if reason not in CALL_REASONS:
+            raise BotError(f"reason={reason!r}: a call ends with one of {', '.join(CALL_REASONS)}.")
+        lines = []
+        for line in transcript:
+            if isinstance(line, Mapping):
+                line = (line.get("who"), line.get("text"))
+            if not isinstance(line, Line):
+                if not isinstance(line, (tuple, list)) or len(line) != 2:
+                    raise BotError("transcript is a list of Line(\"caller\", \"…\") or (\"caller\", \"…\") pairs.")
+                line = Line(str(line[0]), str(line[1]))
+            if line.who not in ("caller", "bot"):
+                raise BotError(f"In a transcript, who is \"caller\" or \"bot\" (got {line.who!r}).")
+            lines.append(line)
+        subject = CallEnd(id=call, reason=reason, duration=duration, turns=turns, transcript=tuple(lines), sender=sender)
+        return self._after_call(subject, self._local(state, secrets, now, technas))
+
+    def test_before_reply(self, text: str, *, state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
+                          name: str = "Test", country: Optional[str] = None,
+                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                          technas: Any = None) -> Hooked:
+        """Play a message that is about to reach the Technas AI, here. Returns a ``Hooked``.
+
+            assert bot.test_before_reply("horaires").reply.texts == ("Ouvert de 8 h à 18 h.",)
+            assert bot.test_before_reply("autre chose").passed          # the AI answers
+
+        No model is called.
+        """
+        message = Message(text=text, sender=sender, name=name, country=country, language=self._language)
+        return self._hooked(_AI_BEFORE, message, self._local(state, secrets, now, technas))
+
+    def test_tool_call(self, tool: str, arguments: Optional[Mapping[str, Any]] = None, /, *, question: str = "",
+                       state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
+                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                       **named: Any) -> Guarded:
+        """Play a tool call the Technas AI is about to make, here: ``bot.test_tool_call("rembourser", montant=150)``.
+
+        Returns a ``Guarded``: ``.decision`` (``.allowed``, ``.denied`` with ``.reason``, ``.replaced`` with
+        ``.arguments``), ``.state``, ``.logs``. The tool itself is NOT run. ``question``: what the person
+        asked. For an argument named like an option (``question``, ``state``…), give the arguments as a
+        dict: ``bot.test_tool_call("my_tool", {"state": "…"})``.
+        """
+        if not isinstance(tool, str) or not tool.strip():
+            raise BotError("Name the tool the AI calls: bot.test_tool_call(\"rembourser\", montant=150).")
+        subject = ToolCall(tool=tool, arguments={**dict(arguments or {}), **named}, text=question, sender=sender)
+        return self._guarded(subject, self._local(state, secrets, now, technas))
+
+    def test_after_reply(self, reply: str, *, question: str = "", tools: Iterable[str] = (),
+                         state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
+                         secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                         technas: Any = None) -> Hooked:
+        """Play an answer the Technas AI is about to send, here. Returns a ``Hooked``.
+
+            hooked = bot.test_after_reply("Votre commande part demain.", question="Où est ma commande ?")
+            assert hooked.reply.texts[0].endswith("Boutique Awa")       # or hooked.passed: sent unchanged
+
+        ``tools``: the names of the tools the AI called to answer.
+        """
+        if isinstance(tools, str):
+            raise BotError(f"tools is a list of tool names: write tools=[\"{tools}\"].")
+        subject = AiReply(text=reply, question=question, tools=tuple(tools), sender=sender)
+        return self._hooked(_AI_AFTER, subject, self._local(state, secrets, now, technas))
+
+    def test_unknown(self, text: str, *, reason: str = "unknown", state: Optional[Mapping[str, Any]] = None,
+                     sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
+                     secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                     technas: Any = None) -> Hooked:
+        """Play a message the Technas AI does not answer, here. Returns a ``Hooked``.
+
+            hooked = bot.test_unknown("Vous livrez sur Mars ?", reason="unknown")
+            assert hooked.reply.hands_off                               # or hooked.passed: the hand-off of Technas
+
+        ``reason``: ``"unknown"``, ``"unavailable"``, ``"no_credits"`` or ``"off"``.
+        """
+        if reason not in UNKNOWN_REASONS:
+            raise BotError(f"reason={reason!r}: the AI does not answer for one of {', '.join(UNKNOWN_REASONS)}.")
+        message = Message(text=text, sender=sender, name=name, country=country, language=self._language, reason=reason)
+        return self._hooked(_AI_UNKNOWN, message, self._local(state, secrets, now, technas))

@@ -33,7 +33,18 @@ _PLAY: Dict[str, Any] = {
     "choice": {"type": "string", "description": "A person picks this choice (the id given to Reply.choices)"},
     "state": {"type": "object", "description": "The memory of the conversation to start from"},
     "tool": {"type": "string", "description": "The AI calls this tool (instead of message or choice)"},
-    "arguments": {"type": "object", "description": "The arguments of the tool, e.g. {\"numero\": \"42\"}"},
+    "arguments": {"type": "object", "description": "The arguments of the tool (`tool` or `tool_call`), e.g. {\"numero\": \"42\"}"},
+    "call_start": {"type": "boolean", "description": "A person calls the number (@bot.on_call_start): reads the greeting. No call is placed"},
+    "call_speech": {"type": "string", "description": "The caller says this (@bot.on_call_speech)"},
+    "call_end": {"type": "boolean", "description": "The call is over (@bot.on_call_end)"},
+    "reason": {"type": "string", "description": "With call_end: hangup, silence, bot, handoff, limit or error. "
+                                                "With unknown: unknown, unavailable, no_credits or off"},
+    "before_reply": {"type": "string", "description": "A message is about to reach the Technas AI (@bot.before_reply). No model is called"},
+    "tool_call": {"type": "string", "description": "The Technas AI is about to call this tool (@bot.on_tool_call decides). "
+                                                   "The tool is not run. `message` is then the question of the person"},
+    "after_reply": {"type": "string", "description": "The Technas AI wrote this answer (@bot.after_reply). "
+                                                     "`message` is then the question of the person"},
+    "unknown": {"type": "string", "description": "The Technas AI does not answer this message (@bot.on_unknown)"},
     "sender": _SENDER,
 }
 SECRET_REFUSAL = ("No MCP tool sets a secret: its value must never pass through an agent. Ask the person to run this "
@@ -61,12 +72,18 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
-    for key in ("message", "choice", "tool", "sender"):
+    for key in ("message", "choice", "tool", "sender", "call_speech", "reason", "before_reply", "tool_call",
+                "after_reply", "unknown"):
         value = arguments.get(key)
         if value is not None:
             if not isinstance(value, str):
                 raise _Refused(f"`{key}` is a string.")
-            argv.append(f"--{key}={value}")
+            argv.append(f"--{key.replace('_', '-')}={value}")
+    for key in ("call_start", "call_end"):
+        if arguments.get(key) is not None and not isinstance(arguments[key], bool):
+            raise _Refused(f"`{key}` is true or false.")
+        if arguments.get(key):
+            argv.append(f"--{key.replace('_', '-')}")
     if arguments.get("state") is not None:
         if not isinstance(arguments["state"], dict):
             raise _Refused("`state` is an object.")
@@ -74,9 +91,11 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
     given = arguments.get("arguments") or {}
     if not isinstance(given, dict):
         raise _Refused("`arguments` is an object, e.g. {\"numero\": \"42\"}.")
+    guarded = arguments.get("tool_call") is not None
     for key, value in given.items():
-        # The bot reads a text as the type the tool declares.
-        argv.append(f"--arg={key}=" + (value if isinstance(value, str) else json.dumps(value)))
+        # With `tool`, the bot reads a text as the type the tool declares. With `tool_call`, the guard
+        # receives each value with the type given here.
+        argv.append(f"--arg={key}=" + (value if isinstance(value, str) and not guarded else json.dumps(value)))
     return argv
 
 
@@ -105,13 +124,14 @@ class Tool:
 TOOLS: List[Tool] = [
     Tool("technas_guide",
          "Read this first. The whole guide to hosted WhatsApp bots, offline: how to write a bot with technas.bot (Bot, "
-         "Reply, tools, memory, choices), every command, every limit, every error and what to do about it.",
+         "Reply, tools, memory, choices, voice calls with Say, steps into the Technas AI), every command, every limit, "
+         "every error and what to do about it.",
          {"format": {"type": "string", "enum": ["text", "json"], "description": "text (default) or json (the same as data)"}},
          lambda a: ["guide"] + (["--json"] if a.get("format") == "json" else []), read_only=True),
     Tool("technas_init",
          "Create a bot to start from in a folder: technas.json and its code. Never replaces a file. `more` writes the "
          "complete, commented model (several messages, link, choices, memory, hand-off, typed tools, secret, outbound "
-         "call, tests).",
+         "call, a voice call, the steps into the Technas AI, tests).",
          {"directory": _DIRECTORY, "runtime": {"type": "string", "enum": ["python", "node"]},
           "name": {**_NAME, "description": "The name of the bot (default: the name of the folder)"},
           "more": {"type": "boolean", "description": "Write the complete, commented model"}},
@@ -126,7 +146,9 @@ TOOLS: List[Tool] = [
          read_only=True),
     Tool("technas_run",
          "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
-         "`tool` with `arguments`. The memory of the conversation is kept between two runs (per sender) unless `state` "
+         "`tool` with `arguments`; for a voice call, `call_start`, `call_speech` or `call_end`; for a step into the "
+         "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`. No call is placed and "
+         "no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` "
          "is given. Secrets are not taken here: a bot that reads one is run by the person, with "
          "`technas run <folder> --secret KEY=test-value`.",
          {"directory": _DIRECTORY, **_PLAY}, lambda a: ["run", _word(a, "directory") or "."] + _play(a),
@@ -150,7 +172,9 @@ TOOLS: List[Tool] = [
          required=("name",), read_only=True),
     Tool("technas_invoke",
          "Run the version in service once, as WhatsApp would, and read its answer. Sends nothing to anyone. Give "
-         "`message` and/or `choice`, or `tool` with `arguments`.",
+         "`message` and/or `choice`, or `tool` with `arguments`; for a voice call, `call_start`, `call_speech` or "
+         "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
+         "`unknown`. No call is placed and no model is called.",
          {"name": _NAME, **_PLAY}, lambda a: ["invoke", _word(a, "name") or ""] + _play(a), required=("name",)),
     Tool("technas_remove", "Delete a bot, its versions and its secrets. This cannot be undone: ask the person first.",
          {"name": _NAME}, lambda a: ["remove", _word(a, "name") or ""], required=("name",), destructive=True),

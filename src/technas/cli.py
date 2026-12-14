@@ -3,6 +3,7 @@
     technas guide                            # everything, offline (--json: the same as data)
     technas init my_bot                      # an example bot (never replaces a file; --more: every case)
     technas run my_bot --message "42"        # play it HERE: no key, no deploy
+    technas run my_bot --call-speech "Allô"  # a turn of a voice call, or a step into the AI (--before-reply…)
     technas check my_bot                     # everything deploy verifies, nothing sent
     technas deploy my_bot                    # a new version in service
     technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
@@ -32,8 +33,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TextI
 
 from . import _guide, _templates, _update
 from ._version import __version__
-from .functions import (CACHE_DIR, KEY_SECRET, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions, FunctionsError, check,
-                        message_event, run_local, tool_event)
+from .bot import CALL_REASONS, UNKNOWN_REASONS
+from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions,
+                        FunctionsError, after_reply_event, before_reply_event, call_end_event, call_speech_event,
+                        call_start_event, check, message_event, run_local, tool_call_event, tool_event, unknown_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -98,6 +101,8 @@ def _summary(fn: Function) -> str:
         parts.append("events: " + ", ".join(fn.events))
     if fn.tools:
         parts.append("tools: " + ", ".join(fn.tools))
+    if fn.instructions:
+        parts.append("instructions: set")
     return f"{fn.name}  " + "  ".join(parts)
 
 
@@ -156,19 +161,48 @@ def _object(text: str, flag: str) -> Dict[str, Any]:
     return value
 
 
+def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
+    """The arguments of --tool-call, as the AI would give them: a number, true, false or null is read as such."""
+    typed: Dict[str, Any] = {}
+    for key, value in pairs.items():
+        try:
+            typed[key] = json.loads(value)
+        except ValueError:
+            typed[key] = value
+    return typed
+
+
+_PLAYED = ("one of: --message \"text\" (and/or --choice id), --tool name --arg key=value, --call-start, "
+           "--call-speech \"text\", --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
+           "--after-reply \"answer\", --unknown \"text\"")
+
+
 def _event(args: argparse.Namespace) -> Dict[str, Any]:
-    """The event the command line describes: a message, a choice, a tool call, or (invoke) raw JSON."""
+    """The event the command line describes: a message, a choice, a tool call, a turn of a voice call, a step
+    into the AI, or (invoke) raw JSON."""
     raw = getattr(args, "event", None)
-    message = args.message is not None or args.choice is not None
-    given = [raw is not None, message, args.tool is not None]
-    if sum(given) != 1:
-        raise _Usage("say what to play, one of: --message \"text\" (and/or --choice id), or --tool name --arg key=value"
-                     + (", or the event as JSON" if hasattr(args, "event") else ""))
-    if args.arg and args.tool is None:
-        raise _Usage("--arg goes with --tool: --tool etat_commande --arg numero=42")
-    if args.state is not None and not message:
-        raise _Usage("--state goes with --message or --choice: it is the memory of a conversation")
-    if raw is not None:
+    # With --tool-call and --after-reply, --message is the question of the person.
+    asked = args.tool_call is not None or args.after_reply is not None
+    message = (args.message is not None and not asked) or args.choice is not None
+    given = [name for name, there in (
+        ("event", raw is not None), ("message", message), ("tool", args.tool is not None),
+        ("call_start", args.call_start), ("call_speech", args.call_speech is not None), ("call_end", args.call_end),
+        ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
+        ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None)) if there]
+    if len(given) != 1:
+        raise _Usage(f"say what to play, {_PLAYED}" + (", or the event as JSON" if hasattr(args, "event") else ""))
+    kind = given[0]
+    if args.arg and kind not in ("tool", "tool_call"):
+        raise _Usage("--arg goes with --tool or --tool-call: --tool etat_commande --arg numero=42")
+    if args.state is not None and kind in ("event", "tool"):
+        raise _Usage("--state goes with a message, a call or a step into the AI: it is the memory of a conversation")
+    if args.reason is not None:
+        reasons = {"call_end": CALL_REASONS, "unknown": UNKNOWN_REASONS}.get(kind)
+        if reasons is None:
+            raise _Usage("--reason goes with --call-end (why the call ended) or --unknown (why the AI did not answer)")
+        if args.reason not in reasons:
+            raise _Usage(f"--reason is one of {', '.join(reasons)} with --{kind.replace('_', '-')}")
+    if kind == "event":
         try:
             event = json.loads(raw)
         except ValueError:
@@ -176,10 +210,25 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         if not isinstance(event, dict):
             raise _Usage("the event is a JSON object. Prefer --message \"42\" or --tool name --arg key=value")
         return event
-    if args.tool is not None:
+    if kind == "tool":
         return tool_event(args.tool, _pairs(args.arg, "--arg"), args.sender)
-    return message_event(args.message or "", args.sender, args.sender_name, choice=args.choice,
-                         state=_object(args.state, "--state") if args.state is not None else None)
+    state = _object(args.state, "--state") if args.state is not None else None
+    if kind == "call_start":
+        return call_start_event(args.sender, state=state)
+    if kind == "call_speech":
+        return call_speech_event(args.call_speech, args.sender, state=state)
+    if kind == "call_end":
+        return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
+    if kind == "before_reply":
+        return before_reply_event(args.before_reply, args.sender, args.sender_name, state=state)
+    if kind == "tool_call":
+        return tool_call_event(args.tool_call, _typed(_pairs(args.arg, "--arg")), args.sender, text=args.message or "",
+                               state=state)
+    if kind == "after_reply":
+        return after_reply_event(args.after_reply, args.sender, text=args.message or "", state=state)
+    if kind == "unknown":
+        return unknown_event(args.unknown, args.sender, args.sender_name, reason=args.reason or "unknown", state=state)
+    return message_event(args.message or "", args.sender, args.sender_name, choice=args.choice, state=state)
 
 
 def _memory(root: Path) -> Dict[str, Any]:
@@ -218,7 +267,7 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
         if not _SECRET_NAME_RE.fullmatch(key):
             raise _Usage("the name of a secret is capital letters, digits and underscores, e.g. --secret CLE_API=test")
     event = _event(args)
-    conversation = event.get("type") == "whatsapp.message"
+    conversation = event.get("type") != "connector.tool"     # written messages, calls and AI steps share one memory
     sender = str(event.get("from") or "")
     if conversation:
         if "state" in event:
@@ -253,6 +302,10 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
             ("network", ", ".join(manifest.get("reseau") or []) or "no host named"),
             ("clock", f"{manifest.get('fuseau') or 'the time zone of each number'}, language {manifest.get('langue') or 'not set'}"),
             ("fallback", manifest.get("repli") or "the default sentence of Technas"),
+            *([("calls", "answered by this bot once Technas has opened voice calls for your account (one bot per account)")]
+              if any(event in CALL_EVENTS for event in manifest.get("evenements") or []) else []),
+            *([("ai", f"your instructions ({len(manifest['consignes']):,} characters) are added after the rules of Technas")]
+              if manifest.get("consignes") else []),
             ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
              else "technas.bot only (Bot(…, sdk=True) adds ctx.technas)"),
             ("archive", f"{found.files} files, {_size(found.size)} of {_size(10 * 1024 * 1024)}")]
@@ -388,12 +441,27 @@ def _parser() -> argparse.ArgumentParser:
         return sub
 
     def playable(sub: argparse.ArgumentParser, state_help: str) -> None:
-        sub.add_argument("--message", metavar="TEXT", help="a person writes this text")
+        sub.add_argument("--message", metavar="TEXT", help="a person writes this text (with --tool-call and "
+                                                           "--after-reply: the question the person asked)")
         sub.add_argument("--choice", metavar="ID", help="a person picks this choice (the id given to Reply.choices)")
         sub.add_argument("--state", metavar="JSON", help=state_help)
         sub.add_argument("--tool", metavar="NAME", help="the AI calls this tool")
         sub.add_argument("--arg", metavar="KEY=VALUE", action="append",
-                         help="one argument of the tool (repeat it); the bot reads the text as the declared type")
+                         help="one argument of the tool (repeat it); with --tool the bot reads the text as the declared "
+                              "type; with --tool-call a number, true, false or null is read as such")
+        sub.add_argument("--call-start", action="store_true", help="a person calls the number (@bot.on_call_start): "
+                                                                   "prints the greeting. No call is placed")
+        sub.add_argument("--call-speech", metavar="TEXT", help="the caller says this (@bot.on_call_speech)")
+        sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
+        sub.add_argument("--reason", metavar="WHY",
+                         help=f"with --call-end: {', '.join(CALL_REASONS)} (default hangup); "
+                              f"with --unknown: {', '.join(UNKNOWN_REASONS)} (default unknown)")
+        sub.add_argument("--before-reply", metavar="TEXT", help="a message is about to reach the Technas AI "
+                                                                "(@bot.before_reply). No model is called")
+        sub.add_argument("--tool-call", metavar="NAME", help="the Technas AI is about to call this tool "
+                                                             "(@bot.on_tool_call decides). The tool is not run")
+        sub.add_argument("--after-reply", metavar="ANSWER", help="the Technas AI wrote this answer (@bot.after_reply)")
+        sub.add_argument("--unknown", metavar="TEXT", help="the Technas AI does not answer this message (@bot.on_unknown)")
         sub.add_argument("--sender", metavar="NUMBER", default="22890000000",
                          help="the number of the person, digits only (default 22890000000)")
         sub.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
@@ -409,12 +477,18 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--name", help="the name of the bot (default: the name of the folder)")
     init.add_argument("--more", action="store_true",
                       help="the complete, commented model: several messages, link, choices, memory of the conversation, "
-                           "hand-off, typed tools, secret, logs, outbound call, error caught, and its tests")
+                           "hand-off, typed tools, secret, logs, outbound call, error caught, a voice call, the four "
+                           "steps into the Technas AI, and its tests")
 
     run = add(commands, "run", "play the bot of a folder on THIS machine: no key, no deploy",
               ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui",
                "technas run my_bot --message \"42\" --secret CLE_API=test",
-               "technas run my_bot --tool etat_commande --arg numero=42", "technas run my_bot --message \"Bonjour\" --state '{}'"])
+               "technas run my_bot --tool etat_commande --arg numero=42", "technas run my_bot --message \"Bonjour\" --state '{}'",
+               "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
+               "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
+               "technas run my_bot --tool-call rembourser --arg montant=150",
+               "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
+               "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown"])
     run.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     playable(run, "the memory of the conversation to start from, as JSON. Without it, the memory of the last run is "
                   "reused (kept in .technas/state.json, per sender); --state '{}' starts over")
@@ -464,9 +538,13 @@ def _parser() -> argparse.ArgumentParser:
     invoke = add(commands, "invoke", "run the version in service once, as WhatsApp would, and print its answer "
                                      "(sends nothing to anyone)",
                  ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui",
-                  "technas invoke my_bot --tool etat_commande --arg numero=42"])
+                  "technas invoke my_bot --tool etat_commande --arg numero=42", "technas invoke my_bot --call-start",
+                  "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
+                  "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
+                  "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
+                  "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\""])
     invoke.add_argument("name", help="the name of the bot")
-    invoke.add_argument("event", nargs="?", help="the event as raw JSON (prefer --message or --tool)")
+    invoke.add_argument("event", nargs="?", help="the event as raw JSON (prefer --message, --tool, --call-speech…)")
     playable(invoke, "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)")
 
     add(commands, "remove", "delete a bot, its versions and its secrets", ["technas remove my_bot"]) \

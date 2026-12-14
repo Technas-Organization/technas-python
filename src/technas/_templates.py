@@ -62,6 +62,9 @@ PYTHON_MORE = '''"""A complete WhatsApp bot hosted by Technas: one example of ev
     technas run . --choice oui                play a button
     technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
     technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
+    technas run . --call-speech "au revoir"   one turn of a voice call (no call is placed); also --call-start, --call-end
+    technas run . --tool-call frais_livraison --arg colis=12      what the guard decides before the AI calls a tool
+    technas run . --before-reply "horaires"   a step into the Technas AI; also --after-reply "…", --unknown "…"
     technas check .                           everything deploy checks, nothing sent
     technas deploy .                          put it in service
     technas guide                             every class, command, limit and error
@@ -75,17 +78,22 @@ import urllib.parse
 import urllib.request
 from typing import Literal, Optional
 
-from technas.bot import Bot, Context, Message, MissingSecret, Reply, ToolResult
+from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Context, Decision, Message, MissingSecret, Reply, Say,
+                         ToolCall, ToolResult)
 
 bot = Bot(
     "__NAME__",
     fallback="Un conseiller vous répond dans un instant.",   # sent if this code crashes or is too slow
-    timeout=5,                                               # seconds for one run: 1 to 30, 6 at most with tools
+    timeout=5,                                               # seconds for one run: 1 to 30; 6 at most with tools, calls or AI steps
     timezone="Africa/Lome",                                  # what ctx.now() reads in
     language="fr",
     network=["api.example.com"],                             # the hosts this code calls
     sdk=True,                                                # the Technas SDK travels with the code: ctx.technas
 )
+
+# Your own instructions for the Technas AI (a flow step built with ai_with_functions(bot)). They are ADDED
+# after the rules of Technas, never in their place, and are never shown to the person. Once, 2 000 characters at most.
+bot.instructions("Vouvoie toujours. Réponds en deux phrases au plus. Ne parle jamais de la concurrence.")
 
 OPENS = 8
 CLOSES = 18
@@ -217,6 +225,93 @@ def frais_livraison(ville: str, express: Optional[bool] = None, colis: int = 1) 
     return {"ville": ville, "frais": (2000 if express else 1000) * colis, "devise": "XOF"}
 
 
+# ---- A person calls the number: a voice call ----------------------------------------------------------
+# Voice calls are opened account by account by Technas: until yours is open, these three run in your tests
+# and with `technas run . --call-speech "…"` only. The voice is a model that says what you return: it may
+# rephrase a word. One bot per account answers calls. ctx.state is the same memory as for written messages.
+# If this code crashes or is too slow, the voice says the fallback of the bot; twice in a row, it hangs up.
+
+@bot.on_call_start
+def pick_up(call: CallStart, ctx: Context) -> Say:
+    # The greeting: one sentence, 3 to 400 characters. Without this handler, Technas says a default one.
+    return Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande, ou demandez un conseiller.")
+
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:
+    said = turn.text.lower()                                 # what the caller just said, as the voice heard it
+    ctx.log("call", turn.id, "turn", turn.turn, "after", turn.elapsed, "s")
+
+    # The call ends and your team is told. There is no transfer to a phone: say that someone calls back.
+    if "conseiller" in said:
+        return Say("Je préviens l'équipe, un conseiller vous rappelle.").handoff()
+
+    # The voice says the sentence, then hangs up.
+    if "au revoir" in said:
+        return Say("Merci de votre appel, à bientôt.").hangup()
+
+    number = "".join(letter for letter in turn.text if letter.isdigit())
+    if not number:
+        return Say("Je n'ai pas compris. Dites le numéro de votre commande, ou demandez un conseiller.")   # never nothing
+    try:
+        order = fetch_order(number, ctx)
+    except Exception as failure:  # the API is down, a secret is missing: the caller still hears an answer
+        ctx.log("order lookup failed during a call:", failure)
+        return Say("Je n'arrive pas à lire cette commande. Un conseiller vous rappelle.").handoff()
+    ctx.state["called_about"] = number                       # read again when the call ends
+    # A sentence said (600 characters at most), and WhatsApp messages sent to the caller meanwhile: 3 at most.
+    return (Say(f"Votre commande est {order['etat']}. Je vous envoie le suivi sur WhatsApp.")
+            .text(f"Le suivi de la commande {number} :")
+            .link("Suivre ma commande", button="Ouvrir", url=order["url"]))
+
+
+@bot.on_call_end
+def after_call(call: CallEnd, ctx: Context) -> Optional[Reply]:
+    # call.reason: hangup (the caller), silence, bot (.hangup()), handoff (.handoff()), limit, error.
+    ctx.log("call ended:", call.reason, call.duration, "s,", call.turns, "turns,", len(call.transcript), "lines")
+    number = ctx.state.pop("called_about", None)
+    if call.reason == "silence":                             # a long silence ends the call and arrives HERE
+        return Reply.text("Nous ne vous avons pas entendu. Écrivez-nous ici, nous répondons.")
+    if number:
+        return Reply.text(f"Merci pour votre appel. Pour toute question sur la commande {number}, écrivez-nous ici.")
+    return None                                              # nothing is sent; a Reply here has 3 texts and links at most
+
+
+# ---- The Technas AI: where your code steps in ---------------------------------------------------------
+# These four run when the bot is named in a flow step built with ai_with_functions(bot). Returning None
+# lets the AI go on. Each run counts as a call of your account; none spends an AI credit by itself.
+
+@bot.before_reply
+def before_ai(message: Message, ctx: Context) -> Optional[Reply]:
+    if message.text.strip().lower() == "horaires":           # answered by code: the AI is not called, no AI credit
+        return Reply.text(f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h.")
+    return None                                              # the AI answers
+
+
+@bot.on_tool_call
+def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:
+    # Before each tool the AI calls. If this guard crashes or is too slow, the tool is NOT called.
+    if call.tool == "frais_livraison" and call.arguments.get("colis", 1) > 10:
+        return call.deny("Au-delà de 10 colis, un conseiller établit le devis.")   # the AI reads it: 300 characters at most
+    if call.tool == "etat_commande" and call.arguments.get("detail") == "complet":
+        return call.replace(detail="court")                  # the same call, one argument changed
+    return call.allow()                                      # returning None allows too
+
+
+@bot.after_reply
+def sign(reply: AiReply, ctx: Context) -> Optional[str]:
+    if "etat_commande" in reply.tools:                       # the tools the AI called to answer
+        return reply.text + "\\n\\nBoutique Awa, service commandes"   # a str or a Reply replaces the answer
+    return None                                              # the answer of the AI leaves unchanged
+
+
+@bot.on_unknown
+def not_answered(message: Message, ctx: Context) -> Optional[Reply]:
+    if message.reason == "unknown":                          # the AI does not know; also unavailable, no_credits, off
+        return Reply.text("Je note votre question.").handoff("Un conseiller vous écrit ici.")
+    return None                                              # the hand-off of Technas is sent
+
+
 # ---- Your own API -----------------------------------------------------------------------------------
 
 def fetch_order(number: str, ctx: Context) -> dict:
@@ -336,6 +431,54 @@ def test_the_tools():
         assert "`ville` is required" in str(error)
     else:
         raise AssertionError("a missing city was expected to be refused")
+
+
+def test_a_voice_call_from_the_greeting_to_the_message_after_it():
+    # No call is placed: each test plays one event, as Technas would send it.
+    assert bot.test_call_start().say.sentence.startswith("Bonjour, ici la boutique.")
+
+    api("expédiée")
+    spoken = bot.test_call_speech("C'est pour la commande 42", secrets=SECRETS)
+    assert spoken.say.sentence == "Votre commande est expédiée. Je vous envoie le suivi sur WhatsApp."
+    assert spoken.say.texts == ("Le suivi de la commande 42 :",)       # sent on WhatsApp during the call
+    assert spoken.say.links[0].url == "https://example.com/c/42"
+    assert spoken.state == {"called_about": "42"}
+
+    assert bot.test_call_speech("Merci, au revoir", turn=2, elapsed=20, state=spoken.state).say.hangs_up
+    assert bot.test_call_speech("Je veux un conseiller").say.hands_off
+    assert bot.test_call_speech("Allô ?").say.sentence.startswith("Je n'ai pas compris")
+
+    after = bot.test_call_end(reason="hangup", duration=42, turns=2, state=spoken.state,
+                              transcript=[("caller", "C'est pour la commande 42"), ("bot", "Votre commande est expédiée.")])
+    assert "la commande 42" in after.reply.texts[0] and after.state == {}
+    assert bot.test_call_end(reason="silence").reply.texts[0].startswith("Nous ne vous avons pas entendu")
+    assert bot.test_call_end().reply is None                           # nothing is sent
+
+    code.fetch_order = real_fetch_order
+    assert bot.test_call_speech("la commande 42").say.hands_off        # no secret: the caller still hears an answer
+
+
+def test_the_four_steps_into_the_technas_ai():
+    # No model is called: each test plays what the AI would hand to the bot.
+    assert bot.test_before_reply("horaires").reply.texts == ("Nous ouvrons du lundi au samedi, de 8 h à 18 h.",)
+    assert bot.test_before_reply("Où est ma commande ?").passed        # the AI answers
+
+    refused = bot.test_tool_call("frais_livraison", ville="Lomé", colis=12).decision
+    assert refused.denied and refused.reason.startswith("Au-delà de 10 colis")
+    changed = bot.test_tool_call("etat_commande", numero="42", detail="complet").decision
+    assert changed.replaced and changed.arguments == {"numero": "42", "detail": "court"}
+    assert bot.test_tool_call("frais_livraison", ville="Lomé").decision.allowed
+
+    signed = bot.test_after_reply("Votre commande part demain.", question="Où est ma commande ?", tools=["etat_commande"])
+    assert signed.reply.texts == ("Votre commande part demain.\\n\\nBoutique Awa, service commandes",)
+    assert bot.test_after_reply("Bonjour !").passed                    # sent unchanged
+
+    assert bot.test_unknown("Vous livrez sur Mars ?").reply.hands_off
+    assert bot.test_unknown("Bonjour", reason="no_credits").passed     # the hand-off of Technas is sent
+
+
+def test_the_instructions_are_added_to_the_technas_ai():
+    assert bot.manifest()["consignes"].startswith("Vouvoie toujours.")
 
 
 if __name__ == "__main__":
