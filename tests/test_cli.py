@@ -75,8 +75,10 @@ def test_init_creates_a_folder_that_deploy_accepts(tmp_path):
     source = (root / "bot.py").read_text(encoding="utf-8")
     assert "handle = bot.handle" in source and "from technas.bot import" in source
     assert '"type"' not in source and "actions" not in source      # no JSON written by hand
-    assert f"created {root / 'technas.json'}" in out and "technas deploy" in out and "technas run" in out
-    assert len(pack(root)) < 30_000
+    # 0.6.1: the files as a tree, then the commands to run next.
+    assert out.splitlines()[2:6] == [f"{root}/", "├─ technas.json", "├─ bot.py", "└─ .gitignore"]
+    assert "technas deploy" in out and "technas run" in out
+    assert len(pack(root)) < 45_000          # technas/bot.py alone: the time zones of 0.6.1 and the calls of 0.7.0
 
 
 def test_init_for_node_writes_the_object_model_and_says_what_is_missing_to_load_it(tmp_path):
@@ -137,7 +139,9 @@ def test_deploy_sends_the_folder_and_says_what_is_in_service(tmp_path):
     assert (code, err) == (0, "")
     assert (seen[0].method, seen[0].url.path) == ("PUT", f"/v1/functions/{NAME}")
     assert set(_body(seen[0])) == {"manifest", "archive"}
-    assert out.startswith(f"Deployed {NAME}  v3  python") and "tools: etat_commande" in out
+    # 0.6.1: the steps first, one line each, then a table.
+    assert out.startswith("✓ Read the bot · ") and f"✓ Deployed {NAME} · v3 · python" in out.splitlines()
+    assert "✓ Put in service · v3" in out.splitlines() and "  tools     etat_commande" in out.splitlines()
 
 
 def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
@@ -255,7 +259,9 @@ def test_invoke_with_a_message_or_with_json():
     assert (code, err) == (0, "")
     assert (seen[0].method, seen[0].url.path) == ("POST", f"/v1/functions/{NAME}/invoke")
     assert _body(seen[0]) == {"event": {"type": "whatsapp.message", "text": "42", "from": "22890000000", "name": "Test"}}
-    assert out.splitlines()[0] == "ok  v3  41 ms" and "Commande 42 : en préparation." in out and "  message 42" in out
+    # 0.6.1: the run reads as a conversation, then the status line, then the logs under their title.
+    assert out.splitlines()[:2] == ["Test › 42", "Bot › Commande 42 : en préparation."]
+    assert "ok · v3 · 41 ms" in out.splitlines() and out.splitlines()[-1] == "  message 42"
 
     event = {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"}
     code, out, _, seen = _run(["invoke", NAME, json.dumps(event), "--json"], lambda _r: httpx.Response(200, json=answer))
@@ -265,7 +271,7 @@ def test_invoke_with_a_message_or_with_json():
 def test_invoke_exits_1_when_the_code_failed_and_2_on_a_wrong_event():
     crash = {"ok": False, "outcome": "crash", "version": 3, "ms": 9, "response": None, "logs": "KeyError: 'numero'"}
     code, out, _, _ = _run(["invoke", NAME, "--message", "42"], lambda _r: httpx.Response(200, json=crash))
-    assert code == 1 and out.splitlines()[0] == "crash  v3  9 ms" and "KeyError" in out
+    assert code == 1 and "crash · v3 · 9 ms" in out.splitlines() and "KeyError" in out
     for argv in (["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"]):
         code, out, err, seen = _run(argv)
         assert (code, out, seen) == (2, "", []) and err.startswith("error: usage:")

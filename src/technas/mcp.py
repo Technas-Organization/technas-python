@@ -131,7 +131,8 @@ TOOLS: List[Tool] = [
     Tool("technas_init",
          "Create a bot to start from in a folder: technas.json and its code. Never replaces a file. `more` writes the "
          "complete, commented model (several messages, link, choices, memory, hand-off, typed tools, secret, outbound "
-         "call, a voice call, the steps into the Technas AI, tests).",
+         "call, a voice call, the steps into the Technas AI, a second file, tests), written with constants "
+         "(Timezone, Language) and no magic string.",
          {"directory": _DIRECTORY, "runtime": {"type": "string", "enum": ["python", "node"]},
           "name": {**_NAME, "description": "The name of the bot (default: the name of the folder)"},
           "more": {"type": "boolean", "description": "Write the complete, commented model"}},
@@ -222,8 +223,9 @@ def _call(name: Any, arguments: Any, functions: Any) -> Dict[str, Any]:
 
     as_text = tool.name == "technas_guide" and "--json" not in argv
     stdout, stderr = io.StringIO(), io.StringIO()
+    # plain: an agent reads this, so never a colour nor a control character, whatever the environment says.
     code = main(argv + ([] if as_text or "--json" in argv else ["--json"]), functions=functions, stdin=_Empty(""),
-                stdout=stdout, stderr=stderr)
+                stdout=stdout, stderr=stderr, plain=True)
     printed = stdout.getvalue().strip()
     if code == 0:
         return result(printed or "{}")

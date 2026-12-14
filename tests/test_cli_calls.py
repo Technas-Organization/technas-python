@@ -182,6 +182,110 @@ def test_run_plays_the_four_steps_into_the_ai(tmp_path):
     assert _play(root, "--unknown", "x", "--reason", "off")["response"] == {"passer": True}
 
 
+def _shown(root: Path, *argv: str) -> List[str]:
+    """What `technas run` prints for a person, without the duration of the status line."""
+    code, out, err, seen = _run(["run", str(root), *argv])
+    assert (code, err, seen) == (0, "", []), out + err
+    lines = out.splitlines()
+    status = next(index for index, line in enumerate(lines) if line.startswith("ok · local · "))
+    assert lines[status].endswith(" ms")
+    return lines[:status] + ["ok · local"] + lines[status + 1:]
+
+
+def test_run_draws_a_voice_call_as_a_conversation(tmp_path):
+    root = _folder(tmp_path)
+    kept = f"memory kept in {root / '.technas' / 'state.json'} for the next run (start over: --state '{{}}')"
+    # The bot speaks first: nobody is shown before it.
+    assert _shown(root, "--call-start") == ["Bot (voice) › Bonjour, ici la boutique. Appel essai.", "ok · local"]
+    # What the caller said, what the voice answers, then each WhatsApp message asked for during the call.
+    assert _shown(root, "--call-speech", "Où est ma commande ?") == [
+        "Caller › Où est ma commande ?", "Bot (voice) › Tour 1.", "Bot › Le suivi :", "Bot › Suivre",
+        "      [Ouvrir] https://example.com/c/42", "memory · turns=1", "ok · local", "logs:", "  heard Où est ma commande ?", kept]
+    assert _shown(root, "--call-speech", "merci, au revoir") == [
+        "Caller › merci, au revoir", "Bot (voice) › Merci, à bientôt.", "      hangs up", "memory · turns=2", "ok · local",
+        "logs:", "  heard merci, au revoir", kept]
+    assert _shown(root, "--call-end", "--reason", "bot") == [
+        "Call ended · bot · 0 s · 0 turns", "Bot › Merci pour votre appel : bot, 2 tours.", "memory · forgotten", "ok · local",
+        "memory of the conversation: forgotten"]
+    assert _shown(root, "--call-end", "--reason", "silence") == ["Call ended · silence · 0 s · 0 turns", "      nothing sent",
+                                                                 "ok · local"]
+    # A call handed to the team, from the complete model.
+    model = tmp_path / "suivi_commande"
+    assert _run(["init", str(model), "--more"])[0] == 0
+    assert _shown(model, "--call-speech", "un conseiller")[:3] == [
+        "Caller › un conseiller", "Bot (voice) › Je préviens l'équipe, un conseiller vous rappelle.",
+        "      handed over to a person of your team"]
+
+
+def test_run_draws_the_four_steps_into_the_ai(tmp_path):
+    root = _folder(tmp_path)
+    assert _shown(root, "--before-reply", "horaires", "--sender-name", "Awa") == [
+        "Awa › horaires", "Bot › Ouvert de 8 h à 18 h, Awa.", "ok · local"]
+    assert _shown(root, "--before-reply", "autre chose") == ["Test › autre chose", "      left to the Technas AI", "ok · local"]
+    assert _shown(root, "--tool-call", "rembourser", "--arg", "montant=50") == ["AI › rembourser(montant=50)", "✓ allowed", "ok · local"]
+    assert _shown(root, "--tool-call", "rembourser", "--arg", "montant=150", "--message", "Remboursez-moi") == [
+        "AI › rembourser(montant=150)", "✗ denied · Trop élevé pour « Remboursez-moi ».", "ok · local"]
+    assert _shown(root, "--tool-call", "livrer", "--arg", "ville=Lomé", "--arg", "express=true") == [
+        "AI › livrer(ville=Lomé, express=true)", "! replaced · ville=Lomé, express=false", "ok · local"]
+    assert _shown(root, "--after-reply", "Elle part demain.", "--message", "Où ?") == [
+        "AI › Elle part demain.", "Bot › Elle part demain. (question : Où ?)", "ok · local"]
+    assert _shown(root, "--unknown", "Vous livrez sur Mars ?") == [
+        "Test › Vous livrez sur Mars ?", "AI › does not know (unknown)", "Bot › Un conseiller vous écrit (unknown).",
+        "      handed over to a person of your team", "ok · local"]
+    assert _shown(root, "--unknown", "x", "--reason", "off") == [
+        "Test › x", "AI › does not know (off)", "      the Technas handover is sent", "ok · local"]
+    # An answer of the AI that leaves untouched, from the complete model.
+    model = tmp_path / "suivi_commande"
+    assert _run(["init", str(model), "--more"])[0] == 0
+    assert _shown(model, "--after-reply", "Bonjour !") == ["AI › Bonjour !", "      sent as it is", "ok · local"]
+
+
+def test_json_and_raw_did_not_change_and_an_unknown_shape_is_shown_as_it_is(tmp_path):
+    root = _folder(tmp_path)
+    code, out, _, _ = _run(["run", str(root), "--call-speech", "au revoir", "--raw"])
+    assert code == 0 and json.loads(out) == {"dire": "Merci, à bientôt.", "fin": "raccrocher", "etat": {"turns": 1}}
+    assert "›" not in out
+    code, out, _, _ = _run(["run", str(root), "--tool-call", "rembourser", "--arg", "montant=150", "--json"])
+    played = json.loads(out)
+    assert code == 0 and played["response"]["decision"] == "refuser" and played["outcome"] == "ok" and "›" not in out
+    # The server answered something this version does not know: nothing is lost, the JSON is printed.
+    from technas import _tui
+    odd = {"dire": 3}
+    assert _tui.answer(_tui.Style(), odd, {"type": "call.speech"}) == json.dumps(odd, indent=2).split("\n")
+    assert _tui.answer(_tui.Style(), {"decision": "plus tard"}, {"type": "ai.tool_call"})[0] == "{"
+
+
+def test_invoke_draws_the_same_conversation_from_the_version_in_service():
+    answers = {"call.start": {"dire": "Bonjour, je vous écoute."},
+               "call.speech": {"dire": "Je préviens l'équipe.", "fin": "humain", "actions": [{"type": "texte", "texte": "On vous rappelle."}]},
+               "call.end": {}, "ai.before_reply": {"passer": True},
+               "ai.tool_call": {"decision": "refuser", "raison": "Trop élevé."}, "ai.after_reply": {"passer": True},
+               "ai.unknown": {"actions": [{"type": "texte", "texte": "Je note."}], "etat": {"asked": 1}}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        event = json.loads(request.content)["event"]
+        return httpx.Response(200, json={**INVOKED, "response": answers[event["type"]]})
+
+    def shown(*argv: str) -> List[str]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        client = Functions(SECRET, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+        assert main(["invoke", NAME, *argv], functions=client, stdin=Piped(""), stdout=stdout, stderr=stderr) == 0, stderr.getvalue()
+        return stdout.getvalue().splitlines()
+
+    done = "ok · v3 · 12 ms"
+    assert shown("--call-start") == ["Bot (voice) › Bonjour, je vous écoute.", done]
+    assert shown("--call-speech", "Un conseiller") == ["Caller › Un conseiller", "Bot (voice) › Je préviens l'équipe.",
+                                                        "Bot › On vous rappelle.", "      handed over to a person of your team", done]
+    assert shown("--call-end", "--reason", "limit") == ["Call ended · limit · 0 s · 0 turns", "      nothing sent", done]
+    assert shown("--before-reply", "horaires") == ["Test › horaires", "      left to the Technas AI", done]
+    assert shown("--tool-call", "rembourser", "--arg", "montant=150") == ["AI › rembourser(montant=150)", "✗ denied · Trop élevé.", done]
+    assert shown("--after-reply", "Demain.") == ["AI › Demain.", "      sent as it is", done]
+    assert shown("--unknown", "Mars ?", "--reason", "no_credits") == ["Test › Mars ?", "AI › does not know (no_credits)", "Bot › Je note.",
+                                                                      "memory · asked=1", done]
+    # The event written as JSON is drawn the same way.
+    assert shown('{"type": "call.end", "reason": "hangup", "duration": 95, "turns": 6}')[0] == "Call ended · hangup · 95 s · 6 turns"
+
+
 def test_run_says_plainly_when_a_call_handler_stays_silent_or_crashes(tmp_path):
     root = _folder(tmp_path)
     code, out, err, _ = _run(["run", str(root), "--call-speech", "rien"])
@@ -232,7 +336,7 @@ def test_run_refuses_an_event_the_bot_does_not_receive_and_names_the_decorator(t
 def test_invoke_sends_the_seven_new_events_and_leaves_the_rest_to_the_server():
     def sent(*argv: str) -> Dict[str, Any]:
         code, out, _, seen = _run(["invoke", NAME, *argv])
-        assert code == 0 and "Bonjour, je vous écoute." in out and seen[0].url.path == f"/v1/functions/{NAME}/invoke"
+        assert code == 0 and out.endswith("ok · v3 · 12 ms\n") and seen[0].url.path == f"/v1/functions/{NAME}/invoke"
         return json.loads(seen[0].content)["event"]
 
     assert sent("--call-start") == {"type": "call.start", "from": "22890000000"}
@@ -300,8 +404,12 @@ def test_check_shows_the_calls_the_instructions_and_the_events(tmp_path):
     code, out, err, seen = _run(["check", str(root)])
     assert (code, err, seen) == (0, "", [])
     assert "call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown" in out
-    assert "once Technas has opened voice calls for your account" in out and "one bot per account" in out
-    assert "your instructions (52 characters) are added after the rules of Technas" in out
+    # 0.7.0 on the rendering of 0.6.1: three more rows in the table, and never the text of the instructions.
+    rows = out.splitlines()
+    assert "  calls        your greeting, then your code answers each turn (voice calls are opened account by account by Technas)" in rows
+    assert "  ai           your code steps in: before_reply, tool_call, after_reply, unknown" in rows
+    assert "  instructions yes" in rows and "Vouvoie" not in out
+    assert rows.index("  instructions yes") == rows.index("  fallback     Un instant, je vous passe quelqu'un.") + 3
     manifest = json.loads(_run(["check", str(root), "--json"])[1])["manifest"]
     assert manifest["consignes"] == "Vouvoie toujours. Ne parle jamais de la concurrence."
     assert manifest == read_manifest(root) == check(root).manifest
@@ -312,7 +420,15 @@ def test_check_shows_the_calls_the_instructions_and_the_events(tmp_path):
     (plain / "bot.py").write_text("from technas.bot import Bot\nbot = Bot('simple_bot', fallback='Un instant.')\n"
                                   "bot.on_message(lambda message: 'ok')\nhandle = bot.handle\n", encoding="utf-8")
     out = _run(["check", str(plain)])[1]
-    assert "  calls " not in out and "  ai " not in out
+    assert "  calls " not in out and "  ai " not in out and "  instructions " not in out
+    # Without @bot.on_call_start, Technas greets.
+    silent = tmp_path / "sans_accueil"
+    silent.mkdir()
+    (silent / "technas.json").write_text('{"runtime": "python", "entree": "bot.py"}', encoding="utf-8")
+    (silent / "bot.py").write_text("from technas.bot import Bot\nbot = Bot('sans_accueil')\n"
+                                   "bot.on_call_speech(lambda turn: 'Oui.')\nhandle = bot.handle\n", encoding="utf-8")
+    out = _run(["check", str(silent)])[1]
+    assert "  calls     the greeting of Technas, then your code answers each turn" in out and "  ai " not in out
 
 
 @pytest.mark.parametrize("source, said", [
@@ -377,7 +493,7 @@ def test_deploy_sends_the_events_and_the_instructions_and_never_prints_them(tmp_
     sent = json.loads(seen[0].content)["manifest"]
     assert (code, err) == (0, "") and seen[0].method == "PUT" and seen[0].url.path == f"/v1/functions/{NAME}"
     assert sent["consignes"] == "Vouvoie toujours. Ne parle jamais de la concurrence." and "call.speech" in sent["evenements"]
-    assert "instructions: set" in out and "Vouvoie" not in out
+    assert "  instructions yes" in out.splitlines() and "Vouvoie" not in out
 
 
 def test_a_function_says_whether_it_has_instructions_never_their_text():
@@ -404,7 +520,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
     assert _run(["init", str(root), "--more"])[0] == 0
     source = (root / "bot.py").read_text(encoding="utf-8")
     for shown in ("@bot.on_call_start", "@bot.on_call_speech", "@bot.on_call_end", "Say(", ".hangup()", ".handoff()",
-                  ".text(f\"Le suivi", ".link(\"Suivre ma commande\"", "call.reason == \"silence\"", "@bot.before_reply",
+                  ".text(f\"Le suivi", ".link(\"Suivre ma commande\"", "call.reason == CallReason.SILENCE", "@bot.before_reply",
                   "@bot.on_tool_call", "call.deny(", "call.replace(", "call.allow()", "@bot.after_reply", "reply.tools",
                   "@bot.on_unknown", "message.reason", "bot.instructions(", "ADDED", "opened account by account",
                   "technas run . --call-speech", "technas run . --tool-call", "technas run . --before-reply"):
@@ -415,7 +531,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
                   "refused.denied", "changed.replaced", ".decision.allowed", ".passed", "consignes"):
         assert shown in tests, shown
     done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0 and "11 tests passed" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and "15 tests passed" in done.stdout, done.stdout + done.stderr
     # The whole call, from the terminal, with no secret: the caller always hears something.
     assert _play(root, "--call-start")["response"]["dire"].startswith("Bonjour, ici la boutique.")
     assert _play(root, "--call-speech", "La commande 42")["response"]["fin"] == "humain"       # CLE_API is not set
@@ -433,6 +549,24 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
 
 
 # ── The guide, the help, the MCP server ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
+def test_the_docs_tell_0_7_0_on_top_of_0_6_1(name):
+    text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
+    for said in ("@v0.7.0", "Bot (voice) ›", "Caller ›", "AI ›", "@bot.on_call_speech", "@bot.on_tool_call", "bot.instructions(",
+                 'call.replace({"montant": 50})', "--call-speech", "--tool-call", "technas chat", "Timezone.AFRICA_LOME"):
+        assert said in text, f"{name}: {said}"
+    for gone in ("@v0.6.1", "@v0.6.0", "gives the whole set", "donne tous les arguments"):
+        assert gone not in text, f"{name}: {gone}"
+
+
+def test_the_guide_says_how_a_call_and_a_step_are_drawn_and_that_replace_keeps_the_rest():
+    out = _run(["guide"])[1]
+    for said in ("Caller › … then Bot (voice) › …", "✓ allowed, ✗ denied · reason or ! replaced · key=value",
+                 "what you give is laid over the arguments the AI chose", "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE",
+                 "The same 6 holds for a bot that answers voice calls or steps into the AI"):
+        assert said in out, said
+    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.7.0"
 
 def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails():
     code, text, err, seen = _run(["guide"])

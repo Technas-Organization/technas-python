@@ -54,12 +54,59 @@ UPDATE = {
             "technas-python@vX.Y.Z\"); `technas upgrade --check` only says whether there is one.",
 }
 
+#: What a newcomer must know before writing: the name, the timeout, constants, several messages, several files.
+WRITING = {
+    "name": "The name of a bot (the first argument of Bot) is how it is called on your account: a lowercase letter, then "
+            "1 to 31 lowercase letters, digits or underscores. It is the name you give to technas deploy, invoke, logs "
+            "and remove, and the one you write in a flow (\"fonction\": \"<name>\", or \"fonctions\": [\"<name>\"]). The "
+            "people who write to the bot never see it. A bot, its secrets and its memory are kept under your account and "
+            "this name: change the name and deploy, and you create ANOTHER bot, while the old one stays in service with "
+            "its secrets and its memory (remove it with technas remove <old name>).",
+    "timeout": f"timeout is how long one answer may take, in seconds: you choose, from {_bot.MIN_TIMEOUT} to "
+               f"{_bot.MAX_TIMEOUT}. Past it, the person gets the fallback. If this bot has at least one tool called by "
+               f"our AI (@bot.tool), the most you can choose is {_bot.MAX_TOOL_TIMEOUT}, for the whole bot (messages "
+               "included): the AI is waiting for the tool during a live conversation. The same "
+               f"{_bot.MAX_HOOK_TIMEOUT} holds for a bot that answers voice calls or steps into the AI: a caller, or the "
+               "AI, is waiting too. It is ONE value per bot; technas check refuses a greater one and says the value to "
+               "write.",
+    "constants": "Write constants, not strings: from technas.bot import Timezone, Language. Timezone.AFRICA_LOME, "
+                 "Timezone.EUROPE_PARIS… (every IANA zone), Timezone.UTC, Language.FR, Language.EN, Language.FR_FR… "
+                 "Prefer a city: Timezone.EUROPE_PARIS follows summer time by itself, while Timezone.offset(hours=1) is a "
+                 f"fixed distance from universal time (whole hours, {_bot.MIN_OFFSET} to +{_bot.MAX_OFFSET}) and never moves. "
+                 "Bot(timezone=…) also takes a zoneinfo.ZoneInfo. A string still works, and an unknown one is refused by "
+                 "technas check with the closest constant. Do the same for your own words: the steps of the memory, the "
+                 "ids of the buttons (the same constant in Choice(…) and @bot.on_choice(…)), the names of the secrets, "
+                 "Model.FAST for the AI model, why a call ended (call.reason), why the AI did not answer "
+                 "(message.reason) and the names of the tools you guard: technas init --more writes them as "
+                 "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE. Only the texts people read and the hosts of network stay strings.",
+    "messages": "Each .text(…) is a separate WhatsApp message, and they are sent in the order written: "
+                "Reply.text(\"A\").text(\"B\") sends two messages. For ONE message on two lines, write one text with a "
+                "line break: Reply.text(\"A\\nB\"). A Reply never changes: each call (.text, .link, .choices, .handoff) "
+                "gives back a NEW Reply, so keep what the call returns.",
+    "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
+             "way. Python: put a folder next to bot.py and import it (from boutique.livraison import delivery_fees). "
+             "Node: import your files with a relative path (import { x } from \"./boutique/livraison.mjs\"). "
+             "technas init --more shows it.",
+    "terminal": "In a terminal the command draws: colours, live steps, a conversation for run and invoke (a "
+                "message: Test › … then Bot › …; a call: Caller › … then Bot (voice) › …, the WhatsApp messages asked for "
+                "as Bot › …, then `hangs up` or the hand-off, and its end: Call ended · reason · 95 s · 6 turns; a step "
+                "into the AI: AI › name(key=value) then ✓ allowed, ✗ denied · reason or ! replaced · key=value, and "
+                "`left to the Technas AI`, `sent as it is` or `the Technas handover is sent` when the bot lets Technas "
+                "do). technas check ends on a table, with the rows calls, ai and instructions (yes, never the text) "
+                "for a bot that has them. Colours are cut "
+                "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "
+                "TERM=dumb, CI, and when the output is not a terminal; FORCE_COLOR=1 forces them. run and invoke take "
+                "--raw: the answer of the code alone, as JSON.",
+}
+
 STEPS = [
-    {"do": "Create the bot (never replaces a file; --more writes every case, commented, with its tests)",
+    {"do": "Create the bot (never replaces a file; alone in a terminal it asks the name, the language and the model; "
+           "--more writes every case, commented, with its tests: `technas init --more` creates mon_bot_exhaustif)",
      "command": "technas init suivi_commande"},
     {"do": "Write your logic in bot.py with Bot, Reply, @bot.on_message, @bot.tool (and, when you need them, the voice "
            "calls and the steps into the Technas AI: sections 5 and 6)", "command": None},
     {"do": "Play it on your machine: no key, no deploy", "command": "technas run suivi_commande --message \"42\""},
+    {"do": "Or talk with it in the terminal, as on WhatsApp, until Ctrl-C", "command": "technas chat suivi_commande"},
     {"do": "Verify everything deploy verifies, without sending anything", "command": "technas check suivi_commande"},
     {"do": "Set your Technas secret (tps_test_… for the sandbox)", "command": "export TECHNAS_SECRET=tps_test_…"},
     {"do": "Put it in service, as a new version", "command": "technas deploy suivi_commande"},
@@ -68,26 +115,28 @@ STEPS = [
     {"do": "Run the version in service once, as WhatsApp would", "command": "technas invoke suivi_commande --message \"42\""},
     {"do": "Put the bot in a WhatsApp flow, in a step that waits for free text: reply_with_function(\"suivi_commande\") "
            "(your code answers) or ai_with_functions(\"suivi_commande\") (the AI calls your tools)", "command": None},
-    {"do": "Watch the last runs", "command": "technas logs suivi_commande -n 20"},
+    {"do": "Watch the last runs (--follow: as they come, a look every 2 seconds)", "command": "technas logs suivi_commande -n 20"},
     {"do": "Go back when a version misbehaves", "command": "technas rollback suivi_commande"},
 ]
 
-EXAMPLE = '''from technas.bot import Bot, Context, Message, Reply
+EXAMPLE = '''from technas.bot import Bot, Choice, Context, Language, Message, Reply, Timezone
 
-bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.", timeout=3)
+bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.", timeout=3,
+          timezone=Timezone.AFRICA_LOME, language=Language.FR)
+YES, NO, ORDER = "oui", "non", "order"                      # the ids of the buttons and a name of the memory, written once
 
 @bot.on_message
 def answer(message: Message, ctx: Context) -> Reply:
     if not message.text.isdigit():
         return Reply.text("Bonjour ! Écrivez votre numéro de commande.")
-    ctx.state["order"] = message.text                       # remembered for the next message
+    ctx.state[ORDER] = message.text                         # remembered for the next message
     return (Reply.text(f"Commande {message.text} : en préparation.")
             .link("Suivre ma commande", button="Ouvrir", url=f"https://example.com/c/{message.text}")
-            .choices("On vous la livre ?", oui="Oui", non="Non"))
+            .choices("On vous la livre ?", Choice(YES, "Oui"), Choice(NO, "Non")))
 
-@bot.on_choice("oui")
+@bot.on_choice(YES)
 def delivery(message: Message, ctx: Context) -> Reply:
-    return Reply.text(f"C'est noté pour la commande {ctx.state.get('order')}.")
+    return Reply.text(f"C'est noté pour la commande {ctx.state.get(ORDER)}.")
 
 @bot.tool
 def etat_commande(numero: str, ctx: Context) -> dict:
@@ -318,9 +367,10 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "functions", "value": 5, "unit": "per account", "text": "5 hosted bots per account."},
         {"name": "versions", "value": 10, "unit": "kept", "text": "10 versions kept per bot, for rollback."},
         {"name": "timeout", "value": [b.MIN_TIMEOUT, b.MAX_TIMEOUT], "unit": "seconds",
-         "text": f"A run: {b.MIN_TIMEOUT} to {b.MAX_TIMEOUT} seconds (Bot(timeout=…), 3 by default), "
-                 f"{b.MAX_TOOL_TIMEOUT} at most for a bot with tools (@bot.tool), calls (@bot.on_call_…) or steps into "
-                 "the AI (@bot.before_reply, @bot.on_tool_call, @bot.after_reply, @bot.on_unknown)."},
+         "text": f"One answer: {b.MIN_TIMEOUT} to {b.MAX_TIMEOUT} seconds, you choose (Bot(timeout=…), 3 by default); "
+                 f"{b.MAX_TOOL_TIMEOUT} at most for the whole bot when it has a tool called by our AI (@bot.tool), answers "
+                 "calls (@bot.on_call_…) or steps into the AI (@bot.before_reply, @bot.on_tool_call, @bot.after_reply, "
+                 "@bot.on_unknown)."},
         {"name": "timeout_with_tools", "value": b.MAX_TOOL_TIMEOUT, "unit": "seconds",
          "text": "The longest timeout of a bot that has tools."},
         {"name": "timeout_with_calls_or_ai", "value": b.MAX_HOOK_TIMEOUT, "unit": "seconds",
@@ -473,7 +523,7 @@ def _class(name: str) -> Dict[str, Any]:
 
 
 #: The commands that work with no key: everything on your machine. (The tools of `mcp` that call Technas need one.)
-NO_SECRET = ("guide", "init", "run", "check", "upgrade", "mcp")
+NO_SECRET = ("guide", "init", "run", "chat", "check", "upgrade", "mcp")
 
 
 def commands(parser: argparse.ArgumentParser, prefix: str = "") -> List[Dict[str, Any]]:
@@ -516,6 +566,7 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
                    "account by account) and steps into the Technas AI. Pilot: access opens on request.",
         "steps": STEPS,
         "example": EXAMPLE,
+        "writing": WRITING,
         "commands": commands(parser),
         "exit_codes": {"0": "it worked", "1": "an error (error: <code>: <message>, one defect per line, then what to do)",
                        "2": "a wrong command line"},
@@ -557,6 +608,7 @@ def text(parser: argparse.ArgumentParser) -> str:
 
     title("2. The bot you write")
     out += ["", *("    " + line for line in guide["example"].splitlines()), ""]
+    out += [f"{topic.capitalize()}. {text}" for topic, text in guide["writing"].items()] + [""]
     out.append(guide["tool_parameters"]["rule"])
     out.append("Types: " + ", ".join(f"{py} ({js})" for py, js in guide["tool_parameters"]["types"].items()) + ".")
     for cls in guide["classes"]:
@@ -572,7 +624,7 @@ def text(parser: argparse.ArgumentParser) -> str:
         out += ["", f"technas {command['usage'].split(' ', 1)[1] if ' ' in command['usage'] else command['name']}",
                 f"    {command['summary']}"]
         for option in command["options"]:
-            if option["flags"] != ["--json"]:
+            if option["flags"] not in (["--json"], ["--no-color"]):
                 out.append(f"    {', '.join(option['flags'])}: {option['help']}")
         out += [f"    $ {example}" for example in command["examples"]]
 

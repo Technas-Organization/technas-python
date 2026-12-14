@@ -158,9 +158,11 @@ message. Aucun serveur à tenir, aucun webhook à recevoir. Vous écrivez des ob
 
 ```python
 # bot.py
-from technas.bot import Bot, Context, Message, Reply
+from technas.bot import Bot, Choice, Context, Language, Message, Reply, Timezone
 
-bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.", timeout=3)
+bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.", timeout=3,
+          timezone=Timezone.AFRICA_LOME, language=Language.FR)
+YES, NO = "oui", "non"                                      # the ids of the buttons, written once
 
 
 @bot.on_message
@@ -170,10 +172,10 @@ def answer(message: Message, ctx: Context) -> Reply:
     ctx.state["order"] = message.text                       # retenu pour le message suivant
     return (Reply.text(f"Commande {message.text} : en préparation.")
             .link("Suivre ma commande", button="Ouvrir", url=f"https://example.com/c/{message.text}")
-            .choices("On vous la livre ?", oui="Oui", non="Non"))
+            .choices("On vous la livre ?", Choice(YES, "Oui"), Choice(NO, "Non")))
 
 
-@bot.on_choice("oui")
+@bot.on_choice(YES)
 def delivery(message: Message, ctx: Context) -> Reply:
     return Reply.text(f"C'est noté pour la commande {ctx.state.get('order')}.")
 
@@ -241,9 +243,9 @@ technas rollback suivi_commande     # la version précédente (ou : rollback sui
 
 | Objet | À quoi il sert |
 |---|---|
-| `Bot(name, fallback=…, timeout=3, timezone="Africa/Lome", language="fr", network=[…], sdk=False)` | Le bot. `@bot.on_message` répond à ce qu'une personne écrit, `@bot.on_choice("oui")` à un bouton, `@bot.tool` est une fonction que l'IA peut appeler. `handle = bot.handle` termine le fichier |
+| `Bot(name, fallback=…, timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=[…], sdk=False)` | Le bot. `@bot.on_message` répond à ce qu'une personne écrit, `@bot.on_choice("oui")` à un bouton, `@bot.tool` est une fonction que l'IA peut appeler. `handle = bot.handle` termine le fichier |
 | `Message` | `.text`, `.sender` (le numéro), `.name`, `.choice` (l'id du bouton choisi, ou `None`), `.id`, `.country`, `.language` |
-| `Reply` | `Reply.text("…")`, puis à la suite `.text(…)`, `.link(text, button=…, url=…)`, `.choices(question, oui="Oui", non="Non")` (ou `Choice("oui", "Oui")`), `.handoff("…")` (passe la main à votre équipe). Une fonction peut aussi rendre un simple `str` |
+| `Reply` | `Reply.text("…")`, puis à la suite `.text(…)`, `.link(text, button=…, url=…)`, `.choices(question, Choice(YES, "Oui"), Choice(NO, "Non"))` (ou, plus court, `oui="Oui", non="Non"`), `.handoff("…")` (passe la main à votre équipe). Une fonction peut aussi rendre un simple `str` |
 | `Context` | `ctx.secret("CLE_API")`, `ctx.state` (la mémoire de la conversation : un dict modifié sur place, gardé un jour), `ctx.now()` (l'heure qu'il est pour la personne ; tout le reste du serveur est en UTC), `ctx.timezone`, `ctx.log(…)`, `ctx.remaining()`, `ctx.technas` |
 | `ToolResult(content, links=(Link(…),))` | Ce qu'un outil rend quand il envoie aussi des boutons. Sinon un outil rend un `dict`, une `list` ou un `str` |
 
@@ -253,6 +255,39 @@ ligne de la docstring est sa description, chaque paramètre est typé (`str`, `i
 ligne `nom: texte` de la docstring. Les limites sont vérifiées à la construction de l'objet, avec
 une phrase qui dit quoi faire : `ReplyError`, `ToolError`, `StateError`, `MissingSecret` (toutes des
 `BotError`).
+
+Cinq choses à savoir avant d'écrire :
+
+- **Le nom** (`Bot("suivi_commande")`) est celui du bot sur votre compte : celui que vous donnez à
+  `technas deploy`, `invoke`, `logs` et `remove`, et celui qu'un parcours nomme
+  (`"fonction": "<nom>"`, `"fonctions": [...]`). Les personnes qui écrivent au bot ne le voient
+  jamais. Un bot, ses secrets et sa mémoire sont rangés sous votre compte et ce nom : changez-le puis
+  déployez, et vous créez UN AUTRE bot, pendant que l'ancien reste en service avec ses secrets et sa
+  mémoire.
+- **`timeout`** est le temps qu'une réponse peut prendre, en secondes : vous choisissez, de 1 à 30.
+  Au-delà, la personne reçoit le repli. Si le bot a au moins un outil appelé par notre IA
+  (`@bot.tool`), le plus que vous pouvez choisir est 6, pour tout le bot (messages compris) : l'IA
+  attend l'outil pendant une conversation en direct. `technas check` refuse une valeur plus grande
+  et dit laquelle écrire.
+- **Des constantes, pas des chaînes** : `from technas.bot import Timezone, Language`, puis
+  `Timezone.AFRICA_LOME`, `Timezone.EUROPE_PARIS` (tous les fuseaux IANA), `Timezone.UTC`,
+  `Language.FR`, `Language.FR_FR`. Préférez une ville, elle suit l'heure d'été ;
+  `Timezone.offset(hours=1)` est un écart fixe avec l'heure universelle (heures entières, de -12 à
+  +14) et ne bouge jamais. Un `zoneinfo.ZoneInfo` convient aussi. Une chaîne reste acceptée, et une
+  chaîne inconnue est refusée par `technas check` avec la constante la plus proche. Faites pareil
+  avec vos propres mots : les étapes de la mémoire, les identifiants des boutons, les noms des
+  secrets, `Model.FAST` pour le modèle d'IA et, avec les appels et l'IA, la raison de fin d'un appel
+  (`call.reason`), la raison pour laquelle l'IA n'a pas répondu (`message.reason`) et les noms des
+  outils gardés : `technas init --more` les écrit `CallReason.SILENCE`, `NoAnswer.UNKNOWN`,
+  `Tools.ORDER_STATE`.
+- **Chaque `.text(…)` est un message WhatsApp séparé**, envoyés dans l'ordre écrit :
+  `Reply.text("A").text("B")` envoie deux messages. Pour un seul message sur deux lignes, écrivez un
+  seul texte avec un saut de ligne : `Reply.text("A\nB")`. Un `Reply` ne change jamais : chaque appel
+  en rend un nouveau.
+- **Un bot peut tenir sur plusieurs fichiers et dossiers** : tout le dossier est emballé. Posez un
+  dossier à côté de `bot.py` et importez-le (`from boutique.livraison import delivery_fees`) ; pour
+  Node, importez vos fichiers par un chemin relatif (`import { deliveryFees } from "./boutique/livraison.mjs"`).
+  `technas init --more` le montre, dans un bot nommé `mon_bot_exhaustif`.
 
 Les essais ne demandent ni clé ni réseau :
 
@@ -492,8 +527,9 @@ Quand une reprise échoue, c'est Technas qui décide :
 | Commande | Ce qu'elle fait |
 |---|---|
 | `technas guide` | Tout le guide, sans réseau. `--json` pour un programme |
-| `technas init [dossier] [--runtime python\|node] [--more]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom (par défaut : celui du dossier). `--more` : le modèle complet, commenté, avec ses tests |
-| `technas run [dossier] --message "42"` | Joue le bot sur votre machine : ni clé, ni déploiement. Aussi `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. Un appel : `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Un point de reprise : `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]`. Aucun appel n'est passé, aucun modèle n'est appelé. La mémoire de la conversation est gardée entre deux lancements dans `.technas/state.json` |
+| `technas init [dossier] [--runtime python\|node] [--more]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom (par défaut : celui du dossier). `--more` : le modèle complet, commenté, avec ses tests et un second fichier ; `technas init --more` seul crée `mon_bot_exhaustif`. `technas init` seul, dans un terminal, demande le nom, le langage et le modèle |
+| `technas run [dossier] --message "42"` | Joue le bot sur votre machine : ni clé, ni déploiement. Aussi `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. Un appel : `--call-start`, `--call-speech "…"`, `--call-end [--reason silence]`. Un point de reprise : `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]`. Aucun appel n'est passé, aucun modèle n'est appelé. La mémoire de la conversation est gardée entre deux lancements dans `.technas/state.json`. `--raw` : la réponse du code seule, en JSON |
+| `technas chat [dossier]` | Converse avec le bot sur votre machine, dans un terminal : vous écrivez, vous choisissez un bouton aux flèches, la mémoire et le journal paraissent dans la marge, jusqu'à Ctrl-C. `/reset` oublie la conversation. Hors terminal : une erreur qui renvoie à `run` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie (le bot se charge, manifeste, limites, paquets, archive), et rien n'est envoyé |
 | `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
 | `technas list` | Vos bots |
@@ -501,11 +537,52 @@ Quand une reprise échoue, c'est Technas qui décide :
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho dans un terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
-| `technas logs <nom> [-n 20]` | Les dernières exécutions : issue, durée, ce que `ctx.log` a écrit |
-| `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, les options d'appel et de reprise de `run` (`--call-start`, `--call-speech`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), ou l'événement en JSON. N'envoie rien à personne |
+| `technas logs <nom> [-n 20] [--follow]` | Les dernières exécutions : issue, durée, ce que `ctx.log` a écrit. `--follow` relève toutes les 2 secondes et écrit les nouvelles exécutions, jusqu'à Ctrl-C |
+| `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--raw`, les options d'appel et de reprise de `run` (`--call-start`, `--call-speech`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), ou l'événement en JSON. N'envoie rien à personne |
 | `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
 | `technas upgrade [--check]` | Installe la dernière version de `technas` avec le Python qui lance la commande. `--check` dit seulement s'il y en a une |
 | `technas mcp` | Les mêmes commandes pour un agent de code, en serveur MCP sur l'entrée et la sortie standard |
+
+Dans un terminal la commande dessine : des couleurs, chaque étape de `check` et de `deploy` en
+direct, une conversation pour `run` et `invoke` (la personne, chaque message du bot,
+`[Bouton] https://…` pour un lien, `[ Oui ]  [ Non ]` pour des choix, la mémoire gardée, puis
+`ok · v3 · 41 ms` et le journal). Les couleurs sont coupées par `--json` (toujours : sa sortie est
+de la donnée, la même dans un terminal et ailleurs), `TECHNAS_PLAIN=1` (plus rien ne bouge non plus,
+pas de phrase de fin), `--no-color`, `NO_COLOR`, `TERM=dumb`, `CI`, et quand la sortie n'est pas un
+terminal ; `FORCE_COLOR=1` les force. Hors terminal rien n'est demandé et rien ne bouge, et le
+serveur MCP n'écrit jamais un caractère de contrôle.
+
+Un appel vocal et les points de reprise sur l'IA se dessinent de la même façon, avec devant chaque
+ligne celui qui parle (la sortie de la commande est en anglais) :
+
+```text
+$ technas run suivi_commande --call-speech "Où est ma commande 42 ?"
+Caller › Où est ma commande 42 ?
+Bot (voice) › Votre commande est expédiée. Je vous envoie le suivi sur WhatsApp.
+Bot › Le suivi de la commande 42 :
+Bot › Suivre ma commande
+      [Ouvrir] https://example.com/c/42
+memory · called_about=42
+ok · local · 6 ms
+
+$ technas run suivi_commande --tool-call frais_livraison --arg colis=12
+AI › frais_livraison(colis=12)
+✗ denied · Au-delà de 10 colis, un conseiller établit le devis.
+ok · local · 1 ms
+```
+
+| Vous jouez | Ce qui est dessiné |
+|---|---|
+| `--call-start` | `Bot (voice) › …` : l'accueil |
+| `--call-speech "…"` | `Caller › …`, `Bot (voice) › …`, chaque message WhatsApp demandé en `Bot › …`, puis `hangs up` (la voix raccroche) ou `handed over to a person of your team` quand l'appel s'arrête là |
+| `--call-end` | `Call ended · <raison> · <n> s · <n> turns`, puis les messages envoyés en `Bot › …`, ou `nothing sent` |
+| `--before-reply "…"` | `Test › …`, puis `Bot › …`, ou `left to the Technas AI` (l'IA répond) |
+| `--tool-call nom --arg cle=valeur` | `AI › nom(cle=valeur)`, puis `✓ allowed`, `✗ denied · <raison>` ou `! replaced · cle=valeur, …` |
+| `--after-reply "…"` | `AI › …`, puis `Bot › …` (ce qui la remplace), ou `sent as it is` |
+| `--unknown "…"` | `Test › …`, `AI › does not know (<raison>)`, puis `Bot › …`, ou `the Technas handover is sent` |
+
+Pour un tel bot, `technas check` ajoute trois lignes à son tableau : `calls`, `ai` (les reprises
+que prend votre code) et `instructions` (`yes` : qu'il y en a, jamais leur texte).
 
 Chaque commande accepte `--json` et sort avec 0 quand tout s'est bien passé, 1 sur une erreur, 2 sur
 une ligne de commande fausse. Une erreur affiche `error: <code>: <message>`, un défaut par ligne,

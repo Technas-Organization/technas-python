@@ -68,14 +68,15 @@ def test_init_writes_a_bot_that_passes_check_and_its_own_run(tmp_path):
     assert sorted(p.name for p in root.iterdir()) == [".gitignore", "bot.py", "technas.json"]
     assert ".technas/" in (root / ".gitignore").read_text(encoding="utf-8")
     code, out, err, seen = _run(["check", str(root)])
-    assert (code, err, seen) == (0, "", []) and out.startswith(f"{NAME} is ready to deploy. Nothing was sent.")
+    assert (code, err, seen) == (0, "", []) and f"✓ {NAME} is ready to deploy. Nothing was sent." in out.splitlines()
     code, out, _, _ = _run(["run", str(root), "--message", "42"])
     assert code == 0 and "Commande 42 : en préparation." in out
 
 
 def test_init_more_writes_every_case_and_the_model_passes_check_and_its_own_tests(tmp_path):
     root = _init(tmp_path, "--more")
-    assert sorted(p.name for p in root.iterdir()) == [".gitignore", "bot.py", "requirements.txt", "technas.json", "test_bot.py"]
+    # 0.6.1: a bot on several files, so the model has a second module next to bot.py.
+    assert sorted(p.name for p in root.iterdir()) == [".gitignore", "bot.py", "boutique", "requirements.txt", "technas.json", "test_bot.py"]
     source = (root / "bot.py").read_text(encoding="utf-8")
     for shown in ("Reply.text(", ".link(", ".choices(", "Reply.handoff(", "@bot.on_choice(", "@bot.tool", "ctx.state[", "ctx.now()",
                   "ctx.secret(", "ctx.log(", "ctx.remaining()", "ToolResult(", "Literal[", "Optional[", "network=[", "sdk=True",
@@ -118,7 +119,8 @@ def test_run_plays_a_message_a_choice_and_a_tool_without_a_key(tmp_path, monkeyp
     seen: List[httpx.Request] = []
     stdout, stderr = io.StringIO(), io.StringIO()
     code = main(["run", str(root), "--message", "42"], stdin=Piped(""), stdout=stdout, stderr=stderr)     # no client given, no key set
-    assert (code, stderr.getvalue()) == (0, "") and stdout.getvalue().startswith("ok  local  ")
+    assert (code, stderr.getvalue()) == (0, "") and stdout.getvalue().startswith("Test › 42\nBot › Commande 42 : en préparation.\n") \
+        and "\nok · local · " in stdout.getvalue()
     code, out, _, seen = _run(["run", str(root), "--tool", "etat_commande", "--arg", "numero=42", "--json"])
     assert code == 0 and seen == []
     assert json.loads(out) == {"ok": True, "outcome": "ok", "version": None, "ms": json.loads(out)["ms"],
@@ -301,10 +303,10 @@ def test_guide_json_is_the_same_knowledge_as_data():
     code, out, _, seen = _run(["guide", "--json"])
     data = json.loads(out)
     assert code == 0 and seen == []
-    assert list(data) == ["version", "summary", "steps", "example", "commands", "exit_codes", "classes", "exceptions",
+    assert list(data) == ["version", "summary", "steps", "example", "writing", "commands", "exit_codes", "classes", "exceptions",
                           "tool_parameters", "flow", "calls", "ai", "server", "limits", "errors", "outcomes", "wire", "update", "mcp"]
     assert data["version"] == technas.__version__
-    assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "check", "deploy", "list", "versions", "rollback",
+    assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback",
                                                      "secrets set", "secrets unset", "secrets list", "logs", "invoke", "remove", "upgrade", "mcp"]
     deploy = next(c for c in data["commands"] if c["name"] == "deploy")
     assert {"usage", "summary", "arguments", "options", "examples", "needs_secret"} <= set(deploy) and deploy["needs_secret"] is True

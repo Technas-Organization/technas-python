@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import fnmatch
 import dataclasses
 import hashlib
@@ -36,11 +37,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Generic, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
+from typing import Any, Callable, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
 import httpx
 
@@ -319,9 +321,21 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
                                                 or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
         defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
+    elif manifest.get("fuseau") is not None:
+        from . import bot as _bot  # here: only a manifest that names a zone needs the list
+
+        unknown = _bot.unknown_timezone(manifest["fuseau"])
+        if unknown:
+            defects.append(f"`fuseau`: {unknown}")
     if manifest.get("langue") is not None and (not isinstance(manifest["langue"], str)
                                                 or not re.fullmatch(r"[a-z]{2}(-[A-Z]{2})?", manifest["langue"])):
         defects.append("`langue` is two letters (\"fr\", \"en\", \"pt\") or \"fr-FR\"")
+    elif manifest.get("langue") is not None:
+        from . import bot as _bot
+
+        unknown = _bot.unknown_language(manifest["langue"])
+        if unknown:
+            defects.append(f"`langue`: {unknown}")
     defects += [f"`{key}` is not a key of {MANIFEST}: remove it (the keys: {', '.join(_KNOWN_KEYS)})"
                 for key in sorted(str(k) for k in manifest if k not in _KNOWN_KEYS)]
     return defects
@@ -478,14 +492,60 @@ def _wants_packages(text: str) -> bool:
     return any(line and not line.startswith(("#", "-")) for line in lines)
 
 
+class _Watch:
+    """Told what ``check`` and ``deploy`` are doing, step after step. This one says nothing: the
+    ``technas`` command gives one that draws each step in the terminal."""
+
+    @contextlib.contextmanager
+    def step(self, key: str) -> Iterator[None]:
+        """One step: ``read``, ``install``, ``pack``, ``send``, ``serve`` or ``key``."""
+        yield
+
+    def note(self, text: str) -> None:
+        """Something passing by during the step (the name of a package being installed)."""
+
+    def detail(self, *parts: str) -> None:
+        """What the step found, kept once it is done."""
+
+    def untimed(self) -> None:
+        """This step took no time worth saying."""
+
+    def weigh(self, size: int, files: int) -> None:
+        """The archive is packed: its bytes and its files."""
+
+
+def _size(count: int) -> str:
+    return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
+
+
 def _megabytes(size: int) -> str:
     # Rounded up, so that a size just over a limit never reads as the limit itself.
     hundredths = -(-size * 100 // (1024 * 1024))
     return (f"{hundredths // 100}" if hundredths % 100 == 0 else f"{hundredths / 100:.2f}") + " MB"
 
 
+def _follow_pip(log: Path, done: threading.Event, tell: Callable[[str], None]) -> None:
+    """Say the name of each package as pip gets to it, read from the log pip writes while it works."""
+    seen = 0
+    while True:
+        last = done.is_set()
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        end = len(text) if last else text.rfind("\n") + 1
+        for kind, what in re.findall(r"(Collecting|Processing) (\S+)", text[seen:end]):
+            name = Path(what).name.split("-")[0] if kind == "Processing" else re.split(r"[<>=!~;\[ ]", what)[0]
+            if name:
+                tell(name)
+        seen = max(seen, end)
+        if last:
+            return
+        done.wait(0.1)
+
+
 def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool = True,
-                     extra: Sequence[str] = ()) -> Optional[Path]:
+                     extra: Sequence[str] = (), _watch: Optional[_Watch] = None) -> Optional[Path]:
     """Install what ``requirements.txt`` lists (and ``extra`` requirements), built for the server (Linux
     x86_64, Python 3.13), and return the folder that holds the result. ``None`` when there is nothing to install.
 
@@ -512,6 +572,12 @@ def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool =
         command = [sys.executable, "-m", "pip", "install", *(["-r", REQUIREMENTS] if listed else []), *extra,
                    "--target", str(work), *_PIP_TARGET, "--retries", "1", "--timeout", "10",
                    "--disable-pip-version-check", "--no-input", "--quiet"]
+        finished, follower, log = threading.Event(), None, work.parent / f"{work.name}.log"
+        if _watch is not None:
+            # pip stays quiet on the terminal and tells its story in a file: the names are read from it as they come.
+            command += ["--log", str(log)]
+            follower = threading.Thread(target=_follow_pip, args=(log, finished, _watch.note), daemon=True)
+            follower.start()
         try:
             done = subprocess.run(command, cwd=str(root), capture_output=True, text=True, timeout=PIP_TIMEOUT,
                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
@@ -529,8 +595,43 @@ def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool =
         shutil.rmtree(target, ignore_errors=True)
         os.replace(work, target)
     finally:
+        finished.set()
+        if follower is not None:
+            follower.join(timeout=2)
+        with contextlib.suppress(OSError):
+            log.unlink()
         shutil.rmtree(work, ignore_errors=True)
     return target
+
+
+def _installed(packages: Optional[Path]) -> List[str]:
+    """The names of the packages a folder of ``install_packages`` holds."""
+    if packages is None:
+        return []
+    return sorted({path.name[:-len(".dist-info")].rsplit("-", 1)[0] for path in packages.glob("*.dist-info")})
+
+
+def _build(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch) -> Tuple["_Folder", bytes]:
+    """Read the bot, install its packages, pack the archive: what ``check`` and ``deploy`` share, step by step."""
+    root = Path(directory)
+    with watch.step("read"):
+        folder = _inspect(root)
+        manifest = folder.manifest
+        watch.detail(str(manifest["nom"]), f"{manifest['runtime']} ({manifest['entree']})")
+    with watch.step("install"):
+        kept = {path.parent for path in (root / CACHE_DIR / "deps").glob(f"*/{_COMPLETE}")} if cache else set()
+        packages = install_packages(root, cache=cache, extra=_sdk_parts()[0] if folder.sdk else (), _watch=watch)
+        names = _installed(packages)
+        if names:
+            watch.detail(", ".join(names) + (" (kept from the last time)" if packages in kept else ""))
+        else:
+            watch.detail("none to install")
+            watch.untimed()
+    with watch.step("pack"):
+        # The packages are in the cache now, whatever `cache` said: they are not installed twice.
+        archive = pack(root, cache=True, sdk=folder.sdk)
+        watch.weigh(len(archive), len(zipfile.ZipFile(io.BytesIO(archive)).namelist()))
+    return folder, archive
 
 
 #: The pip configuration of a machine may name a private index that does not answer from here.
@@ -691,10 +792,13 @@ class Check:
 def check(directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True) -> Check:
     """Everything ``deploy`` verifies, without sending anything: the bot loads, its manifest and every
     limit hold, the packages install, the archive fits. Raises ``FunctionsError`` like ``deploy``."""
+    return _check(directory, cache, _Watch())
+
+
+def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch) -> Check:
     root = Path(directory)
-    folder = _inspect(root)
+    folder, archive = _build(root, cache, watch)
     manifest = folder.manifest
-    archive = pack(root, cache=cache, sdk=folder.sdk)
     warnings: List[str] = []
     if not manifest.get("repli"):
         warnings.append("no fallback sentence: when the code fails, the person receives the default one of Technas. "
@@ -961,16 +1065,25 @@ class Functions:
         """
         return self._deploy(directory, cache, store_key)[0]
 
-    def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool) -> Tuple[Function, bool]:
+    def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool,
+                watch: Optional[_Watch] = None) -> Tuple[Function, bool]:
         """(the function in service, whether the bot asks for the SDK key)."""
-        folder = _inspect(directory)
-        archive = base64.b64encode(pack(directory, cache=cache, sdk=folder.sdk)).decode("ascii")
-        function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
-                                    {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+        watch = watch or _Watch()
+        folder, packed = _build(directory, cache, watch)
+        archive = base64.b64encode(packed).decode("ascii")
+        with watch.step("send"):
+            function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
+                                        {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+            watch.detail(_size(len(packed)))
+        with watch.step("serve"):
+            watch.detail(f"v{function.version}" if function.version is not None else "")
+            watch.untimed()
         if folder.sdk and store_key:
-            self._key()
-            names = self.secrets.put(function.name, {KEY_SECRET: self.__value or ""})
-            function = dataclasses.replace(function, secrets=names)
+            with watch.step("key"):
+                self._key()
+                names = self.secrets.put(function.name, {KEY_SECRET: self.__value or ""})
+                function = dataclasses.replace(function, secrets=names)
+                watch.detail(f"{KEY_SECRET}, for ctx.technas")        # the name, never the value
         return function, folder.sdk
 
     def list(self) -> List[Function]:
