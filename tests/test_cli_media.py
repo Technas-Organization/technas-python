@@ -80,6 +80,14 @@ def _run(argv: List[str], *, terminal: bool = False, typed: str = "", **options:
     return code, stdout.getvalue(), stderr.getvalue(), seen
 
 
+@pytest.fixture(autouse=True)
+def a_plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The same machine everywhere: a CI variable, or NO_COLOR, would cut the colours of a test that plays a terminal.
+    for name in ("NO_COLOR", "FORCE_COLOR", "CI", "TECHNAS_PLAIN", "TECHNAS_SECRET", "TECHNAS_PAY_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+
 def _folder(tmp_path: Path, options: str = "", on_media: str = ON_MEDIA) -> Path:
     root = tmp_path / "bot"
     root.mkdir()
