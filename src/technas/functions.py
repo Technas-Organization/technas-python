@@ -297,9 +297,21 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
                                                 or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
         defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
+    elif manifest.get("fuseau") is not None:
+        from . import bot as _bot  # here: only a manifest that names a zone needs the list
+
+        unknown = _bot.unknown_timezone(manifest["fuseau"])
+        if unknown:
+            defects.append(f"`fuseau`: {unknown}")
     if manifest.get("langue") is not None and (not isinstance(manifest["langue"], str)
                                                 or not re.fullmatch(r"[a-z]{2}(-[A-Z]{2})?", manifest["langue"])):
         defects.append("`langue` is two letters (\"fr\", \"en\", \"pt\") or \"fr-FR\"")
+    elif manifest.get("langue") is not None:
+        from . import bot as _bot
+
+        unknown = _bot.unknown_language(manifest["langue"])
+        if unknown:
+            defects.append(f"`langue`: {unknown}")
     defects += [f"`{key}` is not a key of {MANIFEST}: remove it (the keys: {', '.join(_KNOWN_KEYS)})"
                 for key in sorted(str(k) for k in manifest if k not in _KNOWN_KEYS)]
     return defects
