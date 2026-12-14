@@ -379,7 +379,7 @@ handle = bot.handle
 ```python
 from technas.bot import Bot, Context, Message, Reply, Team
 
-bot = Bot("accueil", fallback="Un instant.", team=Team(email="equipe@exemple.com"))
+bot = Bot("accueil", fallback="Un instant.", team=Team(email="equipe@example.com"))
 
 
 @bot.on_message

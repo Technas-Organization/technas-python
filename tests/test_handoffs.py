@@ -48,7 +48,7 @@ def listen(turn: CallTurn, ctx: Context) -> Say:
 
 handle = bot.handle
 '''
-WITH_TEAM = {"imported": ", Team", "options": ', team=Team(email="equipe@exemple.com")'}
+WITH_TEAM = {"imported": ", Team", "options": ', team=Team(email="equipe@example.com")'}
 HINT = ("      handed to your team · in production the bot then stays silent for this person for 2 hours, or until: "
         "technas handback +22890000000")
 
@@ -103,15 +103,15 @@ def _folder(tmp_path: Path, team: bool = False) -> Path:
 # ── Team, and the manifest ───────────────────────────────────────────────────────────────────
 
 def test_a_team_is_one_address_checked_when_it_is_built():
-    team = Team(email="  equipe@exemple.com ")
-    assert team.email == "equipe@exemple.com" and team == Team(email="equipe@exemple.com") and team.to_wire() == {"email": "equipe@exemple.com"}
+    team = Team(email="  equipe@example.com ")
+    assert team.email == "equipe@example.com" and team == Team(email="equipe@example.com") and team.to_wire() == {"email": "equipe@example.com"}
     with pytest.raises(Exception):
-        team.email = "autre@exemple.com"                              # frozen
+        team.email = "autre@example.com"                              # frozen
     assert Team(email="a" * (MAX_TEAM_EMAIL - 6) + "@ex.co").email
     for wrong, said in (("", "is empty"), ("   ", "is empty"), ("equipe", "is ONE address"), ("equipe@exemple", "is ONE address"),
-                        ("a@exemple.com, b@exemple.com", "is ONE address"), ("Équipe <equipe@exemple.com>", "is ONE address"),
-                        ("a b@exemple.com", "is ONE address"), ("a" * 250 + "@ex.co", "254 at most"), (None, "is a text"),
-                        (["equipe@exemple.com"], "is a text")):
+                        ("a@example.com, b@example.com", "is ONE address"), ("Équipe <equipe@example.com>", "is ONE address"),
+                        ("a b@example.com", "is ONE address"), ("a" * 250 + "@ex.co", "254 at most"), (None, "is a text"),
+                        (["equipe@example.com"], "is a text")):
         with pytest.raises(BotError) as caught:
             Team(email=wrong)
         assert said in str(caught.value) and 'Team(email="team@example.com")' in str(caught.value) or "254" in str(caught.value), wrong
@@ -123,12 +123,12 @@ def test_the_bot_takes_a_team_or_nothing_and_the_manifest_carries_it():
         bot.on_message(lambda message, ctx: Reply.handoff("Un conseiller vous écrit."))
         return bot
 
-    with_team = declared(team=Team(email="equipe@exemple.com"))
-    assert with_team.team == Team(email="equipe@exemple.com") and with_team.manifest()["equipe"] == {"email": "equipe@exemple.com"}
+    with_team = declared(team=Team(email="equipe@example.com"))
+    assert with_team.team == Team(email="equipe@example.com") and with_team.manifest()["equipe"] == {"email": "equipe@example.com"}
     without = declared()
     assert without.team is None and "equipe" not in without.manifest()             # the manifest of 0.8.0, to the byte
     assert list(without.manifest()) == ["nom", "runtime", "evenements", "outils", "delai_s", "reseau", "fuseau", "langue"]
-    for wrong in ("equipe@exemple.com", {"email": "equipe@exemple.com"}, True):
+    for wrong in ("equipe@example.com", {"email": "equipe@example.com"}, True):
         with pytest.raises(BotError) as caught:
             Bot("accueil", team=wrong)
         assert 'team=Team(email="team@example.com")' in str(caught.value)
@@ -136,10 +136,10 @@ def test_the_bot_takes_a_team_or_nothing_and_the_manifest_carries_it():
 
 def test_the_manifest_read_from_a_folder_carries_the_team_and_a_wrong_one_is_a_defect(tmp_path):
     with_team, without = _folder(tmp_path, team=True), _folder(tmp_path)
-    assert read_manifest(with_team)["equipe"] == {"email": "equipe@exemple.com"} == check(with_team).manifest["equipe"]
+    assert read_manifest(with_team)["equipe"] == {"email": "equipe@example.com"} == check(with_team).manifest["equipe"]
     assert "equipe" not in read_manifest(without)
-    for wrong in ('"equipe@exemple.com"', '{"email": "equipe"}', '{"email": "a@exemple.com", "sms": "228"}', '{}',
-                  '{"email": "a@exemple.com, b@exemple.com"}', '{"email": "%s@ex.co"}' % ("a" * 250)):
+    for wrong in ('"equipe@example.com"', '{"email": "equipe"}', '{"email": "a@example.com", "sms": "228"}', '{}',
+                  '{"email": "a@example.com, b@example.com"}', '{"email": "%s@ex.co"}' % ("a" * 250)):
         (without / "technas.json").write_text('{"runtime": "python", "entree": "bot.py", "nom": "accueil", "equipe": %s}' % wrong,
                                               encoding="utf-8")
         (without / "bot.py").write_text("def handle(event, ctx):\n    return {}\n", encoding="utf-8")
@@ -153,7 +153,7 @@ def test_check_says_who_is_told_and_warns_in_yellow_when_nobody_is(tmp_path):
     with_team, without = _folder(tmp_path, team=True), _folder(tmp_path)
     code, out, err, seen = _run(["check", str(with_team)])
     assert (code, err, seen) == (0, "", [])
-    assert "  team      equipe@exemple.com (told by e-mail at each hand-off)" in out.splitlines()
+    assert "  team      equipe@example.com (told by e-mail at each hand-off)" in out.splitlines()
     rows = _run(["check", str(without)])[1].splitlines()
     assert "  team      none: nobody is told when the bot hands over" in rows
     assert rows.index("  team      none: nobody is told when the bot hands over") == rows.index("  fallback  Un instant.") + 2  # after calls
@@ -163,14 +163,14 @@ def test_check_says_who_is_told_and_warns_in_yellow_when_nobody_is(tmp_path):
     # --json: the manifest, and nothing about the team for a bot that declares none.
     data = json.loads(_run(["check", str(without), "--json"])[1])
     assert list(data) == ["ok", "manifest", "archive", "sdk", "warnings"] and "equipe" not in data["manifest"]
-    assert json.loads(_run(["check", str(with_team), "--json"])[1])["manifest"]["equipe"] == {"email": "equipe@exemple.com"}
+    assert json.loads(_run(["check", str(with_team), "--json"])[1])["manifest"]["equipe"] == {"email": "equipe@example.com"}
 
 
 def test_deploy_sends_the_team_and_shows_the_same_row(tmp_path):
     with_team, without = _folder(tmp_path, team=True), _folder(tmp_path)
     code, out, err, seen = _run(["deploy", str(with_team)])
-    assert (code, err) == (0, "") and json.loads(seen[0].content)["manifest"]["equipe"] == {"email": "equipe@exemple.com"}
-    assert "  team      equipe@exemple.com (told by e-mail at each hand-off)" in out.splitlines()
+    assert (code, err) == (0, "") and json.loads(seen[0].content)["manifest"]["equipe"] == {"email": "equipe@example.com"}
+    assert "  team      equipe@example.com (told by e-mail at each hand-off)" in out.splitlines()
     code, out, _, seen = _run(["deploy", str(without)])
     assert "equipe" not in json.loads(seen[0].content)["manifest"]
     assert "  team      none: nobody is told when the bot hands over" in out.splitlines()
@@ -443,10 +443,11 @@ def test_the_complete_models_declare_a_team_and_explain_the_hand_off(tmp_path):
     assert HINT in lines and "      no team declared: nobody is told" not in lines
     source = (node / "bot.mjs").read_text(encoding="utf-8")
     for said in ("Say, Team, Timezone", "// team: who is told when the bot hands a conversation over: an e-mail with the person's number and",
-                 '  team: new Team({ email: "equipe@example.com" }),', "stays silent for THIS person for 2 hours",
-                 "technas handback <number>"):
+                 '  team: new Team({ email: "equipe@example.com" }),', "answering THIS person for 2 hours",
+                 "technas handback <number>", "technas handoffs"):
         assert said in source, said
-    assert json.loads((node / "package.json").read_text(encoding="utf-8"))["dependencies"] == {"technas": "^0.9.0"}
+    assert json.loads((node / "package.json").read_text(encoding="utf-8"))["dependencies"] == {}            # as the node command writes it
+    assert "assert.equal(manifest.equipe.email, bot.team.email);" in (node / "bot.test.mjs").read_text(encoding="utf-8")
     # The simple model hands nothing over: nothing is added to it.
     simple = tmp_path / "simple"
     assert _run(["init", str(simple)])[0] == 0 and "Team" not in (simple / "bot.py").read_text(encoding="utf-8")

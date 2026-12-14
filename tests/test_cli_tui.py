@@ -561,7 +561,7 @@ def test_the_node_model_written_by_this_command_is_the_one_of_the_node_package(t
     tests = (root / "bot.test.mjs").read_text(encoding="utf-8")
     assert "bot.testCallSpeech(" in tests and "bot.testToolCall(" in tests and 'from "./bot.mjs"' in tests
     package = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    assert package["dependencies"] == {"technas": "^0.9.0"} and package["scripts"] == {"test": "node --test"}
+    assert package["dependencies"] == {} and package["scripts"] == {"test": "node --test"}
 
 
 def test_the_complete_model_is_several_files_and_they_travel_in_the_archive(tmp_path):

@@ -457,7 +457,7 @@ exactement :
 
 1. **La personne reçoit la phrase** du passage de main.
 2. **Votre équipe est prévenue par e-mail**, à l'adresse que le bot déclare :
-   `Bot(…, team=Team(email="equipe@exemple.com"))`. Le message donne le prénom et le numéro de la
+   `Bot(…, team=Team(email="equipe@example.com"))`. Le message donne le prénom et le numéro de la
    personne, ce qu'elle a écrit, un lien pour lui répondre sur WhatsApp, et comment rendre la main.
    30 messages par heure et par compte au plus. **Sans `team`, personne n'est prévenu** : les
    passages de main restent lisibles avec `technas handoffs`.
@@ -476,7 +476,7 @@ silence : seuls les messages écrits attendent votre équipe.
 from technas.bot import Bot, Team
 
 bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.",
-          team=Team(email="equipe@exemple.com"))     # une seule adresse ; une boîte partagée joint plusieurs personnes
+          team=Team(email="equipe@example.com"))     # une seule adresse ; une boîte partagée joint plusieurs personnes
 ```
 
 ```text
