@@ -652,6 +652,10 @@ def _pip_failure(output: str, what: str) -> str:
     return f"{what}: pip could not install the packages: {lines[-1] if lines else 'no reason given'}" + _PRIVATE_INDEX
 
 
+#: The thin packages `technas` depends on: pure python, they travel in the archive as they are on this machine.
+_OUR_PACKAGES = ("technas-pay", "technas-accounts")
+
+
 def _sdk_parts() -> Tuple[List[str], List[Path]]:
     """What ``Bot(…, sdk=True)`` adds to the archive besides ``technas`` itself: (the requirements to install as
     wheels for the server, the folders of our own pure packages, copied from this machine)."""
@@ -666,8 +670,8 @@ def _sdk_parts() -> Tuple[List[str], List[Path]]:
             name = re.match(r"[A-Za-z0-9_.\-]+", requirement)
             if name is None:
                 continue
-            if "@" in requirement.split(";")[0]:
-                # A package of ours, installed from its repository: pure python, copied as it is here.
+            if name.group(0).lower().replace("_", "-") in _OUR_PACKAGES or "@" in requirement.split(";")[0]:
+                # A package of ours (or one installed from a repository): pure python, copied as it is here.
                 if name.group(0) in seen:
                     continue
                 seen.add(name.group(0))

@@ -577,7 +577,7 @@ def test_upgrade_installs_the_latest_tag_with_the_python_that_runs_the_command(r
     code, out, err, _ = _run(["upgrade"])
     assert (code, err) == (0, "") and out.strip() == f"technas 99.1.0 is installed (you had {technas.__version__})."
     assert ran == [[sys.executable, "-m", "pip", "install", "--upgrade",
-                    "technas @ git+https://github.com/Technas-Organization/technas-python@v99.1.0"]]
+                    "technas==99.1.0"]]
     monkeypatch.setattr(_update.subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 1, "", "ERROR: no git\n"))
     code, out, err, _ = _run(["upgrade"])
     assert code == 1 and out == "" and "error: upgrade_failed:" in err and "no git" in err and "pip install --upgrade" in err

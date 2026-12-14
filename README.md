@@ -44,10 +44,25 @@ alone never loads the payment code).
 ## Install
 
 ```bash
-pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.7.0"
+pip install technas
 ```
 
-Python 3.9+. Your secret comes from the [console](https://console.technas.fr) (**Developers ›
+Python 3.9+. This brings the library and the `technas` command. If you only want the command, any
+of these works too:
+
+```bash
+brew install technas-organization/tap/technas     # macOS and Linux, with Homebrew
+pipx install technas                              # its own virtualenv
+curl -fsSL https://raw.githubusercontent.com/Technas-Organization/technas-python/main/install.sh | sh
+npm install -g technas                            # the same command, from the Node package
+```
+
+The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
+virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
+you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.7.0"`).
+
+Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
 Put it in `TECHNAS_SECRET`.
 

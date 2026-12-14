@@ -897,7 +897,7 @@ def _upgrade(args: argparse.Namespace, out: _Out) -> int:
     if found is None:
         return out.fail("update_check", "The latest version could not be read from GitHub.",
                         fix="Check your connection and run the same command again. By hand: pip install --upgrade "
-                            f"\"technas @ git+https://github.com/{_update.REPOSITORY}@vX.Y.Z\".")
+                            "technas.")
     current = _update.parse(__version__)
     newer = current is None or found > current
     result = {"current": __version__, "latest": _update.show(found), "update_available": newer, "upgraded": False}

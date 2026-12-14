@@ -50,8 +50,8 @@ UPDATE = {
             "--json, never when standard error is not a terminal, never for mcp and guide, never when "
             "TECHNAS_NO_UPDATE_CHECK=1 or CI is set. The look is one GET on the public tags of the repository: nothing "
             "about you is sent, and a failure is silent. `technas upgrade` installs the latest version with the Python "
-            "that runs the command (pip install --upgrade \"technas @ git+https://github.com/Technas-Organization/"
-            "technas-python@vX.Y.Z\"); `technas upgrade --check` only says whether there is one.",
+            "that runs the command (pip install --upgrade technas==X.Y.Z, from PyPI)"
+            "; `technas upgrade --check` only says whether there is one.",
 }
 
 #: What a newcomer must know before writing: the name, the timeout, constants, several messages, several files.
