@@ -519,6 +519,11 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
                                   if kept else "memory of the conversation: forgotten"))
     if not run.ok:
         more.append(f"{out.style.bold('fix:')} read the last line above, correct the code, run the same command again.")
+    if event.get("type") in _CALL_PLAYED and not out.as_json and not getattr(args, "raw", False):
+        try:
+            more += _calls_here(out.style, _functions.read_manifest(root), args.directory)
+        except FunctionsError:
+            pass                                             # a folder that does not load already said so above
     # Read only when the bot hands over: whether it declares who is told.
     return _show_run(out, args, event, run, "local", more, lambda: bool(_functions.read_manifest(root).get("equipe")))
 
@@ -613,7 +618,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                         fix=f"Serve it here: technas run {args.directory} --web")
     out.show("\n".join([style.state(style.bold("Technas chat"), style.bold(manifest["nom"]), "on this machine, nothing is sent"),
                         style.dim("Write a message and press enter. /media FILE sends a file, /reset forgets the memory, "
-                                  "Ctrl-C leaves."), "", ""]))
+                                  "Ctrl-C leaves."), *_calls_here(style, manifest, args.directory), "", ""]))
     state: Dict[str, Any] = _memory(root).get(sender) or {}
     live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
@@ -805,6 +810,38 @@ def _team_row(style: _tui.Style, manifest: Mapping[str, Any]) -> Tuple[str, str]
             else style.yellow("none: nobody is told when the bot hands over"))
 
 
+def _by_ai(manifest: Mapping[str, Any]) -> bool:
+    """True when our AI answers the voice calls of this bot (Bot(…, calls=Calls.AI))."""
+    calls = manifest.get("appels")
+    return isinstance(calls, Mapping) and calls.get("mode") == "ia"
+
+
+def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """The row of check and deploy that says who answers the phone. No row when the bot takes no call."""
+    if _by_ai(manifest):
+        tools = len(manifest.get("outils") or [])
+        carried = ([f"your {tools} tool{'' if tools == 1 else 's'}"] if tools else []) \
+            + (["your instructions"] if manifest.get("consignes") else [])
+        return [("calls", "our AI answers the phone with " + " and ".join(carried))]
+    if "call.speech" in (manifest.get("evenements") or []):
+        return [("calls", "your code answers each turn (on_call_speech)")]
+    return []
+
+
+def _calls_here(style: _tui.Style, manifest: Mapping[str, Any], directory: Any) -> List[str]:
+    """One dim line for a bot whose calls are answered by our AI: what can be played on this machine."""
+    if not _by_ai(manifest):
+        return []
+    first = next((tool.get("nom") for tool in manifest.get("outils") or [] if isinstance(tool, Mapping)), None)
+    played = (f"here a tool is played alone (technas run {directory} --tool {first}), the voice itself is not simulated"
+              if first else "the voice itself is not simulated here")
+    return [style.dim(f"calls: our AI answers the phone with the tools and the instructions of this bot; {played}")]
+
+
+#: What `technas run` plays that has to do with a call led by our AI: the line of _calls_here is said then.
+_CALL_PLAYED = ("connector.tool", "ai.tool_call") + CALL_EVENTS
+
+
 def _check(args: argparse.Namespace, out: _Out) -> int:
     style = out.style
     watch = _watch(out, args.directory)
@@ -815,17 +852,16 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
         return _check_web(args, out, found)
     tools = [f"{tool['nom']}({', '.join((tool.get('parametres') or {}).get('properties') or {})})"
              for tool in manifest.get("outils") or []]
-    calls = [event for event in manifest.get("evenements") or [] if event in CALL_EVENTS]
     steps = [event for event in manifest.get("evenements") or [] if event.startswith("ai.")]
     rows = [("runtime", f"{manifest['runtime']} ({manifest['entree']})"),
-            ("events", ", ".join(manifest.get("evenements") or ["whatsapp.message"])),
+            ("events", ", ".join(manifest.get("evenements") or (["none: no function of this code is called"]
+                                                                if _by_ai(manifest) else ["whatsapp.message"]))),
             ("tools", ", ".join(tools) or "none"),
             ("timeout", f"{manifest.get('delai_s', 3):g} s"),
             ("network", ", ".join(manifest.get("reseau") or []) or "no host named"),
             ("clock", f"{manifest.get('fuseau') or 'the time zone of each number'}, language {manifest.get('langue') or 'not set'}"),
             ("fallback", manifest.get("repli") or "the default sentence of Technas"),
-            *([("calls", ("your greeting" if "call.start" in calls else "the greeting of Technas") + ", then your code answers "
-                "each turn (voice calls are opened account by account by Technas)")] if calls else []),
+            *_calls_row(manifest),
             *([("ai", "your code steps in: " + ", ".join(event[len("ai."):] for event in steps))] if steps else []),
             *([("instructions", "yes")] if manifest.get("consignes") else []),
             *([("media", f"received (kept {MEDIA_KEPT_HOURS} h, link valid {MEDIA_LINK_MINUTES} min)")]
@@ -980,6 +1016,7 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         out.say("\n".join(lines), fn)
         return 0
     if watch.manifest is not None:
+        rows += _calls_row(watch.manifest)                   # from the folder too: who answers the phone
         rows.append(_team_row(style, watch.manifest))        # from the folder: Technas never gives the address back
     lines = ["", f"{style.done()} Deployed {deployed}"] + (_tui.table(style, rows) if rows else [])
     if sdk and KEY_SECRET in fn.secrets:

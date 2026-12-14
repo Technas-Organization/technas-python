@@ -613,6 +613,45 @@ Ce qui est vrai aujourd'hui, dit simplement :
   refusé aussi : personne ne répondrait.
 - Technas termine un appel qui dure trop longtemps, avec la raison `limit`.
 
+**Deux façons de répondre au téléphone.** Le bot ci-dessus répond à chaque tour dans son propre code
+(`@bot.on_call_speech`) : c'est `calls=Calls.CODE`, et ce que fait un bot qui n'écrit rien.
+Choisissez-le quand l'appel suit un chemin que vous écrivez : un menu, un numéro à lire, un script.
+`Bot("accueil", calls=Calls.AI)` laisse notre IA mener l'appel : elle parle avec la personne et
+appelle les outils du bot, ceux-là mêmes déclarés avec `@bot.tool`. Les outils se déclarent une seule
+fois, pour l'écrit et pour la voix. Choisissez-le quand les personnes posent des questions ouvertes
+auxquelles vos outils et vos consignes répondent.
+
+```python
+from technas.bot import Bot, Calls
+
+bot = Bot("accueil", calls=Calls.AI, timeout=5, fallback="Un instant, je vous passe quelqu'un.")
+bot.instructions("Vouvoie toujours. Les retours se font sous 14 jours.")
+
+@bot.tool
+def etat_commande(numero: str) -> dict:
+    """L'état d'une commande, par son numéro.
+
+    numero: Le numéro de la commande
+    """
+    return {"numero": numero, "etat": "en préparation"}
+
+handle = bot.handle
+```
+
+Avec `Calls.AI` :
+
+- Le bot a au moins un outil ou `bot.instructions(…)`, 5 outils au plus (la voix n'en porte pas
+  davantage pendant un appel) et pas de `@bot.on_call_speech` : c'est notre IA qui répond.
+  `technas check` refuse chacun des trois cas. `@bot.on_call_start` (votre accueil) et
+  `@bot.on_call_end` restent facultatifs.
+- Vos consignes sont AJOUTÉES à celles de Technas, jamais à leur place, comme à l'écrit.
+- `@bot.on_tool_call` garde chaque outil comme à l'écrit ; pendant un appel `call.text` est vide.
+- Les liens d'un `ToolResult` partent sur WhatsApp pendant l'appel.
+- Notre IA passe d'elle-même la personne à votre équipe quand elle ne peut pas aider. 40 appels
+  d'outil par appel au plus.
+- Sur votre machine un outil se joue comme toujours (`technas run . --tool etat_commande --arg numero=42`,
+  `bot.test_tool(…)`). La voix elle-même n'est pas simulée.
+
 Quand le bot échoue pendant un appel, c'est Technas qui décide, jamais l'appelant :
 
 | Ce qui échoue | Ce que reçoit l'appelant |

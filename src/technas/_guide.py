@@ -279,6 +279,22 @@ CALLS = {
     "status": "Voice calls are opened account by account by Technas. Until yours is open, no call reaches the bot: "
               "write and try the handlers with bot.test_call_…, `technas run --call-speech` and `technas invoke`, "
               "then ask Technas to open calls on your number.",
+    "modes": {
+        "Calls.CODE": "Bot(\"accueil\", calls=Calls.CODE), or nothing written: your code answers each turn, in "
+                      "@bot.on_call_speech. Choose it when the call follows a path you write: a menu, a number to read "
+                      "out, a script.",
+        "Calls.AI": "Bot(\"accueil\", calls=Calls.AI): our AI leads the call. It talks with the caller and calls the tools "
+                    "of the bot, the very ones declared with @bot.tool: tools are declared once, for writing and for the "
+                    "voice. Choose it when callers ask open questions that your tools and your instructions answer. The "
+                    f"bot has at least one tool or bot.instructions(…), {_bot.MAX_CALL_TOOLS} tools at most (the voice "
+                    "carries no more during a call) and no @bot.on_call_speech; @bot.on_call_start and @bot.on_call_end "
+                    "stay optional. Your instructions are ADDED to those of Technas, never in their place. "
+                    "@bot.on_tool_call guards each tool as in writing (call.text is empty during a call). The links of a "
+                    "ToolResult leave on WhatsApp during the call. Our AI hands the caller over to your team by itself "
+                    f"when it cannot help. {_bot.MAX_CALL_TOOL_CALLS} tool calls per call at most.",
+        "local": "On your machine a tool is played as always (technas run . --tool NAME --arg key=value, "
+                 "bot.test_tool(…)). The voice itself is not simulated.",
+    },
     "handlers": [
         {"decorator": "@bot.on_call_start", "receives": "a CallStart", "returns": "a Say or a str",
          "note": f"The greeting: one sentence of {_bot.MIN_GREETING} to {_bot.MAX_GREETING} characters. Optional: without "
@@ -299,7 +315,8 @@ CALLS = {
         "There is no silence event during a call. A long silence ends the call, and arrives in @bot.on_call_end with "
         "the reason \"silence\".",
         "One bot per account answers calls: a second bot with a call handler is refused at deploy.",
-        "@bot.on_call_start or @bot.on_call_end without @bot.on_call_speech is refused: nobody would answer the caller.",
+        "@bot.on_call_start or @bot.on_call_end without @bot.on_call_speech is refused: nobody would answer the caller "
+        "(except with calls=Calls.AI: our AI answers).",
         "ctx.state is the same memory as for written messages (same person, same 4,096 bytes, one day). A call opens "
         "the 24 hours in which the bot may write to the caller on WhatsApp.",
         "Technas ends a call that lasts too long, with the reason \"limit\".",
@@ -640,6 +657,10 @@ def limits() -> List[Dict[str, Any]]:
          "text": "The longest timeout of a bot that has tools."},
         {"name": "timeout_with_calls_or_ai", "value": b.MAX_HOOK_TIMEOUT, "unit": "seconds",
          "text": "The longest timeout of a bot that answers calls or steps into the AI."},
+        {"name": "call_tools", "value": b.MAX_CALL_TOOLS, "unit": "per bot",
+         "text": f"With calls=Calls.AI: {b.MAX_CALL_TOOLS} tools at most, the voice carries no more during a call."},
+        {"name": "call_tool_calls", "value": b.MAX_CALL_TOOL_CALLS, "unit": "per call",
+         "text": f"With calls=Calls.AI: {b.MAX_CALL_TOOL_CALLS} tool calls during one call at most."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},
@@ -927,6 +948,7 @@ def text(parser: argparse.ArgumentParser) -> str:
     calls = guide["calls"]
     out += [calls["summary"], calls["status"], "", *("    " + line for line in calls["example"].splitlines()), ""]
     out += [f"  {h['decorator']} receives {h['receives']}, returns {h['returns']}. {h['note']}" for h in calls["handlers"]]
+    out += ["", "Who answers the phone:"] + [f"- {text}" for text in calls["modes"].values()]
     out += ["", "What is true today:"] + [f"- {line}" for line in calls["honest"]]
     out.append("Why a call ended (call.reason): " + "; ".join(f"{k} ({v})" for k, v in calls["reasons"].items()) + ".")
     out += ["", "When the bot fails during a call (Technas decides, never the caller):"]

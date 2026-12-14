@@ -594,8 +594,47 @@ What is true today, said plainly:
   call, and `@bot.on_call_end` receives the reason `silence`.
 - **One bot per account answers calls.** A second bot with a call handler is refused at deploy.
   `@bot.on_call_start` or `@bot.on_call_end` without `@bot.on_call_speech` is refused too: nobody
-  would answer the caller.
+  would answer the caller (except with `calls=Calls.AI`, below).
 - Technas ends a call that lasts too long, with the reason `limit`.
+
+**Two ways to answer the phone.** The bot above answers each turn in its own code
+(`@bot.on_call_speech`): that is `calls=Calls.CODE`, and what a bot does when it writes nothing.
+Choose it when the call follows a path you write: a menu, a number to read out, a script.
+`Bot("accueil", calls=Calls.AI)` lets our AI lead the call: it talks with the caller and calls the
+tools of the bot, the very ones declared with `@bot.tool`. Tools are declared once, for writing and
+for the voice. Choose it when callers ask open questions that your tools and your instructions
+answer.
+
+```python
+from technas.bot import Bot, Calls
+
+bot = Bot("accueil", calls=Calls.AI, timeout=5, fallback="Un instant, je vous passe quelqu'un.")
+bot.instructions("Vouvoie toujours. Les retours se font sous 14 jours.")
+
+@bot.tool
+def etat_commande(numero: str) -> dict:
+    """L'état d'une commande, par son numéro.
+
+    numero: Le numéro de la commande
+    """
+    return {"numero": numero, "etat": "en préparation"}
+
+handle = bot.handle
+```
+
+With `Calls.AI`:
+
+- The bot has at least one tool or `bot.instructions(…)`, 5 tools at most (the voice carries no
+  more during a call) and no `@bot.on_call_speech`: our AI answers the caller. `technas check`
+  refuses each of the three. `@bot.on_call_start` (your greeting) and `@bot.on_call_end` stay
+  optional.
+- Your instructions are ADDED to those of Technas, never in their place, as in writing.
+- `@bot.on_tool_call` guards each tool as in writing; during a call `call.text` is empty.
+- The links of a `ToolResult` leave on WhatsApp during the call.
+- Our AI hands the caller over to your team by itself when it cannot help. 40 tool calls per call
+  at most.
+- On your machine a tool is played as always (`technas run . --tool etat_commande --arg numero=42`,
+  `bot.test_tool(…)`). The voice itself is not simulated.
 
 When the bot fails during a call, Technas decides, never the caller:
 

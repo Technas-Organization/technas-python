@@ -531,7 +531,7 @@ def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp
     # In Bot(…) every parameter has its comment, the name first.
     call = source[source.index("bot = Bot("):source.index("\n)\n", source.index("bot = Bot("))]
     commented = re.findall(r"    # (\w+): ", call)
-    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk", "media", "team"]
+    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk", "media", "calls", "team"]
     assert "you create ANOTHER bot: the old one stays online, with its\n    # secrets and its memory." in call
     assert "The people who write to the bot never see" in call and f'"fonction": "{NAME}"' in call
     for sentence in ("how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person",

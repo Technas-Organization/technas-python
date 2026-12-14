@@ -409,7 +409,7 @@ def test_check_shows_the_calls_the_instructions_and_the_events(tmp_path):
     assert "call.start, call.speech, call.end, ai.before_reply, ai.tool_call, ai.after_reply, ai.unknown" in out
     # 0.7.0 on the rendering of 0.6.1: three more rows in the table, and never the text of the instructions.
     rows = out.splitlines()
-    assert "  calls        your greeting, then your code answers each turn (voice calls are opened account by account by Technas)" in rows
+    assert "  calls        your code answers each turn (on_call_speech)" in rows
     assert "  ai           your code steps in: before_reply, tool_call, after_reply, unknown" in rows
     assert "  instructions yes" in rows and "Vouvoie" not in out
     assert rows.index("  instructions yes") == rows.index("  fallback     Un instant, je vous passe quelqu'un.") + 3
@@ -431,7 +431,7 @@ def test_check_shows_the_calls_the_instructions_and_the_events(tmp_path):
     (silent / "bot.py").write_text("from technas.bot import Bot\nbot = Bot('sans_accueil')\n"
                                    "bot.on_call_speech(lambda turn: 'Oui.')\nhandle = bot.handle\n", encoding="utf-8")
     out = _run(["check", str(silent)])[1]
-    assert "  calls     the greeting of Technas, then your code answers each turn" in out and "  ai " not in out
+    assert "  calls     your code answers each turn (on_call_speech)" in out and "  ai " not in out
 
 
 @pytest.mark.parametrize("source, said", [

@@ -90,6 +90,10 @@ MAX_WEB_ROUTES, MAX_WEB_ORIGINS, MAX_WEB_PATH, MAX_WEB_BODY_BYTES = 20, 5, 200, 
 MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 30
 #: With tools (``outils``), calls (``call.*``) or steps into the AI (``ai.*``), a run has 6 seconds at most.
 MAX_TOOL_TIMEOUT_S = 6
+#: Who answers a voice call (``"appels": {"mode": …}``): our AI with the tools of the bot, or its code.
+CALL_MODES = ("code", "ia")
+#: In mode ``ia``: the tools the voice carries during a call.
+MAX_CALL_TOOLS = 5
 #: Characters of ``consignes`` (``bot.instructions(…)``).
 MAX_INSTRUCTIONS = 2000
 #: Characters of the id of a message quoted (`reply_to`, and what `Reply.quote` sends).
@@ -423,7 +427,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias", "equipe", "web")
+               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -435,6 +439,32 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if not isinstance(nom, str) or not _NAME_RE.fullmatch(nom):
         defects.append("`nom` is required: a lowercase letter, then 1 to 31 lowercase letters, digits or underscores")
     defects += _file_defects(manifest)
+    by_ai = False
+    if "appels" in manifest:
+        calls = manifest["appels"]
+        if not isinstance(calls, dict) or set(calls) != {"mode"} or calls.get("mode") not in CALL_MODES:
+            defects.append("`appels` is {\"mode\": \"ia\"} (our AI answers the phone with your tools and your "
+                           "instructions: Bot(…, calls=Calls.AI)) or {\"mode\": \"code\"} (your code answers each turn, "
+                           "by call.speech)")
+            wrong_calls = True
+        else:
+            wrong_calls = False
+            by_ai = calls["mode"] == "ia"
+    else:
+        wrong_calls = False
+    if by_ai:
+        declared = manifest.get("evenements")
+        if isinstance(declared, list) and "call.speech" in declared:
+            defects.append("`appels` is in mode \"ia\" and `evenements` lists \"call.speech\": our AI answers the "
+                           "caller. Remove @bot.on_call_speech, or write calls=Calls.CODE")
+        tools = manifest.get("outils")
+        instructions = manifest.get("consignes")
+        if not tools and not (isinstance(instructions, str) and instructions.strip()):
+            defects.append("`appels` is in mode \"ia\" with neither a tool nor instructions: our AI would have nothing "
+                           "to say on the phone. Add @bot.tool above a function, or bot.instructions(\"…\")")
+        if isinstance(tools, list) and len(tools) > MAX_CALL_TOOLS:
+            defects.append(f"`appels` is in mode \"ia\" with {len(tools)} tools: {MAX_CALL_TOOLS} at most, because the "
+                           f"voice carries no more during a call. Keep {MAX_CALL_TOOLS}, or put the others in a second bot")
     if "evenements" in manifest:
         events = manifest["evenements"]
         if events == [WEB_EVENT]:
@@ -442,7 +472,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
-        elif "call.speech" not in events and ("call.start" in events or "call.end" in events):
+        elif not by_ai and not wrong_calls and "call.speech" not in events and ("call.start" in events or "call.end" in events):
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
     defects += _web_defects(manifest)
@@ -1309,6 +1339,10 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
                              if "web" in manifest else
                              "this folder holds a bot, not a web app: play it with a message, e.g. message_event(\"42\") "
                              "(technas run . --message \"42\")")
+    if event["type"] == "call.speech" and (manifest.get("appels") or {}).get("mode") == "ia":
+        raise FunctionsError("invalid_request", "this bot has calls=Calls.AI: our AI answers the caller, so there is no "
+                                                "turn of a call to play in this code. Play a tool instead: technas run . "
+                                                "--tool NAME --arg key=value (the voice itself is not simulated)")
     if event["type"] not in manifest.get("evenements", ["whatsapp.message"]):
         raise FunctionsError("invalid_request", f"this bot does not receive {event['type']}: "
                                                 f"add {_DECORATORS[event['type']]} above a function")

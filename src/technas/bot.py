@@ -76,7 +76,7 @@ __all__ = [
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
-    "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS",
+    "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS", "Calls", "MAX_CALL_TOOLS", "MAX_CALL_TOOL_CALLS",
 ]
 
 # ── The limits of the platform, checked here before anything is sent ─────────────────────────
@@ -128,6 +128,9 @@ MAX_DENY_REASON = 300
 MAX_INSTRUCTIONS = 2000
 #: Seconds a run may take once the bot answers calls or steps into the AI: nobody waits longer.
 MAX_HOOK_TIMEOUT = 6
+#: With ``Bot(…, calls=Calls.AI)``: the tools the voice carries during a call, and the tool calls of one call.
+MAX_CALL_TOOLS = 5
+MAX_CALL_TOOL_CALLS = 40
 #: Images, documents, audios and videos in one reply (they count among its actions).
 MAX_ATTACHMENTS = 3
 #: Characters of the caption under an image, a video or a document.
@@ -331,6 +334,19 @@ class Channel(_Constant):
     """
 
     WHATSAPP = "whatsapp"
+
+
+class Calls(_Constant):
+    """Who answers a voice call placed to the number: ``Bot("accueil", calls=Calls.AI)``.
+
+    The tools are declared once, with ``@bot.tool``: the same ones answer in writing and on the phone.
+    """
+
+    #: Our AI answers the caller, with the tools (``@bot.tool``) and the instructions (``bot.instructions``)
+    #: of this bot. ``@bot.on_tool_call`` guards each tool as in writing. No ``@bot.on_call_speech``.
+    AI = "ia"
+    #: Your code answers each turn, in ``@bot.on_call_speech``. What a bot with that function does anyway.
+    CODE = "code"
 
 
 class MediaKind(_Constant):
@@ -2784,6 +2800,9 @@ class Bot:
     ``team=Team(email="…")``: who is told, by e-mail, each time the bot hands a conversation over
     (``Reply.handoff``, ``Say(…).handoff()``, or the Technas AI that does not know). Without it, nobody
     is told: the hand-offs are still listed by ``technas handoffs``.
+    ``calls=Calls.AI``: our AI answers the voice calls, with the tools and the instructions of this bot (5
+    tools at most, at least one tool or instructions, no ``@bot.on_call_speech``). ``Calls.CODE``, or
+    nothing: your code answers each turn, when it has ``@bot.on_call_speech``.
 
     End the file with ``handle = bot.handle``: that is what Technas calls.
     """
@@ -2795,7 +2814,7 @@ class Bot:
                  timezone: Union[Timezone, tzinfo, str, None] = Timezone.AFRICA_LOME,
                  language: Union[Language, str, None] = Language.FR,
                  network: Iterable[str] = (), sdk: bool = False, media: bool = False,
-                 team: Optional[Team] = None) -> None:
+                 team: Optional[Team] = None, calls: Optional[Calls] = None) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -2830,6 +2849,11 @@ class Bot:
         if team is not None and not isinstance(team, Team):
             raise BotError(f"team is a Team (got a {_kind(team)}): write team=Team(email=\"team@example.com\").")
         self._team = team
+        if calls is not None and not isinstance(calls, Calls):
+            raise BotError(f"calls is a constant of Calls (got {calls!r}): write calls=Calls.AI (our AI answers the phone "
+                           "with the tools and the instructions of this bot) or calls=Calls.CODE (your code answers each "
+                           "turn, in @bot.on_call_speech).")
+        self._calls = calls
         self._on_message: Optional[Tuple[_Handler, bool]] = None
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
@@ -2880,6 +2904,14 @@ class Bot:
         return self._team
 
     @property
+    def calls(self) -> Optional[Calls]:
+        """Who answers a voice call: ``Calls.AI`` (``Bot(…, calls=Calls.AI)``), ``Calls.CODE`` (the bot has
+        ``@bot.on_call_speech``), or ``None`` when the bot takes no call."""
+        if self._calls is Calls.AI:
+            return Calls.AI
+        return Calls.CODE if _CALL_SPEECH in self._hooks else None
+
+    @property
     def tools(self) -> Tuple[Tool, ...]:
         """The tools declared with ``@bot.tool``, in order."""
         return tuple(self._tools.values())
@@ -2902,6 +2934,9 @@ class Bot:
         if event in self._hooks:
             raise BotError(f"A bot has ONE @bot.{decorator} (already `{self._hooks[event][0].__name__}`): "
                            "branch inside it.")
+        if event == _CALL_SPEECH and self._calls is Calls.AI:
+            raise BotError(f"The bot {self._name!r} has calls=Calls.AI and @bot.on_call_speech: in that mode our AI "
+                           "answers the caller, and this function would never run. Remove it, or write calls=Calls.CODE.")
         if self._timeout > MAX_HOOK_TIMEOUT:
             raise BotError(f"The bot {self._name!r} has timeout={self._timeout:g} and @bot.{decorator}: a bot that "
                            f"answers calls or steps into the AI has {MAX_HOOK_TIMEOUT} seconds at most, because a person "
@@ -2920,7 +2955,7 @@ class Bot:
                 return Say("Bonjour, ici la boutique. Je vous écoute.")
 
         3 to 400 characters, one sentence only (no ``.hangup()``, no message). Without this handler the
-        greeting is the default one of Technas. Needs ``@bot.on_call_speech``.
+        greeting is the default one of Technas. Needs ``@bot.on_call_speech``, or ``Bot(…, calls=Calls.AI)``.
         """
         return self._declare(_CALL_START, function)
 
@@ -2947,7 +2982,7 @@ class Bot:
 
         Return ``None``, or a ``Reply`` of 3 texts and links at most, sent to the caller on WhatsApp.
         A long silence ends the call and arrives here, with the reason ``"silence"``.
-        Needs ``@bot.on_call_speech``.
+        Needs ``@bot.on_call_speech``, or ``Bot(…, calls=Calls.AI)``.
         """
         return self._declare(_CALL_END, function)
 
@@ -3091,13 +3126,21 @@ class Bot:
         events = ([_EVENT_MESSAGE] if self._on_message or self._on_choice or self._on_media else []) \
             + ([_EVENT_TOOL] if self._tools else [])
         events += [event for event in _HOOKS if event in self._hooks]
-        if not events:
+        by_ai = self._calls is Calls.AI
+        if by_ai and not self._tools and not self._instructions:
+            raise BotError(f"The bot {self._name!r} has calls=Calls.AI and neither a tool nor instructions: our AI would "
+                           "have nothing to say on the phone. Add @bot.tool above a function, or bot.instructions(\"…\").")
+        if by_ai and len(self._tools) > MAX_CALL_TOOLS:
+            raise BotError(f"The bot {self._name!r} has calls=Calls.AI and {len(self._tools)} tools: {MAX_CALL_TOOLS} at "
+                           f"most, because the voice carries no more during a call. Keep {MAX_CALL_TOOLS}, or put the "
+                           "others in a second bot.")
+        if not events and not by_ai:
             raise BotError(f"The bot {self._name!r} does nothing yet: add @bot.on_message (it answers messages), "
                            "@bot.on_media (it answers a photo, a voice note, a document), "
                            "@bot.tool (the AI calls it), @bot.on_call_speech (it answers calls) or @bot.before_reply "
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
-        if _CALL_SPEECH not in self._hooks:
+        if _CALL_SPEECH not in self._hooks and not by_ai:
             alone = next((event for event in (_CALL_START, _CALL_END) if event in self._hooks), None)
             if alone:
                 raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
@@ -3105,6 +3148,8 @@ class Bot:
         manifest: Dict[str, Any] = {"nom": self._name, "runtime": "python", "evenements": events,
                                     "outils": [tool.to_wire() for tool in self._tools.values()],
                                     "delai_s": self._timeout, "reseau": list(self._network)}
+        if not events:
+            del manifest["evenements"]     # calls=Calls.AI with instructions only: no function of this code is called
         if self._fallback:
             manifest["repli"] = self._fallback
         if self._timezone:
@@ -3117,6 +3162,8 @@ class Bot:
             manifest["medias"] = True      # Technas then keeps the files people send, and hands them over
         if self._team is not None:
             manifest["equipe"] = self._team.to_wire()      # who is told by e-mail at each hand-off
+        if by_ai:
+            manifest["appels"] = {"mode": Calls.AI.value}  # Calls.CODE writes nothing: what a bot always did
         return manifest
 
     # ── Running ──────────────────────────────────────────────────────────────────────────────
@@ -3167,6 +3214,10 @@ class Bot:
 
     def _play(self, event: str, subject: Any, context: Context) -> Any:
         handler = self._hooks.get(event)
+        if handler is None and event == _CALL_SPEECH and self._calls is Calls.AI:
+            raise BotError(f"The bot {self._name!r} has calls=Calls.AI: our AI answers the caller, so there is no turn "
+                           "of a call to play in this code. Play a tool instead: bot.test_tool(\"…\"), or "
+                           "technas run . --tool NAME.")
         if handler is None:
             raise BotError(f"The bot {self._name!r} received {event} and has no @bot.{_HOOKS[event][0]}: add one.")
         function, takes_context = handler

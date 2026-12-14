@@ -121,6 +121,10 @@ bot = Bot(
     # media: nothing to write here. The files people send (photos, voice notes, documents) reach this
     # bot because it has a function under @bot.on_media, further down. Without one, Bot(…, media=True)
     # hands them to @bot.on_message instead, in message.media.
+    # calls: nothing to write here: this bot answers the phone in its own code (@bot.on_call_speech,
+    # further down). To let our AI lead the calls with the tools and the instructions of this bot
+    # instead, remove that function, import Calls from technas.bot and write:
+    # calls=Calls.AI,
     # team: who is told when the bot hands a conversation over: an e-mail with the person's number and
     # what they wrote. Write the address your team reads here (one address: a shared mailbox reaches
     # several people). Without team, nobody is told.
