@@ -1003,14 +1003,17 @@ class ToolCall:
     def replace(self, arguments: Optional[Mapping[str, Any]] = None, /, **named: Any) -> Decision:
         """Let the AI call the tool with other arguments.
 
-        ``call.replace(montant=50)`` changes ``montant`` and keeps the other arguments.
-        ``call.replace({"montant": 50})`` gives the whole set: an argument left out is gone.
+        What you give is laid OVER the arguments the AI chose: an argument you name is changed (or
+        added), every other one stays as the AI wrote it. Both ways of writing do the same:
+        ``call.replace(montant=50)`` and ``call.replace({"montant": 50})``. The second one takes a
+        name kept in a constant: ``call.replace({Argument.AMOUNT: 50})``. No argument is ever
+        removed; to stop the call, ``call.deny("…")``.
         """
         if arguments is None and not named:
             raise BotError("call.replace(…) needs what to change, e.g. call.replace(montant=50). To change "
                            "nothing: call.allow().")
-        base = _arguments(arguments, "The arguments of call.replace(…)") if arguments is not None else dict(self.arguments)
-        return Decision(_REPLACE, arguments={**base, **named})
+        given = _arguments(arguments, "The arguments of call.replace(…)") if arguments is not None else {}
+        return Decision(_REPLACE, arguments={**self.arguments, **given, **named})
 
     @staticmethod
     def decided(value: Any, call: "ToolCall") -> Decision:

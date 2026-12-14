@@ -410,7 +410,7 @@ def before(message: Message, ctx: Context) -> Optional[Reply]:            # avan
 def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:            # avant chaque outil que l'IA appelle
     if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
         return call.deny("Un remboursement de plus de 100 est fait par une personne.")
-    return call.allow()                                                    # ou call.replace(montant=50) ; None permet
+    return call.allow()                       # ou call.replace(montant=50) : les autres arguments restent ; None permet
 
 @bot.after_reply
 def sign(reply: AiReply, ctx: Context) -> Optional[str]:                  # avant l'envoi ; None : inchangée
@@ -426,7 +426,7 @@ handle = bot.handle
 | Fonction | Reçoit | Si elle rend `None` | Si elle rend quelque chose |
 |---|---|---|---|
 | `@bot.before_reply` | `Message` | L'IA répond | Un `Reply` ou un `str` : le bot répond, l'IA n'est pas appelée, aucun crédit IA n'est dépensé |
-| `@bot.on_tool_call` | `ToolCall` : `.tool`, `.arguments` (en lecture), `.text` (la question) | L'outil est appelé | `call.allow()` ; `call.deny("pourquoi")` : l'outil n'est pas appelé et l'IA lit la raison (300 signes au plus) ; `call.replace(montant=50)` : l'outil est appelé avec cet argument changé (`call.replace({…})` donne tous les arguments) |
+| `@bot.on_tool_call` | `ToolCall` : `.tool`, `.arguments` (en lecture), `.text` (la question) | L'outil est appelé | `call.allow()` ; `call.deny("pourquoi")` : l'outil n'est pas appelé et l'IA lit la raison (300 signes au plus) ; `call.replace(montant=50)` ou `call.replace({"montant": 50})` : les deux se posent par-dessus les arguments choisis par l'IA, l'outil est donc appelé avec cet argument changé et tous les autres tels que l'IA les a écrits |
 | `@bot.after_reply` | `AiReply` : `.text` (la réponse), `.question`, `.tools` (les outils appelés) | La réponse part telle quelle | Un `Reply` ou un `str` part à sa place |
 | `@bot.on_unknown` | `Message`, avec `.reason` : `unknown`, `unavailable`, `no_credits` ou `off` | Le renvoi à l'équipe de Technas part | Un `Reply` ou un `str` : le bot prend la suite |
 

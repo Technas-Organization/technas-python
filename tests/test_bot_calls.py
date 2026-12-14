@@ -283,9 +283,12 @@ def test_a_tool_call_is_allowed_denied_or_replaced():
     assert (denied.denied, denied.reason, denied.to_wire()) == (True, "Trop élevé.", {"decision": "refuser", "raison": "Trop élevé."})
     named = call.replace(montant=50)                               # the named argument changes, the others stay
     assert named.replaced and named.arguments == {"commande": "42", "montant": 50}
-    whole = call.replace({"montant": 50})                          # a dict is the whole set
-    assert whole.to_wire() == {"decision": "modifier", "arguments": {"montant": 50}}
-    assert call.replace({"montant": 50}, commande="43").arguments == {"montant": 50, "commande": "43"}
+    # Both ways of writing are laid over the arguments of the AI: nothing the AI chose is lost.
+    given = call.replace({"montant": 50})
+    assert given == named and given.to_wire() == {"decision": "modifier", "arguments": {"commande": "42", "montant": 50}}
+    assert call.replace({"motif": "geste"}).arguments == {"commande": "42", "montant": 150, "motif": "geste"}   # one more
+    assert call.replace({"montant": 50}, commande="43").arguments == {"commande": "43", "montant": 50}
+    assert call.replace({"montant": 50}, montant=20).arguments["montant"] == 20        # a named argument has the last word
     assert dict(call.arguments) == {"commande": "42", "montant": 150}              # the call itself never changes
 
 

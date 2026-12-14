@@ -403,7 +403,7 @@ def before(message: Message, ctx: Context) -> Optional[Reply]:            # befo
 def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:            # before each tool the AI calls
     if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
         return call.deny("Un remboursement de plus de 100 est fait par une personne.")
-    return call.allow()                                                    # or call.replace(montant=50); None allows
+    return call.allow()                              # or call.replace(montant=50): the other arguments stay; None allows
 
 @bot.after_reply
 def sign(reply: AiReply, ctx: Context) -> Optional[str]:                  # before the answer is sent; None: unchanged
@@ -419,7 +419,7 @@ handle = bot.handle
 | Handler | Receives | Returning `None` | Returning something |
 |---|---|---|---|
 | `@bot.before_reply` | `Message` | The AI answers | A `Reply` or a `str`: the bot answers, the AI is not called and no AI credit is spent |
-| `@bot.on_tool_call` | `ToolCall`: `.tool`, `.arguments` (read-only), `.text` (the question) | The tool is called | `call.allow()`; `call.deny("why")`: the tool is not called and the AI reads the reason (300 characters at most); `call.replace(montant=50)`: the tool is called with that argument changed (`call.replace({…})` gives the whole set) |
+| `@bot.on_tool_call` | `ToolCall`: `.tool`, `.arguments` (read-only), `.text` (the question) | The tool is called | `call.allow()`; `call.deny("why")`: the tool is not called and the AI reads the reason (300 characters at most); `call.replace(montant=50)` or `call.replace({"montant": 50})`: both are laid over the arguments the AI chose, so the tool is called with that argument changed and every other one as the AI wrote it |
 | `@bot.after_reply` | `AiReply`: `.text` (the answer), `.question`, `.tools` (the tools called) | The answer leaves unchanged | A `Reply` or a `str` is sent in its place |
 | `@bot.on_unknown` | `Message`, with `.reason`: `unknown`, `unavailable`, `no_credits` or `off` | The hand-over of Technas is sent | A `Reply` or a `str`: the bot takes over |
 

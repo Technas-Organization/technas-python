@@ -134,7 +134,7 @@ def before(message: Message, ctx: Context) -> Optional[Reply]:      # None: the 
 def guard(call: ToolCall, ctx: Context) -> Optional[Decision]:
     if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
         return call.deny("Un remboursement de plus de 100 est fait par une personne.")
-    return call.allow()                                             # or call.replace(montant=50); None allows
+    return call.allow()                  # or call.replace(montant=50): laid over what the AI chose; None allows
 
 @bot.after_reply
 def sign(reply: AiReply, ctx: Context) -> Optional[str]:            # None: sent unchanged
@@ -204,7 +204,9 @@ AI = {
          "returns": "call.allow(), call.deny(reason), call.replace(…) or None",
          "none": "the tool is called as the AI asked",
          "else": f"deny: the tool is not called and the AI reads the reason ({_bot.MAX_DENY_REASON} characters at most); "
-                 "replace: the tool is called with the arguments you give. call.tool is the name of your tool without "
+                 "replace: what you give is laid over the arguments the AI chose (an argument you name changes or is "
+                 "added, the others stay), written call.replace(montant=50) or call.replace({\"montant\": 50}): both do "
+                 "the same. call.tool is the name of your tool without "
                  "prefix (etat_commande), or the full name of a tool of a Technas connector (agenda__creer)"},
         {"decorator": "@bot.after_reply", "receives": "an AiReply", "returns": "a Reply, a str or None",
          "none": "the answer of the AI leaves unchanged", "else": "what you return is sent in its place"},

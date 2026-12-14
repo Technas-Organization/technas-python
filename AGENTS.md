@@ -417,7 +417,7 @@ def avant(message: Message, ctx: Context) -> Optional[Reply]:             # None
 def garder(call: ToolCall, ctx: Context) -> Optional[Decision]:           # avant chaque outil que l'IA appelle
     if call.tool == "rembourser" and call.arguments.get("montant", 0) > 100:
         return call.deny("Un remboursement de plus de 100 est fait par une personne.")
-    return call.allow()                                                    # ou call.replace(montant=50) ; None permet
+    return call.allow()                       # ou call.replace(montant=50) : les autres arguments restent ; None permet
 
 @bot.after_reply
 def relire(reply: AiReply, ctx: Context) -> Optional[str]:                # None : la réponse part telle quelle
@@ -433,7 +433,7 @@ handle = bot.handle
 Règles à tenir :
 
 - **`@bot.before_reply`** reçoit un `Message`. `None` : l'IA répond. Un `Reply` ou un `str` : le bot répond, l'IA n'est pas appelée, aucun crédit IA n'est dépensé.
-- **`@bot.on_tool_call`** reçoit un `ToolCall` (`.tool`, `.arguments` en lecture, `.text` : la question). Il rend `call.allow()` (ou `None`), `call.deny("raison")` (l'outil n'est pas appelé, l'IA lit la raison, 300 signes au plus) ou `call.replace(montant=50)` (l'outil est appelé avec cet argument changé ; `call.replace({…})` donne tous les arguments). `call.tool` est le nom de l'outil du bot sans préfixe (`etat_commande`), ou le nom complet d'un outil d'un connecteur de Technas (`agenda__creer`).
+- **`@bot.on_tool_call`** reçoit un `ToolCall` (`.tool`, `.arguments` en lecture, `.text` : la question). Il rend `call.allow()` (ou `None`), `call.deny("raison")` (l'outil n'est pas appelé, l'IA lit la raison, 300 signes au plus) ou `call.replace(montant=50)` (l'outil est appelé avec cet argument changé ; `call.replace({"montant": 50})` fait la même chose : les deux formes se posent PAR-DESSUS les arguments choisis par l'IA, aucun n'est retiré). `call.tool` est le nom de l'outil du bot sans préfixe (`etat_commande`), ou le nom complet d'un outil d'un connecteur de Technas (`agenda__creer`).
 - **`@bot.after_reply`** reçoit un `AiReply` (`.text` : la réponse de l'IA, `.question`, `.tools` : les outils appelés). `None` : inchangée. Un `Reply` ou un `str` : part à la place.
 - **`@bot.on_unknown`** reçoit un `Message` avec `.reason` (`unknown`, `unavailable`, `no_credits`, `off`). `None` : le renvoi à l'équipe de Technas part. Un `Reply` ou un `str` : le bot prend la suite.
 - Ce que rendent ces fonctions : 1 à 5 textes, liens et un passage de main. **Pas de choix.**
