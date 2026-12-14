@@ -321,9 +321,43 @@ def _given(arguments: Any) -> str:
     return ", ".join(f"{key}={_short(value, 40)}" for key, value in arguments.items()) if isinstance(arguments, dict) else ""
 
 
+def size(count: Any) -> str:
+    """The weight of a file: ``120.4 KB``, ``2.3 MB``."""
+    count = count if isinstance(count, (int, float)) and not isinstance(count, bool) else 0
+    return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
+
+
+def _degrees(value: Any) -> str:
+    """A latitude or a longitude, without the zeros at its end: ``6.13``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "?"
+    return f"{value:.6f}".rstrip("0").rstrip(".")
+
+
+def sent(style: Style, event: Mapping[str, Any]) -> str:
+    """What a person sends other than words, between brackets: ``[image photo.jpg · 120.4 KB]``,
+    ``[location 6.13, 1.22]``, or a file that did not reach the bot. Empty for a plain message."""
+    media, place = event.get("media"), event.get("location")
+    parts = []
+    if isinstance(media, Mapping):
+        named = " ".join(str(part) for part in (media.get("kind") or "file", media.get("name")) if part)
+        parts.append(f"[{style.state(named, size(media['size']) if media.get('size') else None)}]")
+    elif event.get("media_refused"):
+        parts.append(f"[{style.state('file refused', str(event['media_refused']))}]")
+    if isinstance(place, Mapping):
+        parts.append(f"[location {_degrees(place.get('latitude'))}, {_degrees(place.get('longitude'))}]")
+    return " ".join(parts)
+
+
+def _quoting(style: Style, quoted: Any, under: str) -> List[str]:
+    """``replying to <id>``, under the message that quotes another one."""
+    identifier = quoted.get("id") if isinstance(quoted, Mapping) else quoted
+    return [under + style.dim(f"replying to {identifier}")] if identifier else []
+
+
 def said(style: Style, event: Mapping[str, Any]) -> List[str]:
-    """What came in: a person who writes or picks a button, a caller, the AI that calls a tool or wrote
-    its answer. A call that starts shows nothing: the bot speaks first."""
+    """What came in: a person who writes, picks a button, sends a file or a place, a caller, the AI that
+    calls a tool or wrote its answer. A call that starts shows nothing: the bot speaks first."""
     kind = event.get("type")
     text = str(event.get("text") or "")
     who = str(event.get("name") or "Test")
@@ -343,7 +377,10 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
     if kind == "ai.unknown":
         return says(style, who, text) + says(style, AI, f"does not know ({event.get('reason') or 'unknown'})")
     picked = f"[ {event['choice']} ]" if event.get("choice") is not None else ""
-    return says(style, who, f"{text}  {picked}" if text and picked else text or picked)
+    carried = sent(style, event)
+    written = f"{text}  {picked}" if text and picked else text or picked
+    return (says(style, who, f"{carried} {written}".strip() if carried else written)
+            + _quoting(style, event.get("reply_to"), " " * (len(who) + 3)))
 
 
 def buttons(style: Style, titles: Sequence[str], current: Optional[int] = None) -> str:
@@ -363,9 +400,18 @@ def _link(style: Style, link: Mapping[str, Any]) -> str:
     return f"{style.bold('[' + str(link.get('bouton') or '') + ']')} {link.get('url') or ''}"
 
 
+def _file(style: Style, action: Mapping[str, Any], under: str) -> List[str]:
+    """A file the bot sends: ``Bot › [image] https://…``, then its caption under it."""
+    named = " ".join(str(part) for part in (action.get("genre") or "file", action.get("nom")) if part)
+    lines = says(style, BOT, f"{style.bold('[' + named + ']')} {action.get('url') or ''}")
+    return lines + [under + line for line in str(action.get("legende") or "").splitlines()]
+
+
 def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = None) -> List[str]:
     """What the code answered, as the person lives it: one line per message, a link as ``[Button] url``,
-    choices as buttons, a hand-off said, the memory in one dim line; the result of a tool as ``key: value``.
+    a file as ``[image] url`` with its caption under it, ``replying to <id>`` under the first message of a
+    reply that quotes, choices as buttons, a hand-off said, the memory in one dim line; the result of a
+    tool as ``key: value``.
     In a call, what the voice says is ``Bot (voice) › …``, then the WhatsApp messages it asked for, then
     how the call goes on. Around the AI: what the bot sends, or what Technas does when it sends nothing;
     for a tool call, the decision. ``event``: the event answered, which tells a call and a step around
@@ -385,11 +431,15 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
                 lines.extend(says(style, BOT, one.get("texte") or "") + [under + _link(style, one)])
 
     def messages(actions: Sequence[Any]) -> bool:
-        """The WhatsApp messages of an answer, one after the other. False: a shape Technas does not know."""
-        for action in actions:
+        """The messages of an answer, one after the other. False: a shape Technas does not know."""
+        for index, action in enumerate(actions):
             what = action.get("type") if isinstance(action, dict) else None
+            if index == 1:       # the first message is the one that quotes
+                lines.extend(_quoting(style, response.get("citer"), under))
             if what == "texte":
                 lines.extend(says(style, BOT, action.get("texte") or ""))
+            elif what == "media":
+                lines.extend(_file(style, action, under))
             elif what == "lien":
                 links([action])
             elif what == "choix":
@@ -400,6 +450,8 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
                 lines.extend(says(style, BOT, action.get("texte") or "") + [under + style.yellow(HANDED_OVER)])
             else:
                 return False
+        if len(actions) == 1:
+            lines.extend(_quoting(style, response.get("citer"), under))
         return True
 
     def kept() -> List[str]:

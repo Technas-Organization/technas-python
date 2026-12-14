@@ -16,10 +16,11 @@ from . import functions as _functions
 from ._version import __version__
 
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
-_CLASSES = ("Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Turn", "Tool", "Parameter",
+_CLASSES = ("Bot", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
+            "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded")
-_EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret")
+_EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
 
@@ -79,21 +80,44 @@ WRITING = {
                  "Model.FAST for the AI model, why a call ended (call.reason), why the AI did not answer "
                  "(message.reason) and the names of the tools you guard: technas init --more writes them as "
                  "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE. Only the texts people read and the hosts of network stay strings.",
-    "messages": "Each .text(…) is a separate WhatsApp message, and they are sent in the order written: "
+    "messages": "Each .text(…) is a separate message, and they are sent in the order written: "
                 "Reply.text(\"A\").text(\"B\") sends two messages. For ONE message on two lines, write one text with a "
                 "line break: Reply.text(\"A\\nB\"). A Reply never changes: each call (.text, .link, .choices, .handoff) "
                 "gives back a NEW Reply, so keep what the call returns.",
+    "media": "A photo, a voice note, a video, a document or a sticker a person sends arrives in @bot.on_media: "
+             "message.media is a Media (.kind, a constant of MediaKind: IMAGE, AUDIO, VIDEO, DOCUMENT, STICKER; .mime; "
+             ".size in bytes; .name for a document; .expires_at), message.text is its caption, and "
+             "message.media.download() gives its bytes. Without @bot.on_media, a file reaches @bot.on_message only for "
+             "a bot created with Bot(…, media=True). Without either, nothing changes: Technas does not keep the files "
+             f"people send to a bot that does not read them. A received file is kept {_bot.MEDIA_KEPT_HOURS} hours, and "
+             f"its link lives {_bot.MEDIA_LINK_MINUTES} minutes: download it when the message arrives (past it, "
+             "download() raises MediaError). Never log media.url: the link opens the file. A file heavier than "
+             f"{_bot.MAX_MEDIA_BYTES // (1024 * 1024)} MB does not arrive: the message does, with message.media None and "
+             "message.media_refused MediaRefused.TOO_LARGE (MediaRefused.UNAVAILABLE when the file could not be read "
+             "or stored). To send a file, give its https:// address: Reply.image(url, caption=…), "
+             ".document(url, name=…, caption=…), .audio(url), .video(url, caption=…), "
+             f"{_bot.MAX_ATTACHMENTS} at most in a reply; a Say takes the same four during a call. A file the bot would "
+             "build itself (bytes, not an address) cannot be sent yet: put it online first.",
+    "quote": "Reply.text(\"…\").quote(message) answers ONE message in particular: the first message of the reply is "
+             "shown as an answer to it. quote takes the message received, message.reply_to, or an id you kept; one "
+             "quote per reply. When the person answers one message in particular, message.reply_to.id is its id "
+             "(None otherwise). message.location is the place a person shares (.latitude, .longitude).",
+    "channel": "message.channel says where a message comes from: Channel.WHATSAPP, the one channel today. When another "
+               "channel opens, its messages reach the same @bot.on_message and @bot.on_media, with their own "
+               "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now.",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
              "way. Python: put a folder next to bot.py and import it (from boutique.livraison import delivery_fees). "
              "Node: import your files with a relative path (import { x } from \"./boutique/livraison.mjs\"). "
              "technas init --more shows it.",
     "terminal": "In a terminal the command draws: colours, live steps, a conversation for run and invoke (a "
-                "message: Test › … then Bot › …; a call: Caller › … then Bot (voice) › …, the WhatsApp messages asked for "
+                "message: Test › … then Bot › …; a file received: Test › [image photo.jpg · 120.4 KB] caption; a file "
+                "sent: Bot › [image] https://… with its caption under it; a place: Test › [location 6.13, 1.22]; "
+                "`replying to <id>` under a message that quotes another one; a call: Caller › … then Bot (voice) › …, the WhatsApp messages asked for "
                 "as Bot › …, then `hangs up` or the hand-off, and its end: Call ended · reason · 95 s · 6 turns; a step "
                 "into the AI: AI › name(key=value) then ✓ allowed, ✗ denied · reason or ! replaced · key=value, and "
                 "`left to the Technas AI`, `sent as it is` or `the Technas handover is sent` when the bot lets Technas "
-                "do). technas check ends on a table, with the rows calls, ai and instructions (yes, never the text) "
-                "for a bot that has them. Colours are cut "
+                "do). technas check ends on a table, with the rows calls, ai, instructions (yes, never the text) "
+                "and media for a bot that has them. Colours are cut "
                 "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "
                 "TERM=dumb, CI, and when the output is not a terminal; FORCE_COLOR=1 forces them. run and invoke take "
                 "--raw: the answer of the code alone, as JSON.",
@@ -105,14 +129,15 @@ STEPS = [
      "command": "technas init suivi_commande"},
     {"do": "Write your logic in bot.py with Bot, Reply, @bot.on_message, @bot.tool (and, when you need them, the voice "
            "calls and the steps into the Technas AI: sections 5 and 6)", "command": None},
-    {"do": "Play it on your machine: no key, no deploy", "command": "technas run suivi_commande --message \"42\""},
+    {"do": "Play it on your machine: no key, no deploy (a file: --media ./photo.jpg; a quote: --reply-to ID; a "
+           "place: --location 6.13,1.22)", "command": "technas run suivi_commande --message \"42\""},
     {"do": "Or talk with it in the terminal, as on WhatsApp, until Ctrl-C", "command": "technas chat suivi_commande"},
     {"do": "Verify everything deploy verifies, without sending anything", "command": "technas check suivi_commande"},
     {"do": "Set your Technas secret (tps_test_… for the sandbox)", "command": "export TECHNAS_SECRET=tps_test_…"},
     {"do": "Put it in service, as a new version", "command": "technas deploy suivi_commande"},
     {"do": "Set the secrets the code reads with ctx.secret (the value on standard input, never an argument)",
      "command": "technas secrets set suivi_commande CLE_API < cle.txt"},
-    {"do": "Run the version in service once, as WhatsApp would", "command": "technas invoke suivi_commande --message \"42\""},
+    {"do": "Run the version in service once, as if a person wrote to it", "command": "technas invoke suivi_commande --message \"42\""},
     {"do": "Put the bot in a WhatsApp flow, in a step that waits for free text: reply_with_function(\"suivi_commande\") "
            "(your code answers) or ai_with_functions(\"suivi_commande\") (the AI calls your tools)", "command": None},
     {"do": "Watch the last runs (--follow: as they come, a look every 2 seconds)", "command": "technas logs suivi_commande -n 20"},
@@ -137,6 +162,11 @@ def answer(message: Message, ctx: Context) -> Reply:
 @bot.on_choice(YES)
 def delivery(message: Message, ctx: Context) -> Reply:
     return Reply.text(f"C'est noté pour la commande {ctx.state.get(ORDER)}.")
+
+@bot.on_media                                               # a photo, a voice note, a video, a document
+def received(message: Message, ctx: Context) -> Reply:
+    data = message.media.download()                         # its bytes, as long as its link lives (15 minutes)
+    return Reply.text(f"Bien reçu : {len(data) // 1024} Ko.").quote(message)   # answers that very message
 
 @bot.tool
 def etat_commande(numero: str, ctx: Context) -> dict:
@@ -207,10 +237,10 @@ CALLS = {
                  "it, Technas says a default greeting."},
         {"decorator": "@bot.on_call_speech", "receives": "a CallTurn", "returns": "a Say or a str",
          "note": f"What the voice answers to what the caller just said: 1 to {_bot.MAX_SAY} characters, never nothing. "
-                 f".text(…) and .link(…) send up to {_bot.MAX_CALL_MESSAGES} WhatsApp messages to the caller during the "
+                 f".text(…), .link(…), .image(…), .document(…), .audio(…) and .video(…) send up to {_bot.MAX_CALL_MESSAGES} WhatsApp messages to the caller during the "
                  "call; .hangup() and .handoff() end the call."},
         {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
-         "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts and links sent to the caller on WhatsApp, or "
+         "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts, links and files sent to the caller on WhatsApp, or "
                  "nothing. No choices, no hand-off."},
     ],
     "honest": [
@@ -262,7 +292,7 @@ AI = {
         {"decorator": "@bot.on_unknown", "receives": "a Message (with .reason)", "returns": "a Reply, a str or None",
          "none": "the hand-off of Technas is sent", "else": "the bot takes over"},
     ],
-    "replies": f"What these handlers return: 1 to {_bot.MAX_ACTIONS} texts, links and a hand-off. No choices.",
+    "replies": f"What these handlers return: 1 to {_bot.MAX_ACTIONS} texts, links, files and a hand-off. No choices.",
     "instructions": f"bot.instructions(\"…\"), once, 1 to {_bot.MAX_INSTRUCTIONS:,} characters. Your text is ADDED after "
                     "the rules of Technas, as the instructions of your company. It never replaces them, and the rules of "
                     "Technas cannot be read or changed. Yours are kept as secret as ours: an answer that repeats seven "
@@ -309,18 +339,30 @@ WIRE = {
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
-                 "consignes": "…"},
+                 "consignes": "…", "medias": True},
     "events": [
-        {"event": {"type": "whatsapp.message", "id": None, "text": "42", "choice": None, "from": "22890000000",
+        {"event": {"type": "whatsapp.message", "channel": "whatsapp", "id": "wamid.…", "text": "42", "choice": None,
+                   "media": {"kind": "image | audio | video | document | sticker", "mime": "image/jpeg", "size": 123456,
+                             "name": None, "url": "https://…", "expires": 1797000900},
+                   "media_refused": "too_large | unavailable", "reply_to": {"id": "wamid.…"},
+                   "location": {"latitude": 6.13, "longitude": 1.22}, "from": "22890000000",
                    "name": "Awa", "country": "TG", "language": "fr", "timezone": "Africa/Lome", "now": 1797000000,
                    "state": {}},
          "answer": {"actions": [{"type": "texte", "texte": "…"},
                                 {"type": "lien", "texte": "…", "bouton": "Ouvrir", "url": "https://…"},
+                                {"type": "media", "genre": "image | audio | video | document", "url": "https://…",
+                                 "legende": "…", "nom": "facture.pdf"},
                                 {"type": "choix", "texte": "…", "options": [{"id": "oui", "titre": "Oui"}]},
                                 {"type": "humain", "texte": "…"}],
-                    "etat": {"order": "42"}},
-         "rules": "1 to 5 actions; 2 links at most; choix and humain are last; etat: an object replaces the memory, "
-                  "null erases it, absent leaves it."},
+                    "citer": "wamid.…", "etat": {"order": "42"}},
+         "rules": "1 to 5 actions; 2 links and 3 media at most; choix and humain are last; etat: an object replaces "
+                  "the memory, null erases it, absent leaves it. A message of another channel has the same shape, under "
+                  "its own type (<channel>.message) and channel. media, reply_to and location are null when there is "
+                  "none; media is sent only to a bot whose manifest says medias: true, with text as its caption; its "
+                  "url is a signed link that lives 15 minutes; media_refused is there only when a file was sent and "
+                  "could not be handed over. In a media action: legende has 1,000 characters at most and not for "
+                  "audio, nom is for document, url is https and has 2,000 characters at most. citer: the first message "
+                  "sent quotes this id (200 characters at most); accepted wherever actions are, except during a call."},
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},
@@ -329,25 +371,25 @@ WIRE = {
          "rules": "dire: 3 to 400 characters, required."},
         {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
-         "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte and lien only."},
+         "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only."},
         {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
                    "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},
-         "rules": "actions: 0 to 3, texte and lien only; an empty object is valid. transcript: the last 40 lines, 300 "
+         "rules": "actions: 0 to 3, texte, lien and media only; an empty object is valid. transcript: the last 40 lines, 300 "
                   "characters each."},
         {"event": {"type": "ai.before_reply", "text": "…", **_COMMON},
          "answer": {"passer": True}, "or": {"actions": [{"type": "texte", "texte": "…"}]},
-         "rules": "passer: the AI answers; actions: 1 to 5, texte, lien and humain, sent in place of the AI."},
+         "rules": "passer: the AI answers; actions: 1 to 5, texte, lien, media and humain, sent in place of the AI."},
         {"event": {"type": "ai.tool_call", "tool": "etat_commande", "arguments": {"numero": "42"}, "text": "…", **_COMMON},
          "answer": {"decision": "permettre"},
          "or": [{"decision": "refuser", "raison": "…"}, {"decision": "modifier", "arguments": {"numero": "42"}}],
          "rules": "raison: 300 characters at most, given to the AI."},
         {"event": {"type": "ai.after_reply", "text": "…", "reply": "…", "tools": ["etat_commande"], **_COMMON},
          "answer": {"passer": True}, "or": {"actions": [{"type": "texte", "texte": "…"}]},
-         "rules": "passer: the answer leaves unchanged; actions: 1 to 5, texte, lien and humain, sent in its place."},
+         "rules": "passer: the answer leaves unchanged; actions: 1 to 5, texte, lien, media and humain, sent in its place."},
         {"event": {"type": "ai.unknown", "text": "…", "reason": "unknown | unavailable | no_credits | off", **_COMMON},
          "answer": {"passer": True}, "or": {"actions": [{"type": "humain", "texte": "…"}]},
-         "rules": "passer: the hand-off of Technas is sent; actions: 1 to 5, texte, lien and humain. etat is accepted in "
+         "rules": "passer: the hand-off of Technas is sent; actions: 1 to 5, texte, lien, media and humain. etat is accepted in "
                   "every answer."},
     ],
     "ctx": ["secrets", "log(...)", "deadline", "function", "version"],
@@ -379,8 +421,20 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},
         {"name": "actions", "value": b.MAX_ACTIONS, "unit": "per reply",
-         "text": f"A reply: {b.MAX_ACTIONS} actions at most (texts, links, choices and hand-off together), with at "
-                 "least one text, question or hand-off."},
+         "text": f"A reply: {b.MAX_ACTIONS} actions at most (texts, links, files, choices and hand-off together), with at "
+                 "least one text, file, question or hand-off."},
+        {"name": "attachments", "value": b.MAX_ATTACHMENTS, "unit": "per reply",
+         "text": f"Files sent: {b.MAX_ATTACHMENTS} per reply (images, documents, audios and videos together), each by an "
+                 f"https:// address of {b.MAX_MEDIA_URL:,} characters at most; a caption of {b.MAX_CAPTION:,} characters "
+                 f"at most (none for an audio); a name for a document only, {b.MAX_MEDIA_NAME} characters at most."},
+        {"name": "caption", "value": b.MAX_CAPTION, "unit": "characters", "text": "The caption of a file sent."},
+        {"name": "media_received", "value": b.MAX_MEDIA_BYTES // mb, "unit": "MB",
+         "text": f"Files received: {b.MAX_MEDIA_BYTES // mb} MB at most each (heavier: message.media_refused), kept "
+                 f"{b.MEDIA_KEPT_HOURS} hours, read through a link that lives {b.MEDIA_LINK_MINUTES} minutes. Only for a "
+                 "bot with @bot.on_media or Bot(…, media=True)."},
+        {"name": "media_link", "value": b.MEDIA_LINK_MINUTES, "unit": "minutes", "text": "The link of a file received."},
+        {"name": "quote", "value": b.MAX_QUOTE, "unit": "characters",
+         "text": f"A quote: one per reply, the id of a message, {b.MAX_QUOTE} characters at most."},
         {"name": "text", "value": b.MAX_TEXT, "unit": "characters", "text": f"One text: {b.MAX_TEXT:,} characters at most."},
         {"name": "links", "value": b.MAX_LINKS, "unit": "per reply",
          "text": f"Links: {b.MAX_LINKS} per reply or tool result, a button of {b.MAX_BUTTON} characters at most, https:// only."},
@@ -396,15 +450,15 @@ def limits() -> List[Dict[str, Any]]:
                  f"parameters of {b.MAX_SCHEMA:,} characters of JSON at most."},
         {"name": "say", "value": b.MAX_SAY, "unit": "characters",
          "text": f"A voice call: what the voice says in one turn has 1 to {b.MAX_SAY} characters; the greeting "
-                 f"{b.MIN_GREETING} to {b.MAX_GREETING}; {b.MAX_CALL_MESSAGES} WhatsApp messages (texts and links, "
+                 f"{b.MIN_GREETING} to {b.MAX_GREETING}; {b.MAX_CALL_MESSAGES} WhatsApp messages (texts, links and files, "
                  f"{b.MAX_LINKS} links) during a turn or after the call; no choices and no written hand-off there."},
         {"name": "greeting", "value": [b.MIN_GREETING, b.MAX_GREETING], "unit": "characters", "text": "The greeting of a call."},
         {"name": "call_messages", "value": b.MAX_CALL_MESSAGES, "unit": "per turn",
          "text": "WhatsApp messages sent during a call turn, or after the call."},
         {"name": "call_bots", "value": 1, "unit": "per account", "text": "One bot per account answers voice calls."},
         {"name": "ai_reply", "value": b.MAX_ACTIONS, "unit": "per reply",
-         "text": f"A step into the AI (before_reply, after_reply, on_unknown) returns 1 to {b.MAX_ACTIONS} texts, links "
-                 "and a hand-off: no choices."},
+         "text": f"A step into the AI (before_reply, after_reply, on_unknown) returns 1 to {b.MAX_ACTIONS} texts, links, "
+                 "files and a hand-off: no choices."},
         {"name": "deny_reason", "value": b.MAX_DENY_REASON, "unit": "characters",
          "text": f"The reason of call.deny(…): {b.MAX_DENY_REASON} characters at most."},
         {"name": "instructions", "value": b.MAX_INSTRUCTIONS, "unit": "characters",
@@ -420,7 +474,8 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "calls", "value": {"at_once": 2, "per_minute": 60, "per_day": 2000}, "unit": "per account",
          "text": "Calls: 2 at the same time, 60 a minute, 2,000 a day per account. Beyond: the fallback is sent."},
         {"name": "not_from_code", "value": None, "unit": None,
-         "text": "From code: text, link, choices and hand-off. Media and payment stay in the flow."},
+         "text": "From code: text, link, files by their https:// address, choices and hand-off. A file the bot would "
+                 "build itself (bytes, not an address) cannot be sent yet. Payment stays in the flow."},
     ]
 
 
@@ -561,9 +616,10 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
     """The whole guide as data: what ``technas guide --json`` prints."""
     return {
         "version": __version__,
-        "summary": "Host the code of your WhatsApp bot at Technas: write it with objects (technas.bot), try it on your "
-                   "machine, deploy it with one command. The same bot answers written messages, voice calls (opened "
-                   "account by account) and steps into the Technas AI. Pilot: access opens on request.",
+        "summary": "Host the code of your bot at Technas: write it with objects (technas.bot), try it on your "
+                   "machine, deploy it with one command. The same bot answers written messages, the files people send "
+                   "(photos, voice notes, documents), voice calls (opened account by account) and steps into the "
+                   "Technas AI. Pilot: access opens on request.",
         "steps": STEPS,
         "example": EXAMPLE,
         "writing": WRITING,

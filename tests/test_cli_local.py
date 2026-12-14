@@ -319,12 +319,13 @@ def test_guide_json_is_the_same_knowledge_as_data():
     assert (limits["archive"], limits["archive_unzipped"], limits["archive_files"]) == (10, 50, 5000)
     assert (limits["timeout"], limits["timeout_with_tools"], limits["memory"], limits["state"]) == ([1, 30], 6, 128, 4096)
     assert (limits["actions"], limits["text"], limits["links"], limits["button"], limits["choices"], limits["tools"]) == (5, 3500, 2, 20, 3, 8)
-    assert [c["name"] for c in data["classes"]][:10] == ["Bot", "Message", "Context", "Reply", "Choice", "Link", "ToolResult", "Turn", "Tool", "Parameter"]
+    assert [c["name"] for c in data["classes"]][:14] == ["Bot", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice",
+                                                         "Link", "Attachment", "ToolResult", "Turn", "Tool", "Parameter"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
     assert {"on_message", "on_choice", "tool", "manifest", "handle", "test_message", "test_tool", "sdk"} <= set(members["Bot"])
     assert {"secret", "state", "now", "timezone", "log", "remaining", "technas"} <= set(members["Context"])
     assert {"text", "link", "choices", "handoff"} <= set(members["Reply"])
-    assert [e["name"] for e in data["exceptions"]] == ["BotError", "ReplyError", "ToolError", "StateError", "MissingSecret"]
+    assert [e["name"] for e in data["exceptions"]] == ["BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError"]
     assert (data["server"]["python"], data["server"]["node"], data["server"]["memory_mb"]) == ("3.13", "22", 128)
     assert "same quotas, same credits" in data["server"]["sdk"]
     assert data["mcp"]["config"] == {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}

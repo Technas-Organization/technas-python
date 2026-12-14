@@ -256,14 +256,18 @@ def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_fo
     assert "  init [directory] [--runtime node|python] [--name NAME] [--more]" in lines
     assert "                                  Without argument, on a terminal: it asks" in lines
     assert "  logs <name> [-n 20] [--follow]  the last runs of a bot; --follow keeps watching" in lines
-    assert lines[lines.index("Examples") + 1:lines.index("Examples") + 8] == [
+    assert lines[lines.index("Examples") + 1:lines.index("Examples") + 9] == [
         "  technas init my_bot --more", "  technas chat my_bot", '  technas run my_bot --message "42"',
+        '  technas run my_bot --media ./photo.jpg --message "Ma facture"',
         '  technas run my_bot --call-speech "Où est ma commande ?"', "  technas run my_bot --tool-call rembourser --arg montant=150",
         "  technas deploy my_bot", "  technas logs my_bot --follow"]
     # 0.7.0: the voice call and the steps around the AI are named under Try, with what to write.
     assert '                                  a voice call: --call-start, --call-speech "TEXT", --call-end [--reason silence]' in lines
     assert '                                  around the AI: --before-reply "TEXT", --tool-call NAME --arg KEY=VALUE,' in lines
-    assert "                                  and the same --call-* and AI options as run)" in lines
+    assert "                                  --media https://… for a file, and the same --reply-to, --location, --call-* and AI options as run)" in lines
+    # 0.8.0: a file, a quote and a place, with what to write.
+    assert '                                  a file, a quote, a place: --media FILE [--message "CAPTION"], --reply-to ID, --location LAT,LON' in lines
+    assert "  chat [directory]                talk to the bot here, live: write, pick a button, send a file (/media FILE)," in lines
     assert lines.index("Examples") < lines.index("Options") and lines[-1].startswith("  -h, --help   print this help") and "\x1b" not in out
     # Every command of the command line is in one group.
     known = next(a for a in _parser()._actions if isinstance(a, argparse._SubParsersAction)).choices
@@ -429,7 +433,7 @@ def test_chat_is_a_conversation_typed_with_buttons_picked_at_the_keyboard_and_a_
     plain = _tui.strip(out).replace("\r", "\n")
     assert (code, err, seen) == (0, "", [])
     assert plain.startswith(f"Technas chat · {NAME} · on this machine, nothing is sent\n"
-                            "Write a message and press enter. /reset forgets the memory, Ctrl-C leaves.\n\n")
+                            "Write a message and press enter. /media FILE sends a file, /reset forgets the memory, Ctrl-C leaves.\n\n")
     for said in ("Bot › Quel est le numéro de la commande à livrer ?", "  │ memory · step=waiting_number",
                  "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
                  "Awa › [▸Oui, livrez-moi ]  [ Non merci ]  (arrows, enter; or write)", "Awa › [ Oui, livrez-moi ]",
@@ -526,7 +530,7 @@ def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp
     # In Bot(…) every parameter has its comment, the name first.
     call = source[source.index("bot = Bot("):source.index("\n)\n", source.index("bot = Bot("))]
     commented = re.findall(r"    # (\w+): ", call)
-    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk"]
+    assert commented == ["name", "fallback", "timeout", "timezone", "language", "network", "sdk", "media"]
     assert "you create ANOTHER bot: the old one stays online, with its\n    # secrets and its memory." in call
     assert "The people who write to the bot never see" in call and f'"fonction": "{NAME}"' in call
     for sentence in ("how long one answer may take, in seconds: you choose, from 1 to 30. Past it, the person",
@@ -593,13 +597,13 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
     code, out, _, _ = _run(["guide"])
     for said in ("you create ANOTHER bot", "never see it", "how long one answer may take, in seconds: you choose, from 1 to 30",
                  "the most you can choose is 6, for the whole bot (messages included)", "Timezone.AFRICA_LOME", "Language.FR",
-                 "Timezone.offset(hours=1)", "follows summer time", "Each .text(…) is a separate WhatsApp message",
+                 "Timezone.offset(hours=1)", "follows summer time", "Each .text(…) is a separate message",
                  "gives back a NEW Reply", "from boutique.livraison import", "relative path", "mon_bot_exhaustif", "technas chat",
                  "--follow", "--raw", "NO_COLOR", "TECHNAS_PLAIN", "FORCE_COLOR"):
         assert said in out, said
     assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
     data = json.loads(_run(["guide", "--json"])[1])
-    assert list(data["writing"]) == ["name", "timeout", "constants", "messages", "files", "terminal"]
+    assert list(data["writing"]) == ["name", "timeout", "constants", "messages", "media", "quote", "channel", "files", "terminal"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

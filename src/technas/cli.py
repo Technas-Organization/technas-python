@@ -1,4 +1,4 @@
-"""The ``technas`` command: write, try and host the code of your WhatsApp bot from a terminal.
+"""The ``technas`` command: write, try and host the code of your bot from a terminal.
 
     technas guide                            # everything, offline (--json: the same as data)
     technas init my_bot                      # an example bot (never replaces a file; --more: every case)
@@ -7,7 +7,7 @@
     technas check my_bot                     # everything deploy verifies, nothing sent
     technas deploy my_bot                    # a new version in service
     technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
-    technas invoke my_bot --message "42"     # run the version in service once, as WhatsApp would
+    technas invoke my_bot --message "42"     # run the version in service once, as a person would write to it
     technas logs my_bot -n 20
     technas rollback my_bot
     technas mcp                              # the same commands for an agent (MCP server on stdio)
@@ -27,6 +27,7 @@ import getpass
 import json
 import os
 import re
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -35,7 +36,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 from . import _guide, _templates, _tui, _update
 from ._version import __version__
 from . import functions as _functions
-from .bot import CALL_REASONS, UNKNOWN_REASONS
+from .bot import CALL_REASONS, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, Function,
                         Functions, FunctionsError, after_reply_event, before_reply_event, call_end_event,
                         call_speech_event, call_start_event, message_event, run_local, tool_call_event, tool_event,
@@ -241,7 +242,8 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
     return typed
 
 
-_PLAYED = ("one of: --message \"text\" (and/or --choice id), --tool name --arg key=value, --call-start, "
+_PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
+           "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\"")
 
@@ -252,7 +254,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
     raw = getattr(args, "event", None)
     # With --tool-call and --after-reply, --message is the question of the person.
     asked = args.tool_call is not None or args.after_reply is not None
-    message = (args.message is not None and not asked) or args.choice is not None
+    message = ((args.message is not None and not asked) or args.choice is not None or args.media is not None
+               or args.location is not None)
     given = [name for name, there in (
         ("event", raw is not None), ("message", message), ("tool", args.tool is not None),
         ("call_start", args.call_start), ("call_speech", args.call_speech is not None), ("call_end", args.call_end),
@@ -265,6 +268,9 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--arg goes with --tool or --tool-call: --tool etat_commande --arg numero=42")
     if args.state is not None and kind in ("event", "tool"):
         raise _Usage("--state goes with a message, a call or a step into the AI: it is the memory of a conversation")
+    for flag, value in (("--media", args.media), ("--reply-to", args.reply_to), ("--location", args.location)):
+        if value is not None and kind != "message":
+            raise _Usage(f"{flag} goes with a message a person sends: --message \"text\" {flag} …")
     if args.reason is not None:
         reasons = {"call_end": CALL_REASONS, "unknown": UNKNOWN_REASONS}.get(kind)
         if reasons is None:
@@ -297,7 +303,25 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         return after_reply_event(args.after_reply, args.sender, text=args.message or "", state=state)
     if kind == "unknown":
         return unknown_event(args.unknown, args.sender, args.sender_name, reason=args.reason or "unknown", state=state)
-    return message_event(args.message or "", args.sender, args.sender_name, choice=args.choice, state=state)
+    hosted = hasattr(args, "event")
+    if args.media is not None and hosted != args.media.startswith("https://"):
+        # run reads a file of this machine; the hosted bot cannot, so invoke takes an address it can read.
+        raise _Usage("with invoke, --media is an address that starts with https://, which the hosted bot reads: "
+                     "--media https://example.com/photo.jpg" if hosted else
+                     "with run, --media is a file of this machine: --media ./photo.jpg")
+    return message_event(args.message or "", args.sender, args.sender_name, choice=args.choice, state=state,
+                         media=args.media, reply_to=args.reply_to, location=_place(args.location))
+
+
+def _place(written: Optional[str]) -> Optional[Tuple[float, float]]:
+    """--location 6.13,1.22: a latitude, a comma, a longitude."""
+    if written is None:
+        return None
+    try:
+        latitude, longitude = (float(part) for part in written.split(","))
+    except ValueError:
+        raise _Usage("--location is a latitude, a comma, a longitude: --location 6.13,1.22") from None
+    return latitude, longitude
 
 
 def _memory(root: Path) -> Dict[str, Any]:
@@ -379,7 +403,8 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     secrets = _test_secrets(args, out)
     manifest = _functions.read_manifest(root)               # a folder that does not load says so before the first word
     out.show("\n".join([style.state(style.bold("Technas chat"), style.bold(manifest["nom"]), "on this machine, nothing is sent"),
-                        style.dim("Write a message and press enter. /reset forgets the memory, Ctrl-C leaves."), "", ""]))
+                        style.dim("Write a message and press enter. /media FILE sends a file, /reset forgets the memory, "
+                                  "Ctrl-C leaves."), "", ""]))
     state: Dict[str, Any] = _memory(root).get(sender) or {}
     live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
@@ -410,8 +435,23 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                     continue
                 if pending and out.keys is None and text.isdigit() and 1 <= int(text) <= len(pending):
                     choice, text = pending[int(text) - 1]       # no keys to read one by one: the number of the button
-            with live.step(f"{_tui.BOT} is writing", transient=True):
-                run = run_local(root, message_event(text, sender, who, choice=choice, state=state), secrets=secrets)
+            media: Optional[str] = None
+            if choice is None and text.split(None, 1)[0] == _MEDIA:
+                media, text = _attached(text)
+            try:
+                event = message_event(text, sender, who, choice=choice, state=state, media=media or None)
+                if media is not None:
+                    if not media:
+                        raise FunctionsError("usage", f"{_MEDIA} is followed by the path of a file, then its caption if "
+                                                      f"it has one: {_MEDIA} ./photo.jpg Ma facture")
+                    out.show("\n".join(_tui.said(style, event)) + "\n")     # what the bot receives: kind, name, weight
+                with live.step(f"{_tui.BOT} is writing", transient=True):
+                    run = run_local(root, event, secrets=secrets)
+            except FunctionsError as error:
+                if media is None:
+                    raise
+                out.show("\n".join(_tui.margin(style, [style.yellow(f"{style.sign('warning')} {error.message}")]) + [""]) + "\n")
+                continue
             turns += 1
             kept = isinstance(run.response, dict) and "etat" in run.response
             lines = _tui.answer(style, run.response)
@@ -437,6 +477,19 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     out.show(style.dim(style.state("Conversation over", f"{turns} message{'' if turns == 1 else 's'}",
                                    f"next: technas check {args.directory}")) + "\n")
     return 0
+
+
+#: In `technas chat`, the line that sends a file: /media ./photo.jpg Ma facture
+_MEDIA = "/media"
+
+
+def _attached(line: str) -> Tuple[str, str]:
+    """(the path, the caption) of a `/media` line. A path with spaces is written between quotes."""
+    try:
+        words = shlex.split(line)[1:]
+    except ValueError:
+        words = line.split()[1:]
+    return (os.path.expanduser(words[0]) if words else ""), " ".join(words[1:])
 
 
 _size = _functions._size
@@ -526,6 +579,8 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
                 "each turn (voice calls are opened account by account by Technas)")] if calls else []),
             *([("ai", "your code steps in: " + ", ".join(event[len("ai."):] for event in steps))] if steps else []),
             *([("instructions", "yes")] if manifest.get("consignes") else []),
+            *([("media", f"received (kept {MEDIA_KEPT_HOURS} h, link valid {MEDIA_LINK_MINUTES} min)")]
+              if manifest.get("medias") else []),
             ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
              else "technas.bot only (Bot(…, sdk=True) adds ctx.technas)"),
             ("archive", f"{found.files} files, {_size(found.size)} of {_size(MAX_ARCHIVE_BYTES)}")]
@@ -554,14 +609,16 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
     ("Try", "on this machine, no secret (invoke: the version in service)", (
         ("run [directory] --message \"42\"",
          "play the bot once here, shown as a conversation (also --choice ID, --tool NAME --arg KEY=VALUE, --raw)\n"
+         "a file, a quote, a place: --media FILE [--message \"CAPTION\"], --reply-to ID, --location LAT,LON\n"
          "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
          "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]"),
-        ("chat [directory]", "talk to the bot here, live: write, pick a button, see its memory and its journal"),
+        ("chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE),\n"
+                             "see its memory and its journal"),
         ("check [directory]", "everything deploy checks, without sending"),
         ("invoke <name> --message \"42\"",
          "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\n"
-         "and the same --call-* and AI options as run)"))),
+         "--media https://… for a file, and the same --reply-to, --location, --call-* and AI options as run)"))),
     ("Ship", f"at Technas, with {SECRET_ENVS[0]}", (
         ("deploy [directory]", "put the code of a folder in service, as a new version"),
         ("secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"),
@@ -576,6 +633,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"))),
 )
 _HELP_EXAMPLES = ("technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"",
+                  "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
                   "technas run my_bot --call-speech \"Où est ma commande ?\"",
                   "technas run my_bot --tool-call rembourser --arg montant=150", "technas deploy my_bot",
                   "technas logs my_bot --follow")
@@ -741,7 +799,7 @@ def _parser() -> argparse.ArgumentParser:
                         help="no colour (the same as NO_COLOR=1; TECHNAS_PLAIN=1 also stops what moves)")
     parser = _Parser(prog="technas", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
                      description="New here? Run `technas guide`: everything, offline, from the empty folder to the rollback.\n\n"
-                                 "Write, try and host the code of your WhatsApp bot at Technas. The secret is read from "
+                                 "Write, try and host the code of your bot at Technas. The secret is read from "
                                  f"{SECRET_ENVS[0]}.\nPilot: access opens on request.",
                      epilog="examples:\n  technas init my_bot\n  technas run my_bot --message \"42\"\n  technas check my_bot\n"
                             "  technas deploy my_bot\n  technas <command> --help")
@@ -755,10 +813,15 @@ def _parser() -> argparse.ArgumentParser:
         sub.examples = list(examples)
         return sub
 
-    def playable(sub: argparse.ArgumentParser, state_help: str) -> None:
+    def playable(sub: argparse.ArgumentParser, state_help: str, media_help: str) -> None:
         sub.add_argument("--message", metavar="TEXT", help="a person writes this text (with --tool-call and "
                                                            "--after-reply: the question the person asked)")
         sub.add_argument("--choice", metavar="ID", help="a person picks this choice (the id given to Reply.choices)")
+        sub.add_argument("--media", metavar="FILE", help=media_help)
+        sub.add_argument("--reply-to", metavar="ID", help="the person answers this message in particular "
+                                                          "(message.reply_to.id)")
+        sub.add_argument("--location", metavar="LAT,LON", help="the person shares a place (message.location): "
+                                                               "--location 6.13,1.22")
         sub.add_argument("--state", metavar="JSON", help=state_help)
         sub.add_argument("--tool", metavar="NAME", help="the AI calls this tool")
         sub.add_argument("--arg", metavar="KEY=VALUE", action="append",
@@ -797,13 +860,16 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--name", help="the name of the bot (default: the name of the folder)")
     init.add_argument("--more", action="store_true",
                       help="the complete, commented model: several messages, link, choices, memory of the conversation, "
-                           "hand-off, typed tools, secret, logs, outbound call, error caught, a voice call, the four "
+                           "hand-off, typed tools, secret, logs, outbound call, error caught, a file received and "
+                           "read, an image and a document sent, a reply to one message, a voice call, the four "
                            "steps into the Technas AI, a second file, and its tests")
 
     run = add(commands, "run", "play the bot of a folder on THIS machine: no key, no deploy",
               ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui",
                "technas run my_bot --message \"42\" --secret CLE_API=test",
                "technas run my_bot --tool etat_commande --arg numero=42", "technas run my_bot --message \"Bonjour\" --state '{}'",
+               "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
+               "technas run my_bot --message \"Celle-ci\" --reply-to wamid.1", "technas run my_bot --location 6.13,1.22",
                "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
                "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
                "technas run my_bot --tool-call rembourser --arg montant=150",
@@ -811,12 +877,15 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown"])
     run.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     playable(run, "the memory of the conversation to start from, as JSON. Without it, the memory of the last run is "
-                  "reused (kept in .technas/state.json, per sender); --state '{}' starts over")
+                  "reused (kept in .technas/state.json, per sender); --state '{}' starts over",
+             "a person sends this file of your machine: a photo, a voice note, a video, a document (@bot.on_media). "
+             "--message is then its caption. The bot reads the file itself: nothing is sent")
     run.add_argument("--secret", metavar="KEY=VALUE", action="append",
                      help="a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`")
 
     chat = add(commands, "chat", "talk with the bot of a folder on THIS machine, in a terminal: write, pick a button with "
-                                 "the arrows, read the memory and the logs in the margin, until Ctrl-C",
+                                 "the arrows, send a file with /media FILE [caption], read the memory and the logs in "
+                                 "the margin, until Ctrl-C",
                ["technas chat my_bot", "technas chat my_bot --secret CLE_API=test", "technas chat my_bot --sender-name Awa"])
     chat.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     chat.add_argument("--sender", metavar="NUMBER", default="22890000000",
@@ -867,17 +936,21 @@ def _parser() -> argparse.ArgumentParser:
     logs.add_argument("--follow", "-f", action="store_true",
                       help="keep looking every 2 seconds and print the new runs, until Ctrl-C (with --json: one run per line)")
 
-    invoke = add(commands, "invoke", "run the version in service once, as WhatsApp would, and print its answer "
+    invoke = add(commands, "invoke", "run the version in service once, as if a person wrote to it, and print its answer "
                                      "(sends nothing to anyone)",
                  ["technas invoke my_bot --message \"42\"", "technas invoke my_bot --choice oui",
-                  "technas invoke my_bot --tool etat_commande --arg numero=42", "technas invoke my_bot --call-start",
+                  "technas invoke my_bot --tool etat_commande --arg numero=42",
+                  "technas invoke my_bot --media https://example.com/photo.jpg --message \"Ma facture\"",
+                  "technas invoke my_bot --call-start",
                   "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
                   "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
                   "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
                   "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\""])
     invoke.add_argument("name", help="the name of the bot")
     invoke.add_argument("event", nargs="?", help="the event as raw JSON (prefer --message, --tool, --call-speech…)")
-    playable(invoke, "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)")
+    playable(invoke, "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)",
+             "a person sends the file at this https:// address (@bot.on_media): the hosted bot reads it from there. "
+             "--message is then its caption")
 
     add(commands, "remove", "delete a bot, its versions and its secrets", ["technas remove my_bot"]) \
         .add_argument("name", help="the name of the bot")

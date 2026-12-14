@@ -31,6 +31,11 @@ _SENDER = {"type": "string", "description": "The number of the person, digits on
 _PLAY: Dict[str, Any] = {
     "message": {"type": "string", "description": "A person writes this text"},
     "choice": {"type": "string", "description": "A person picks this choice (the id given to Reply.choices)"},
+    "media": {"type": "string", "description": "A person sends this file (@bot.on_media), `message` being its caption. "
+                                               "With technas_run: the path of a file of this machine. With "
+                                               "technas_invoke: an https:// address the hosted bot reads"},
+    "reply_to": {"type": "string", "description": "The person answers this message in particular: its id (message.reply_to.id)"},
+    "location": {"type": "string", "description": "The person shares a place: a latitude, a comma, a longitude, e.g. 6.13,1.22"},
     "state": {"type": "object", "description": "The memory of the conversation to start from"},
     "tool": {"type": "string", "description": "The AI calls this tool (instead of message or choice)"},
     "arguments": {"type": "object", "description": "The arguments of the tool (`tool` or `tool_call`), e.g. {\"numero\": \"42\"}"},
@@ -72,8 +77,8 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
-    for key in ("message", "choice", "tool", "sender", "call_speech", "reason", "before_reply", "tool_call",
-                "after_reply", "unknown"):
+    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "reason",
+                "before_reply", "tool_call", "after_reply", "unknown"):
         value = arguments.get(key)
         if value is not None:
             if not isinstance(value, str):
@@ -147,7 +152,8 @@ TOOLS: List[Tool] = [
          read_only=True),
     Tool("technas_run",
          "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
-         "`tool` with `arguments`; for a voice call, `call_start`, `call_speech` or `call_end`; for a step into the "
+         "`tool` with `arguments`; for a file a person sends, `media` (a path here), with `reply_to` and `location` "
+         "when wanted; for a voice call, `call_start`, `call_speech` or `call_end`; for a step into the "
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`. No call is placed and "
          "no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` "
          "is given. Secrets are not taken here: a bot that reads one is run by the person, with "
@@ -172,8 +178,9 @@ TOOLS: List[Tool] = [
          lambda a: ["logs", _word(a, "name") or ""] + (["-n", str(_whole(a, "limit"))] if a.get("limit") is not None else []),
          required=("name",), read_only=True),
     Tool("technas_invoke",
-         "Run the version in service once, as WhatsApp would, and read its answer. Sends nothing to anyone. Give "
-         "`message` and/or `choice`, or `tool` with `arguments`; for a voice call, `call_start`, `call_speech` or "
+         "Run the version in service once, as a person's message would, and read its answer. Sends nothing to anyone. Give "
+         "`message` and/or `choice`, or `tool` with `arguments`; for a file a person sends, `media` (an https:// "
+         "address); for a voice call, `call_start`, `call_speech` or "
          "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
          "`unknown`. No call is placed and no model is called.",
          {"name": _NAME, **_PLAY}, lambda a: ["invoke", _word(a, "name") or ""] + _play(a), required=("name",)),

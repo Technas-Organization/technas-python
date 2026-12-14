@@ -104,7 +104,7 @@ def test_say_is_a_sentence_that_may_end_the_call_and_send_messages():
     (lambda: Say("Voici.").link("a", button="b", url="http://example.com"), "https://"),
     (lambda: Say("Voici.").text(""), "empty"),
     (lambda: Say("Voici.", "transfer"), ".hangup() or"),
-    (lambda: Say("Voici.", None, (Reply.choices("Oui ?", oui="Oui").actions[0],)), "texts and links only"),
+    (lambda: Say("Voici.", None, (Reply.choices("Oui ?", oui="Oui").actions[0],)), "texts, links and files only"),
 ])
 def test_a_say_over_a_limit_says_which_one_and_what_to_do(build, said):
     with pytest.raises(ReplyError) as caught:
@@ -201,8 +201,8 @@ def test_a_greeting_of_exactly_3_and_400_characters_passes():
 
 @pytest.mark.parametrize("returned, said", [
     (Say("Merci."), "the call is over"),
-    (Reply.choices("Content ?", oui="Oui"), "texts and links only"),
-    (Reply.handoff("Un conseiller vous écrit."), "texts and links only"),
+    (Reply.choices("Content ?", oui="Oui"), "texts, links and files only"),
+    (Reply.handoff("Un conseiller vous écrit."), "texts, links and files only"),
     (Reply.text("1").text("2").text("3").text("4"), "3 WhatsApp messages at most"),
     (42, "returned a int"),
 ])

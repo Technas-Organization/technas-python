@@ -79,6 +79,8 @@ MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 30
 MAX_TOOL_TIMEOUT_S = 6
 #: Characters of ``consignes`` (``bot.instructions(…)``).
 MAX_INSTRUCTIONS = 2000
+#: Characters of the id of a message quoted (`reply_to`, and what `Reply.quote` sends).
+MAX_QUOTE = 200
 MAX_MEMORY_MB = 128
 MAX_TOOLS = 8
 MAX_FALLBACK = 300
@@ -247,7 +249,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes")
+               "fuseau", "langue", "consignes", "medias")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -318,6 +320,9 @@ def _manifest_defects(manifest: Any) -> List[str]:
                                     or len(manifest["consignes"]) > MAX_INSTRUCTIONS):
         defects.append(f"`consignes` is a text of 1 to {MAX_INSTRUCTIONS:,} characters: what bot.instructions(…) adds "
                        "to the Technas AI, after its own rules")
+    if "medias" in manifest and not isinstance(manifest["medias"], bool):
+        defects.append("`medias` is true or false: true when the bot reads the files people send (@bot.on_media, or "
+                       "Bot(…, media=True))")
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
                                                 or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
         defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
@@ -814,18 +819,63 @@ def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
 
 
 def message_event(text: str = "", sender: str = "22890000000", name: str = "Test", *, choice: Optional[str] = None,
-                  state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                  state: Optional[Mapping[str, Any]] = None, media: Any = None, reply_to: Optional[str] = None,
+                  location: Any = None) -> Dict[str, Any]:
     """A ``whatsapp.message`` event to give to ``invoke``, as your code receives it from a real person.
 
     ``choice``: the id of the button the person picked. ``state``: the memory of the conversation to
     start from (without it, the server uses the one it keeps for ``sender``).
+    ``media``: a file the person sends, ``text`` being its caption. For ``run_local``, the path of a
+    file of this machine (``"photo.jpg"``): the bot reads the file itself. For ``invoke``, an
+    ``https://`` address the hosted bot can read. ``reply_to``: the id of the message the person
+    answers to. ``location``: a ``(latitude, longitude)`` pair the person shares.
     """
     event: Dict[str, Any] = {"type": "whatsapp.message", "text": text, "from": sender, "name": name}
     if choice is not None:
         event["choice"] = choice
     if state is not None:
         event["state"] = dict(state)
+    if media is not None:
+        event.update(_media(media))
+    if reply_to is not None:
+        if not isinstance(reply_to, str) or not reply_to.strip() or len(reply_to) > MAX_QUOTE:
+            raise FunctionsError("invalid_request", f"reply_to is the id of the message the person answers to, a text of "
+                                                    f"{MAX_QUOTE} characters at most, e.g. reply_to=\"wamid.1\"")
+        event["reply_to"] = {"id": reply_to}
+    if location is not None:
+        from . import bot as _bot
+
+        try:
+            event["location"] = _bot.Location.of(location).to_wire()
+        except _bot.BotError as error:
+            raise FunctionsError("invalid_request", str(error).rstrip(".")) from None
     return event
+
+
+def _media(given: Any) -> Dict[str, Any]:
+    """What a message event carries for a file: ``media``, or ``media_refused`` for one that is too heavy."""
+    from . import bot as _bot  # here: only a message with a file needs it
+
+    if isinstance(given, Mapping):
+        return {"media": dict(given)}
+    if isinstance(given, _bot.Media):
+        return {"media": given.to_wire()}
+    if isinstance(given, str) and re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", given):
+        if not given.startswith("https://") or len(given) > _bot.MAX_MEDIA_URL or " " in given:
+            raise FunctionsError("invalid_request", "media is the path of a file of this machine, or an address that "
+                                                    "starts with https:// (2,000 characters at most, no space)")
+        name = _bot._file_name(given)
+        kind, mime = _bot._file_type(name)
+        return {"media": {"kind": str(kind), "mime": mime, "size": 0, "name": name or None, "url": given,
+                          "expires": int(time.time()) + _bot.MEDIA_LINK_MINUTES * 60}}
+    try:
+        found = _bot.Media.from_file(given)
+    except _bot.MediaError:
+        raise FunctionsError("invalid_request", f"{given} is not a file of this machine: give the path of a photo, a "
+                                                "voice note or a document, e.g. ./photo.jpg") from None
+    if found.size > _bot.MAX_MEDIA_BYTES:       # as on the platform: the message arrives, without the file
+        return {"media": None, "media_refused": str(_bot.MediaRefused.TOO_LARGE)}
+    return {"media": found.to_wire()}
 
 
 def tool_event(tool: str, arguments: Optional[Mapping[str, Any]] = None, sender: str = "22890000000") -> Dict[str, Any]:
@@ -902,7 +952,8 @@ _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.to
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
-    "whatsapp.message": (("id", None), ("choice", None)),
+    "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
+                         ("location", None)),
     "call.start": (("call", "essai"),),
     "call.speech": (("call", "essai"), ("text", ""), ("turn", 1), ("elapsed", 0)),
     "call.end": (("call", "essai"), ("reason", "hangup"), ("duration", 0), ("turns", 0), ("transcript", [])),
@@ -932,6 +983,11 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     if event["type"] not in manifest.get("evenements", ["whatsapp.message"]):
         raise FunctionsError("invalid_request", f"this bot does not receive {event['type']}: "
                                                 f"add {_DECORATORS[event['type']]} above a function")
+    if event.get("media") is not None and not manifest.get("medias"):
+        # As on the platform: a bot that does not ask for files never receives one.
+        raise FunctionsError("invalid_request", "this bot does not receive files: add @bot.on_media above a function, "
+                                                "or create it with Bot(…, media=True) to read message.media in "
+                                                "@bot.on_message")
     played = dict(event)
     if played["type"] != "connector.tool":
         for key, value in _EVENT_DEFAULTS[played["type"]] + (

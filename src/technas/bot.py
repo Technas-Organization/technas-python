@@ -1,4 +1,4 @@
-"""``technas.bot``: write the code of your WhatsApp bot with objects, not with JSON.
+"""``technas.bot``: write the code of your bot with objects, not with JSON.
 
     from technas.bot import Bot, Context, Message, Reply
 
@@ -30,6 +30,12 @@ return a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.o
 ``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
 ``bot.test_call_speech("…")``, ``bot.test_tool_call("rembourser", montant=150)``…
 
+The bot also receives what people send other than text (``@bot.on_media``: a photo, a voice note, a
+document, a video; ``message.media.download()`` gives its bytes), sends some (``Reply.image(…)``,
+``.document(…)``, ``.audio(…)``, ``.video(…)``), answers one message in particular
+(``Reply.text("…").quote(message)``) and reads ``message.reply_to``, ``message.location`` and
+``message.channel``. Try it: ``bot.test_media("photo.jpg")``.
+
 This file travels with your code: ``technas deploy`` copies it into the archive, because the hosted
 function does not have the SDK. It therefore imports the standard library only.
 """
@@ -52,10 +58,13 @@ from typing import (Any, Callable, Dict, Generic, Iterable, List, Mapping, Optio
 
 __all__ = [
     "Bot", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
+    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
     "Say", "CallStart", "CallTurn", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded",
     "Timezone", "Language",
-    "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret",
+    "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
+    "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
+    "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_CHOICE_TEXT", "MAX_CHOICE_TITLE",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
@@ -112,6 +121,22 @@ MAX_DENY_REASON = 300
 MAX_INSTRUCTIONS = 2000
 #: Seconds a run may take once the bot answers calls or steps into the AI: nobody waits longer.
 MAX_HOOK_TIMEOUT = 6
+#: Images, documents, audios and videos in one reply (they count among its actions).
+MAX_ATTACHMENTS = 3
+#: Characters of the caption under an image, a video or a document.
+MAX_CAPTION = 1000
+#: Characters of the address of a file the bot sends.
+MAX_MEDIA_URL = 2000
+#: Characters of the name of a document the bot sends.
+MAX_MEDIA_NAME = 200
+#: Characters of the id of the message a reply quotes.
+MAX_QUOTE = 200
+#: Bytes of a file a person sends: a heavier one does not reach the bot (``message.media_refused``).
+MAX_MEDIA_BYTES = 16 * 1024 * 1024
+#: Minutes the link of a received file lives (``media.url``, ``media.expires_at``).
+MEDIA_LINK_MINUTES = 15
+#: Hours a received file is kept by Technas, then erased.
+MEDIA_KEPT_HOURS = 24
 #: Why a call ended (``CallEnd.reason``): the caller hung up, a long silence, the bot hung up
 #: (``Say(…).hangup()``), the bot handed over (``Say(…).handoff()``), the longest call was reached, a failure.
 CALL_REASONS = ("hangup", "silence", "bot", "handoff", "limit", "error")
@@ -125,6 +150,8 @@ _HOST_RE = re.compile(r"[a-z0-9.-]+\.[a-z]{2,}")
 _HTTPS_RE = re.compile(r"https://[^\s/]+\.[^\s/]+(/\S*)?")
 _CHOICE_RE = re.compile(r"[a-z0-9_]{1,40}")
 _EVENT_MESSAGE, _EVENT_TOOL = "whatsapp.message", "connector.tool"
+#: Every channel sends its messages under a type that ends like this: ``whatsapp.message``, and the next ones.
+_MESSAGE_SUFFIX = ".message"
 _CALL_START, _CALL_SPEECH, _CALL_END = "call.start", "call.speech", "call.end"
 _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
 #: event → (the decorator that receives it, how its handler is written)
@@ -176,6 +203,10 @@ class MissingSecret(BotError):
                          f"technas run --secret {name}=test-value, or bot.test_message(…, secrets={{\"{name}\": \"…\"}})."))
 
 
+class MediaError(BotError):
+    """The file a person sent cannot be read: its link expired, or it could not be fetched."""
+
+
 def _kind(value: Any) -> str:
     return type(value).__name__
 
@@ -197,13 +228,266 @@ def _text(value: Any, what: str, limit: int, error: Type[BotError] = ReplyError,
     return value
 
 
+# ── Constants instead of strings: the editor completes them, and a typo never reaches the server ─────
+
+class _Constant(str, Enum):
+    """A value written once, here. It IS its text: ``Timezone.AFRICA_LOME == "Africa/Lome"``."""
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}.{self.name}"
+
+    def __format__(self, spec: str) -> str:
+        return format(str(self.value), spec)
+
+
+class Channel(_Constant):
+    """Where a message comes from: ``message.channel == Channel.WHATSAPP``.
+
+    One channel today. When another one opens, its messages reach the same ``@bot.on_message``, with
+    their own ``message.channel``.
+    """
+
+    WHATSAPP = "whatsapp"
+
+
+class MediaKind(_Constant):
+    """What a file is: ``message.media.kind == MediaKind.IMAGE``."""
+
+    IMAGE = "image"
+    AUDIO = "audio"
+    VIDEO = "video"
+    DOCUMENT = "document"
+    #: Received only: a bot does not send stickers.
+    STICKER = "sticker"
+
+
+class MediaRefused(_Constant):
+    """Why a file a person sent did not reach the bot: ``message.media_refused``."""
+
+    #: Heavier than 16 MB.
+    TOO_LARGE = "too_large"
+    #: It could not be read or stored this time.
+    UNAVAILABLE = "unavailable"
+
+
+def _constant(value: Any, constants: Type[_Constant]) -> Any:
+    """The constant that has this text, or the text itself when this version does not know it yet."""
+    try:
+        return constants(value)
+    except ValueError:
+        return value
+
+
 # ── What the bot receives ────────────────────────────────────────────────────────────────────
+
+#: What a file is, read from the end of its name: (kind, MIME type). Written here, so that it is the
+#: same on every machine.
+_FILE_TYPES: Dict[str, Tuple[MediaKind, str]] = {
+    ".jpg": (MediaKind.IMAGE, "image/jpeg"), ".jpeg": (MediaKind.IMAGE, "image/jpeg"),
+    ".png": (MediaKind.IMAGE, "image/png"), ".webp": (MediaKind.IMAGE, "image/webp"),
+    ".mp3": (MediaKind.AUDIO, "audio/mpeg"), ".ogg": (MediaKind.AUDIO, "audio/ogg"),
+    ".opus": (MediaKind.AUDIO, "audio/ogg"), ".m4a": (MediaKind.AUDIO, "audio/mp4"),
+    ".aac": (MediaKind.AUDIO, "audio/aac"), ".amr": (MediaKind.AUDIO, "audio/amr"),
+    ".mp4": (MediaKind.VIDEO, "video/mp4"), ".3gp": (MediaKind.VIDEO, "video/3gpp"),
+    ".pdf": (MediaKind.DOCUMENT, "application/pdf"), ".txt": (MediaKind.DOCUMENT, "text/plain"),
+    ".csv": (MediaKind.DOCUMENT, "text/csv"), ".doc": (MediaKind.DOCUMENT, "application/msword"),
+    ".docx": (MediaKind.DOCUMENT, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ".xls": (MediaKind.DOCUMENT, "application/vnd.ms-excel"),
+    ".xlsx": (MediaKind.DOCUMENT, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ".ppt": (MediaKind.DOCUMENT, "application/vnd.ms-powerpoint"),
+    ".pptx": (MediaKind.DOCUMENT, "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+}
+_ANY_FILE = (MediaKind.DOCUMENT, "application/octet-stream")
+
+
+def _file_type(name: str) -> Tuple[MediaKind, str]:
+    """(kind, MIME type) of a file, from the end of its name. An unknown ending is a document."""
+    dot = name.rfind(".")
+    return _FILE_TYPES.get(name[dot:].lower(), _ANY_FILE) if dot >= 0 else _ANY_FILE
+
+
+def _file_name(address: str) -> str:
+    """The last part of a path or of an address, without what follows a ``?``."""
+    return address.split("?")[0].split("#")[0].replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+
+
+@dataclass(frozen=True)
+class Media:
+    """A file a person sent: a photo, a voice note, a video, a document, a sticker. ``message.media``.
+
+        data = message.media.download()          # its bytes, as long as the link lives
+
+    Technas keeps the file 24 hours, and its link lives 15 minutes: read it when the message arrives.
+    The bot receives files only when it has a ``@bot.on_media``, or was created with ``Bot(…, media=True)``.
+    """
+
+    #: ``MediaKind.IMAGE``, ``AUDIO``, ``VIDEO``, ``DOCUMENT`` or ``STICKER``.
+    kind: Union[MediaKind, str] = MediaKind.DOCUMENT
+    #: Its MIME type: ``"image/jpeg"``.
+    mime: str = ""
+    #: Its weight, in bytes (16 MB at most).
+    size: int = 0
+    #: Its name, when the person sent one (a document): ``"facture.pdf"``. Else ``None``.
+    name: Optional[str] = None
+    #: Where ``download()`` reads it: a private, signed link. Never log it, never send it to anyone.
+    url: str = ""
+    #: When the link stops working, as an aware ``datetime`` (universal time). ``None``: it does not expire.
+    expires_at: Optional[datetime] = None
+
+    @staticmethod
+    def from_event(media: Any) -> Optional["Media"]:
+        """The file carried by a message event, or ``None``."""
+        if not isinstance(media, Mapping) or not media.get("url"):
+            return None
+        expires = media.get("expires")
+        return Media(kind=_constant(str(media.get("kind") or MediaKind.DOCUMENT.value), MediaKind),
+                     mime=str(media.get("mime") or ""), size=_count(media, "size"), name=_optional(media, "name"),
+                     url=str(media["url"]),
+                     expires_at=(datetime.fromtimestamp(expires, _utc_holder.utc)
+                                 if isinstance(expires, (int, float)) and not isinstance(expires, bool) else None))
+
+    @staticmethod
+    def from_file(path: Any, *, kind: Union[MediaKind, str, None] = None, mime: Optional[str] = None) -> "Media":
+        """A file of this machine, as the bot would receive it: for a test. ``download()`` reads the file.
+
+        ``kind`` and ``mime`` are read from the end of the name (``.jpg``, ``.mp3``, ``.pdf``…): give them
+        for another ending, e.g. ``kind=MediaKind.STICKER``.
+        """
+        import os  # here: only a test on your machine reads a file
+
+        try:
+            location = os.path.abspath(os.fspath(path))
+            size = os.path.getsize(location)
+        except (TypeError, OSError):
+            raise MediaError(f"{path!r} is not a file of this machine: give the path of a photo, a voice note or a "
+                             "document, e.g. bot.test_media(\"photo.jpg\").") from None
+        if not os.path.isfile(location):
+            raise MediaError(f"{path!r} is a folder: give the path of one file, e.g. bot.test_media(\"photo.jpg\").")
+        from urllib.request import pathname2url
+
+        name = os.path.basename(location)
+        guessed_kind, guessed_mime = _file_type(name)
+        chosen = _constant(_plain(kind), MediaKind) if kind is not None else guessed_kind
+        if not isinstance(chosen, MediaKind):
+            raise MediaError(f"kind={kind!r}: a file is one of {', '.join('MediaKind.' + k.name for k in MediaKind)}.")
+        return Media(kind=chosen, mime=mime or guessed_mime, size=size, name=name,
+                     url="file:" + pathname2url(location),
+                     expires_at=datetime.fromtimestamp(int(time.time()) + MEDIA_LINK_MINUTES * 60, _utc_holder.utc))
+
+    def to_wire(self) -> Dict[str, Any]:
+        """The file as an event carries it: ``{"kind", "mime", "size", "name", "url", "expires"}``."""
+        return {"kind": str(self.kind), "mime": self.mime, "size": self.size, "name": self.name, "url": self.url,
+                "expires": int(self.expires_at.timestamp()) if self.expires_at is not None else None}
+
+    @property
+    def expired(self) -> bool:
+        """True once the link stopped working: ``download()`` would raise."""
+        return self.expires_at is not None and self.expires_at.timestamp() <= time.time()
+
+    def download(self, *, timeout: float = 10.0) -> bytes:
+        """The bytes of the file. ``timeout``: seconds to wait; in a handler, give ``ctx.remaining()``.
+
+        Raises ``MediaError`` when the link expired (it lives 15 minutes) or when the file cannot be
+        fetched. Catch it to answer the person with your own sentence.
+        """
+        if self.expired:
+            raise MediaError(f"The link of this file expired at {self.expires_at:%H:%M} UTC: a link lives "
+                             f"{MEDIA_LINK_MINUTES} minutes. Call message.media.download() when the message arrives, "
+                             "inside @bot.on_media, and keep the bytes or your own copy.")
+        import urllib.error      # here: a bot that reads no file never loads them
+        import urllib.parse
+        import urllib.request
+
+        address = urllib.parse.urlsplit(self.url)
+        if address.scheme == "file":     # a test on your machine: bot.test_media(…), technas run --media
+            try:
+                with open(urllib.request.url2pathname(address.path), "rb") as handle:
+                    return handle.read()
+            except OSError as error:
+                raise MediaError(f"The file of this test could not be read: {error.strerror or error}. Give "
+                                 "bot.test_media(…) or --media a file that is still there.") from None
+        if address.scheme != "https":
+            raise MediaError("This file has no link to read it from: message.media comes from Technas, or from "
+                             "bot.test_media(\"photo.jpg\") in a test.")
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.url), timeout=max(0.1, timeout)) as response:
+                data = response.read(MAX_MEDIA_BYTES + 1)
+        except urllib.error.HTTPError as error:     # never the address: it is signed
+            if error.code in (401, 403, 404, 410):
+                raise MediaError(f"This file is not there any more (HTTP {error.code}): its link lives "
+                                 f"{MEDIA_LINK_MINUTES} minutes and the file is erased after {MEDIA_KEPT_HOURS} hours. "
+                                 "Call message.media.download() when the message arrives.") from None
+            raise MediaError(f"The file could not be fetched (HTTP {error.code}). Try once more, or tell the person "
+                             "to send it again.") from None
+        except (OSError, ValueError) as error:
+            reason = getattr(error, "reason", None) or getattr(error, "strerror", None) or type(error).__name__
+            raise MediaError(f"The file could not be fetched ({reason}). Try once more with the time that is left "
+                             "(media.download(timeout=ctx.remaining())), or tell the person to send it again.") from None
+        if len(data) > MAX_MEDIA_BYTES:
+            raise MediaError(f"This file is heavier than {MAX_MEDIA_BYTES // (1024 * 1024)} MB: it is not read.")
+        return bytes(data)
+
+    def __repr__(self) -> str:  # never the link: it is signed
+        return (f"Media(kind={self.kind!r}, mime={self.mime!r}, size={self.size!r}, name={self.name!r}, "
+                f"url=<hidden>, expires_at={self.expires_at!r})")
+
+
+@dataclass(frozen=True)
+class Location:
+    """A place a person shared: ``message.location``."""
+
+    latitude: float = 0.0
+    longitude: float = 0.0
+
+    @staticmethod
+    def from_event(location: Any) -> Optional["Location"]:
+        """The place carried by a message event, or ``None``."""
+        if not isinstance(location, Mapping):
+            return None
+        try:
+            return Location.of((location.get("latitude"), location.get("longitude")))
+        except BotError:
+            return None
+
+    @staticmethod
+    def of(value: Any) -> "Location":
+        """A ``Location``, from a ``Location`` or a ``(latitude, longitude)`` pair."""
+        if isinstance(value, Location):
+            return value
+        pair = tuple(value) if isinstance(value, (tuple, list)) else ()
+        if len(pair) != 2 or any(isinstance(n, bool) or not isinstance(n, (int, float)) for n in pair) \
+                or not -90 <= pair[0] <= 90 or not -180 <= pair[1] <= 180:
+            raise BotError(f"A location is a latitude (-90 to 90) then a longitude (-180 to 180), e.g. "
+                           f"Location(6.13, 1.22) or (6.13, 1.22), not {value!r}.")
+        return Location(float(pair[0]), float(pair[1]))
+
+    def to_wire(self) -> Dict[str, float]:
+        return {"latitude": self.latitude, "longitude": self.longitude}
+
+
+@dataclass(frozen=True)
+class Quoted:
+    """The message a person answers to, when they reply to one message in particular: ``message.reply_to``."""
+
+    #: The id of the message quoted: the ``message.id`` your bot received, or the id of a message it sent.
+    id: str = ""
+
+    @staticmethod
+    def from_event(quoted: Any) -> Optional["Quoted"]:
+        """The quote carried by a message event, or ``None``."""
+        if isinstance(quoted, Mapping) and quoted.get("id") not in (None, ""):
+            return Quoted(str(quoted["id"]))
+        return None
+
 
 @dataclass(frozen=True)
 class Message:
     """What a person sent to the bot."""
 
-    #: What the person wrote (or the title of the button they chose).
+    #: What the person wrote (or the title of the button they chose). With a file: its caption, or ``""``.
     text: str = ""
     #: The number of the person, digits only: ``"22890000000"``.
     sender: str = ""
@@ -211,7 +495,7 @@ class Message:
     name: str = ""
     #: The ``id`` of the choice they picked (see ``Reply.choices``), or ``None`` when they typed.
     choice: Optional[str] = None
-    #: The id of the WhatsApp message, when there is one.
+    #: The id of the message, when there is one. ``Reply.text("…").quote(message)`` answers this very message.
     id: Optional[str] = None
     #: The country of the number, two letters (``"TG"``), when it is known.
     country: Optional[str] = None
@@ -220,14 +504,32 @@ class Message:
     #: In ``@bot.on_unknown`` only, why the AI did not answer: ``"unknown"`` (it does not know),
     #: ``"unavailable"``, ``"no_credits"`` or ``"off"``. ``None`` everywhere else.
     reason: Optional[str] = None
+    #: Where the message comes from: ``Channel.WHATSAPP``.
+    channel: Union[Channel, str] = Channel.WHATSAPP
+    #: The file the person sent (a ``Media``), or ``None``. Only for a bot with ``@bot.on_media`` or
+    #: ``Bot(…, media=True)``.
+    media: Optional[Media] = None
+    #: The message the person answers to (``.id``), when they reply to one message in particular. Else ``None``.
+    reply_to: Optional[Quoted] = None
+    #: The place the person shared (``.latitude``, ``.longitude``), or ``None``.
+    location: Optional[Location] = None
+    #: Why the file the person sent is not in ``media``: ``MediaRefused.TOO_LARGE`` (more than 16 MB) or
+    #: ``MediaRefused.UNAVAILABLE``. ``None`` when there was no file, or when it is there.
+    media_refused: Union[MediaRefused, str, None] = None
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "Message":
         """The message carried by a ``whatsapp.message``, ``ai.before_reply`` or ``ai.unknown`` event."""
+        kind, refused = str(event.get("type") or ""), _optional(event, "media_refused")
+        channel = _optional(event, "channel") or (kind[:-len(_MESSAGE_SUFFIX)] if kind.endswith(_MESSAGE_SUFFIX) else "")
         return Message(text=str(event.get("text") or ""), sender=str(event.get("from") or ""),
                        name=str(event.get("name") or ""), choice=_optional(event, "choice"), id=_optional(event, "id"),
                        country=_optional(event, "country"), language=_optional(event, "language"),
-                       reason=_optional(event, "reason"))
+                       reason=_optional(event, "reason"),
+                       channel=_constant(channel, Channel) if channel else Channel.WHATSAPP,
+                       media=Media.from_event(event.get("media")), reply_to=Quoted.from_event(event.get("reply_to")),
+                       location=Location.from_event(event.get("location")),
+                       media_refused=_constant(refused, MediaRefused) if refused else None)
 
 
 def _optional(event: Mapping[str, Any], key: str) -> Optional[str]:
@@ -592,7 +894,81 @@ class _Ask:
         return {"type": "choix", "texte": self.text, "options": [choice.to_wire() for choice in self.choices]}
 
 
-_Action = Union[_Text, Link, _Handoff, _Ask]
+#: The kinds of file a bot sends, and those that take a caption under them.
+_SENT = (MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.AUDIO, MediaKind.VIDEO)
+_CAPTIONED = (MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.VIDEO)
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """A file the bot sends, by its address: built by ``Reply.image(…)``, ``.document(…)``, ``.audio(…)``
+    and ``.video(…)``. Read back from ``reply.attachments``."""
+
+    #: ``MediaKind.IMAGE``, ``DOCUMENT``, ``AUDIO`` or ``VIDEO``.
+    kind: MediaKind
+    #: Where the file is: ``https://`` only, 2,000 characters at most. It is fetched when the message is sent.
+    url: str
+    #: The sentence under an image, a video or a document (1,000 characters at most), or ``None``.
+    caption: Optional[str] = None
+    #: The name the person sees for a document: ``"facture.pdf"``. Or ``None``.
+    name: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        kind = _constant(_plain(self.kind), MediaKind)
+        if kind not in _SENT:
+            raise ReplyError(f"A bot sends an image, a document, an audio or a video (got {self.kind!r}): write "
+                             "Reply.image(…), .document(…), .audio(…) or .video(…).")
+        object.__setattr__(self, "kind", kind)
+        how = f"Reply.{kind}(\"https://example.com/…\")"
+        if not isinstance(self.url, str) or not _HTTPS_RE.fullmatch(self.url):
+            raise ReplyError(f"The url of {_A[kind]} starts with https:// and has no space (got {self.url!r}): write "
+                             f"{how}, with the address the file is read from. A file of your machine must be put "
+                             "online first.")
+        if len(self.url) > MAX_MEDIA_URL:
+            raise ReplyError(f"The url of {_A[kind]} has {len(self.url):,} characters, {MAX_MEDIA_URL:,} at most: "
+                             "give a shorter address.")
+        if self.caption is not None:
+            if kind not in _CAPTIONED:
+                raise ReplyError("An audio has no caption: write the sentence in a text before it, "
+                                 "Reply.text(\"…\").audio(\"https://…\").")
+            _text(self.caption, f"The caption of {_A[kind]}", MAX_CAPTION,
+                  empty=f"leave it out, {how}, or write the sentence the person reads under it.")
+        if self.name is not None:
+            if kind != MediaKind.DOCUMENT:
+                raise ReplyError(f"Only a document has a name: write Reply.document(\"https://…\", name=\"facture.pdf\"), "
+                                 f"and {how} without name.")
+            _text(self.name, "The name of a document", MAX_MEDIA_NAME,
+                  empty="leave it out, or write the name the person sees, e.g. name=\"facture.pdf\".")
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"type": "media", "genre": str(self.kind), "url": self.url}
+        if self.caption is not None:
+            wire["legende"] = self.caption
+        if self.name is not None:
+            wire["nom"] = self.name
+        return wire
+
+
+_A = {MediaKind.IMAGE: "an image", MediaKind.DOCUMENT: "a document", MediaKind.AUDIO: "an audio",
+      MediaKind.VIDEO: "a video"}
+
+
+def _quote_id(value: Any) -> Optional[str]:
+    """The id to quote, from a ``Message``, a ``Quoted`` or a text. ``None``: a message without id."""
+    if isinstance(value, Message):
+        return value.id      # no id (a channel that gives none): nothing is quoted, the reply leaves as it is
+    if isinstance(value, Quoted):
+        value = value.id
+    if not isinstance(value, str) or not value.strip():
+        raise ReplyError(f"Quote a message, or its id: Reply.text(\"…\").quote(message), or .quote(message.reply_to), "
+                         f"not {_kind(value)}.")
+    if len(value) > MAX_QUOTE:
+        raise ReplyError(f"The id of the message quoted has {len(value):,} characters, {MAX_QUOTE} at most: give "
+                         "message.id as you received it.")
+    return value
+
+
+_Action = Union[_Text, Link, _Handoff, _Ask, Attachment]
 
 
 class _TextCall(typing.Protocol):
@@ -601,6 +977,22 @@ class _TextCall(typing.Protocol):
 
 class _ChoicesCall(typing.Protocol):
     def __call__(self, text: str, *choices: Choice, **titles: str) -> "Reply": ...
+
+
+class _CaptionedCall(typing.Protocol):
+    def __call__(self, url: str, *, caption: Optional[str] = None) -> "Reply": ...
+
+
+class _DocumentCall(typing.Protocol):
+    def __call__(self, url: str, *, name: Optional[str] = None, caption: Optional[str] = None) -> "Reply": ...
+
+
+class _AudioCall(typing.Protocol):
+    def __call__(self, url: str) -> "Reply": ...
+
+
+class _QuoteCall(typing.Protocol):
+    def __call__(self, message: Union["Message", Quoted, str]) -> "Reply": ...
 
 
 class _Starts(Generic[C]):
@@ -622,16 +1014,24 @@ class Reply:
         Reply.text("On vous livre ?").choices("Choisissez :", oui="Oui", non="Non")
         Reply.handoff("Je vous mets en relation avec un conseiller.")
 
-    5 actions at most, 2 links at most. ``choices`` and ``handoff`` end the reply.
+        Reply.image("https://example.com/menu.jpg", caption="Le menu").document("https://…", name="facture.pdf")
+        Reply.text("Bien reçu.").quote(message)
+
+    5 actions at most, 2 links at most, 3 files at most. ``choices`` and ``handoff`` end the reply.
     """
 
     actions: Tuple[_Action, ...] = ()
+    #: The id of the message this reply answers in particular (set by ``.quote(…)``), or ``None``.
+    quoted: Optional[str] = None
 
     def __post_init__(self) -> None:
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
-        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask)) for action in actions):
-            raise ReplyError("Build a reply with Reply.text(…), .link(…), .choices(…) and .handoff(…).")
+        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment)) for action in actions):
+            raise ReplyError("Build a reply with Reply.text(…), .link(…), .image(…), .document(…), .audio(…), "
+                             ".video(…), .choices(…) and .handoff(…).")
+        if self.quoted is not None:
+            object.__setattr__(self, "quoted", _quote_id(self.quoted))
         for action in actions[:-1]:
             if isinstance(action, _Handoff):
                 raise ReplyError("Nothing can follow a hand-off: it ends the reply. Put texts and links BEFORE .handoff(…).")
@@ -644,9 +1044,13 @@ class Reply:
         if sum(1 for action in actions if isinstance(action, Link)) > MAX_LINKS:
             raise ReplyError(f"A reply has {MAX_LINKS} links at most; this is the {MAX_LINKS + 1}rd. "
                              "Keep the two that matter, or write the address in a text.")
+        if sum(1 for action in actions if isinstance(action, Attachment)) > MAX_ATTACHMENTS:
+            raise ReplyError(f"A reply has {MAX_ATTACHMENTS} files at most (images, documents, audios and videos "
+                             f"together); this is the {MAX_ATTACHMENTS + 1}th. Send the others in the next reply, or "
+                             "give their address in a text.")
 
     def _then(self, action: _Action) -> "Reply":
-        return Reply(self.actions + (action,))
+        return Reply(self.actions + (action,), self.quoted)
 
     def _add_text(self, text: str) -> "Reply":
         """Add one message. ``Reply.text("…")`` starts a reply, ``.text("…")`` adds a second message."""
@@ -665,9 +1069,45 @@ class Reply:
         """
         return self._then(_Ask(text, tuple(choices) + tuple(Choice(key, title) for key, title in titles.items())))
 
+    def _add_image(self, url: str, *, caption: Optional[str] = None) -> "Reply":
+        """Send an image, by its address (``https://``). ``caption``: the sentence under it, 1,000 characters at most.
+
+        ``Reply.image("https://example.com/menu.jpg", caption="Le menu")``. 3 files at most in a reply.
+        """
+        return self._then(Attachment(MediaKind.IMAGE, url, caption))
+
+    def _add_document(self, url: str, *, name: Optional[str] = None, caption: Optional[str] = None) -> "Reply":
+        """Send a document, by its address (``https://``). ``name``: the name the person sees, e.g.
+        ``"facture.pdf"``. ``caption``: the sentence under it."""
+        return self._then(Attachment(MediaKind.DOCUMENT, url, caption, name))
+
+    def _add_audio(self, url: str) -> "Reply":
+        """Send an audio, by its address (``https://``). No caption: write a text before it."""
+        return self._then(Attachment(MediaKind.AUDIO, url))
+
+    def _add_video(self, url: str, *, caption: Optional[str] = None) -> "Reply":
+        """Send a video, by its address (``https://``). ``caption``: the sentence under it."""
+        return self._then(Attachment(MediaKind.VIDEO, url, caption))
+
+    def _add_quote(self, message: Union["Message", Quoted, str]) -> "Reply":
+        """Answer ONE message in particular: the first message of this reply is shown as an answer to it.
+
+        ``Reply.text("Bien reçu.").quote(message)`` answers the message the handler received;
+        ``.quote(message.reply_to)`` the one the person was answering; ``.quote("id")`` any id you kept.
+        One quote per reply. A message without id quotes nothing.
+        """
+        if self.quoted is not None:
+            raise ReplyError("A reply quotes ONE message, and this one already does: keep one .quote(…).")
+        return Reply(self.actions, _quote_id(message))
+
     text = _Starts[_TextCall](_add_text)
     handoff = _Starts[_TextCall](_add_handoff)
     choices = _Starts[_ChoicesCall](_add_choices)
+    image = _Starts[_CaptionedCall](_add_image)
+    document = _Starts[_DocumentCall](_add_document)
+    audio = _Starts[_AudioCall](_add_audio)
+    video = _Starts[_CaptionedCall](_add_video)
+    quote = _Starts[_QuoteCall](_add_quote)
 
     def link(self, text: str, *, button: str, url: str) -> "Reply":
         """Add a button that opens a page (``https://`` only). 2 links at most, after at least one text."""
@@ -691,11 +1131,16 @@ class Reply:
     @property
     def texts(self) -> Tuple[str, ...]:
         """Every sentence the person reads, in order (texts, question, hand-off sentence)."""
-        return tuple(action.text for action in self.actions if not isinstance(action, Link))
+        return tuple(action.text for action in self.actions if not isinstance(action, (Link, Attachment)))
 
     @property
     def links(self) -> Tuple[Link, ...]:
         return tuple(action for action in self.actions if isinstance(action, Link))
+
+    @property
+    def attachments(self) -> Tuple[Attachment, ...]:
+        """The files sent, in order: each has ``.kind``, ``.url``, ``.caption`` and ``.name``."""
+        return tuple(action for action in self.actions if isinstance(action, Attachment))
 
     @property
     def offered(self) -> Tuple[Choice, ...]:
@@ -709,13 +1154,17 @@ class Reply:
         return bool(self.actions) and isinstance(self.actions[-1], _Handoff)
 
     def to_wire(self) -> Dict[str, Any]:
-        """The answer in the format Technas reads: ``{"actions": […]}``."""
+        """The answer in the format Technas reads: ``{"actions": […]}``, with ``"citer"`` when it quotes."""
         if not self.actions:
-            raise ReplyError("An empty reply cannot be sent: start with Reply.text(\"…\").")
+            raise ReplyError("An empty reply cannot be sent: start with Reply.text(\"…\")"
+                             + (", then .quote(…): a quote alone says nothing." if self.quoted else "."))
         if all(isinstance(action, Link) for action in self.actions):
-            raise ReplyError("A reply needs at least one text, question or hand-off: a link alone says nothing. "
+            raise ReplyError("A reply needs at least one text, file, question or hand-off: a link alone says nothing. "
                              "Write Reply.text(\"…\").link(…).")
-        return {"actions": _wire_actions(self.actions)}
+        wire: Dict[str, Any] = {"actions": _wire_actions(self.actions)}
+        if self.quoted is not None:
+            wire["citer"] = self.quoted
+        return wire
 
 
 @dataclass(frozen=True)
@@ -781,10 +1230,11 @@ class Say:
         Say("Merci, à bientôt.").hangup()
         Say("Je préviens l'équipe, on vous rappelle.").handoff()
         Say("Je vous envoie le suivi.").link("Suivre ma commande", button="Ouvrir", url="https://…")
+        Say("Je vous envoie le plan.").image("https://example.com/plan.jpg", caption="Le plan d'accès")
 
     600 characters at most (400 for the greeting of ``@bot.on_call_start``), never empty: a call is
-    never silent. ``.text(…)`` and ``.link(…)`` send WhatsApp messages to the caller during the call,
-    3 at most. ``.hangup()`` and ``.handoff()`` end the call: nothing follows them. The voice is a
+    never silent. ``.text(…)``, ``.link(…)``, ``.image(…)``, ``.document(…)``, ``.audio(…)`` and
+    ``.video(…)`` send WhatsApp messages to the caller during the call, 3 at most. ``.hangup()`` and ``.handoff()`` end the call: nothing follows them. The voice is a
     model that says what you return: it may rephrase a word.
     """
 
@@ -792,7 +1242,8 @@ class Say:
     sentence: str
     #: ``None`` (the call goes on), ``"hangup"`` or ``"handoff"``. Set by ``.hangup()`` and ``.handoff()``.
     end: Optional[str] = None
-    #: The WhatsApp messages sent to the caller with this turn. Added by ``.text(…)`` and ``.link(…)``.
+    #: The WhatsApp messages sent to the caller with this turn. Added by ``.text(…)``, ``.link(…)``,
+    #: ``.image(…)``, ``.document(…)``, ``.audio(…)`` and ``.video(…)``.
     messages: Tuple[Any, ...] = ()
 
     def __post_init__(self) -> None:
@@ -802,12 +1253,12 @@ class Say:
             raise ReplyError("End a call with Say(\"…\").hangup() or Say(\"…\").handoff().")
         messages = tuple(self.messages)
         object.__setattr__(self, "messages", messages)
-        if any(not isinstance(message, (_Text, Link)) for message in messages):
-            raise ReplyError("During a call, a Say sends texts and links only: Say(\"…\").text(\"…\").link(…). "
-                             "No choices; to hand over, end with .handoff().")
+        if any(not isinstance(message, (_Text, Link, Attachment)) for message in messages):
+            raise ReplyError("During a call, a Say sends texts, links and files only: Say(\"…\").text(\"…\").link(…)"
+                             ".image(…). No choices; to hand over, end with .handoff().")
         if len(messages) > MAX_CALL_MESSAGES:
-            raise ReplyError(f"A Say sends {MAX_CALL_MESSAGES} WhatsApp messages at most (texts and links together); "
-                             f"this is the {len(messages)}th. Put several sentences in one text.")
+            raise ReplyError(f"A Say sends {MAX_CALL_MESSAGES} WhatsApp messages at most (texts, links and files "
+                             f"together); this is the {len(messages)}th. Put several sentences in one text.")
         if sum(1 for message in messages if isinstance(message, Link)) > MAX_LINKS:
             raise ReplyError(f"A Say sends {MAX_LINKS} links at most. Keep the two that matter, or write the "
                              "address in a text.")
@@ -817,15 +1268,33 @@ class Say:
             raise ReplyError(f"Nothing can follow .{self.end}(): it ends the call. Put {what} BEFORE it, "
                              f"e.g. Say(\"…\").text(\"…\").{self.end}().")
 
+    def _send(self, message: Any) -> "Say":
+        self._open("the messages (.text(…), .link(…), .image(…)…)")
+        return Say(self.sentence, None, self.messages + (message,))
+
     def text(self, text: str) -> "Say":
-        """Send this WhatsApp message to the caller during the call (3 messages at most, links included)."""
-        self._open(".text(…) and .link(…)")
-        return Say(self.sentence, None, self.messages + (_Text(text),))
+        """Send this WhatsApp message to the caller during the call (3 messages at most, links and files included)."""
+        return self._send(_Text(text))
 
     def link(self, text: str, *, button: str, url: str) -> "Say":
         """Send a button that opens a page to the caller, on WhatsApp, during the call (``https://`` only)."""
-        self._open(".text(…) and .link(…)")
-        return Say(self.sentence, None, self.messages + (Link(text, button, url),))
+        return self._send(Link(text, button, url))
+
+    def image(self, url: str, *, caption: Optional[str] = None) -> "Say":
+        """Send an image to the caller, on WhatsApp, during the call (``https://`` only)."""
+        return self._send(Attachment(MediaKind.IMAGE, url, caption))
+
+    def document(self, url: str, *, name: Optional[str] = None, caption: Optional[str] = None) -> "Say":
+        """Send a document to the caller, on WhatsApp, during the call. ``name``: the name the person sees."""
+        return self._send(Attachment(MediaKind.DOCUMENT, url, caption, name))
+
+    def audio(self, url: str) -> "Say":
+        """Send an audio to the caller, on WhatsApp, during the call. It is not played in the call."""
+        return self._send(Attachment(MediaKind.AUDIO, url))
+
+    def video(self, url: str, *, caption: Optional[str] = None) -> "Say":
+        """Send a video to the caller, on WhatsApp, during the call."""
+        return self._send(Attachment(MediaKind.VIDEO, url, caption))
 
     def hangup(self) -> "Say":
         """The voice says the sentence, then hangs up. Ends the call: nothing follows."""
@@ -874,6 +1343,11 @@ class Say:
     def links(self) -> Tuple[Link, ...]:
         """The links sent on WhatsApp with this turn."""
         return tuple(message for message in self.messages if isinstance(message, Link))
+
+    @property
+    def attachments(self) -> Tuple[Attachment, ...]:
+        """The files sent on WhatsApp with this turn."""
+        return tuple(message for message in self.messages if isinstance(message, Attachment))
 
     def to_wire(self) -> Dict[str, Any]:
         """The answer in the format Technas reads: ``{"dire": …, "fin": …, "actions": […]}``."""
@@ -1329,20 +1803,7 @@ def _weigh(wire: Dict[str, Any], error: Type[BotError]) -> Dict[str, Any]:
     return wire
 
 
-# ── Constants instead of strings: the editor completes them, and a typo never reaches the server ─────
-
-class _Constant(str, Enum):
-    """A value written once, here. It IS its text: ``Timezone.AFRICA_LOME == "Africa/Lome"``."""
-
-    def __str__(self) -> str:  # the same text on every Python version
-        return str(self.value)
-
-    def __repr__(self) -> str:
-        return f"{type(self).__name__}.{self.name}"
-
-    def __format__(self, spec: str) -> str:
-        return format(str(self.value), spec)
-
+# ── The language and the clock of a bot, as constants ────────────────────────────────────────
 
 class Language(_Constant):
     """The language of a bot: ``Bot(language=Language.FR)``, handed back in ``message.language``.
@@ -2145,10 +2606,12 @@ def _language_text(value: Any) -> Optional[str]:
 # ── The bot ──────────────────────────────────────────────────────────────────────────────────
 
 _Handler = Callable[..., Any]
+#: The id of the message ``bot.test_message`` and ``bot.test_media`` play, unless you give another one.
+TEST_MESSAGE_ID = "essai"
 
 
 class Bot:
-    """The code of a WhatsApp bot, hosted by Technas.
+    """The code of a bot, hosted by Technas.
 
     ``name``: how the bot is called on your account: a lowercase letter, then 1 to 31 lowercase
     letters, digits or underscores. It is the name you give to ``technas deploy``, ``invoke``, ``logs``
@@ -2169,6 +2632,9 @@ class Bot:
     ``network``: the hosts your code calls, e.g. ``["api.example.com"]``.
     ``sdk=True``: the whole Technas SDK travels with the code, and ``ctx.technas`` is a connected client
     (payments, AI, WhatsApp…). Without it, only this light module is packed.
+    ``media=True``: the files people send (photo, voice note, video, document) reach ``@bot.on_message``,
+    in ``message.media``. Not needed with ``@bot.on_media``, which asks for them by itself. Without
+    either, Technas does not keep the files people send to this bot.
 
     End the file with ``handle = bot.handle``: that is what Technas calls.
     """
@@ -2179,7 +2645,7 @@ class Bot:
     def __init__(self, name: str, *, fallback: Optional[str] = None, timeout: float = 3,
                  timezone: Union[Timezone, tzinfo, str, None] = Timezone.AFRICA_LOME,
                  language: Union[Language, str, None] = Language.FR,
-                 network: Iterable[str] = (), sdk: bool = False) -> None:
+                 network: Iterable[str] = (), sdk: bool = False, media: bool = False) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -2208,7 +2674,11 @@ class Bot:
         if not isinstance(sdk, bool):
             raise BotError(f"sdk is True or False (got {sdk!r}).")
         self._sdk = sdk
+        if not isinstance(media, bool):
+            raise BotError(f"media is True or False (got {media!r}).")
+        self._media = media
         self._on_message: Optional[Tuple[_Handler, bool]] = None
+        self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._tools: Dict[str, Tool] = {}
         self._hooks: Dict[str, Tuple[_Handler, bool]] = {}
@@ -2245,6 +2715,11 @@ class Bot:
     def sdk(self) -> bool:
         """True when the whole SDK travels with the code (``ctx.technas``)."""
         return self._sdk
+
+    @property
+    def media(self) -> bool:
+        """True when the files people send reach the bot (``@bot.on_media``, or ``Bot(…, media=True)``)."""
+        return self._media or self._on_media is not None
 
     @property
     def tools(self) -> Tuple[Tool, ...]:
@@ -2390,6 +2865,25 @@ class Bot:
         self._on_message = self._handler(function, "@bot.on_message (without parentheses)")
         return function
 
+    def on_media(self, function: F) -> F:
+        """Decorator: this function answers when a person sends a file: a photo, a voice note, a video,
+        a document, a sticker. It returns a ``Reply`` (or a ``str``).
+
+            @bot.on_media
+            def received(message: Message, ctx: Context) -> Reply:
+                media = message.media                    # .kind, .mime, .size, .name
+                data = media.download()                  # its bytes, as long as the link lives (15 minutes)
+                return Reply.text("Bien reçu.").quote(message)
+
+        ``message.text`` is the caption, or ``""``. Without this handler, a file reaches
+        ``@bot.on_message`` only for a bot created with ``Bot(…, media=True)``.
+        """
+        if self._on_media is not None:
+            raise BotError(f"A bot has ONE @bot.on_media (already `{self._on_media[0].__name__}`): "
+                           "branch inside it on message.media.kind.")
+        self._on_media = self._handler(function, "@bot.on_media (without parentheses)")
+        return function
+
     def on_choice(self, *ids: str) -> Callable[[F], F]:
         """Decorator: this function answers when the person picks one of these choices.
 
@@ -2436,10 +2930,12 @@ class Bot:
 
     def manifest(self) -> Dict[str, Any]:
         """What ``technas deploy`` sends for this bot, in the format Technas reads. Nothing to write by hand."""
-        events = ([_EVENT_MESSAGE] if self._on_message or self._on_choice else []) + ([_EVENT_TOOL] if self._tools else [])
+        events = ([_EVENT_MESSAGE] if self._on_message or self._on_choice or self._on_media else []) \
+            + ([_EVENT_TOOL] if self._tools else [])
         events += [event for event in _HOOKS if event in self._hooks]
         if not events:
             raise BotError(f"The bot {self._name!r} does nothing yet: add @bot.on_message (it answers messages), "
+                           "@bot.on_media (it answers a photo, a voice note, a document), "
                            "@bot.tool (the AI calls it), @bot.on_call_speech (it answers calls) or @bot.before_reply "
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
@@ -2459,6 +2955,8 @@ class Bot:
             manifest["langue"] = self._language
         if self._instructions:
             manifest["consignes"] = self._instructions
+        if self.media:
+            manifest["medias"] = True      # Technas then keeps the files people send, and hands them over
         return manifest
 
     # ── Running ──────────────────────────────────────────────────────────────────────────────
@@ -2469,7 +2967,7 @@ class Bot:
             raise BotError("handle(event, ctx) receives the event as a dict.")
         context = ctx if isinstance(ctx, Context) else Context(ctx, event, timezone=self._timezone, sdk=self._sdk)
         kind = event.get("type")
-        if kind == _EVENT_MESSAGE:
+        if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):     # whatsapp.message, and the next channels
             return self._answer(Message.from_event(event), context).wire
         if kind == _EVENT_TOOL:
             return _weigh(self._call(event.get("outil"), event.get("arguments") or {}, context, strict=False).to_wire(),
@@ -2491,8 +2989,10 @@ class Bot:
 
     def _answer(self, message: Message, context: Context) -> Turn:
         chosen = self._on_choice.get(message.choice) if message.choice else None
-        handler = chosen or self._on_message
+        handler = (self._on_media if message.media is not None else None) or chosen or self._on_message
         if handler is None:
+            if message.media is not None:
+                raise BotError(f"The bot {self._name!r} received a file and has no @bot.on_media: add one.")
             if message.choice:
                 raise BotError(f"The choice {message.choice!r} has no handler: add @bot.on_choice(\"{message.choice}\"), "
                                "or @bot.on_message to receive every message.")
@@ -2540,12 +3040,12 @@ class Bot:
         reply = None if value is None else Reply.of(value)
         wire: Dict[str, Any] = {}
         if reply is not None:
-            if any(not isinstance(action, (_Text, Link)) for action in reply.actions):
-                raise ReplyError("After a call, the bot sends texts and links only: no .choices(…) and no "
+            if any(not isinstance(action, (_Text, Link, Attachment)) for action in reply.actions):
+                raise ReplyError("After a call, the bot sends texts, links and files only: no .choices(…) and no "
                                  ".handoff(…) in @bot.on_call_end. To hand over, end the call with Say(\"…\").handoff().")
             if len(reply.actions) > MAX_CALL_MESSAGES:
-                raise ReplyError(f"After a call, the bot sends {MAX_CALL_MESSAGES} WhatsApp messages at most (texts and "
-                                 f"links together); this reply has {len(reply.actions)}.")
+                raise ReplyError(f"After a call, the bot sends {MAX_CALL_MESSAGES} WhatsApp messages at most (texts, "
+                                 f"links and files together); this reply has {len(reply.actions)}.")
             wire = reply.to_wire()
         wire, state = self._closed(wire, context)
         return AfterCall(reply, state, context.lines, wire)
@@ -2554,7 +3054,7 @@ class Bot:
         value = self._play(event, subject, context)
         reply = None if value is None else Reply.of(value)
         if reply is not None and reply.offered:
-            raise ReplyError(f"No .choices(…) in what @bot.{_HOOKS[event][0]} returns: texts, links and a hand-off "
+            raise ReplyError(f"No .choices(…) in what @bot.{_HOOKS[event][0]} returns: texts, links, files and a hand-off "
                              "only. Ask the question in a text and read the answer typed.")
         wire, state = self._closed({"passer": True} if reply is None else reply.to_wire(), context)
         return Hooked(reply, reply is None, state, context.lines, wire)
@@ -2576,19 +3076,65 @@ class Bot:
     def test_message(self, text: str = "", *, choice: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
                      sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                     technas: Any = None) -> Turn:
-        """Play one message as WhatsApp would, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
+                     technas: Any = None, id: Optional[str] = TEST_MESSAGE_ID,
+                     reply_to: Union[Message, Quoted, str, None] = None,
+                     location: Union[Location, Tuple[float, float], None] = None,
+                     channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
+        """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
             assert "en préparation" in turn.reply.texts[0]
             turn = bot.test_message(choice="oui", state=turn.state)     # the next message of the same person
+            turn = bot.test_message("Celle-ci", reply_to="wamid.1")     # the person answers one message in particular
+            turn = bot.test_message(location=(6.13, 1.22))              # the person shares a place
 
-        ``technas``: a stand-in for ``ctx.technas``, so that a test calls no real service.
+        ``technas``: a stand-in for ``ctx.technas``, so that a test calls no real service. ``id``: the id
+        of the message played, the one ``Reply.text("…").quote(message)`` quotes (read it back in
+        ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
         """
-        context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
-                                timezone=self._timezone, now=now, sdk=self._sdk, technas=technas)
-        message = Message(text=text, sender=sender, name=name, choice=_plain(choice), country=country, language=self._language)
-        return self._answer(message, context)
+        return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
+                            self._local(state, secrets, now, technas))
+
+    def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
+                country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
+                refused: Optional[MediaRefused] = None) -> Message:
+        quoted = None if reply_to is None else _quote_id(reply_to)
+        if reply_to is not None and quoted is None:
+            raise BotError("reply_to is the id of the message the person answers to, e.g. reply_to=\"wamid.1\": "
+                           "this message has none.")
+        return Message(text=text, sender=sender, name=name, choice=_plain(choice), id=id, country=country,
+                       language=self._language, channel=_constant(_plain(channel), Channel), media=media,
+                       reply_to=Quoted(quoted) if quoted else None,
+                       location=None if location is None else Location.of(location), media_refused=refused)
+
+    def test_media(self, path: Any, text: str = "", *, kind: Union[MediaKind, str, None] = None,
+                   mime: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
+                   sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
+                   secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                   technas: Any = None, id: Optional[str] = TEST_MESSAGE_ID,
+                   reply_to: Union[Message, Quoted, str, None] = None,
+                   channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
+        """Play a message that carries a file of this machine, here. Returns a ``Turn``, as ``test_message``.
+
+            turn = bot.test_media("photo.jpg", "Ma facture")            # a photo with its caption
+            assert turn.reply.quoted == "essai"                         # the bot answered this very message
+            turn = bot.test_media("note.ogg")                           # a voice note: MediaKind.AUDIO
+
+        ``text``: the caption. The kind and the MIME type are read from the end of the name; give
+        ``kind=MediaKind.STICKER`` or ``mime="…"`` for another one. In the handler,
+        ``message.media.download()`` reads the file itself: nothing leaves this machine. A file heavier
+        than 16 MB arrives as on the platform: ``message.media`` is ``None`` and ``message.media_refused``
+        is ``MediaRefused.TOO_LARGE``.
+        """
+        if not self.media:
+            raise BotError(f"The bot {self._name!r} does not receive files: add @bot.on_media above a function, or "
+                           "create it with Bot(…, media=True) to read message.media in @bot.on_message.")
+        media: Optional[Media] = Media.from_file(path, kind=kind, mime=mime)
+        refused = None
+        if media is not None and media.size > MAX_MEDIA_BYTES:
+            media, refused = None, MediaRefused.TOO_LARGE
+        return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
+                            self._local(state, secrets, now, technas))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
                   secrets: Optional[Mapping[str, str]] = None, technas: Any = None, **named: Any) -> ToolResult:

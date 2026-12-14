@@ -14,7 +14,7 @@ __pycache__/
 
 # ── python ───────────────────────────────────────────────────────────────────────────────────
 
-PYTHON = '''"""Your WhatsApp bot, hosted by Technas.
+PYTHON = '''"""Your bot, hosted by Technas.
 
 Try it here:    technas run . --message "42"
 Check it:       technas check .
@@ -55,12 +55,15 @@ def order_state(number: str) -> str:
 handle = bot.handle
 '''
 
-PYTHON_MORE = '''"""A complete WhatsApp bot hosted by Technas: one example of every case. Keep what you need.
+PYTHON_MORE = '''"""A complete bot hosted by Technas: one example of every case. Keep what you need.
 
     python test_bot.py                        check, on this machine, that the bot still answers right
     technas chat .                            talk with it here, as on WhatsApp
     technas run . --message "livraison"       play one message; the bot remembers the conversation for the next one
     technas run . --choice oui                play a button
+    technas run . --media photo.jpg --message "Ma facture"        a person sends a file of this machine, with its caption
+    technas run . --message "catalogue" --reply-to wamid.1        a person answers one message in particular
+    technas run . --location 6.13,1.22        a person shares a place
     technas run . --tool etat_commande --arg numero=42 --secret CLE_API=test
     technas run . --message "payer"           uses ctx.technas with the TECHNAS_SECRET of this machine (a tps_test_ one)
     technas run . --call-speech "au revoir"   one turn of a voice call (no call is placed); also --call-start, --call-end
@@ -83,8 +86,8 @@ import urllib.request
 from typing import Literal, Optional
 
 from technas import Model                                    # the names of the AI models of Technas
-from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Choice, Context, Decision, Language, Message,
-                         MissingSecret, Reply, Say, Timezone, ToolCall, ToolResult)
+from technas.bot import (AiReply, Bot, CallEnd, CallStart, CallTurn, Choice, Context, Decision, Language, MediaError,
+                         MediaKind, MediaRefused, Message, MissingSecret, Reply, Say, Timezone, ToolCall, ToolResult)
 
 from boutique.livraison import CLOSES, OPENS, delivery_fees, is_open   # your own code, in a second file
 
@@ -113,6 +116,9 @@ bot = Bot(
     # sdk: True sends the whole Technas SDK with your code, so that ctx.technas works (payments, AI,
     # WhatsApp). False keeps what is sent small.
     sdk=True,
+    # media: nothing to write here. The files people send (photos, voice notes, documents) reach this
+    # bot because it has a function under @bot.on_media, further down. Without one, Bot(…, media=True)
+    # hands them to @bot.on_message instead, in message.media.
 )
 
 
@@ -161,6 +167,7 @@ class Word:
     DELIVERY = "livraison"
     HOURS = "horaires"
     PAY = "payer"
+    CATALOGUE = "catalogue"
     ADVISER = "conseiller"
     QUESTION = "question "
     GOODBYE = "au revoir"
@@ -206,8 +213,14 @@ FULL: Detail = "complet"
 
 PRICE = 5000                                                 # 5 000 FCFA
 MOST_PARCELS = 10                                             # above it, a person of the team writes the quote
-MENU = (f"Écrivez votre numéro de commande, « {Word.DELIVERY} », « {Word.HOURS} », « {Word.PAY} » "
-        f"ou « {Word.ADVISER} ».")
+MENU = (f"Écrivez votre numéro de commande, « {Word.DELIVERY} », « {Word.HOURS} », « {Word.PAY} », "
+        f"« {Word.CATALOGUE} » ou « {Word.ADVISER} ».")
+# The files this bot sends. A bot sends a file by its address, always https://: put yours online first.
+CATALOGUE_PICTURE = "https://example.com/catalogue.jpg"
+PRICES_FILE = "https://example.com/tarifs.pdf"
+PRICES_NAME = "tarifs.pdf"                                   # the name the person sees for the document
+TOO_HEAVY = "Ce fichier est trop lourd pour moi (16 Mo au plus). Envoyez-en un plus léger."
+NOT_READ = "Je n'arrive pas à lire ce fichier. Pouvez-vous le renvoyer ?"
 OPENING = f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h."
 SORRY = "Je n'y arrive pas pour le moment."
 HANDED = "Un conseiller prend le relais."
@@ -225,6 +238,20 @@ def answer(message: Message, ctx: Context) -> Reply:
     text = message.text.strip()
     word = text.lower()
     ctx.log("message from", message.sender, text)            # a line you read with `technas logs`. Never log a secret.
+    # message.channel says where the message comes from: Channel.WHATSAPP today. The same function will
+    # receive the messages of the other channels when they open.
+
+    # A file that did not reach the bot: the message arrives without it (message.media is None), and
+    # message.media_refused says why. A file that did arrive goes to @bot.on_media, further down.
+    if message.media_refused == MediaRefused.TOO_LARGE:
+        return Reply.text(TOO_HEAVY)
+    if message.media_refused == MediaRefused.UNAVAILABLE:    # Technas could not read or keep it this time
+        return Reply.text(NOT_READ)
+
+    # The person shared a place: message.location has .latitude and .longitude (None when they did not).
+    if message.location:
+        return Reply.text(f"Merci ! Nous livrons bien à cet endroit ({message.location.latitude:.2f}, "
+                          f"{message.location.longitude:.2f}).")
 
     # A conversation in two messages. First message below (Word.DELIVERY): the bot asks a question and
     # REMEMBERS where it is. Second message here: the same person answers, and ctx.state is as it was left.
@@ -253,6 +280,15 @@ def answer(message: Message, ctx: Context) -> Reply:
         # For ONE message on two lines, write one text with a line break: Reply.text("first line\\nsecond line").
         return (Reply.text(f"Il est {now:%H:%M}. La boutique est {'ouverte' if is_open(now) else 'fermée'}.")
                 .text(OPENING))
+
+    # Files sent by the bot: an image with a sentence under it (its caption), then a document with the
+    # name the person sees. Also .audio(url) and .video(url, caption=…). 3 files at most in a reply.
+    if word == Word.CATALOGUE:
+        reply = (Reply.image(CATALOGUE_PICTURE, caption="Notre catalogue du mois.")
+                 .document(PRICES_FILE, name=PRICES_NAME, caption="Tous nos tarifs."))
+        # The person answered ONE message in particular: message.reply_to.id is the id of that message.
+        # .quote(…) shows this reply as an answer to it. One quote per reply.
+        return reply.quote(message.reply_to) if message.reply_to else reply
 
     # Hand the conversation over to a person of your team. Nothing can follow it in the reply.
     if word == Word.ADVISER:
@@ -311,6 +347,33 @@ def delivery_wanted(message: Message, ctx: Context) -> Reply:
 def delivery_refused(message: Message, ctx: Context) -> Reply:
     ctx.state.clear()
     return Reply.text("Très bien, la commande vous attend en boutique.")
+
+
+# ---- A person sent a file ---------------------------------------------------------------------------
+# A photo, a voice note, a video, a document or a sticker arrives HERE, not in @bot.on_message. Having
+# this function is what tells Technas to keep the files people send to this bot: each one is kept
+# 24 hours, and the bot reads it through a private link that works for 15 minutes. So read it now.
+
+@bot.on_media
+def file_received(message: Message, ctx: Context) -> Reply:
+    media = message.media                                    # the file: .kind, .mime, .size (in bytes), .name
+    ctx.log("file from", message.sender, media.kind, media.mime, media.size, "bytes")   # never media.url: it opens the file
+
+    if media.kind == MediaKind.AUDIO:                        # a voice note. Also IMAGE, VIDEO, DOCUMENT, STICKER
+        # .quote(message): this reply is shown as an answer to THIS message of the person.
+        return Reply.text("J'ai bien reçu votre message vocal. Pouvez-vous me l'écrire ?").quote(message)
+
+    try:
+        # The file itself, as bytes: store it, send it to your own API, read it. Stop a little before
+        # Technas does, as for any call that leaves this code.
+        data = media.download(timeout=max(0.2, ctx.remaining() - 0.5))
+    except MediaError as failure:                            # the link is too old, or the file cannot be fetched
+        ctx.log("the file could not be read:", failure)
+        return Reply.text(NOT_READ).quote(message)
+
+    # message.text is the sentence the person wrote under the file (its caption), or "" without one.
+    about = f" « {message.text} »" if message.text else ""
+    return Reply.text(f"Bien reçu{about} : {media.name or 'votre fichier'}, {len(data) // 1024} Ko.").quote(message)
 
 
 # ---- What our AI may ask your code --------------------------------------------------------------------
@@ -504,12 +567,14 @@ PYTHON_TEST = '''"""The tests of the bot, on this machine: no network, no key, n
     python test_bot.py        (or: python -m pytest test_bot.py)
 """
 
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import bot as code
 from bot import Argument, CallReason, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
 from technas import Model
-from technas.bot import ToolError
+from technas.bot import TEST_MESSAGE_ID, MediaKind, ToolError
 
 SECRETS = {Secret.API_KEY: "test"}
 MONDAY_NOON = 1797249600         # 2026-12-14 12:00 in Lomé
@@ -586,6 +651,37 @@ def test_the_technas_sdk_inside_the_bot_a_payment_link_and_an_answer_of_the_ai()
 
 def test_the_adviser_word_hands_over():
     assert bot.test_message(Word.ADVISER).reply.hands_off
+
+
+def test_a_file_sent_by_a_person_is_read_and_answered_under_their_message():
+    # bot.test_media plays a message that carries a file of this machine. Nothing leaves it.
+    with tempfile.TemporaryDirectory() as folder:
+        photo = Path(folder, "facture.jpg")
+        photo.write_bytes(b"x" * 2048)
+        turn = bot.test_media(photo, "Ma facture")                     # the second value is the caption
+        assert turn.reply.texts == ("Bien reçu « Ma facture » : facture.jpg, 2 Ko.",)
+        assert turn.reply.quoted == TEST_MESSAGE_ID                    # the bot answered that very message
+        assert "bytes" in turn.logs[-1] and "file:" not in turn.logs[-1]    # the link of a file is never logged
+
+        note = Path(folder, "note.ogg")
+        note.write_bytes(b"x")
+        assert bot.test_media(note).reply.texts[0].startswith("J'ai bien reçu votre message vocal")
+
+
+def test_the_catalogue_is_an_image_then_a_document_and_quotes_the_message_answered():
+    reply = bot.test_message(Word.CATALOGUE).reply
+    image, document = reply.attachments                                # the files of a reply, in order
+    assert (image.kind, image.url, image.caption) == (MediaKind.IMAGE, code.CATALOGUE_PICTURE, "Notre catalogue du mois.")
+    assert (document.kind, document.url, document.name) == (MediaKind.DOCUMENT, code.PRICES_FILE, code.PRICES_NAME)
+    assert reply.quoted is None
+
+    answered = bot.test_message(Word.CATALOGUE, reply_to="wamid.1")    # the person answers one message in particular
+    assert answered.reply.quoted == "wamid.1"
+
+
+def test_a_place_shared_by_a_person_is_read():
+    reply = bot.test_message(location=(6.13, 1.22)).reply
+    assert reply.texts == ("Merci ! Nous livrons bien à cet endroit (6.13, 1.22).",)
 
 
 def test_the_tools():
@@ -673,6 +769,7 @@ def test_when_our_ai_has_no_answer_the_bot_takes_over_or_lets_technas_do():
 def test_the_instructions_are_added_to_the_technas_ai_and_every_moment_is_declared():
     manifest = bot.manifest()
     assert manifest["consignes"].startswith("Vouvoie toujours.")
+    assert manifest["medias"] is True                                  # @bot.on_media: Technas keeps the files people send
     assert {"call.start", "call.speech", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"} \\
         <= set(manifest["evenements"])
 
