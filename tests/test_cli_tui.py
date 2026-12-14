@@ -374,3 +374,64 @@ def test_guide_in_a_terminal_has_bold_titles_and_dim_code_and_the_same_text():
     code, plain, _, _ = _run(["guide"])
     code, out, _, _ = _run(["guide"], terminal=True)
     assert "\x1b[1mTECHNAS HOSTED BOTS" in out and "\x1b[2m    from technas.bot import" in out and _tui.strip(out) == plain
+
+
+# ── chat ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_chat_is_a_conversation_typed_with_buttons_picked_at_the_keyboard_and_a_margin(tmp_path):
+    root = _bot(tmp_path, "--more")
+    # livraison, the number, then the first button with Enter; a second round where the arrow picks « Non merci ».
+    code, out, err, seen = _run(["chat", str(root), "--sender-name", "Awa"], terminal=True, typed="livraison\n42\nlivraison\n7\n",
+                                keys=["enter", "right", "enter"])
+    plain = _tui.strip(out).replace("\r", "\n")
+    assert (code, err, seen) == (0, "", [])
+    for said in (f"Talking to {NAME} on this machine: no key, no deploy.", "Bot › Quel est le numéro de la commande à livrer ?",
+                 "      │ memory  step=waiting_number", "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
+                 "Awa › [ Oui, livrez-moi ]", "Bot › C'est noté : la commande 42 part en livraison.", "      │ memory  forgotten",
+                 "Awa › [ Non merci ]", "Bot › Très bien, la commande vous attend en boutique.", "      │ log     message from 22890000000 livraison"):
+        assert said in plain, said
+    assert [line for line in plain.splitlines() if line.startswith("      │ ok · ") and line.endswith(" ms")]
+    assert json.loads((root / ".technas" / "state.json").read_text(encoding="utf-8")) == {}
+
+
+def test_chat_escape_lets_the_person_write_instead_of_picking_and_reset_forgets(tmp_path):
+    root = _bot(tmp_path, "--more")
+    code, out, _, _ = _run(["chat", str(root)], terminal=True, typed="livraison\n42\nbonjour\n/reset\nlivraison\n/quit\njamais lu\n",
+                           keys=["escape", "escape"])
+    plain = _tui.strip(out)
+    assert code == 0 and "      │ memory  forgotten" in plain and "jamais lu" not in plain
+    assert json.loads((root / ".technas" / "state.json").read_text(encoding="utf-8")) == {"22890000000": {"step": "waiting_number"}}
+
+
+def test_chat_without_keys_to_read_one_by_one_takes_the_number_of_the_button(tmp_path, monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")                     # a terminal where nothing may move: questions in lines
+    root = _bot(tmp_path, "--more")
+    code, out, _, _ = _run(["chat", str(root)], terminal=True, typed="livraison\n42\n2\n")
+    assert code == 0 and "\x1b" not in out and "\r" not in out
+    assert "      │ to pick a button, write its number (1 to 2)" in out and "Bot › Très bien, la commande vous attend en boutique." in out
+
+
+def test_chat_out_of_a_terminal_is_refused_with_what_to_do_instead(tmp_path):
+    root = _bot(tmp_path)
+    code, out, err, _ = _run(["chat", str(root)], typed="42\n")
+    assert (code, out) == (1, "") and err.startswith("error: not_a_terminal:") and "technas run <folder> --message" in err
+    code, out, err, _ = _run(["chat", str(root), "--json"], terminal=True, typed="42\n")
+    assert code == 1 and json.loads(err)["error"]["code"] == "not_a_terminal"
+
+
+def test_chat_never_shows_a_test_secret_and_a_crash_does_not_end_the_conversation(tmp_path):
+    root = _bot(tmp_path)
+    (root / "bot.py").write_text('''from technas.bot import Bot, Reply
+bot = Bot("fragile")
+
+@bot.on_message
+def answer(message, ctx):
+    ctx.log("the key is", ctx.secret("CLE_API"))
+    return Reply.text(str(1 // int(message.text)))
+
+handle = bot.handle
+''', encoding="utf-8")
+    code, out, _, _ = _run(["chat", str(root), "--secret", "CLE_API=valeur-de-test"], terminal=True, typed="0\n1\n")
+    plain = _tui.strip(out)
+    assert code == 0 and "valeur-de-test" not in out and "the key is ***" in plain
+    assert "      │ crash · " in plain and "ZeroDivisionError" in plain and "Bot › 1" in plain

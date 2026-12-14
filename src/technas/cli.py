@@ -325,6 +325,72 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
     return _show_run(out, args, event, run, "local", memory)
 
 
+def _chat(args: argparse.Namespace, out: _Out) -> int:
+    """A conversation with the bot of a folder, on this machine: write, pick a button, read the memory
+    and the logs in the margin, until Ctrl-C."""
+    if not out.interactive:
+        return out.fail("not_a_terminal", "technas chat is a conversation you type in a terminal, and this is not one.",
+                        fix="From a script or an agent, play one message at a time: technas run <folder> --message \"…\".")
+    style, root, sender, who = out.style, Path(args.directory), args.sender, args.sender_name
+    secrets = _test_secrets(args, out)
+    name = _functions.read_manifest(root)["nom"]            # a folder that does not load says so before the first word
+    margin = "      " + style.sign("rule")
+    out.show("\n".join([_tui.header(style, __version__),
+                        f"Talking to {style.bold(name)} on this machine: no key, no deploy.",
+                        style.dim("Write a message, then Enter. /reset forgets the conversation. Ctrl-C leaves."), "", ""]))
+    state: Dict[str, Any] = _memory(root).get(sender) or {}
+    if state:
+        out.show(style.dim(f"{margin}memory  {_tui.summary(state)}") + "\n")
+    live = _tui.Live(style, out.show, out.beside)
+    pending: List[Tuple[str, str]] = []
+    try:
+        while True:
+            choice: Optional[str] = None
+            text = ""
+            if pending and out.keys is not None:
+                picked = _tui.select(style, out.show, out.stdin, out.keys, "", [title for _, title in pending],
+                                     inline=True, escape=True)
+                if picked is not None:
+                    choice, text = pending[picked]
+                    out.show(_tui.person(style, who, _tui.buttons(style, [text])) + "\n")
+            if choice is None:
+                out.show(_tui.person(style, who, ""))
+                line = _tui.read_line(out.stdin)
+                if line is None:
+                    break
+                text = line.strip()
+                if not text:
+                    continue
+                if text in ("/quit", "/exit"):
+                    break
+                if text == "/reset":
+                    state, pending = {}, []
+                    _remember(root, sender, None)
+                    out.show(style.dim(f"{margin}memory  forgotten") + "\n")
+                    continue
+                if pending and text.isdigit() and 1 <= int(text) <= len(pending):
+                    choice, text = pending[int(text) - 1]       # no keys to read one by one: the number of the button
+            with live.step("…", transient=True):
+                run = run_local(root, message_event(text, sender, who, choice=choice, state=state), secrets=secrets)
+            lines = _tui.answer(style, run.response) if run.response is not None else []
+            lines.append(f"{style.dim(margin)}{style.status(run.outcome or ('ok' if run.ok else 'failed'), _tui.duration(run.ms))}")
+            pending = []
+            if run.ok and isinstance(run.response, dict):
+                if "etat" in run.response:
+                    state = dict(run.response["etat"] or {})
+                    _remember(root, sender, state)
+                    lines.append(style.dim(f"{margin}memory  {_tui.summary(state) if state else 'forgotten'}"))
+                pending = _tui.offered(run.response)
+                if pending and out.keys is None:
+                    lines.append(style.dim(f"{margin}to pick a button, write its number (1 to {len(pending)})"))
+            lines += _tui.journal(style, run.logs, margin + "log     ")
+            out.show("\n".join(lines) + "\n")
+    except (KeyboardInterrupt, EOFError):
+        pass
+    out.show("\n" + style.dim(f"Left. The memory of the conversation is kept in {root / CACHE_DIR / _STATE_FILE}.") + "\n")
+    return 0
+
+
 def _size(count: int) -> str:
     return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
 
@@ -411,6 +477,7 @@ GROUPS: Tuple[Tuple[str, Tuple[Tuple[str, str], ...]], ...] = (
                ("mcp", "serve these commands to a coding agent"),
                ("upgrade", "install the latest technas"))),
     ("Try", (("run", "play one message on this machine: no key, no deploy"),
+             ("chat", "talk with the bot on this machine: write, pick a button, until Ctrl-C"),
              ("check", "verify everything deploy verifies, and send nothing"))),
     ("Ship", (("deploy", "put the bot of a folder in service, as a new version"),
               ("secrets", "set, unset or list what the code reads with ctx.secret"),
@@ -426,8 +493,8 @@ _HELP_OPTIONS = (("--json", "print the result as JSON, for a program"),
                  ("--version", "print the version"),
                  ("--help", "this page; after a command: its options and its examples"))
 _HELP_EXAMPLES = ("technas init my_bot", f"technas init --more                      the complete model, in {COMPLETE_MODEL}/",
-                  "technas run my_bot --message \"42\"", "technas check my_bot", "technas deploy my_bot",
-                  "technas logs my_bot --follow")
+                  "technas run my_bot --message \"42\"", "technas chat my_bot", "technas check my_bot",
+                  "technas deploy my_bot", "technas logs my_bot --follow")
 
 
 def _help(out: _Out) -> int:
@@ -632,6 +699,16 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--secret", metavar="KEY=VALUE", action="append",
                      help="a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`")
 
+    chat = add(commands, "chat", "talk with the bot of a folder on THIS machine, in a terminal: write, pick a button with "
+                                 "the arrows, read the memory and the logs in the margin, until Ctrl-C",
+               ["technas chat my_bot", "technas chat my_bot --secret CLE_API=test", "technas chat my_bot --sender-name Awa"])
+    chat.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
+    chat.add_argument("--sender", metavar="NUMBER", default="22890000000",
+                      help="the number of the person, digits only (default 22890000000)")
+    chat.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
+    chat.add_argument("--secret", metavar="KEY=VALUE", action="append",
+                      help="a secret for this conversation only (repeat it). A test value, never the real one")
+
     checked = add(commands, "check", "verify everything deploy verifies (the bot loads, manifest, limits, packages, "
                                      "archive) and send nothing", ["technas check my_bot", "technas check my_bot --json"])
     checked.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
@@ -723,7 +800,7 @@ def _upgrade(args: argparse.Namespace, out: _Out) -> int:
     return 0
 
 
-_LOCAL = {"init": _init, "run": _run, "check": _check, "guide": _guide_command, "upgrade": _upgrade}
+_LOCAL = {"init": _init, "run": _run, "chat": _chat, "check": _check, "guide": _guide_command, "upgrade": _upgrade}
 _REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
            "logs": _logs, "invoke": _invoke}
 

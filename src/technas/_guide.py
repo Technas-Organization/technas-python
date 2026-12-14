@@ -281,7 +281,7 @@ def _class(name: str) -> Dict[str, Any]:
 
 
 #: The commands that work with no key: everything on your machine. (The tools of `mcp` that call Technas need one.)
-NO_SECRET = ("guide", "init", "run", "check", "upgrade", "mcp")
+NO_SECRET = ("guide", "init", "run", "chat", "check", "upgrade", "mcp")
 
 
 def commands(parser: argparse.ArgumentParser, prefix: str = "") -> List[Dict[str, Any]]:
