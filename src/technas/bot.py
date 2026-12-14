@@ -137,6 +137,8 @@ MAX_MEDIA_BYTES = 16 * 1024 * 1024
 MEDIA_LINK_MINUTES = 15
 #: Hours a received file is kept by Technas, then erased.
 MEDIA_KEPT_HOURS = 24
+# The name download() gives itself: the door of media.technas.fr turns away a client that gives none of its own.
+MEDIA_USER_AGENT = "technas-bot"
 #: Why a call ended (``CallEnd.reason``): the caller hung up, a long silence, the bot hung up
 #: (``Say(…).hangup()``), the bot handed over (``Say(…).handoff()``), the longest call was reached, a failure.
 CALL_REASONS = ("hangup", "silence", "bot", "handoff", "limit", "error")
@@ -413,7 +415,7 @@ class Media:
             raise MediaError("This file has no link to read it from: message.media comes from Technas, or from "
                              "bot.test_media(\"photo.jpg\") in a test.")
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.url), timeout=max(0.1, timeout)) as response:
+            with urllib.request.urlopen(urllib.request.Request(self.url, headers={"User-Agent": MEDIA_USER_AGENT}), timeout=max(0.1, timeout)) as response:
                 data = response.read(MAX_MEDIA_BYTES + 1)
         except urllib.error.HTTPError as error:     # never the address: it is signed
             if error.code in (401, 403, 404, 410):

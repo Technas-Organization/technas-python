@@ -129,6 +129,7 @@ def test_download_reads_the_bytes_at_the_signed_link(monkeypatch):
     asked = []
 
     def urlopen(request, timeout):
+        assert request.get_header("User-agent") == "technas-bot", "a client that names itself: the media host refuses the others"
         asked.append((request.full_url, request.get_method(), timeout))
         return _Answer(b"\xff\xd8 the photo")
 
