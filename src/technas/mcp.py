@@ -198,8 +198,9 @@ def _call(name: Any, arguments: Any, functions: Any) -> Dict[str, Any]:
 
     as_text = tool.name == "technas_guide" and "--json" not in argv
     stdout, stderr = io.StringIO(), io.StringIO()
+    # plain: an agent reads this, so never a colour nor a control character, whatever the environment says.
     code = main(argv + ([] if as_text or "--json" in argv else ["--json"]), functions=functions, stdin=_Empty(""),
-                stdout=stdout, stderr=stderr)
+                stdout=stdout, stderr=stderr, plain=True)
     printed = stdout.getvalue().strip()
     if code == 0:
         return result(printed or "{}")

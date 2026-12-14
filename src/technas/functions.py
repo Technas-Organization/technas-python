@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import fnmatch
 import dataclasses
 import hashlib
@@ -36,11 +37,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Generic, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
+from typing import Any, Callable, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
 import httpx
 
@@ -454,14 +456,53 @@ def _wants_packages(text: str) -> bool:
     return any(line and not line.startswith(("#", "-")) for line in lines)
 
 
+class _Watch:
+    """Told what ``check`` and ``deploy`` are doing, step after step. This one says nothing: the
+    ``technas`` command gives one that draws each step in the terminal."""
+
+    @contextlib.contextmanager
+    def step(self, key: str) -> Iterator[None]:
+        """One step: ``read``, ``install``, ``pack``, ``send`` or ``key``."""
+        yield
+
+    def note(self, text: str) -> None:
+        """Something passing by during the step (the name of a package being installed)."""
+
+    def detail(self, text: str) -> None:
+        """What the step found, kept once it is done."""
+
+    def weigh(self, size: int, files: int) -> None:
+        """The archive is packed: its bytes and its files."""
+
+
 def _megabytes(size: int) -> str:
     # Rounded up, so that a size just over a limit never reads as the limit itself.
     hundredths = -(-size * 100 // (1024 * 1024))
     return (f"{hundredths // 100}" if hundredths % 100 == 0 else f"{hundredths / 100:.2f}") + " MB"
 
 
+def _follow_pip(log: Path, done: threading.Event, tell: Callable[[str], None]) -> None:
+    """Say the name of each package as pip gets to it, read from the log pip writes while it works."""
+    seen = 0
+    while True:
+        last = done.is_set()
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        end = len(text) if last else text.rfind("\n") + 1
+        for kind, what in re.findall(r"(Collecting|Processing) (\S+)", text[seen:end]):
+            name = Path(what).name.split("-")[0] if kind == "Processing" else re.split(r"[<>=!~;\[ ]", what)[0]
+            if name:
+                tell(name)
+        seen = max(seen, end)
+        if last:
+            return
+        done.wait(0.1)
+
+
 def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool = True,
-                     extra: Sequence[str] = ()) -> Optional[Path]:
+                     extra: Sequence[str] = (), _watch: Optional[_Watch] = None) -> Optional[Path]:
     """Install what ``requirements.txt`` lists (and ``extra`` requirements), built for the server (Linux
     x86_64, Python 3.13), and return the folder that holds the result. ``None`` when there is nothing to install.
 
@@ -488,6 +529,12 @@ def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool =
         command = [sys.executable, "-m", "pip", "install", *(["-r", REQUIREMENTS] if listed else []), *extra,
                    "--target", str(work), *_PIP_TARGET, "--retries", "1", "--timeout", "10",
                    "--disable-pip-version-check", "--no-input", "--quiet"]
+        finished, follower, log = threading.Event(), None, work.parent / f"{work.name}.log"
+        if _watch is not None:
+            # pip stays quiet on the terminal and tells its story in a file: the names are read from it as they come.
+            command += ["--log", str(log)]
+            follower = threading.Thread(target=_follow_pip, args=(log, finished, _watch.note), daemon=True)
+            follower.start()
         try:
             done = subprocess.run(command, cwd=str(root), capture_output=True, text=True, timeout=PIP_TIMEOUT,
                                   env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
@@ -505,8 +552,39 @@ def install_packages(directory: Union[str, "os.PathLike[str]"], *, cache: bool =
         shutil.rmtree(target, ignore_errors=True)
         os.replace(work, target)
     finally:
+        finished.set()
+        if follower is not None:
+            follower.join(timeout=2)
+        with contextlib.suppress(OSError):
+            log.unlink()
         shutil.rmtree(work, ignore_errors=True)
     return target
+
+
+def _installed(packages: Optional[Path]) -> List[str]:
+    """The names of the packages a folder of ``install_packages`` holds."""
+    if packages is None:
+        return []
+    return sorted({path.name[:-len(".dist-info")].rsplit("-", 1)[0] for path in packages.glob("*.dist-info")})
+
+
+def _build(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch) -> Tuple["_Folder", bytes]:
+    """Read the bot, install its packages, pack the archive: what ``check`` and ``deploy`` share, step by step."""
+    root = Path(directory)
+    with watch.step("read"):
+        folder = _inspect(root)
+        manifest = folder.manifest
+        watch.detail(f"{manifest['nom']} ({manifest['runtime']}, {manifest['entree']})")
+    with watch.step("install"):
+        packages = install_packages(root, cache=cache, extra=_sdk_parts()[0] if folder.sdk else (), _watch=watch)
+        names = _installed(packages)
+        watch.detail((", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")) if names
+                     else "nothing to install")
+    with watch.step("pack"):
+        # The packages are in the cache now, whatever `cache` said: they are not installed twice.
+        archive = pack(root, cache=True, sdk=folder.sdk)
+        watch.weigh(len(archive), len(zipfile.ZipFile(io.BytesIO(archive)).namelist()))
+    return folder, archive
 
 
 #: The pip configuration of a machine may name a private index that does not answer from here.
@@ -667,10 +745,13 @@ class Check:
 def check(directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True) -> Check:
     """Everything ``deploy`` verifies, without sending anything: the bot loads, its manifest and every
     limit hold, the packages install, the archive fits. Raises ``FunctionsError`` like ``deploy``."""
+    return _check(directory, cache, _Watch())
+
+
+def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch) -> Check:
     root = Path(directory)
-    folder = _inspect(root)
+    folder, archive = _build(root, cache, watch)
     manifest = folder.manifest
-    archive = pack(root, cache=cache, sdk=folder.sdk)
     warnings: List[str] = []
     if not manifest.get("repli"):
         warnings.append("no fallback sentence: when the code fails, the person receives the default one of Technas. "
@@ -855,16 +936,22 @@ class Functions:
         """
         return self._deploy(directory, cache, store_key)[0]
 
-    def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool) -> Tuple[Function, bool]:
+    def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool,
+                watch: Optional[_Watch] = None) -> Tuple[Function, bool]:
         """(the function in service, whether the bot asks for the SDK key)."""
-        folder = _inspect(directory)
-        archive = base64.b64encode(pack(directory, cache=cache, sdk=folder.sdk)).decode("ascii")
-        function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
-                                    {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+        watch = watch or _Watch()
+        folder, packed = _build(directory, cache, watch)
+        archive = base64.b64encode(packed).decode("ascii")
+        with watch.step("send"):
+            function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
+                                        {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+            watch.detail(f"v{function.version}" if function.version is not None else "")
         if folder.sdk and store_key:
-            self._key()
-            names = self.secrets.put(function.name, {KEY_SECRET: self.__value or ""})
-            function = dataclasses.replace(function, secrets=names)
+            with watch.step("key"):
+                self._key()
+                names = self.secrets.put(function.name, {KEY_SECRET: self.__value or ""})
+                function = dataclasses.replace(function, secrets=names)
+                watch.detail(KEY_SECRET)        # the name, never the value
         return function, folder.sdk
 
     def list(self) -> List[Function]:

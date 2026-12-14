@@ -377,7 +377,7 @@ def text(parser: argparse.ArgumentParser) -> str:
         out += ["", f"technas {command['usage'].split(' ', 1)[1] if ' ' in command['usage'] else command['name']}",
                 f"    {command['summary']}"]
         for option in command["options"]:
-            if option["flags"] != ["--json"]:
+            if option["flags"] not in (["--json"], ["--no-color"]):
                 out.append(f"    {', '.join(option['flags'])}: {option['help']}")
         out += [f"    $ {example}" for example in command["examples"]]
 

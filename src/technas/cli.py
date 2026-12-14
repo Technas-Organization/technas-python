@@ -28,9 +28,9 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TextIO
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, TextIO, Tuple
 
-from . import _guide, _templates, _update
+from . import _guide, _templates, _tui, _update
 from ._version import __version__
 from .functions import (CACHE_DIR, KEY_SECRET, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions, FunctionsError, check,
                         message_event, run_local, tool_event)
@@ -47,9 +47,18 @@ class _Usage(Exception):
 class _Out:
     """What the command prints. A value given to ``hide`` never leaves, whatever the server answers."""
 
-    def __init__(self, stdout: TextIO, stderr: TextIO, as_json: bool) -> None:
+    def __init__(self, stdout: TextIO, stderr: TextIO, as_json: bool, style: Optional[_tui.Style] = None,
+                 err_style: Optional[_tui.Style] = None) -> None:
         self._stdout, self._stderr, self.as_json = stdout, stderr, as_json
+        #: What standard output and standard error may show (colours, movement). Nothing with --json.
+        self.style = style or _tui.Style()
+        self.err_style = err_style or _tui.Style()
         self._hidden: List[str] = []
+        #: Set by main: where questions are read, the keyboard (None: questions in lines), how to wait.
+        self.stdin: TextIO = sys.stdin
+        self.keys: Optional[_tui.Keys] = None
+        self.interactive = False
+        self.sleep: Callable[[float], None] = time.sleep
 
     def hide(self, value: Optional[str]) -> None:
         if value:
@@ -67,13 +76,27 @@ class _Out:
             text = json.dumps(_plain(data), ensure_ascii=False, indent=2)
         print(self._clean(text), file=self._stdout)
 
+    def show(self, text: str) -> None:
+        """Drawn as it comes (a live step, a prompt), exactly as given. Nothing with ``--json``."""
+        if not self.as_json:
+            self._stdout.write(self._clean(text))
+            self._stdout.flush()
+
+    def beside(self, text: str) -> None:
+        """The same on standard error: a step that failed, just above its error."""
+        if not self.as_json:
+            self._stderr.write(self._clean(text))
+            self._stderr.flush()
+
     def fail(self, code: str, message: str, defects: Sequence[str] = (), fix: Optional[str] = None) -> int:
         """What is wrong (the code, the message, one defect per line), then what to do."""
         if self.as_json:
             text = json.dumps({"error": {"code": code, "message": message, "defects": list(defects), "fix": fix}},
                               ensure_ascii=False, indent=2)
         else:
-            text = "\n".join([f"error: {code}: {message}"] + [f"- {d}" for d in defects] + ([f"fix: {fix}"] if fix else []))
+            style = self.err_style
+            text = "\n".join([f"{style.red('error:')} {style.bold(code + ':')} {message}"] + [f"- {d}" for d in defects]
+                             + ([f"{style.dim('fix:')} {fix}"] if fix else []))
         print(self._clean(text), file=self._stderr)
         return 1
 
@@ -371,6 +394,8 @@ def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                         help="print the result as JSON, for a program")
+    common.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS,
+                        help="no colour (the same as NO_COLOR=1; TECHNAS_PLAIN=1 also stops what moves)")
     parser = _Parser(prog="technas", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
                      description="New here? Run `technas guide`: everything, offline, from the empty folder to the rollback.\n\n"
                                  "Write, try and host the code of your WhatsApp bot at Technas. The secret is read from "
@@ -513,18 +538,32 @@ _REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": 
 
 def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions] = None,
          stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None, stderr: Optional[TextIO] = None,
-         ask: Callable[[str], str] = getpass.getpass) -> int:
-    """Run the command and return its exit code. The keyword arguments are for tests."""
+         ask: Callable[[str], str] = getpass.getpass, keys: Optional[Iterable[str]] = None,
+         sleep: Callable[[float], None] = time.sleep, plain: bool = False) -> int:
+    """Run the command and return its exit code. The keyword arguments are for tests.
+
+    ``keys``: the keys pressed, given in advance. ``sleep``: how ``logs --follow`` waits. ``plain``: no
+    colour and nothing that moves, whatever the environment says (the MCP server asks for it).
+    """
     arguments = list(sys.argv[1:] if argv is None else argv)
-    code = _main(arguments, functions, stdin, stdout, stderr, ask)
+    code = _main(arguments, functions, stdin, stdout, stderr, ask, keys, sleep, plain)
     # After the command, never before: say when a newer version exists (at most one look a day).
     _update.notice(next((a for a in arguments if not a.startswith("-")), None), "--json" in arguments, stderr or sys.stderr)
     return code
 
 
 def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[TextIO], stdout: Optional[TextIO],
-          stderr: Optional[TextIO], ask: Callable[[str], str]) -> int:
-    out = _Out(stdout or sys.stdout, stderr or sys.stderr, "--json" in arguments)
+          stderr: Optional[TextIO], ask: Callable[[str], str], keys: Optional[Iterable[str]],
+          sleep: Callable[[float], None], plain: bool) -> int:
+    as_json, cut = "--json" in arguments, {"no_color": "--no-color" in arguments, "plain": plain}
+    out = _Out(stdout or sys.stdout, stderr or sys.stderr, as_json,
+               _tui.Style.of(stdout or sys.stdout, as_json=as_json, **cut),
+               _tui.Style.of(stderr or sys.stderr, as_json=as_json, **cut))
+    out.stdin, out.sleep = stdin or sys.stdin, sleep
+    # Questions and keys: only for a person at a terminal (or keys given in advance, for tests).
+    out.interactive = not as_json and not plain and (keys is not None or _tui.is_terminal(out.stdin, stdout or sys.stdout))
+    if out.interactive:
+        out.keys = _tui.ScriptedKeys(keys) if keys is not None else (_tui.keyboard(out.stdin) if out.style.animate else None)
     for name in SECRET_ENVS:
         out.hide(os.environ.get(name))
     parser = _parser()
