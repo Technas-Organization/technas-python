@@ -58,7 +58,8 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_end_event", "before_reply_event", "tool_call_event",
-    "after_reply_event", "unknown_event", "CALL_EVENTS", "AI_EVENTS", "MAX_INSTRUCTIONS",
+    "after_reply_event", "unknown_event", "web_event", "FunctionWeb", "CALL_EVENTS", "AI_EVENTS", "WEB_EVENT",
+    "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
 
@@ -79,7 +80,13 @@ RUNTIMES = ("python", "node")
 CALL_EVENTS = ("call.start", "call.speech", "call.end")
 #: The Technas AI: ``@bot.before_reply``, ``@bot.on_tool_call``, ``@bot.after_reply``, ``@bot.on_unknown``.
 AI_EVENTS = ("ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown")
+#: A web app (``technas.web``): the one event it receives. A function is either a bot or a web app.
+WEB_EVENT = "web.request"
 EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS
+#: The methods a route of a web app answers.
+WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+#: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
+MAX_WEB_ROUTES, MAX_WEB_ORIGINS, MAX_WEB_PATH, MAX_WEB_BODY_BYTES = 20, 5, 200, 16 * 1024
 MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 30
 #: With tools (``outils``), calls (``call.*``) or steps into the AI (``ai.*``), a run has 6 seconds at most.
 MAX_TOOL_TIMEOUT_S = 6
@@ -135,6 +142,27 @@ class FunctionVersion:
 
 
 @dataclass(frozen=True)
+class FunctionWeb:
+    """The public side of a web app (``technas.web``): where visitors reach it."""
+
+    #: The public address: add the path of a route to it. It carries a random id, never your name; it is not a secret.
+    url: Optional[str] = None
+    #: How many routes the version in service declares.
+    routes: int = 0
+    #: How many origins it allows (the sites whose pages may read the answers).
+    origins: int = 0
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "FunctionWeb":
+        def count(*keys: str) -> int:
+            found = next((raw[key] for key in keys if key in raw), 0)
+            return len(found) if isinstance(found, list) else _natural(found)
+        url = raw.get("url")
+        return FunctionWeb(url=url if isinstance(url, str) and url else None, routes=count("routes"),
+                           origins=count("origins", "origines"))
+
+
+@dataclass(frozen=True)
 class Function:
     name: str
     runtime: Optional[str] = None
@@ -155,6 +183,8 @@ class Function:
     secrets: List[str] = field(default_factory=list)
     #: True when the bot adds its own instructions to the Technas AI (``bot.instructions(…)``). The text never comes back.
     instructions: bool = False
+    #: For a web app (``technas.web``): its public address and what it declares. ``None`` for a bot.
+    web: Optional[FunctionWeb] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Function":
@@ -164,7 +194,8 @@ class Function:
                         updated_at=raw.get("updated_at"),
                         versions=[FunctionVersion.parse(x) for x in raw.get("versions") or []],
                         secrets=[str(x) for x in raw.get("secrets") or []],
-                        instructions=raw.get("instructions") is True)
+                        instructions=raw.get("instructions") is True,
+                        web=FunctionWeb.parse(raw["web"]) if isinstance(raw.get("web"), Mapping) else None)
 
 
 @dataclass(frozen=True)
@@ -181,11 +212,20 @@ class Log:
     ms: Optional[int] = None
     #: What the code wrote with ``ctx.log`` (text).
     lines: str = ""
+    #: For a web request: its method, the route as DECLARED (``/api/tarifs/{code}``, never the value asked for) and
+    #: the status answered. ``None`` for a bot.
+    method: Optional[str] = None
+    path: Optional[str] = None
+    status: Optional[int] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Log":
+        status = raw.get("status")
         return Log(at=raw.get("at"), version=raw.get("version"), event=raw.get("event"), outcome=raw.get("outcome"),
-                   ms=raw.get("ms"), lines=str(raw.get("lines") or ""))
+                   ms=raw.get("ms"), lines=str(raw.get("lines") or ""),
+                   method=raw.get("method") if isinstance(raw.get("method"), str) else None,
+                   path=raw.get("path") if isinstance(raw.get("path"), str) else None,
+                   status=status if isinstance(status, int) and not isinstance(status, bool) else None)
 
 
 @dataclass(frozen=True)
@@ -197,7 +237,8 @@ class Invocation:
     outcome: Optional[str] = None
     version: Optional[int] = None
     ms: Optional[int] = None
-    #: What ``handle`` returned, in the wire format (``{"actions": […]}``, ``{"contenu": …}``, ``{"dire": …}``…).
+    #: What ``handle`` returned, in the wire format (``{"actions": […]}``, ``{"contenu": …}``, ``{"dire": …}``…;
+    #: for a web app ``{"status": 200, "json": …}``).
     response: Any = None
     logs: str = ""
 
@@ -382,7 +423,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias", "equipe")
+               "fuseau", "langue", "consignes", "medias", "equipe", "web")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -396,11 +437,15 @@ def _manifest_defects(manifest: Any) -> List[str]:
     defects += _file_defects(manifest)
     if "evenements" in manifest:
         events = manifest["evenements"]
-        if not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
-            defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
+        if events == [WEB_EVENT]:
+            pass                                   # a web app: its one event, checked with `web` below
+        elif not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
+            if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
+                defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
         elif "call.speech" not in events and ("call.start" in events or "call.end" in events):
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
+    defects += _web_defects(manifest)
     if "outils" in manifest:
         tools = manifest["outils"]
         if not isinstance(tools, list):
@@ -486,6 +531,55 @@ def _manifest_defects(manifest: Any) -> List[str]:
     return defects
 
 
+_WEB_SEGMENT_RE = re.compile(r"[a-z0-9._-]+|\{[a-z][a-z0-9_]*\}")
+_WEB_ORIGIN_RE = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+|http://localhost:[1-9][0-9]{0,4}")
+
+
+def _web_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """What a web app must declare (``technas.web`` writes it from the code): its routes, its origins, and no
+    event of a bot next to ``web.request``."""
+    events = manifest.get("evenements")
+    asked = isinstance(events, list) and WEB_EVENT in events
+    if "web" not in manifest:
+        return ([f"`evenements` lists \"{WEB_EVENT}\" and `web` is missing: a web app declares its routes. Write it "
+                 "with technas.web (App, @app.get(…)), which fills `web` from the code"] if asked else [])
+    defects: List[str] = []
+    if not asked:
+        defects.append(f"`web` goes with \"{WEB_EVENT}\" in `evenements`, and only with it")
+    elif len(events) > 1 or manifest.get("outils"):
+        defects.append(f"a function is either a bot or a web app: \"{WEB_EVENT}\" does not mix with messages, tools, calls "
+                       "or steps into the AI. Put the bot and the web app in two folders, deployed under two names")
+    web = manifest["web"]
+    if not isinstance(web, dict) or set(web) - {"routes", "origines"}:
+        return defects + ["`web` is {\"routes\": [{\"method\": \"GET\", \"path\": \"/api/…\"}], \"origines\": [\"https://example.com\"]}"]
+    routes = web.get("routes")
+    if not isinstance(routes, list) or not 1 <= len(routes) <= MAX_WEB_ROUTES:
+        defects.append(f"`web.routes` is a list of 1 to {MAX_WEB_ROUTES} routes: {{\"method\": \"GET\", \"path\": \"/api/…\"}}")
+    else:
+        seen = set()
+        for i, route in enumerate(routes):
+            method = route.get("method") if isinstance(route, dict) else None
+            path = route.get("path") if isinstance(route, dict) else None
+            if not isinstance(route, dict) or set(route) != {"method", "path"} or method not in WEB_METHODS:
+                defects.append(f"`web.routes[{i}]` is {{\"method\", \"path\"}}, with a method among {', '.join(WEB_METHODS)}")
+            elif (not isinstance(path, str) or not path.startswith("/") or len(path) > MAX_WEB_PATH
+                    or any(not _WEB_SEGMENT_RE.fullmatch(part) for part in path.split("/")[1:])):
+                defects.append(f"`web.routes[{i}].path` starts with /, has {MAX_WEB_PATH} characters at most, and between "
+                               "two / lowercase letters, digits, dots, hyphens and underscores, or one parameter "
+                               "between braces, e.g. \"/api/tarifs/{code}\"")
+            elif (method, path) in seen:
+                defects.append(f"`web.routes` lists {method} {path} twice")
+            else:
+                seen.add((method, path))
+    origins = web.get("origines", [])
+    if (not isinstance(origins, list) or len(origins) > MAX_WEB_ORIGINS or len(set(map(str, origins))) != len(origins)
+            or (origins != ["*"] and any(not isinstance(o, str) or not _WEB_ORIGIN_RE.fullmatch(o) for o in origins))):
+        defects.append(f"`web.origines` is a list of {MAX_WEB_ORIGINS} origins at most, each written once: "
+                       "\"https://example.com\" (https, the host, nothing after it), \"http://localhost:5173\" for a "
+                       "try, or the single value \"*\" for a public API")
+    return defects
+
+
 def _file_defects(manifest: Mapping[str, Any]) -> List[str]:
     """What ``technas.json`` itself must say, whoever writes the rest: the runtime and the entry file."""
     defects: List[str] = []
@@ -523,16 +617,36 @@ def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 names = [f"{node.module}.{alias.name}" for alias in node.names] if node.module == "technas" else [node.module]
             for name in names:
-                if name == "technas" or name == "technas.bot" or name.startswith("technas.bot."):
-                    uses_bot = True
+                if (name == "technas" or name in ("technas.bot", "technas.web")
+                        or name.startswith(("technas.bot.", "technas.web."))):
+                    uses_bot = True      # technas.web travels with technas.bot, which it imports
                 elif name.startswith("technas."):
                     others.append(f"{relative} imports {name}")
     return uses_bot, others
 
 
+def _uses_web_module(root: Path) -> bool:
+    """Whether the python code of the folder imports ``technas.web``."""
+    for relative, path in _files(root):
+        if not relative.endswith(".py") or relative.startswith("node_modules/"):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(a.name == "technas.web" or a.name.startswith("technas.web.") for a in node.names):
+                return True
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and (
+                    node.module == "technas.web" or (node.module or "").startswith("technas.web.")
+                    or (node.module == "technas" and any(a.name == "web" for a in node.names))):
+                return True
+    return False
+
+
 def _uses_bot_module(root: Path, runtime: Any) -> bool:
     if runtime == "node":
-        return any(re.search(r"""["']technas/bot["']""", path.read_text(encoding="utf-8", errors="replace"))
+        return any(re.search(r"""["']technas/(bot|web)["']""", path.read_text(encoding="utf-8", errors="replace"))
                    for relative, path in _files(root)
                    if "/" not in relative and relative.endswith((".mjs", ".js", ".cjs")))
     return _technas_imports(root)[0]
@@ -878,6 +992,8 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
             # The one light module, standard library only.
             contents["technas/__init__.py"] = b""
             contents["technas/bot.py"] = (here / "bot.py").read_bytes()
+            if _uses_web_module(root):
+                contents["technas/web.py"] = (here / "web.py").read_bytes()
     return contents, packages
 
 
@@ -953,12 +1069,15 @@ def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
     folder, archive = _build(root, cache, watch)
     manifest = folder.manifest
     warnings: List[str] = []
-    if not manifest.get("repli"):
+    if not manifest.get("repli") and "web" not in manifest:      # a web app has no fallback sentence: it answers 502
         warnings.append("no fallback sentence: when the code fails, the person receives the default one of Technas. "
                         "Choose yours: Bot(…, fallback=\"…\")")
     if manifest["runtime"] == "python" and not folder.sdk:
         warnings += [f"{found}: the hosted code only has technas.bot, so this import fails once deployed. Create the bot "
                      "with Bot(…, sdk=True) and use ctx.technas" for found in _technas_imports(root)[1]]
+    if isinstance(manifest.get("web"), dict) and not manifest["web"].get("origines"):
+        warnings.append("no origin: no page of another site can read the answers from a browser (a call from a server "
+                        "passes). Name your site: App(…, origins=[Origin(\"https://example.com\")])")
     return Check(manifest, archive, len(zipfile.ZipFile(io.BytesIO(archive)).namelist()), warnings, folder.sdk)
 
 
@@ -1090,10 +1209,53 @@ def unknown_event(text: str, sender: str = "22890000000", name: str = "Test", *,
     return _with_state({"type": "ai.unknown", "text": text, "reason": reason, "from": sender, "name": name}, state)
 
 
+def web_event(method: str, path: str, *, query: Optional[Mapping[str, Any]] = None, body: Any = None,
+              headers: Optional[Mapping[str, str]] = None, origin: Optional[str] = None,
+              visitor: Optional[str] = None) -> Dict[str, Any]:
+    """A ``web.request`` event to give to ``invoke`` or ``run_local``: a visitor asks a route of a web app.
+
+        web_event(Method.GET, "/api/tarifs/vidange", query={"jour": "2026-12-20"})       # from technas.web import Method
+        web_event(Method.POST, "/api/rendez-vous", body={"service": "vidange", "day": "2026-12-20"})
+
+    ``path``: the path asked for, parameters filled in; a query written after a ``?`` is read into
+    ``query``. ``body``: a dict or a list, for POST, PUT and PATCH. ``headers``: ``accept-language``,
+    ``content-type`` and ``user-agent`` only reach the code.
+    """
+    method = str(getattr(method, "value", method)).upper()
+    if method not in WEB_METHODS:
+        raise FunctionsError("invalid_request", f"method is one of {', '.join(WEB_METHODS)} (a constant of technas.web.Method)")
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise FunctionsError("invalid_request", "path starts with /, e.g. \"/api/tarifs\"")
+    from urllib.parse import parse_qsl, unquote
+
+    path, _, written = path.partition("?")
+    asked = {key: value for key, value in parse_qsl(written, keep_blank_values=True)}
+    asked.update({str(key): str(getattr(value, "value", value)) for key, value in (query or {}).items()})
+    if body is not None and not isinstance(body, (dict, list)):
+        raise FunctionsError("invalid_request", "body is a JSON object or a list, e.g. body={\"service\": \"vidange\"}")
+    if body is not None:
+        try:
+            weight = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        except (TypeError, ValueError):
+            raise FunctionsError("invalid_request", "body must be JSON (str, int, float, bool, None, list, dict)") from None
+        if weight > MAX_WEB_BODY_BYTES:
+            raise FunctionsError("invalid_request", f"body weighs {weight:,} bytes as JSON, {MAX_WEB_BODY_BYTES:,} at most (16 KB)")
+    event: Dict[str, Any] = {"type": WEB_EVENT, "method": method, "path": unquote(path), "query": asked,
+                             "headers": {str(key).lower(): str(value) for key, value in (headers or {}).items()
+                                         if str(key).lower() in ("accept-language", "content-type", "user-agent")},
+                             "body": body if method in ("POST", "PUT", "PATCH") else None}
+    if origin is not None:
+        event["origin"] = str(origin)
+    if visitor is not None:
+        event["visitor"] = visitor
+    return event
+
+
 #: What to add to the bot so that it receives an event.
 _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
-               "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown"}
+               "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
+               WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
@@ -1105,7 +1267,10 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "ai.tool_call": (("arguments", {}), ("text", "")),
     "ai.after_reply": (("text", ""), ("reply", ""), ("tools", [])),
     "ai.unknown": (("text", ""), ("reason", "unknown")),
+    WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
 }
+#: What every event of a conversation also carries. A web request has no conversation: only the clock.
+_CONVERSATION_DEFAULTS = ("country", "language", "state")
 
 
 def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
@@ -1120,10 +1285,17 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     root = Path(directory)
     folder = _inspect(root)
     manifest = folder.manifest
-    if not isinstance(event, Mapping) or event.get("type") not in EVENTS:
-        raise FunctionsError("invalid_request", "event is a JSON object with a `type` among " + ", ".join(EVENTS)
+    if not isinstance(event, Mapping) or event.get("type") not in EVENTS + (WEB_EVENT,):
+        raise FunctionsError("invalid_request", "event is a JSON object with a `type` among " + ", ".join(EVENTS + (WEB_EVENT,))
                              + ": build it with message_event(…), tool_event(…), call_speech_event(…), "
-                               "before_reply_event(…) and the like")
+                               "before_reply_event(…), web_event(…) and the like")
+    if (event["type"] == WEB_EVENT) != ("web" in manifest):
+        raise FunctionsError("invalid_request",
+                             f"{manifest['nom']} is a web app: it receives web requests only. Play one with "
+                             "web_event(…) (technas run . --get /api/…), or serve it: technas run . --web"
+                             if "web" in manifest else
+                             f"{manifest['nom']} is a bot, not a web app: a web request goes to an App of technas.web "
+                             "(technas init --web), in its own folder")
     if event["type"] not in manifest.get("evenements", ["whatsapp.message"]):
         raise FunctionsError("invalid_request", f"this bot does not receive {event['type']}: "
                                                 f"add {_DECORATORS[event['type']]} above a function")
@@ -1137,7 +1309,8 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
         for key, value in _EVENT_DEFAULTS[played["type"]] + (
                 ("country", None), ("language", manifest.get("langue")), ("timezone", manifest.get("fuseau") or "UTC"),
                 ("now", int(time.time())), ("state", {})):
-            played.setdefault(key, value)
+            if played["type"] != WEB_EVENT or key not in _CONVERSATION_DEFAULTS:
+                played.setdefault(key, value)
     timeout = float(manifest.get("delai_s", 3))
     given = dict(secrets or {})
     if folder.sdk and not given.get(KEY_SECRET):

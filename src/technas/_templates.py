@@ -801,6 +801,186 @@ if __name__ == "__main__":
     print(f"{len(tests)} tests passed")
 '''
 
+# ── A JSON API (technas.web) ─────────────────────────────────────────────────────────────────
+
+#: The route the commands show first after `technas init --web`.
+WEB_FIRST_PATH = "/api/tarifs"
+
+PYTHON_WEB = '''"""Your JSON API, hosted by Technas: a web request comes in, JSON goes out.
+
+    technas run . --web                      serve it on this machine: http://127.0.0.1:8787/api/tarifs
+    technas run . --get /api/tarifs          play one request, without a server
+    python test_web.py                       check, on this machine, that the API still answers right
+    technas check .                          everything deploy verifies, and nothing is sent
+    technas deploy .                         put it online: the command prints its public address
+    technas guide                            every class, command, limit and error
+
+JSON only: no page, no cookie, no session. What must last lives in your own storage.
+A request carries 16 KB at most, an answer 64 KB; a visitor may send 20 requests a minute, for now.
+"""
+
+from dataclasses import dataclass
+
+from technas.bot import Context
+from technas.web import App, Json, Origin, Request, Status
+
+
+class Path:
+    """The addresses of the API, written once. A name between braces is a parameter of the path."""
+
+    PRICES = "/api/tarifs"
+    PRICE = "/api/tarifs/{code}"             # request.params[Param.CODE] is what the visitor wrote there
+    BOOKINGS = "/api/rendez-vous"
+
+
+class Param:
+    """The parameters of the paths above, by the name written between the braces."""
+
+    CODE = "code"
+
+
+class Service:
+    """The services of the garage, by their code."""
+
+    OIL_CHANGE = "vidange"
+    TYRES = "pneus"
+
+
+PRICES = {Service.OIL_CHANGE: 15000, Service.TYRES: 40000}           # in CFA francs
+UNKNOWN_SERVICE = "unknown service"                                  # what the visitor reads with a 404
+
+
+@dataclass(frozen=True)
+class Price:
+    """One line of the answers below. A dataclass given to Json(…) becomes a JSON object."""
+
+    code: str
+    price: int
+
+
+@dataclass(frozen=True)
+class Booking:
+    """What POST /api/rendez-vous expects. A missing field, a field this class does not name or a wrong type:
+    the visitor receives 422 with the names of the fields, and book() below is not called."""
+
+    service: str
+    day: str
+    phone: str
+
+
+@dataclass(frozen=True)
+class Booked:
+    """What POST /api/rendez-vous answers."""
+
+    number: str
+    service: str
+    day: str
+    price: int
+
+
+# "__NAME__" is how YOU call this app on your Technas account: the name you give to `technas deploy`,
+# `technas invoke` and `technas logs`. Visitors never see it: the public address carries a random id.
+# origins: the sites whose pages may call this API from a browser. Replace the example with your site;
+# Origin.local(5173) is a site you are writing on this machine, Origin.ANY opens the API to every site.
+app = App("__NAME__", origins=[Origin("https://example.com")], timeout=3)
+
+
+@app.get(Path.PRICES)
+def prices(request: Request, ctx: Context) -> Json:
+    """Every price. A list of dataclasses is sent as a JSON list of objects."""
+    return Json([Price(code, price) for code, price in PRICES.items()])
+
+
+@app.get(Path.PRICE)
+def price(request: Request, ctx: Context) -> Json:
+    """One price, by the code written in the path."""
+    code = request.params[Param.CODE]
+    if code not in PRICES:
+        return Json.error(Status.NOT_FOUND, UNKNOWN_SERVICE)         # {"error": "not_found", "message": "unknown service"}
+    return Json(Price(code, PRICES[code]))
+
+
+@app.post(Path.BOOKINGS, body=Booking)
+def book(request: Request, ctx: Context) -> Json:
+    """A booking. The body arrives checked and typed: request.body is a Booking."""
+    booking = request.body
+    if booking.service not in PRICES:
+        return Json.error(Status.NOT_FOUND, UNKNOWN_SERVICE)
+    ctx.log("booking", booking.service, booking.day)                 # shown by `technas logs`; never log a phone number
+    # Keep the booking in your own storage here (name its host in App(network=[…])): Technas keeps nothing
+    # between two requests.
+    return Json(Booked(request.id, booking.service, booking.day, PRICES[booking.service]), status=Status.CREATED)
+
+
+# Technas calls handle(event, ctx): keep this line.
+handle = app.handle
+'''
+
+PYTHON_WEB_TEST = '''"""The tests of the API, on this machine: no network, no key, nothing sent.
+
+    python test_web.py        (or: python -m pytest test_web.py)
+"""
+
+from dataclasses import asdict
+
+from technas.web import TEST_REQUEST_ID, Method, Status
+from web import PRICES, UNKNOWN_SERVICE, Booked, Booking, Param, Path, Price, Service, app
+
+DAY = "2026-12-20"
+PHONE = "+22890000000"
+BOOKING = Booking(service=Service.OIL_CHANGE, day=DAY, phone=PHONE)
+NOWHERE = "/api/nothing-here"
+
+
+def test_every_price_is_listed():
+    served = app.test_get(Path.PRICES)
+    assert served.status == Status.OK
+    assert served.json == [asdict(Price(code, price)) for code, price in PRICES.items()]
+
+
+def test_one_price_is_read_by_the_code_in_the_path():
+    served = app.test_get(Path.PRICE.format(**{Param.CODE: Service.TYRES}))
+    assert served.json == asdict(Price(Service.TYRES, PRICES[Service.TYRES]))
+
+
+def test_an_unknown_service_is_a_404_with_a_sentence():
+    served = app.test_get(Path.PRICE.format(**{Param.CODE: "lavage"}))
+    assert served.status == Status.NOT_FOUND
+    assert served.json == {"error": Status.NOT_FOUND.error, "message": UNKNOWN_SERVICE}
+
+
+def test_a_booking_is_created_and_logged_without_the_phone_number():
+    served = app.test_post(Path.BOOKINGS, BOOKING)
+    assert served.status == Status.CREATED
+    assert served.json == asdict(Booked(TEST_REQUEST_ID, Service.OIL_CHANGE, DAY, PRICES[Service.OIL_CHANGE]))
+    assert served.logs == (f"booking {Service.OIL_CHANGE} {DAY}",)
+
+
+def test_a_body_that_does_not_fit_is_refused_before_the_code():
+    incomplete = {"service": Service.OIL_CHANGE, "day": DAY}             # no phone
+    served = app.test_post(Path.BOOKINGS, incomplete)
+    assert served.status == Status.UNPROCESSABLE
+    assert served.json["fields"] == ["phone"] and served.logs == ()      # book() did not run: nothing was logged
+
+
+def test_an_address_the_app_does_not_declare_is_a_404():
+    assert app.test_get(NOWHERE).status == Status.NOT_FOUND
+
+
+def test_the_routes_and_the_origins_are_declared_from_the_code():
+    web = app.manifest()["web"]
+    assert {"method": Method.POST, "path": Path.BOOKINGS} in web["routes"] and len(web["routes"]) == len(app.routes)
+    assert web["origines"] == [origin.value for origin in app.origins]
+
+
+if __name__ == "__main__":
+    tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
+    for test in tests:
+        test()
+        print("ok", test.__name__)
+    print(f"{len(tests)} tests passed")
+'''
+
 REQUIREMENTS = """# The packages your bot needs, one per line, e.g.:
 #   requests==2.32.3
 # `technas deploy` installs them INTO the archive, built for the server (Linux x86_64, Python 3.13).
@@ -1498,6 +1678,122 @@ test("what Technas receives: the events of the handlers, and the instructions", 
 });
 '''
 
+# The node model of `init --web`: the bytes of the node package (src/templates/node-web), read while it was
+# still being written. To be compared again when the node package is tagged.
+
+NODE_WEB = r'''// The code of your web app, hosted by Technas: a request comes in, JSON goes out.
+//
+//   technas run . --web                serve it on this machine: no key, nothing sent
+//   technas run . --get /api/tarifs    play one request, without a server
+//   technas check .                    everything deploy checks, nothing sent
+//   technas deploy .                   put it in service: the command prints its public address
+//   technas guide                      everything else
+//
+// JSON only: no page, no cookie, no session. The limits: 16 KB received, 64 KB answered, 20 routes,
+// 5 origins, and 20 requests a minute per visitor for now.
+import { App, Field, Json, Origin, Status } from "technas/web";
+
+// The paths of the app, written once. A part in braces is a parameter: "/api/tarifs/vidange" gives
+// request.params.code === "vidange".
+export const Path = Object.freeze({
+  Prices: "/api/tarifs",
+  Price: "/api/tarifs/{code}",
+  Bookings: "/api/rendez-vous",
+});
+
+// The body POST /api/rendez-vous expects. A request that does not fit (a field missing, one too many, a
+// number where a text is expected) is answered 422 before your code runs. A field the request may leave
+// out: Field.text().optional(). Also: Field.number(), Field.integer(), Field.boolean().
+export class Booking {
+  static fields = {
+    service: Field.text(),
+    day: Field.text(),
+    phone: Field.text(),
+  };
+}
+
+// "__NAME__" is how YOU call this app on your Technas account: the name you give to `technas deploy`,
+// `technas invoke` and `technas logs`. Visitors never see it. Changing it then deploying creates
+// ANOTHER app: the old one stays in service, at its own address.
+export const app = new App("__NAME__", {
+  // The sites whose pages may call the app from a browser: replace it with the address of your site.
+  // A page served by this machine, for a try: Origin.local(5173). A public API: [Origin.Any].
+  origins: [new Origin("https://example.com")],
+  timeout: 3,                                               // how long one answer may take, in seconds: 1 to 30
+});
+
+// Replace with your own data: a call to your API, a database…
+const PRICES = [
+  { code: "vidange", name: "Vidange", price: 15000 },
+  { code: "pneus", name: "Montage de pneus", price: 8000 },
+];
+
+// GET /api/tarifs: the list. Return a Json; its status is Status.Ok unless you say otherwise.
+app.get(Path.Prices, (request, ctx) => new Json(PRICES));
+
+// GET /api/tarifs/{code}: one service, or an error said the same way everywhere:
+// { "error": "not_found", "message": "unknown service" }.
+app.get(Path.Price, (request, ctx) => {
+  const found = PRICES.find((one) => one.code === request.params.code);
+  return found ? new Json(found) : Json.error(Status.NotFound, "unknown service");
+});
+
+// POST /api/rendez-vous: the body arrives checked and typed.
+app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
+  const booking = request.body;                             // a Booking
+  if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NotFound, "unknown service");
+  ctx.log("booking", booking.service, booking.day);         // shown by `technas logs`: never log a phone number
+  return new Json({ number: request.id, service: booking.service, day: booking.day }, { status: Status.Created });
+});
+
+// The one line Technas looks for. Keep it last.
+export const handle = app.handle;
+'''
+
+NODE_WEB_TEST = r'''// The tests of the app, on this machine: no network, no key, nothing sent.   node --test
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { Method, Status } from "technas/web";
+
+import { Path, app } from "./web.mjs";
+
+const BOOKING = { service: "vidange", day: "2026-12-20", phone: "+22890000001" };
+
+test("the list of prices", async () => {
+  const answer = await app.testRequest(Method.Get, Path.Prices);
+  assert.equal(answer.status, Status.Ok);
+  assert.deepEqual(answer.value.map((one) => one.code), ["vidange", "pneus"]);
+});
+
+test("one price, by the parameter of the path", async () => {
+  const answer = await app.testRequest(Method.Get, "/api/tarifs/vidange");
+  assert.equal(answer.value.price, 15000);
+});
+
+test("a service that does not exist is a 404, said as JSON", async () => {
+  const answer = await app.testRequest(Method.Get, "/api/tarifs/peinture");
+  assert.equal(answer.status, Status.NotFound);
+  assert.deepEqual(answer.value, { error: "not_found", message: "unknown service" });
+});
+
+test("a booking is created", async () => {
+  const lines = [];
+  const answer = await app.testRequest(Method.Post, Path.Bookings, { body: BOOKING, id: "r-1", log: (...values) => lines.push(values.join(" ")) });
+  assert.equal(answer.status, Status.Created);
+  assert.deepEqual(answer.value, { number: "r-1", service: "vidange", day: "2026-12-20" });
+  assert.deepEqual(lines, ["booking vidange 2026-12-20"]);              // what `technas logs` would show
+});
+
+test("a body that does not fit is refused before the code runs", async () => {
+  const { phone, ...missing } = BOOKING;
+  const answer = await app.testRequest(Method.Post, Path.Bookings, { body: { ...missing, day: 20, colour: "red" } });
+  assert.equal(answer.status, Status.Unprocessable);
+  assert.equal(answer.value.error, "unprocessable");
+  assert.deepEqual(answer.value.fields, ["day", "phone", "colour"]);     // wrong type, missing, not expected
+});
+'''
+
 PACKAGE_JSON = """{{
   "name": "{name}",
   "private": true,
@@ -1510,9 +1806,16 @@ PACKAGE_JSON = """{{
 """
 
 
-def files(runtime: str, name: str, more: bool) -> Tuple[str, List[Tuple[str, str]]]:
-    """(the entry file, every file to write as (name, content)) for one runtime."""
+def files(runtime: str, name: str, more: bool, web: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
+    """(the entry file, every file to write as (name, content)) for one runtime. ``web``: a JSON API
+    (``technas.web``) instead of a bot."""
     fill: Dict[str, str] = {"name": name, "fallback": FALLBACK}
+    if web and runtime == "python":
+        return "web.py", [("web.py", PYTHON_WEB.replace("__NAME__", name)), ("test_web.py", PYTHON_WEB_TEST),
+                          (".gitignore", GITIGNORE)]
+    if web:
+        return "web.mjs", [("web.mjs", NODE_WEB.replace("__NAME__", name)), ("web.test.mjs", NODE_WEB_TEST),
+                           ("package.json", PACKAGE_JSON.format(**fill)), (".gitignore", GITIGNORE + "node_modules/\n")]
     if runtime == "python":
         # The complete model is plain python (it is full of braces): only its name is filled in.
         written = [("bot.py", PYTHON_MORE.replace("__NAME__", name) if more else PYTHON.format(**fill))]

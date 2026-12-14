@@ -306,7 +306,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
     data = json.loads(out)
     assert code == 0 and seen == []
     assert list(data) == ["version", "summary", "steps", "example", "writing", "commands", "exit_codes", "classes", "exceptions",
-                          "tool_parameters", "flow", "calls", "ai", "server", "limits", "errors", "outcomes", "wire", "update", "mcp"]
+                          "tool_parameters", "flow", "calls", "ai", "server", "limits", "errors", "outcomes", "wire", "web", "update", "mcp"]
     assert data["version"] == technas.__version__
     assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback",
                                                      "secrets set", "secrets unset", "secrets list", "logs", "invoke", "handoffs", "handback",

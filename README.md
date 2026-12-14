@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.10.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.11.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -82,6 +82,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
 | `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `handoffs`, `hand_back`, `hand_back_all` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
 | `Model` / `Voice` | The names of the models and of the voices, as constants |
@@ -860,6 +861,142 @@ The manifest sent by `deploy`: `nom`, `runtime`, `entree`, `evenements`, `outils
 without it Technas hands over none), `equipe` (`{"email": "…"}`: who is told at each hand-off, set by
 `Bot(…, team=Team(email="…"))`). A message of another channel will come under its own type
 (`<channel>.message`) with the same shape: the bot treats every type that ends in `.message` as a message.
+
+## A JSON API, hosted for you (`technas.web`)
+
+> **Pilot inside the pilot.** The web opens account by account. Until then `technas deploy` answers
+> with a clear refusal, and everything on your machine works.
+
+A hosted function can also be a small JSON API: a web request comes in, JSON goes out. For a booking
+form, a price list, a status page fed by your code. **JSON only**: no page, no HTML, no cookie, no
+session, no cache, no domain of your own. A function is either a bot or a web app, never both: two
+folders, two names, the same account.
+
+```python
+# web.py
+from dataclasses import dataclass
+
+from technas.bot import Context
+from technas.web import App, Json, Origin, Request, Status
+
+
+class Path:                                    # the addresses, written once
+    PRICES = "/api/tarifs"
+    PRICE = "/api/tarifs/{code}"               # request.params["code"]
+    BOOKINGS = "/api/rendez-vous"
+
+
+@dataclass(frozen=True)
+class Booking:                                 # what POST /api/rendez-vous expects
+    service: str
+    day: str
+    phone: str
+
+
+app = App("garage_api", origins=[Origin("https://example.com")], timeout=3)
+
+
+@app.get(Path.PRICES)
+def prices(request: Request, ctx: Context) -> Json:
+    return Json([{"code": "vidange", "price": 15000}])
+
+
+@app.get(Path.PRICE)
+def price(request: Request, ctx: Context) -> Json:
+    if request.params["code"] != "vidange":
+        return Json.error(Status.NOT_FOUND, "unknown service")
+    return Json({"price": 15000})
+
+
+@app.post(Path.BOOKINGS, body=Booking)         # a body that does not fit: 422, book() is not called
+def book(request: Request, ctx: Context) -> Json:
+    booking = request.body                     # a Booking
+    ctx.log("booking", booking.service, booking.day)
+    return Json({"number": request.id}, status=Status.CREATED)
+
+
+handle = app.handle                            # Technas calls handle(event, ctx): keep this line
+```
+
+```bash
+technas init my_api --web                      # web.py, test_web.py, technas.json
+technas run my_api --web                       # http://127.0.0.1:8787 (--port 8080 changes the port)
+curl http://127.0.0.1:8787/api/tarifs          # in another terminal
+technas run my_api --get /api/tarifs           # one request, without a server
+technas run my_api --post /api/rendez-vous --data '{"service": "vidange", "day": "2026-12-20", "phone": "+22890000000"}'
+technas check my_api                           # everything deploy verifies; nothing is sent
+technas deploy my_api                          # prints the public address
+technas invoke my_api --get /api/tarifs        # one request on the version in service
+technas logs my_api                            # method, declared path, status
+```
+
+`technas run . --web` serves the app on `127.0.0.1` only, with the standard library, until Ctrl-C: one
+line per request (method, path, status, duration, then what `ctx.log` wrote). It answers 404, 405, 413,
+400 and the preflight as Technas does, without calling your code, and reads the code again at each
+request. The limits per minute are not played there. `--put`, `--patch` and `--delete` exist next to
+`--get` and `--post`; what follows `?` in the path is the query.
+
+**The objects** (`from technas.web import …`):
+
+| | |
+|---|---|
+| `App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, network=[…], sdk=False)` | The app. `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` (or `@app.route(Method.GET, path)`), `app.routes` (each one a `Route`), `app.manifest()`, `app.handle` |
+| `Request` | `.id`, `.method` (`Method.GET`, `Method.POST`, `Method.PUT`, `Method.PATCH`, `Method.DELETE`), `.path`, `.params`, `.query`, `.headers`, `.body`, `.visitor`, `.origin`; `request.query_as(Type)` reads the query into a dataclass |
+| `Json(value, status=Status.OK)` | What a route returns: a dataclass, a list, a dict, a text, a number, `None`. `Json.error(Status.NOT_FOUND, "unknown service")` answers `{"error": "not_found", "message": "unknown service"}` |
+| `Status` | `OK`, `CREATED`, `ACCEPTED`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `GONE`, `UNPROCESSABLE`, `TOO_MANY_REQUESTS`, `SERVER_ERROR`, `UNAVAILABLE`. A status is its number (`Status.OK == 200`); any whole number from 200 to 599 is accepted, except 204 and 304 |
+| `Origin("https://example.com")`, `Origin.local(5173)`, `Origin.ANY` | The sites whose pages may read the answers from a browser: 5 at most, or `Origin.ANY` alone. None: no page of another site reads them; a call from a server always passes |
+| `Served` | What `app.test_get(path)`, `app.test_post(path, body)`, `app.test_put`, `app.test_patch`, `app.test_delete` and `app.test_request(method, path)` return: `.status`, `.json`, `.logs`, `.ok` |
+| `WebError`, `Unprocessable` | The app is written wrong (raised where the object is built) / what the visitor sent does not fit (`.fields`) |
+| Constants | `EVENT` (`"web.request"`), `HEADERS`, `MAX_ROUTES` (20), `MAX_ORIGINS` (5), `MAX_PATH` (200), `MAX_BODY_BYTES` (16 KB), `MAX_RESPONSE_BYTES` (64 KB), `TEST_REQUEST_ID`, `TEST_VISITOR` |
+
+- **Paths are the only free texts**: keep them in one class of constants. Lowercase letters, digits,
+  dots, hyphens and underscores between two `/`, or one parameter between braces (`{code}`). A fixed
+  part wins over a parameter. No `/` alone, no final `/`.
+- **A typed body**: `body=Booking`, a dataclass. A missing field, a field the class does not name or a
+  wrong type answers 422 `{"error": "unprocessable", "message": "The body does not fit: `phone` is
+  missing.", "fields": ["phone"]}` and your function is not called. Types: `str`, `int`, `float`,
+  `bool`, `Optional[…]`, `Literal[…]`, `List[…]`, `Dict[str, …]`, an `Enum` of yours, another dataclass.
+- **What the request carries**: three headers only (`accept-language`, `content-type`, `user-agent`),
+  never a cookie, never an authorization. `request.visitor` is an opaque text, the same for one visitor
+  during one day, never an address.
+- **No memory**: `ctx.state` raises in a web app. `ctx.secret`, `ctx.log`, `ctx.now()` and
+  `ctx.technas` (with `sdk=True`) work as in a bot. Keep what must last in your own storage.
+- **Failures**: a route that raises answers 500 `{"error": "server_error"}` and the trace goes to
+  `technas logs`. A code that crashes, is too slow or answers wrong: the visitor receives 502.
+- **Limits**: 16 KB received, 64 KB answered, 20 routes, 5 origins, 20 requests a minute per visitor
+  **for now**. The web has its own counters, apart from those of the bots (for now 1 request at a
+  time, 60 a minute and 2,000 a day per account): a busy API never makes a bot send its fallback.
+- **The public address** carries a random id, not the name of the app. It is not a secret: what must
+  stay private is checked by your code. `technas deploy` and `technas list` print it;
+  `t.functions.get(name).web.url` reads it from code.
+
+Its tests need no network and no key:
+
+```python
+# test_web.py
+from technas.web import TEST_REQUEST_ID, Method, Status
+from web import Path, app
+
+def test_a_booking_is_created():
+    served = app.test_post(Path.BOOKINGS, {"service": "vidange", "day": "2026-12-20", "phone": "+22890000000"})
+    assert served.status == Status.CREATED and served.json == {"number": TEST_REQUEST_ID}
+
+def test_a_body_that_does_not_fit_is_a_422():
+    served = app.test_post(Path.BOOKINGS, {"service": "vidange"})
+    assert served.status == Status.UNPROCESSABLE and served.json["fields"] == ["day", "phone"]
+
+def test_the_prices():
+    assert app.test_get(Path.PRICES).json == [{"code": "vidange", "price": 15000}]
+    assert {"method": Method.GET, "path": Path.PRICES} in app.manifest()["web"]["routes"]
+```
+
+From code: `from technas.functions import web_event`, then
+`t.functions.invoke("garage_api", web_event(Method.GET, "/api/tarifs"))` or
+`run_local("./garage_api", web_event(Method.POST, "/api/rendez-vous", body={…}))`. For reference, the
+manifest the `App` writes adds `"evenements": ["web.request"]` and
+`"web": {"routes": [{"method": "GET", "path": "/api/tarifs"}], "origines": ["https://example.com"]}`;
+the event is `{"type": "web.request", "id", "method", "path", "query", "headers", "body", "visitor",
+"origin"}` and the answer `{"status": 200, "json": …}`.
 
 ## AI: answers, speech and voice to voice
 

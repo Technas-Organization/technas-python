@@ -415,7 +415,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     assert {flag for option in commands["handback"]["options"] for flag in option["flags"]} >= {"--all", "--json"}
     assert "handoff" in data["writing"] and data["wire"]["manifest"]["equipe"] == {"email": "team@example.com"}
     assert next(limit for limit in data["limits"] if limit["name"] == "team_email")["value"] == 254
-    assert "—" not in guide and technas.__version__ == "0.10.0"
+    assert "—" not in guide and technas.__version__ == "0.11.0"
 
 
 def test_the_docstrings_say_exactly_what_a_hand_off_does():

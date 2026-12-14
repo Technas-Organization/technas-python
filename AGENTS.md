@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.10.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.11.0"`.
 
 ```python
 # technas_client.py
@@ -32,6 +32,7 @@ t = Technas()   # lit TECHNAS_SECRET
 | Brancher le bot sur un service (agenda, catalogue) | `t.whatsapp.connectors.catalog()`, `t.whatsapp.connectors.list(phone_number_id)`, `t.whatsapp.connectors.put(phone_number_id, name, config)`, `t.whatsapp.connectors.remove(phone_number_id, name)` | [Connecteurs](#whatsapp--connecteurs) |
 | Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `t.whatsapp.salon_bot(phone_number_id, beautygo_key)`, `salon_flow(...)` | [Bot de salon](#bot-de-salon-tout-prêt) |
 | Mettre SA logique derrière le bot WhatsApp (code hébergé par Technas) | `t.functions.deploy(directory)`, `t.functions.invoke(name, event)`, ou la commande `technas` | [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot) |
+| Une petite API JSON derrière un site (code hébergé par Technas) | `technas.web` : `App`, `@app.get(path)`, `Json`, puis `technas deploy` | [API JSON hébergée](#une-api-json-hébergée--technasweb) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
 | Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
@@ -624,6 +625,104 @@ Manifeste envoyé par `deploy` : `nom`, `runtime`, `entree`, `evenements`, `outi
 | `unavailable` | Le compte n'est pas encore dans le pilote : le dire à l'utilisateur. Avec `status` 0 : Technas injoignable, refaire le même appel |
 | `invalid_request` | Corriger les champs de `error.errors` |
 | `rate_limited` | Ralentir, réessayer |
+
+## Une API JSON hébergée : `technas.web`
+
+Besoin : l'utilisateur veut une petite API derrière son site (formulaire de rendez-vous, tarifs, état d'une commande) sans tenir de serveur. C'est une fonction hébergée d'un autre genre : une requête web entre, du JSON sort. **Pilote dans le pilote** : le web s'ouvre compte par compte ; d'ici là `technas deploy` répond par un refus clair, à dire à l'utilisateur, et tout marche en local. **Du JSON seulement** : pas de page, pas de HTML, pas de cookie, pas de session, pas de cache, pas de domaine propre. Ne proposez pas `technas.web` pour servir un site. Une fonction est soit un bot, soit une app web : jamais `Bot` et `App` dans le même dossier.
+
+```python
+# web.py
+from dataclasses import dataclass
+
+from technas.bot import Context
+from technas.web import App, Json, Origin, Request, Status
+
+
+class Path:                                    # les adresses, écrites une fois
+    PRICES = "/api/tarifs"
+    PRICE = "/api/tarifs/{code}"               # request.params["code"]
+    BOOKINGS = "/api/rendez-vous"
+
+
+@dataclass(frozen=True)
+class Booking:                                 # ce qu'attend POST /api/rendez-vous
+    service: str
+    day: str
+    phone: str
+
+
+app = App("garage_api", origins=[Origin("https://example.com")], timeout=3)
+
+
+@app.get(Path.PRICES)
+def prices(request: Request, ctx: Context) -> Json:
+    return Json([{"code": "vidange", "price": 15000}])
+
+
+@app.get(Path.PRICE)
+def price(request: Request, ctx: Context) -> Json:
+    if request.params["code"] != "vidange":
+        return Json.error(Status.NOT_FOUND, "unknown service")
+    return Json({"price": 15000})
+
+
+@app.post(Path.BOOKINGS, body=Booking)         # un corps qui ne va pas : 422, book() n'est pas appelée
+def book(request: Request, ctx: Context) -> Json:
+    booking = request.body                     # un Booking
+    ctx.log("booking", booking.service, booking.day)
+    return Json({"number": request.id}, status=Status.CREATED)
+
+
+handle = app.handle                            # Technas appelle handle(event, ctx) : gardez cette ligne
+```
+
+Règles :
+
+- Partez du modèle : `technas init my_api --web` écrit `web.py`, `test_web.py` et `technas.json` (`--runtime node` : `web.mjs`). `--web` ne va pas avec `--more`.
+- **Aucune chaîne magique** : `Method.GET`, `Status.NOT_FOUND`, `Origin.ANY`, et les chemins dans une classe de constantes (`class Path`), seuls textes libres. Un chemin : minuscules, chiffres, `.`, `-`, `_` entre deux `/`, ou un paramètre `{code}` ; pas de `/` final.
+- Les objets (`from technas.web import App, Route, Request, Json, Origin, Status, Method, Served, WebError, Unprocessable`) : `App(name, origins=[…], timeout=3, timezone=…, network=[…], sdk=False)` ; `@app.get(path)`, `@app.post(path, body=Type)`, `@app.put`, `@app.patch`, `@app.delete` ; `Request` (`.id`, `.method`, `.path`, `.params`, `.query`, `.headers`, `.body`, `.visitor`, `.origin`, `request.query_as(Type)`) ; `Json(value, status=Status.CREATED)` ; `Json.error(Status.NOT_FOUND, "phrase")` rend `{"error": "not_found", "message": "phrase"}`.
+- Un corps typé (`body=Booking`, une dataclass) est vérifié AVANT le code : champ manquant, champ en trop ou mauvais type donnent 422 `{"error": "unprocessable", "message": …, "fields": […]}`. N'écrivez pas cette vérification à la main.
+- `origins` : les sites dont les pages lisent les réponses depuis un navigateur. `Origin("https://example.com")` (https, l'hôte, rien après), `Origin.local(5173)` pour un site en cours d'écriture, `Origin.ANY` seul pour une API publique. Demandez l'adresse du site à l'utilisateur, n'en inventez pas. 5 au plus.
+- La requête ne porte que `accept-language`, `content-type` et `user-agent` : jamais de cookie ni d'autorisation, donc pas de connexion d'utilisateur par cet en-tête. `ctx.state` n'existe pas (erreur) : ce qui doit durer va dans le stockage de l'utilisateur, dont l'hôte est nommé dans `App(network=[…])`.
+- L'adresse publique porte un identifiant aléatoire, pas le nom. Elle n'est pas un secret : ce qui doit rester privé est vérifié par le code. Jamais de numéro de téléphone ni de donnée personnelle dans `ctx.log`.
+- Limites : 16 Ko reçus (`MAX_BODY_BYTES`), 64 Ko rendus (`MAX_RESPONSE_BYTES`), 20 routes (`MAX_ROUTES`), 5 origines (`MAX_ORIGINS`), chemin de 200 caractères (`MAX_PATH`), 20 requêtes par minute et par visiteur pour l'instant ; le web a ses propres compteurs, à part de ceux des bots. En-têtes transmis : `HEADERS`. Événement : `EVENT` (`"web.request"`).
+- Technas répond seul, sans appeler le code : 404 (adresse inconnue), 405 (autre méthode), 413 (corps trop lourd), 400 (corps qui n'est pas du JSON), 204 à la pré-requête, 429 et 503 aux limites, 502 quand le code tombe. Une route qui lève une exception : 500 `{"error": "server_error"}`, la trace dans `technas logs`.
+
+Essayer, vérifier, déposer :
+
+```bash
+technas init my_api --web                      # web.py, test_web.py, technas.json
+technas run my_api --web                       # http://127.0.0.1:8787 (--port 8080 change le port)
+curl http://127.0.0.1:8787/api/tarifs          # dans un autre terminal
+technas run my_api --get /api/tarifs           # une requête, sans serveur
+technas run my_api --post /api/rendez-vous --data '{"service": "vidange", "day": "2026-12-20", "phone": "+22890000000"}'
+technas check my_api                           # tout ce que deploy vérifie ; rien n'est envoyé
+technas deploy my_api                          # affiche l'adresse publique
+technas invoke my_api --get /api/tarifs        # une requête sur la version en service
+technas logs my_api                            # méthode, chemin déclaré, statut
+```
+
+`technas run . --web` tourne jusqu'à Ctrl-C : c'est l'utilisateur qui le lance (un agent joue plutôt `technas run . --get /api/tarifs`, qui rend la main). Les tests se jouent sans réseau : `app.test_get(path)`, `app.test_post(path, body)`, `app.test_put`, `app.test_patch`, `app.test_delete` rendent un `Served` (`.status`, `.json`, `.logs`) ; l'identifiant et le visiteur d'essai sont `TEST_REQUEST_ID` et `TEST_VISITOR`.
+
+```python
+# test_web.py
+from technas.web import TEST_REQUEST_ID, Method, Status
+from web import Path, app
+
+def test_a_booking_is_created():
+    served = app.test_post(Path.BOOKINGS, {"service": "vidange", "day": "2026-12-20", "phone": "+22890000000"})
+    assert served.status == Status.CREATED and served.json == {"number": TEST_REQUEST_ID}
+
+def test_a_body_that_does_not_fit_is_a_422():
+    served = app.test_post(Path.BOOKINGS, {"service": "vidange"})
+    assert served.status == Status.UNPROCESSABLE and served.json["fields"] == ["day", "phone"]
+
+def test_the_prices():
+    assert app.test_get(Path.PRICES).json == [{"code": "vidange", "price": 15000}]
+    assert {"method": Method.GET, "path": Path.PRICES} in app.manifest()["web"]["routes"]
+```
+
+Depuis le code : `from technas.functions import web_event` puis `t.functions.invoke("garage_api", web_event(Method.GET, "/api/tarifs"))` ; `t.functions.get("garage_api").web.url` rend l'adresse publique. Outils MCP : `technas_init` accepte `web`, `technas_run` et `technas_invoke` acceptent `get`, `post`, `put`, `patch`, `delete` et `data`. Manifeste écrit par l'`App` (à ne pas écrire à la main) : `"evenements": ["web.request"]` et `"web": {"routes": [{"method": "GET", "path": "/api/tarifs"}], "origines": ["https://example.com"]}`. Erreurs de la commande : `not_a_web_app` (`--web` sur un bot), `port_busy` (choisir `--port`).
 
 ## IA : `t.llm`
 

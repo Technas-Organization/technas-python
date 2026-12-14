@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import enum
 import inspect
 from typing import Any, Dict, List, Optional
 
 from . import bot as _bot
 from . import functions as _functions
+from . import web as _web
+from ._serve import DEFAULT_PORT as _PORT, HOST as _HOST
 from ._version import __version__
 
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
@@ -32,7 +35,8 @@ SERVER = {
                 "--no-cache installs again). A pure module copied into the folder works too. `technas run` uses the "
                 "packages of your own environment. For a node bot, node_modules leaves with the code.",
     "module": "The hosted function has no SDK installed: `technas deploy` copies technas/bot.py (standard library "
-              "only) into the archive. With Bot(…, sdk=True) the whole technas package and what it needs go in instead.",
+              "only) into the archive, and technas/web.py next to it for a web app. With Bot(…, sdk=True) the whole "
+              "technas package and what it needs go in instead.",
     "sdk": "Bot(…, sdk=True) gives ctx.technas: the Technas SDK already connected (ctx.technas.pay, ctx.technas.llm, "
            "ctx.technas.whatsapp…), the same client as on your machine, created the first time you read it. It "
            "connects with the secret TECHNAS_SECRET of the bot, which `technas deploy` stores by itself (--no-key "
@@ -433,6 +437,171 @@ WIRE = {
 }
 
 
+# ── A JSON API: technas.web ──────────────────────────────────────────────────────────────────
+
+#: The classes of ``technas.web``, in the order a newcomer meets them.
+_WEB_CLASSES = ("App", "Route", "Request", "Json", "Served", "Origin", "Status", "Method")
+_WEB_EXCEPTIONS = ("WebError", "Unprocessable")
+
+EXAMPLE_WEB = '''from dataclasses import dataclass
+
+from technas.bot import Context
+from technas.web import App, Json, Origin, Request, Status
+
+
+class Path:                                    # the addresses, written once
+    PRICES = "/api/tarifs"
+    PRICE = "/api/tarifs/{code}"               # {code} is a parameter: request.params["code"]
+    BOOKINGS = "/api/rendez-vous"
+
+
+@dataclass(frozen=True)
+class Booking:                                 # the body POST /api/rendez-vous expects
+    service: str
+    day: str
+    phone: str
+
+
+app = App("garage_api", origins=[Origin("https://example.com")], timeout=3)
+
+
+@app.get(Path.PRICES)
+def prices(request: Request, ctx: Context) -> Json:
+    return Json([{"code": "vidange", "price": 15000}])
+
+
+@app.get(Path.PRICE)
+def price(request: Request, ctx: Context) -> Json:
+    if request.params["code"] != "vidange":
+        return Json.error(Status.NOT_FOUND, "unknown service")
+    return Json({"price": 15000})
+
+
+@app.post(Path.BOOKINGS, body=Booking)         # a body that does not fit: 422, and book() is not called
+def book(request: Request, ctx: Context) -> Json:
+    booking = request.body                     # a Booking
+    ctx.log("booking", booking.service, booking.day)
+    return Json({"number": request.id}, status=Status.CREATED)
+
+
+handle = app.handle      # Technas calls handle(event, ctx): keep this line
+'''
+
+WEB = {
+    "summary": "A hosted function can also be a small JSON API: a web request comes in, JSON goes out. Write it with "
+               "technas.web (App, Request, Json), serve it on your machine with technas run . --web, deploy it with "
+               "the same technas deploy: the command prints its public address. JSON only: no page, no HTML, no "
+               "cookie, no session, no cache, no domain of your own.",
+    "status": "Pilot inside the pilot: the web is opened account by account by Technas. Until then technas deploy "
+              "answers with a clear refusal, and everything on your machine works.",
+    "either": "A function is EITHER a bot OR a web app: web.request does not mix with messages, tools, calls or steps "
+              "into the AI. A bot and a web app are two folders, deployed under two names, on the same account. The "
+              "web has its own counters, apart from those of the bots: a busy API never makes a bot send its fallback.",
+    "writing": {
+        "app": "App(name, origins=[…], timeout=3, timezone=Timezone.AFRICA_LOME, network=[…], sdk=False). The name "
+               "follows the rule of a bot. Visitors never see it: the public address carries a random id, given at "
+               "the first deploy, kept at the next ones, forgotten by technas remove. The address is not a secret: "
+               "what must stay private is checked by your code.",
+        "routes": f"@app.get(path), @app.post(path, body=Type), @app.put, @app.patch, @app.delete: {_web.MAX_ROUTES} "
+                  f"routes at most. A path starts with /, has {_web.MAX_PATH} characters at most, and between two / "
+                  "lowercase letters, digits, dots, hyphens and underscores, or one parameter between braces "
+                  "({code}: a lowercase letter, then lowercase letters, digits or underscores). Keep the paths in "
+                  "one class of constants (class Path: PRICES = \"/api/tarifs\"): they are the only free texts. A "
+                  "fixed part wins over a parameter: /api/tarifs/tous is served before /api/tarifs/{code}. Two "
+                  "routes with the same method and the same shape are refused where they are written.",
+        "request": "A route receives a Request: .id, .method (a constant of Method), .path, .params (the parameters "
+                   "of the path), .query (read-only, every value a text, the last one when a key comes twice), "
+                   ".headers (accept-language, content-type and user-agent only: never a cookie, never an "
+                   "authorization), .body, .visitor (an opaque text, the same for one visitor during one day, never "
+                   "an address) and .origin (the site of the page that asks when it is one of origins, else None). "
+                   "request.query_as(Type) reads the query into a dataclass: \"12\" becomes 12 for an int, \"true\" "
+                   "True for a bool; a key the type does not name is left aside.",
+        "body": "body=Type, a dataclass: the JSON received is read into it before your code. A missing field, a "
+                "field the class does not name or a wrong type answers 422 {\"error\": \"unprocessable\", "
+                "\"message\": …, \"fields\": […]} and the function is not called. Fields are typed with str, int, "
+                "float, bool, Optional[…], Literal[…], List[…], Dict[str, …], an Enum of yours or another "
+                "dataclass; a default makes a field optional. Without body=, request.body is the JSON read (a "
+                "dict, a list) or None. A GET or a DELETE carries no body.",
+        "answer": "Return a Json: Json(value, status=Status.OK). The value is a dataclass (unfolded into an "
+                  "object), a list, a dict, a text, a number, True, False or None; a constant gives its value, a "
+                  "date its ISO text. Json.error(Status.NOT_FOUND, \"unknown service\") answers {\"error\": "
+                  "\"not_found\", \"message\": \"unknown service\"}: the error is the name of the constant, in "
+                  "lowercase. A status is a constant of Status, or a whole number from 200 to 599 except 204 and "
+                  f"304. {_web.MAX_RESPONSE_BYTES // 1024} KB of JSON at most. No header of yours, no cookie.",
+        "origins": f"origins names the sites whose pages may read the answers from a browser, {_web.MAX_ORIGINS} at "
+                   "most: Origin(\"https://example.com\") (https, the host, nothing after it), Origin.local(5173) "
+                   "for a site on your machine, or Origin.ANY alone for a public API. Empty: no page of another "
+                   "site reads the answers; a call from a server always passes. Technas answers the preflight "
+                   "(OPTIONS) itself and never sends Access-Control-Allow-Credentials.",
+        "context": "ctx is the Context of a bot: ctx.secret(\"KEY\"), ctx.log(…), ctx.now(), ctx.remaining(), and "
+                   "ctx.technas with App(…, sdk=True). It has NO ctx.state: a web request has no conversation, and "
+                   "reading ctx.state raises. Keep what must last in your own storage.",
+        "failures": "A route that raises answers 500 {\"error\": \"server_error\"}: the trace goes to the logs "
+                    "(technas logs), never to the visitor. A code that crashes at import, is too slow or answers "
+                    "something else than a status and JSON: the visitor receives 502 {\"error\": \"unavailable\"}.",
+    },
+    "alone": [
+        {"status": 404, "when": "the address is not a route of the app (or the app is not in service)"},
+        {"status": 405, "when": "the address exists under another method"},
+        {"status": 413, "when": f"the body weighs more than {_web.MAX_BODY_BYTES // 1024} KB"},
+        {"status": 400, "when": "the body of a POST, a PUT or a PATCH is not JSON"},
+        {"status": 204, "when": "a preflight (OPTIONS): with the CORS headers when the origin is allowed, without them otherwise"},
+        {"status": 429, "when": "a visitor or the account passed a limit (Retry-After says when to come back)"},
+        {"status": 503, "when": "too many requests at the same time (Retry-After: 1)"},
+        {"status": 502, "when": "the code failed, was too slow or answered wrong"},
+    ],
+    "headers": ["Content-Type: application/json; charset=utf-8", "Cache-Control: no-store", "X-Content-Type-Options: nosniff",
+                "Access-Control-Allow-Origin (the origin allowed, or *)", "Vary: Origin"],
+    "try": ["technas init my_api --web", "technas run my_api --web", "technas run my_api --web --port 8080",
+            "curl http://127.0.0.1:8787/api/tarifs", "technas run my_api --get \"/api/tarifs?jour=2026-12-20\"",
+            "technas run my_api --post /api/rendez-vous --data '{\"service\": \"vidange\"}'",
+            "technas check my_api", "technas deploy my_api", "technas invoke my_api --get /api/tarifs",
+            "technas logs my_api"],
+    "local": f"technas run . --web serves the app on {_HOST}, port {_PORT} (--port changes it), until Ctrl-C: one line "
+             "per request (method, path, status, duration, then what ctx.log wrote). It answers 404, 405, 413, 400 "
+             "and the preflight as Technas does, without calling your code, and reads the code again at each "
+             "request. Not played here: the limits per minute. technas run . --get PATH (or --post PATH --data "
+             "JSON, --put, --patch, --delete) plays one request without a server; technas invoke NAME --get PATH "
+             "plays it on the version in service, with your key. In a test: app.test_get(path), app.test_post(path, "
+             "body), app.test_put, app.test_patch, app.test_delete give a Served (.status, .json, .logs); "
+             "technas.functions.web_event(Method.GET, path) builds the event for run_local and t.functions.invoke.",
+    "logs": "technas logs shows, for a web request, the method, the path as DECLARED (/api/tarifs/{code}, never the "
+            "value asked for) and the status. Technas logs neither the address of the visitor, nor the query, nor "
+            "the body.",
+    "manifest": {"nom": "garage_api", "runtime": "python", "entree": "web.py", "evenements": ["web.request"], "delai_s": 3,
+                 "reseau": [], "fuseau": "Africa/Lome",
+                 "web": {"routes": [{"method": "GET", "path": "/api/tarifs"}, {"method": "GET", "path": "/api/tarifs/{code}"},
+                                    {"method": "POST", "path": "/api/rendez-vous"}],
+                         "origines": ["https://example.com"]}},
+    "event": {"type": "web.request", "id": "…", "method": "GET", "path": "/api/tarifs/vidange", "query": {"jour": "2026-12-20"},
+              "headers": {"accept-language": "fr", "content-type": "application/json", "user-agent": "…"}, "body": None,
+              "visitor": "v_3f9a…", "origin": "https://example.com", "timezone": "Africa/Lome", "now": 1797000000},
+    "answer": {"status": 200, "json": "…"},
+    "rules": "status: a whole number from 200 to 599, except 204 and 304; json: required, null allowed, 64 KB at most; "
+             "nothing else (no etat, no header).",
+}
+
+
+def web_limits() -> List[Dict[str, Any]]:
+    w = _web
+    return [
+        {"name": "web_routes", "value": w.MAX_ROUTES, "unit": "per app", "text": f"A web app: {w.MAX_ROUTES} routes at most."},
+        {"name": "web_origins", "value": w.MAX_ORIGINS, "unit": "per app",
+         "text": f"{w.MAX_ORIGINS} origins at most, or Origin.ANY alone."},
+        {"name": "web_path", "value": w.MAX_PATH, "unit": "characters", "text": f"The path of a route: {w.MAX_PATH} characters at most."},
+        {"name": "web_body", "value": w.MAX_BODY_BYTES // 1024, "unit": "KB",
+         "text": f"A request: {w.MAX_BODY_BYTES // 1024} KB of body at most (heavier: 413), JSON only for POST, PUT and PATCH."},
+        {"name": "web_answer", "value": w.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
+         "text": f"An answer: {w.MAX_RESPONSE_BYTES // 1024} KB of JSON at most, and JSON only: no page, no cookie, no session."},
+        {"name": "web_visitor", "value": 20, "unit": "requests a minute per visitor",
+         "text": "One visitor: 20 requests a minute, for now. Beyond: 429, with Retry-After."},
+        {"name": "web_calls", "value": {"at_once": 1, "per_minute": 60, "per_day": 2000}, "unit": "per account",
+         "text": "The web has its own counters, apart from those of the bots, for now: 1 request at the same time, 60 a "
+                 "minute and 2,000 a day per account. Beyond: 429 or 503, with Retry-After. A full web counter never "
+                 "stops a WhatsApp message."},
+    ]
+
+
 def limits() -> List[Dict[str, Any]]:
     b, f = _bot, _functions
     mb = 1024 * 1024
@@ -536,6 +705,10 @@ ERRORS = [
      "fix": "Ask Technas for access to the pilot; if the network failed, run the same command again"},
     {"code": "invalid_request", "where": "server, SDK", "meaning": "An argument is wrong.", "fix": "Fix the field named in the message"},
     {"code": "rate_limited", "where": "server", "meaning": "Too many calls.", "fix": "Wait a minute, then run the same command again"},
+    {"code": "port_busy", "where": "command", "meaning": "technas run --web could not open the port on this machine.",
+     "fix": "Choose another port: technas run . --web --port 8788"},
+    {"code": "not_a_web_app", "where": "command", "meaning": "technas run --web was given the folder of a bot.",
+     "fix": "Play a bot with: technas run . --message \"…\"; a web app is written with technas.web (technas init --web)"},
     {"code": "io", "where": "command", "meaning": "A file or a folder could not be read or written.", "fix": "Check the path and its permissions"},
 ]
 
@@ -584,15 +757,20 @@ def _signature(function: Any, drop_self: bool = True) -> str:
     if drop_self and parameters and parameters[0].name in ("self", "cls"):
         parameters = parameters[1:]
     text = str(signature.replace(parameters=parameters))
-    return text.replace("technas.bot.", "").replace("typing.", "").replace("'", "")
+    return text.replace("technas.bot.", "").replace("technas.web.", "").replace("typing.", "").replace("'", "")
 
 
-def _class(name: str) -> Dict[str, Any]:
-    cls = getattr(_bot, name)
+def _class(name: str, module: Any = _bot) -> Dict[str, Any]:
+    cls = getattr(module, name)
     members: List[Dict[str, str]] = []
+    if isinstance(cls, type) and issubclass(cls, enum.Enum):
+        # Constants: the list is the whole class.
+        return {"name": name, "summary": _first(cls.__doc__), "members": [],
+                "constructor": ", ".join(f"{name}.{member.name}" for member in cls)}
     if dataclasses.is_dataclass(cls):
         for item in dataclasses.fields(cls):
-            members.append({"name": item.name, "kind": "attribute", "signature": f"{item.name}: {item.type}", "summary": ""})
+            if not item.name.startswith("_"):
+                members.append({"name": item.name, "kind": "attribute", "signature": f"{item.name}: {item.type}", "summary": ""})
     for member, value in vars(cls).items():
         if member.startswith("_"):
             continue
@@ -681,6 +859,9 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
         "errors": ERRORS,
         "outcomes": OUTCOMES,
         "wire": WIRE,
+        "web": {**WEB, "example": EXAMPLE_WEB, "classes": [_class(name, _web) for name in _WEB_CLASSES],
+                "exceptions": [{"name": name, "summary": _first(getattr(_web, name).__doc__)} for name in _WEB_EXCEPTIONS],
+                "limits": web_limits()},
         "update": UPDATE,
         "mcp": {"command": "technas mcp", "config": MCP_CONFIG,
                 "note": "No MCP tool sets a secret: its value never passes through an agent. The agent gives the person "
@@ -784,4 +965,23 @@ def text(parser: argparse.ArgumentParser) -> str:
                 for other in (others if isinstance(others, list) else [others] if others else [])]
         out.append("          " + exchange["rules"])
     out.append("A bare handle receives ctx with: " + ", ".join(wire["ctx"]) + ".")
+
+    title("13. A JSON API (technas.web)")
+    web = guide["web"]
+    out += [web["summary"], web["status"], web["either"], "", *("    " + line for line in web["example"].splitlines()), ""]
+    out += [f"{topic.capitalize()}. {text}" for topic, text in web["writing"].items()]
+    for cls in web["classes"]:
+        out += ["", f"{cls['constructor']}", f"    {cls['summary']}"]
+        for member in cls["members"]:
+            out.append(f"  .{member['signature']}" + (f"\n        {member['summary']}" if member["summary"] else ""))
+    out += ["", "Exceptions:"] + [f"  {e['name']}: {e['summary']}" for e in web["exceptions"]]
+    out += ["", "What Technas answers by itself, without calling your code:"]
+    out += [f"- {alone['status']}: {alone['when']}." for alone in web["alone"]]
+    out.append("Its own errors are {\"error\": \"<code>\", \"message\": \"<a sentence>\"}. Every answer carries: "
+               + "; ".join(web["headers"]) + ".")
+    out += ["", "The limits of the web:"] + [f"- {limit['text']}" for limit in web["limits"]]
+    out += ["", web["local"], web["logs"], "", "Try it:"] + [f"    {line}" for line in web["try"]]
+    out += ["", "The manifest sent (written by the App): " + json.dumps(web["manifest"], ensure_ascii=False),
+            "Receives: " + json.dumps(web["event"], ensure_ascii=False),
+            "Answers:  " + json.dumps(web["answer"], ensure_ascii=False), "          " + web["rules"]]
     return "\n".join(out) + "\n"

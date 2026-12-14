@@ -53,6 +53,9 @@ def _load(request):
     if not _is_bot(bot):
         bot = next((value for value in vars(module).values() if _is_bot(value)), None)
     if not callable(handle):
+        if bot is not None and getattr(type(bot), "__technas_web__", False) is True:
+            raise _Refused(f"{entry} creates an App but does not hand it to Technas: end the file with "
+                           "`handle = app.handle`.")
         if bot is not None:
             raise _Refused(f"{entry} creates a Bot but does not hand it to Technas: end the file with "
                            "`handle = bot.handle`.")

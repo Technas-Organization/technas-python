@@ -12,6 +12,9 @@
     technas rollback my_bot
     technas handoffs                         # who the bot handed over to your team
     technas handback +22890000001            # the bot answers this person again
+    technas init my_api --web                # a JSON API instead of a bot (technas.web)
+    technas run my_api --web                 # serve it HERE: http://127.0.0.1:8787
+    technas invoke my_api --get /api/tarifs  # one request to the version in service
     technas mcp                              # the same commands for an agent (MCP server on stdio)
 
 The secret comes from ``TECHNAS_SECRET``, like the rest of the SDK. ``--json`` prints the result as
@@ -35,14 +38,14 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO, Tuple
 
-from . import _guide, _templates, _tui, _update
+from . import _guide, _serve, _templates, _tui, _update
 from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
-from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, Function,
-                        Functions, FunctionsError, HandoffBy, after_reply_event, before_reply_event, call_end_event,
-                        call_speech_event, call_start_event, message_event, run_local, tool_call_event, tool_event,
-                        unknown_event)
+from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
+                        WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, after_reply_event,
+                        before_reply_event, call_end_event, call_speech_event, call_start_event, message_event, run_local,
+                        tool_call_event, tool_event, unknown_event, web_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -110,9 +113,17 @@ class _Out:
         return 1
 
 
+#: What only a web app has. Left out of the JSON of a bot, which stays what it was before technas.web.
+_WEB_ONLY = {Function: ("web",), Log: ("method", "path", "status")}
+
+
 def _plain(value: Any) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return dataclasses.asdict(value)
+        data = dataclasses.asdict(value)
+        for key in _WEB_ONLY.get(type(value), ()):
+            if data.get(key) is None:
+                del data[key]
+        return data
     if isinstance(value, list):
         return [_plain(v) for v in value]
     return value
@@ -132,6 +143,8 @@ def _summary(fn: Function, style: Optional[_tui.Style] = None) -> str:
         parts.append("tools: " + ", ".join(fn.tools))
     if fn.instructions:
         parts.append("instructions: set")
+    if fn.web is not None:
+        parts.append(f"web: {fn.web.url or 'no address yet'}")
     return f"{style.bold(fn.name) if style else fn.name}  " + "  ".join(parts)
 
 
@@ -163,7 +176,10 @@ def _questions(out: _Out) -> Tuple[str, str, bool]:
 def _init(args: argparse.Namespace, out: _Out) -> int:
     style = out.style
     # Questions only for a person who typed `technas init` and nothing else, in a terminal.
-    asked = out.interactive and args.directory is None and args.runtime is None and args.name is None and not args.more
+    asked = (out.interactive and args.directory is None and args.runtime is None and args.name is None and not args.more
+             and not args.web)
+    if args.web and args.more:
+        raise _Usage("--web writes one model, already commented: leave --more out (technas init my_api --web)")
     if asked:
         name, runtime, more = _questions(out)
         directory = name
@@ -174,9 +190,9 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
         if not _NAME_RE.fullmatch(name):
             if args.name:
                 raise _Usage(f"--name is {_NAME_RULE}")
-            name = "my_bot"
+            name = "my_api" if args.web else "my_bot"
     root = Path(directory)
-    entry, files = _templates.files(runtime, name, more)
+    entry, files = _templates.files(runtime, name, more, args.web)
     manifest = json.dumps({"runtime": runtime, "entree": entry}, indent=2) + "\n"
     root.mkdir(parents=True, exist_ok=True)
     created, kept = [], []
@@ -190,22 +206,33 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
             created.append(filename)
         except FileExistsError:
             kept.append(filename)
-    lines = [] if asked else [style.state(style.bold("Technas"), f"bot {style.bold(name)}",
+    lines = [] if asked else [style.state(style.bold("Technas"), f"{'web app' if args.web else 'bot'} {style.bold(name)}",
                                           runtime + (", the complete model" if more else ""))]
     lines += [""] + _tui.tree(style, str(root), [(f, "kept (already there)" if f in kept else "") for f in [MANIFEST] + [f for f, _ in files]])
     if created:
         where, python = directory, runtime == "python"
         first = "livraison" if more else "42"
-        tests = "python test_bot.py" if python else "node --test"
+        tests = ("python test_web.py" if args.web else "python test_bot.py") if python else "node --test"
         hint = "(in the folder)" if python else "(in the folder, with technas installed in the project)"
-        todo = [] if python else ["First: npm install technas   (the node package: the bot imports technas/bot)"]
-        todo += [f"Try it here: {style.bold(f'technas run {where} --message {chr(34)}{first}{chr(34)}')}",
-                 f"Talk to it:  {style.bold(f'technas chat {where}')}",
-                 f"Check it:    {style.bold(f'technas check {where}')}",
-                 f"Deploy it:   {style.bold(f'technas deploy {where}')}"]
-        if more:
-            todo.append(f"Its tests:   {style.bold(tests)}   {style.dim(hint)}")
-        todo.append(f"Everything:  {style.bold('technas guide')}")
+        todo = [] if python else ["First: npm install technas   (the node package: the "
+                                  + ("app imports technas/web)" if args.web else "bot imports technas/bot)")]
+        if args.web:
+            address = f"http://{_serve.HOST}:{_serve.DEFAULT_PORT}{_templates.WEB_FIRST_PATH}"
+            todo += [f"Serve it here: {style.bold(f'technas run {where} --web')}",
+                     f"Ask it:        {style.bold(f'curl {address}')}   {style.dim('(in another terminal)')}",
+                     f"One request:   {style.bold(f'technas run {where} --get {_templates.WEB_FIRST_PATH}')}",
+                     f"Check it:      {style.bold(f'technas check {where}')}",
+                     f"Deploy it:     {style.bold(f'technas deploy {where}')}",
+                     f"Its tests:     {style.bold(tests)}   {style.dim(hint)}",
+                     f"Everything:    {style.bold('technas guide')}"]
+        else:
+            todo += [f"Try it here: {style.bold(f'technas run {where} --message {chr(34)}{first}{chr(34)}')}",
+                     f"Talk to it:  {style.bold(f'technas chat {where}')}",
+                     f"Check it:    {style.bold(f'technas check {where}')}",
+                     f"Deploy it:   {style.bold(f'technas deploy {where}')}"]
+            if more:
+                todo.append(f"Its tests:   {style.bold(tests)}   {style.dim(hint)}")
+            todo.append(f"Everything:  {style.bold('technas guide')}")
         lines += [""] + _tui.box(style, "Next", todo)
     out.say("\n".join(lines), {"directory": str(root), "name": name, "runtime": runtime, "entry": entry,
                                "created": created, "kept": kept})
@@ -247,7 +274,27 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
-           "--after-reply \"answer\", --unknown \"text\"")
+           "--after-reply \"answer\", --unknown \"text\"; for a web app --get /path (or --post /path --data '{…}', "
+           "--put, --patch, --delete)")
+_WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
+
+
+def _web_request(args: argparse.Namespace) -> Optional[Tuple[str, str]]:
+    """(the method, the path) of --get, --post, --put, --patch or --delete, when one is given."""
+    asked = [(method, getattr(args, method.lower(), None)) for method in WEB_METHODS]
+    asked = [(method, path) for method, path in asked if path is not None]
+    if len(asked) > 1:
+        raise _Usage("one request at a time: --get /path, --post /path, --put /path, --patch /path or --delete /path")
+    if not asked:
+        if getattr(args, "data", None) is not None:
+            raise _Usage("--data goes with --post, --put or --patch: --post /api/rendez-vous --data '{\"service\": \"vidange\"}'")
+        return None
+    method, path = asked[0]
+    if not path.startswith("/"):
+        raise _Usage(f"--{method.lower()} takes the path of a route, which starts with /: --{method.lower()} /api/tarifs")
+    if args.data is not None and method in ("GET", "DELETE"):
+        raise _Usage(f"--data goes with --post, --put or --patch: a {method} request carries no body")
+    return method, path
 
 
 def _event(args: argparse.Namespace) -> Dict[str, Any]:
@@ -262,10 +309,25 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("event", raw is not None), ("message", message), ("tool", args.tool is not None),
         ("call_start", args.call_start), ("call_speech", args.call_speech is not None), ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
-        ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None)) if there]
+        ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
+        ("web", _web_request(args) is not None)) if there]
     if len(given) != 1:
         raise _Usage(f"say what to play, {_PLAYED}" + (", or the event as JSON" if hasattr(args, "event") else ""))
     kind = given[0]
+    if kind == "web":
+        if args.arg or args.state is not None or args.reason is not None:
+            raise _Usage("a web request takes a path and, with --post, --put or --patch, --data '{…}': no --arg, no "
+                         "--state (a web app keeps no memory), no --reason")
+        method, path = _web_request(args) or ("", "")
+        body = None
+        if args.data is not None:
+            try:
+                body = json.loads(args.data)
+            except ValueError:
+                body = 0
+            if not isinstance(body, (dict, list)):
+                raise _Usage("--data is a JSON object or a list: --data '{\"service\": \"vidange\"}'")
+        return web_event(method, path, body=body)
     if args.arg and kind not in ("tool", "tool_call"):
         raise _Usage("--arg goes with --tool or --tool-call: --tool etat_commande --arg numero=42")
     if args.state is not None and kind in ("event", "tool"):
@@ -369,6 +431,9 @@ def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run
         print(out._clean(json.dumps(run.response, ensure_ascii=False, indent=2)), file=out._stdout)
         return 0 if run.ok else 1
     style = out.style
+    if event.get("type") == WEB_EVENT:
+        out.say("\n".join(_web_lines(style, event, run, where) + list(more)), run)
+        return 0 if run.ok else 1
     handed = (_after_handoff(style, event, team() if team else None)
               if not out.as_json and _tui.hands_off(run.response) else [])
     lines = _tui.said(style, event) + _tui.answer(style, run.response, event, handed)
@@ -378,6 +443,42 @@ def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run
         lines += [style.dim("logs:")] + _tui.journal(style, run.logs)
     out.say("\n".join(lines + list(more)), run)
     return 0 if run.ok else 1
+
+
+def _status(style: _tui.Style, status: Any) -> str:
+    """A status in its colour: green below 400, yellow below 500, red from there."""
+    text = str(status)
+    if not isinstance(status, int):
+        return text
+    return style.green(text) if status < 400 else style.yellow(text) if status < 500 else style.red(text)
+
+
+def _asked(event: Mapping[str, Any]) -> str:
+    """``GET /api/tarifs?jour=2026-12-20``: the request an event carries, as a person writes it."""
+    from urllib.parse import urlencode
+
+    query = event.get("query") or {}
+    return f"{event.get('method')} {event.get('path')}" + (f"?{urlencode(query)}" if query else "")
+
+
+def _web_lines(style: _tui.Style, event: Mapping[str, Any], run: Any, where: str) -> List[str]:
+    """One web request, as the visitor lives it: what was asked, the status, the JSON, then how the run went."""
+    lines = [style.bold(_asked(event))]
+    if event.get("body") is not None:
+        lines += [style.dim("  " + line) for line in json.dumps(event["body"], ensure_ascii=False, indent=2).splitlines()]
+    response = run.response
+    if isinstance(response, dict) and "status" in response:
+        lines.append(_status(style, response.get("status")))
+        lines += json.dumps(response.get("json"), ensure_ascii=False, indent=2).splitlines()
+    elif not run.ok:
+        lines.append(style.yellow(f"{style.sign('warning')} no answer: in production the visitor receives 502"))
+    else:
+        lines += json.dumps(response, ensure_ascii=False, indent=2).splitlines()
+    lines.append(style.status(run.outcome or ("ok" if run.ok else "failed"), where,
+                              style.dim(_tui.duration(run.ms)) if run.ms is not None else ""))
+    if run.logs:
+        lines += [style.dim("logs:")] + _tui.journal(style, run.logs)
+    return lines
 
 
 def _test_secrets(args: argparse.Namespace, out: _Out) -> Dict[str, str]:
@@ -392,8 +493,13 @@ def _test_secrets(args: argparse.Namespace, out: _Out) -> Dict[str, str]:
 def _run(args: argparse.Namespace, out: _Out) -> int:
     root = Path(args.directory)
     secrets = _test_secrets(args, out)
+    if args.web:
+        return _run_web(args, out, root, secrets)
+    if args.port is not None:
+        raise _Usage("--port goes with --web: technas run . --web --port 8787")
     event = _event(args)
-    conversation = event.get("type") != "connector.tool"     # written messages, calls and AI steps share one memory
+    # Written messages, calls and AI steps share one memory. A tool and a web request have none.
+    conversation = event.get("type") not in ("connector.tool", WEB_EVENT)
     sender = str(event.get("from") or "")
     if conversation:
         if "state" in event:
@@ -413,6 +519,75 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
     return _show_run(out, args, event, run, "local", more, lambda: bool(_functions.read_manifest(root).get("equipe")))
 
 
+def _serve_forever(server: Any) -> None:
+    """Answer requests until Ctrl-C. Apart, so that a test serves a few requests and stops."""
+    server.serve_forever()
+
+
+def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str, str]) -> int:
+    """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
+    style = out.style
+    played = [flag for flag in ("message", "choice", "media", "reply_to", "location", "state", "tool", "arg", "call_start",
+                                "call_speech", "call_end", "reason", "before_reply", "tool_call", "after_reply", "unknown",
+                                "data", *_WEB_FLAGS) if getattr(args, flag, None) not in (None, False)]
+    if played:
+        raise _Usage(f"--web serves the app until Ctrl-C and plays nothing by itself: leave --{played[0].replace('_', '-')} "
+                     "out (for one request without a server: technas run . --get /api/tarifs)")
+    manifest = _functions.read_manifest(root)
+    if not isinstance(manifest.get("web"), dict):
+        raise FunctionsError("not_a_web_app", f"{manifest['nom']} is a bot, and --web serves a web app (technas.web).")
+    port = _serve.DEFAULT_PORT if args.port is None else args.port
+    if not 0 <= port <= 65535:
+        raise _Usage("--port is a whole number from 1 to 65535 (default 8787)")
+    web = _serve.LocalWeb(root, manifest, secrets=secrets)
+    count = [0]
+
+    def tell(method: str, target: str, answer: Any) -> None:
+        count[0] += 1
+        if out.as_json:
+            print(out._clean(json.dumps({"method": method, "path": target, "status": answer.status, "outcome": answer.outcome,
+                                         "ms": answer.ms, "note": answer.note, "logs": answer.logs}, ensure_ascii=False)),
+                  file=out._stdout, flush=True)
+            return
+        detail = style.dim(_tui.duration(answer.ms)) if answer.outcome == "ok" else style.yellow(answer.note)
+        failed = answer.outcome not in ("ok", "refused", "preflight")
+        line = f"{style.bold(method)} {target}  {_status(style, answer.status)}  " + (
+            style.state(style.red(answer.outcome), detail) if failed else detail)
+        out.show("\n".join([line] + _tui.journal(style, answer.logs)) + "\n")
+
+    try:
+        server = _serve.server(web, port, tell)
+    except OSError:
+        raise FunctionsError("port_busy", f"The port {port} of this machine is already taken, or cannot be opened.") from None
+    address = f"http://{_serve.HOST}:{server.server_address[1]}"
+    first = next((path for method, path in web.routes if method == "GET" and "{" not in path), None)
+    if out.as_json:
+        print(out._clean(json.dumps({"listening": address, "name": web.name, "origins": web.origins,
+                                     "routes": [{"method": m, "path": p} for m, p in web.routes]}, ensure_ascii=False)),
+              file=out._stdout, flush=True)
+    else:
+        origins = ("every site (a public API)" if web.origins == ["*"] else ", ".join(web.origins)
+                   or "none: no page of another site reads the answers from a browser")
+        out.show("\n".join(
+            [style.state(style.bold("Technas web"), style.bold(web.name), "on this machine, nothing is sent")]
+            + _tui.table(style, [(method, path) for method, path in web.routes] + [("origins", origins)])
+            + [f"Listening on {style.bold(address)}",
+               style.dim("One line per request. The code is read again at each request: change it, ask again. Ctrl-C stops."),
+               style.dim("As in production: 404, 405, 413, 400 and the preflight are answered without your code. "
+                         "Not here: the limits per minute.")]
+            + ([f"Ask it: {style.bold(f'curl {address}{first}')}   {style.dim('(in another terminal)')}"] if first else [])
+            + [""]) + "\n")
+    try:
+        _serve_forever(server)
+    except KeyboardInterrupt:
+        out.show("\n")
+    finally:
+        server.server_close()
+    out.show(style.dim(style.state("Stopped", f"{count[0]} request{'' if count[0] == 1 else 's'}",
+                                   f"next: technas check {args.directory}")) + "\n")
+    return 0
+
+
 def _chat(args: argparse.Namespace, out: _Out) -> int:
     """A conversation with the bot of a folder, on this machine: write, pick a button, read the memory
     and the logs in the margin, until Ctrl-C."""
@@ -423,6 +598,9 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     style, root, sender, who = out.style, Path(args.directory), args.sender, args.sender_name
     secrets = _test_secrets(args, out)
     manifest = _functions.read_manifest(root)               # a folder that does not load says so before the first word
+    if isinstance(manifest.get("web"), dict):
+        return out.fail("not_a_bot", f"{manifest['nom']} is a web app: there is no conversation to have with it.",
+                        fix=f"Serve it here: technas run {args.directory} --web")
     out.show("\n".join([style.state(style.bold("Technas chat"), style.bold(manifest["nom"]), "on this machine, nothing is sent"),
                         style.dim("Write a message and press enter. /media FILE sends a file, /reset forgets the memory, "
                                   "Ctrl-C leaves."), "", ""]))
@@ -612,6 +790,8 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
     found = _functions._check(args.directory, not args.no_cache, watch)
     watch.shown()
     manifest = found.manifest
+    if isinstance(manifest.get("web"), dict):
+        return _check_web(args, out, found)
     tools = [f"{tool['nom']}({', '.join((tool.get('parametres') or {}).get('properties') or {})})"
              for tool in manifest.get("outils") or []]
     calls = [event for event in manifest.get("evenements") or [] if event in CALL_EVENTS]
@@ -641,6 +821,41 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
     return 0
 
 
+def _web_rows(style: _tui.Style, web: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """The rows of check that say what a web app serves, and to whom."""
+    origins = web.get("origines") or []
+    return [("routes", ", ".join(f"{route['method']} {route['path']}" for route in web.get("routes") or [])),
+            ("origins", "every site (a public API)" if origins == ["*"] else ", ".join(origins)
+             or style.yellow("none: no page of another site reads the answers from a browser"))]
+
+
+def _check_web(args: argparse.Namespace, out: _Out, found: Any) -> int:
+    style, manifest = out.style, found.manifest
+    rows = [("runtime", f"{manifest['runtime']} ({manifest['entree']})"),
+            ("events", ", ".join(manifest.get("evenements") or [])),
+            *_web_rows(style, manifest["web"]),
+            ("timeout", f"{manifest.get('delai_s', 3):g} s"),
+            ("network", ", ".join(manifest.get("reseau") or []) or "no host named"),
+            ("clock", manifest.get("fuseau") or "UTC"),
+            ("limits", "JSON only; 16 KB received, 64 KB answered; 20 requests a minute per visitor, for now"),
+            ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
+             else "technas.web and technas.bot only (App(…, sdk=True) adds ctx.technas)"),
+            ("archive", f"{found.files} files, {_size(found.size)} of {_size(MAX_ARCHIVE_BYTES)}")]
+    lines = ["", f"{style.done()} {style.bold(manifest['nom'])} is ready to deploy. Nothing was sent."] + _tui.table(style, rows)
+    lines += [f"{style.warning()} {warning}" for warning in found.warnings]
+    lines.append(style.dim(f"Next: technas deploy {args.directory}"))
+    out.say("\n".join(lines), {"ok": True, "manifest": manifest, "archive": {"bytes": found.size, "files": found.files},
+                               "sdk": found.sdk, "warnings": found.warnings})
+    return 0
+
+
+def _first_request(routes: Any) -> str:
+    """The request to try first: a GET without parameter when there is one."""
+    found = [(str(r.get("method")), str(r.get("path"))) for r in routes or [] if isinstance(r, Mapping)]
+    method, path = next(((m, p) for m, p in found if m == "GET" and "{" not in p), found[0] if found else ("GET", "/"))
+    return f"--{method.lower()} {path}" + (" --data '{}'" if method in ("POST", "PUT", "PATCH") else "")
+
+
 def _guide_command(args: argparse.Namespace, out: _Out) -> int:
     parser = _parser()
     out.say(_tui.guide(out.style, _guide.text(parser).rstrip("\n")), _guide.data(parser) if out.as_json else None)
@@ -653,7 +868,8 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("guide", "the whole guide: steps, classes, commands, limits, errors"),
         ("init [directory] [--runtime node|python] [--name NAME] [--more]",
          "create technas.json and a bot (never replaces a file); --more: every case, commented.\n"
-         "Without argument, on a terminal: it asks"),
+         "Without argument, on a terminal: it asks\n"
+         "--web: a JSON API instead of a bot (technas.web)"),
         ("mcp", "serve these commands to a coding agent, as an MCP server"))),
     ("Try", "on this machine, no secret (invoke: the version in service)", (
         ("run [directory] --message \"42\"",
@@ -661,13 +877,15 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "a file, a quote, a place: --media FILE [--message \"CAPTION\"], --reply-to ID, --location LAT,LON\n"
          "a voice call: --call-start, --call-speech \"TEXT\", --call-end [--reason silence]\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
-         "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]"),
+         "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
+         "a web app: --web [--port 8787] serves it here; --get PATH, --post PATH --data JSON play one request"),
         ("chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE),\n"
                              "see its memory and its journal"),
         ("check [directory]", "everything deploy checks, without sending"),
         ("invoke <name> --message \"42\"",
          "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\n"
-         "--media https://… for a file, and the same --reply-to, --location, --call-* and AI options as run)"))),
+         "--media https://… for a file, and the same --reply-to, --location, --call-* and AI options as run)\n"
+         "a web app: --get PATH, --post PATH --data JSON (also --put, --patch, --delete)"))),
     ("Ship", f"at Technas, with {SECRET_ENVS[0]}", (
         ("deploy [directory]", "put the code of a folder in service, as a new version"),
         ("secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"),
@@ -715,7 +933,12 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         rows.append(("timeout", f"{fn.timeout_s:g} s"))
     if fn.instructions:
         rows.append(("instructions", "yes"))                 # that there are some, never their text
-    if watch.manifest is not None:
+    web = watch.manifest.get("web") if watch.manifest is not None else None
+    if isinstance(web, Mapping):
+        rows = [row for row in rows if row[0] != "tools"] + _web_rows(style, web)
+        rows.append(("address", (fn.web.url if fn.web is not None else None)
+                     or style.yellow("not given yet: read it with technas list")))
+    elif watch.manifest is not None:
         rows.append(_team_row(style, watch.manifest))        # from the folder: Technas never gives the address back
     deployed = style.state(style.bold(fn.name), f"v{fn.version}" if fn.version is not None else "no version", fn.runtime or "-")
     lines = ["", f"{style.done()} Deployed {deployed}"] + (_tui.table(style, rows) if rows else [])
@@ -724,7 +947,13 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     elif sdk:
         lines.append(f"{style.warning()} {KEY_SECRET} is not a secret of this bot yet, and ctx.technas needs it: "
                      f"technas secrets set {fn.name} {KEY_SECRET}")
-    lines.append("Try it: " + style.bold(f"technas invoke {fn.name} --message \"42\""))
+    if isinstance(web, Mapping):
+        lines.append("Try it: " + style.bold(f"technas invoke {fn.name} {_first_request(web.get('routes'))}"))
+        if fn.web is not None and fn.web.url:
+            lines.append(style.dim("The address is public and carries a random id, not your name. It is not a secret: "
+                                   "what must stay private is checked by your code."))
+    else:
+        lines.append("Try it: " + style.bold(f"technas invoke {fn.name} --message \"42\""))
     closing = _tui.closing(style, _CLOSING)
     if closing:
         lines.append(closing)
@@ -793,7 +1022,9 @@ FOLLOW_EVERY = 2.0
 
 
 def _log_block(style: _tui.Style, log: Any) -> str:
-    head = (f"{style.dim(_when(log.at))}  v{log.version}  {log.event or '-'}  {style.outcome(log.outcome or '-')}  "
+    asked = (f"  {log.method or '-'} {log.path or '-'}  {_status(style, log.status) if log.status is not None else '-'}"
+             if log.event == WEB_EVENT or log.method else "")
+    head = (f"{style.dim(_when(log.at))}  v{log.version}  {log.event or '-'}{asked}  {style.outcome(log.outcome or '-')}  "
             + style.dim(f"{log.ms if log.ms is not None else '-'} ms"))
     return head + "".join(f"\n{line}" for line in _tui.journal(style, log.lines))
 
@@ -944,6 +1175,12 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--sender", metavar="NUMBER", default="22890000000",
                          help="the number of the person, digits only (default 22890000000)")
         sub.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
+        for method in WEB_METHODS:
+            sub.add_argument(f"--{method.lower()}", metavar="PATH",
+                             help=f"for a web app: a visitor sends {method} on this path" + (
+                                 ", e.g. --get \"/api/tarifs?jour=2026-12-20\" (what follows the ? is the query)"
+                                 if method == "GET" else " (the body: --data)" if method in ("POST", "PUT", "PATCH") else ""))
+        sub.add_argument("--data", metavar="JSON", help="with --post, --put or --patch: the body, a JSON object or a list")
         sub.add_argument("--raw", action="store_true",
                          help="print only what the code answered, as JSON, with or without --json (without --raw, --json prints "
                               "the whole run, with outcome and logs)")
@@ -954,11 +1191,15 @@ def _parser() -> argparse.ArgumentParser:
 
     init = add(commands, "init", "create a bot to start from: technas.json and its code (never replaces a file)",
                ["technas init my_bot", "technas init --more", "technas init my_bot --runtime node --name suivi_commande",
+                "technas init my_api --web",
                 "technas init     (alone, in a terminal: asks the name, the language and the model)"])
     init.add_argument("directory", nargs="?", default=None,
                       help=f"the folder to create or fill (default: here; with --more: {COMPLETE_MODEL})")
     init.add_argument("--runtime", choices=RUNTIMES, default=None, help="python (default) or node")
     init.add_argument("--name", help="the name of the bot (default: the name of the folder)")
+    init.add_argument("--web", action="store_true",
+                      help="a JSON API instead of a bot (technas.web): web.py with three routes, a typed body and "
+                           "its tests (node: web.mjs)")
     init.add_argument("--more", action="store_true",
                       help="the complete, commented model: several messages, link, choices, memory of the conversation, "
                            "hand-off, typed tools, secret, logs, outbound call, error caught, a file received and "
@@ -975,7 +1216,10 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
                "technas run my_bot --tool-call rembourser --arg montant=150",
                "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
-               "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown"])
+               "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
+               "technas run my_api --web", "technas run my_api --web --port 8080",
+               "technas run my_api --get \"/api/tarifs?jour=2026-12-20\"",
+               "technas run my_api --post /api/rendez-vous --data '{\"service\": \"vidange\"}'"])
     run.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     playable(run, "the memory of the conversation to start from, as JSON. Without it, the memory of the last run is "
                   "reused (kept in .technas/state.json, per sender); --state '{}' starts over",
@@ -983,6 +1227,10 @@ def _parser() -> argparse.ArgumentParser:
              "--message is then its caption. The bot reads the file itself: nothing is sent")
     run.add_argument("--secret", metavar="KEY=VALUE", action="append",
                      help="a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`")
+    run.add_argument("--web", action="store_true",
+                     help="for a web app: serve it on this machine (127.0.0.1) until Ctrl-C, one line per request. It "
+                          "answers 404, 405, 413, 400 and the preflight as Technas does, without calling your code")
+    run.add_argument("--port", metavar="PORT", type=int, default=None, help="with --web: the port to listen on (default 8787)")
 
     chat = add(commands, "chat", "talk with the bot of a folder on THIS machine, in a terminal: write, pick a button with "
                                  "the arrows, send a file with /media FILE [caption], read the memory and the logs in "
@@ -1047,7 +1295,9 @@ def _parser() -> argparse.ArgumentParser:
                   "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-end --reason silence",
                   "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
                   "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
-                  "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\""])
+                  "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
+                  "technas invoke my_api --get /api/tarifs",
+                  "technas invoke my_api --post /api/rendez-vous --data '{\"service\": \"vidange\"}'"])
     invoke.add_argument("name", help="the name of the bot")
     invoke.add_argument("event", nargs="?", help="the event as raw JSON (prefer --message, --tool, --call-speech…)")
     playable(invoke, "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)",

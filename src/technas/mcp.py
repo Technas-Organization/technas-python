@@ -51,6 +51,13 @@ _PLAY: Dict[str, Any] = {
                                                      "`message` is then the question of the person"},
     "unknown": {"type": "string", "description": "The Technas AI does not answer this message (@bot.on_unknown)"},
     "sender": _SENDER,
+    "get": {"type": "string", "description": "For a web app (technas.web): a visitor sends GET on this path, e.g. "
+                                             "/api/tarifs?jour=2026-12-20 (what follows the ? is the query)"},
+    "post": {"type": "string", "description": "For a web app: a visitor sends POST on this path, with `data` as the body"},
+    "put": {"type": "string", "description": "For a web app: a visitor sends PUT on this path, with `data` as the body"},
+    "patch": {"type": "string", "description": "For a web app: a visitor sends PATCH on this path, with `data` as the body"},
+    "delete": {"type": "string", "description": "For a web app: a visitor sends DELETE on this path"},
+    "data": {"description": "With post, put or patch: the body of the request, a JSON object or a list"},
 }
 SECRET_REFUSAL = ("No MCP tool sets a secret: its value must never pass through an agent. Ask the person to run this "
                   "in their own terminal (the value is read on standard input, never an argument):\n"
@@ -78,7 +85,7 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
     for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "reason",
-                "before_reply", "tool_call", "after_reply", "unknown"):
+                "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete"):
         value = arguments.get(key)
         if value is not None:
             if not isinstance(value, str):
@@ -89,6 +96,10 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
             raise _Refused(f"`{key}` is true or false.")
         if arguments.get(key):
             argv.append(f"--{key.replace('_', '-')}")
+    if arguments.get("data") is not None:
+        if not isinstance(arguments["data"], (dict, list)):
+            raise _Refused("`data` is an object or a list.")
+        argv.append("--data=" + json.dumps(arguments["data"], ensure_ascii=False))
     if arguments.get("state") is not None:
         if not isinstance(arguments["state"], dict):
             raise _Refused("`state` is an object.")
@@ -140,10 +151,13 @@ TOOLS: List[Tool] = [
          "(Timezone, Language) and no magic string.",
          {"directory": _DIRECTORY, "runtime": {"type": "string", "enum": ["python", "node"]},
           "name": {**_NAME, "description": "The name of the bot (default: the name of the folder)"},
-          "more": {"type": "boolean", "description": "Write the complete, commented model"}},
+          "more": {"type": "boolean", "description": "Write the complete, commented model"},
+          "web": {"type": "boolean", "description": "A JSON API instead of a bot (technas.web): web.py with three "
+                                                    "routes, a typed body and its tests. Not with `more`"}},
          lambda a: ["init", _word(a, "directory") or "."]
          + ([f"--runtime={_word(a, 'runtime')}"] if a.get("runtime") else [])
-         + ([f"--name={_word(a, 'name')}"] if a.get("name") else []) + (["--more"] if a.get("more") is True else []),
+         + ([f"--name={_word(a, 'name')}"] if a.get("name") else []) + (["--more"] if a.get("more") is True else [])
+         + (["--web"] if a.get("web") is True else []),
          required=("directory",)),
     Tool("technas_check",
          "Verify everything deploy verifies for the bot of a folder (it loads, manifest, limits, packages, archive) "
@@ -157,7 +171,9 @@ TOOLS: List[Tool] = [
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`. No call is placed and "
          "no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` "
          "is given. Secrets are not taken here: a bot that reads one is run by the person, with "
-         "`technas run <folder> --secret KEY=test-value`.",
+         "`technas run <folder> --secret KEY=test-value`. For a web app (technas.web): one request, with `get`, or "
+         "`post`, `put` or `patch` with `data`, or `delete`; the answer is {\"status\", \"json\"}. The local server "
+         "(`technas run <folder> --web`) is started by the person: it runs until stopped.",
          {"directory": _DIRECTORY, **_PLAY}, lambda a: ["run", _word(a, "directory") or "."] + _play(a),
          required=("directory",)),
     Tool("technas_deploy",
@@ -182,7 +198,8 @@ TOOLS: List[Tool] = [
          "`message` and/or `choice`, or `tool` with `arguments`; for a file a person sends, `media` (an https:// "
          "address); for a voice call, `call_start`, `call_speech` or "
          "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
-         "`unknown`. No call is placed and no model is called.",
+         "`unknown`. No call is placed and no model is called. For a web app (technas.web): one request, with `get`, "
+         "or `post`, `put` or `patch` with `data`, or `delete`.",
          {"name": _NAME, **_PLAY}, lambda a: ["invoke", _word(a, "name") or ""] + _play(a), required=("name",)),
     Tool("technas_remove", "Delete a bot, its versions and its secrets. This cannot be undone: ask the person first.",
          {"name": _NAME}, lambda a: ["remove", _word(a, "name") or ""], required=("name",), destructive=True),
