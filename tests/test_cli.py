@@ -255,7 +255,9 @@ def test_invoke_with_a_message_or_with_json():
     assert (code, err) == (0, "")
     assert (seen[0].method, seen[0].url.path) == ("POST", f"/v1/functions/{NAME}/invoke")
     assert _body(seen[0]) == {"event": {"type": "whatsapp.message", "text": "42", "from": "22890000000", "name": "Test"}}
-    assert out.splitlines()[0] == "ok  v3  41 ms" and "Commande 42 : en préparation." in out and "  message 42" in out
+    # 0.6.1: the run reads as a conversation, then the status line, then the logs.
+    assert out.splitlines()[:2] == ["Test › 42", "Bot › Commande 42 : en préparation."]
+    assert "ok · v3 · 41 ms" in out.splitlines() and out.splitlines()[-1] == "  message 42"
 
     event = {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"}
     code, out, _, seen = _run(["invoke", NAME, json.dumps(event), "--json"], lambda _r: httpx.Response(200, json=answer))
@@ -265,7 +267,7 @@ def test_invoke_with_a_message_or_with_json():
 def test_invoke_exits_1_when_the_code_failed_and_2_on_a_wrong_event():
     crash = {"ok": False, "outcome": "crash", "version": 3, "ms": 9, "response": None, "logs": "KeyError: 'numero'"}
     code, out, _, _ = _run(["invoke", NAME, "--message", "42"], lambda _r: httpx.Response(200, json=crash))
-    assert code == 1 and out.splitlines()[0] == "crash  v3  9 ms" and "KeyError" in out
+    assert code == 1 and "crash · v3 · 9 ms" in out.splitlines() and "KeyError" in out
     for argv in (["invoke", NAME], ["invoke", NAME, "{not json"], ["invoke", NAME, "[]"], ["invoke", NAME, "{}", "--message", "x"]):
         code, out, err, seen = _run(argv)
         assert (code, out, seen) == (2, "", []) and err.startswith("error: usage:")

@@ -118,7 +118,8 @@ def test_run_plays_a_message_a_choice_and_a_tool_without_a_key(tmp_path, monkeyp
     seen: List[httpx.Request] = []
     stdout, stderr = io.StringIO(), io.StringIO()
     code = main(["run", str(root), "--message", "42"], stdin=Piped(""), stdout=stdout, stderr=stderr)     # no client given, no key set
-    assert (code, stderr.getvalue()) == (0, "") and stdout.getvalue().startswith("ok  local  ")
+    assert (code, stderr.getvalue()) == (0, "") and stdout.getvalue().startswith("Test › 42\nBot › Commande 42 : en préparation.\n") \
+        and "\nok · local · " in stdout.getvalue()
     code, out, _, seen = _run(["run", str(root), "--tool", "etat_commande", "--arg", "numero=42", "--json"])
     assert code == 0 and seen == []
     assert json.loads(out) == {"ok": True, "outcome": "ok", "version": None, "ms": json.loads(out)["ms"],

@@ -224,22 +224,50 @@ def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> No
     (folder / _STATE_FILE).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _answer_lines(run: Any, where: str) -> List[str]:
-    lines = [f"{run.outcome or ('ok' if run.ok else 'failed')}  {where}  {run.ms if run.ms is not None else '-'} ms"]
+def _played(out: _Out, event: Mapping[str, Any], run: Any, where: str, memory: Optional[str] = None) -> List[str]:
+    """One run as a conversation: who wrote, what the bot answers, the memory, then the status line and the logs."""
+    style = out.style
+    lines = _tui.said(style, event)
     if run.response is not None:
-        lines.append(json.dumps(run.response, ensure_ascii=False, indent=2))
-    if run.logs:
-        lines += ["logs:"] + [f"  {line}" for line in run.logs.splitlines()]
-    return lines
+        lines += _tui.answer(style, run.response)
+    if memory is None and run.ok and isinstance(run.response, dict) and "etat" in run.response:
+        kept = run.response["etat"]
+        memory = f"memory kept: {_tui.summary(kept)}" if kept else "memory of the conversation: forgotten"
+    if memory:
+        lines.append(style.dim(memory))
+    lines.append(style.status(run.outcome or ("ok" if run.ok else "failed"), where, _tui.duration(run.ms)))
+    return lines + _tui.journal(style, run.logs)
 
 
-def _run(args: argparse.Namespace, out: _Out) -> int:
-    root = Path(args.directory)
+def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run: Any, where: str,
+              memory: Optional[str] = None) -> int:
+    if getattr(args, "raw", False) and not out.as_json:
+        # The answer of the code alone, as it travels: for a program that wants no envelope.
+        if run.response is not None:
+            out.say(json.dumps(run.response, ensure_ascii=False, indent=2))
+        if not run.ok:
+            out.beside("\n".join([out.err_style.status(run.outcome or "failed", where, _tui.duration(run.ms))]
+                                 + _tui.journal(out.err_style, run.logs)) + "\n")
+        return 0 if run.ok else 1
+    lines = _played(out, event, run, where, memory)
+    if not run.ok:
+        lines.append(f"{out.style.dim('fix:')} read the last line above, correct the code, run the same command again.")
+    out.say("\n".join(lines), run)
+    return 0 if run.ok else 1
+
+
+def _test_secrets(args: argparse.Namespace, out: _Out) -> Dict[str, str]:
     secrets = _pairs(args.secret, "--secret")
     for key, value in secrets.items():
         out.hide(value)
         if not _SECRET_NAME_RE.fullmatch(key):
             raise _Usage("the name of a secret is capital letters, digits and underscores, e.g. --secret CLE_API=test")
+    return secrets
+
+
+def _run(args: argparse.Namespace, out: _Out) -> int:
+    root = Path(args.directory)
+    secrets = _test_secrets(args, out)
     event = _event(args)
     conversation = event.get("type") == "whatsapp.message"
     sender = str(event.get("from") or "")
@@ -249,15 +277,13 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
         else:
             event["state"] = _memory(root).get(sender) or {}
     run = run_local(root, event, secrets=secrets)
-    lines = _answer_lines(run, "local")
+    memory = None
     if conversation and run.ok and isinstance(run.response, dict) and "etat" in run.response:
-        _remember(root, sender, run.response["etat"])
-        lines.append(f"memory kept in {root / CACHE_DIR / _STATE_FILE} for the next run (start over: --state '{{}}')"
-                     if run.response["etat"] else "memory of the conversation: forgotten")
-    if not run.ok and not out.as_json:
-        lines.append("fix: read the last line above, correct the code, run the same command again.")
-    out.say("\n".join(lines), run)
-    return 0 if run.ok else 1
+        kept = run.response["etat"]
+        _remember(root, sender, kept)
+        memory = (f"memory kept in {root / CACHE_DIR / _STATE_FILE}: {_tui.summary(kept)} (start over: --state '{{}}')"
+                  if kept else "memory of the conversation: forgotten")
+    return _show_run(out, args, event, run, "local", memory)
 
 
 def _size(count: int) -> str:
@@ -375,9 +401,9 @@ def _logs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 
 
 def _invoke(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
-    run = functions.invoke(args.name, _event(args))
-    out.say("\n".join(_answer_lines(run, f"v{run.version}")), run)
-    return 0 if run.ok else 1
+    event = _event(args)
+    run = functions.invoke(args.name, event)
+    return _show_run(out, args, event, run, f"v{run.version}")
 
 
 # ── The command line ─────────────────────────────────────────────────────────────────────────
@@ -422,6 +448,8 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--sender", metavar="NUMBER", default="22890000000",
                          help="the number of the person, digits only (default 22890000000)")
         sub.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
+        sub.add_argument("--raw", action="store_true",
+                         help="print only what the code answered, as JSON (--json: the whole run, with outcome and logs)")
 
     guide = add(commands, "guide", "print the whole guide, offline: classes, commands, limits, errors and what to do",
                 ["technas guide", "technas guide --json"])
