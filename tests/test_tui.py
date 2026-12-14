@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from typing import Any, Dict, List
 
 import pytest
@@ -123,7 +124,9 @@ def test_an_error_is_red_in_a_terminal_and_the_same_words_elsewhere(tmp_path, mo
                                        ({"TECHNAS_PLAIN": "1"}, []), ({}, ["--no-color"]), ({"FORCE_COLOR": "1"}, ["--json"])])
 def test_each_rule_cuts_the_colours_of_the_command_in_a_terminal(tmp_path, monkeypatch, env, argv):
     code, out, err = _command(["check", str(tmp_path / "nowhere"), *argv], monkeypatch, env=env, terminal=True)
-    assert code == 1 and "\x1b" not in out + err
+    assert code == 1 and not re.search(r"\x1b\[[0-9;]*m", out + err)          # no colour; a terminal may still move
+    if env.get("TERM") == "dumb" or env.get("CI") or env.get("TECHNAS_PLAIN") or "--json" in argv:
+        assert "\x1b" not in out + err and "\r" not in out + err               # and here nothing moves either
 
 
 def test_force_color_colours_a_piped_command(tmp_path, monkeypatch):

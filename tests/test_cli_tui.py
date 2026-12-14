@@ -127,3 +127,95 @@ def test_invoke_reads_as_a_conversation_and_a_failed_run_says_so(tmp_path):
     assert code == 1 and "\x1b[31mcrash\x1b[0m" in out and "KeyError" in out and "fix:" in _tui.strip(out)
     code, out, err, _ = _run(["invoke", NAME, "--message", "42", "--raw"], lambda _r: httpx.Response(200, json=crash))
     assert (code, out) == (1, "") and "crash · v3 · 9 ms" in err and "KeyError" in err
+
+
+# ── check and deploy: live steps, a table, a closing sentence ────────────────────────────────
+
+def test_check_shows_each_step_then_the_table_and_what_to_run_next(tmp_path):
+    root = _bot(tmp_path)
+    code, out, err, seen = _run(["check", str(root)])
+    lines = out.splitlines()
+    assert (code, err, seen) == (0, "", [])
+    assert lines[0].startswith(f"✓ Read the bot  {NAME} (python, bot.py)  ") and lines[0].endswith(" ms")
+    assert lines[1].startswith("✓ Install the packages  nothing to install  ")
+    assert lines[2].startswith("✓ Pack  █░░░░░░░ ") and " KB of 10.0 MB · 5 files  " in lines[2]
+    assert lines[3:5] == ["", f"{NAME} is ready to deploy. Nothing was sent."]
+    assert "  runtime   python (bot.py)" in lines and lines[-1] == f"Next: technas deploy {root}"
+
+
+def test_check_names_the_packages_it_installs(tmp_path):
+    root = _bot(tmp_path)
+    (root / "requirements.txt").write_text("petitpaquet==1.0\n", encoding="utf-8")
+    code, out, _, _ = _run(["check", str(root)])
+    assert code == 0 and [l for l in out.splitlines() if l.startswith("✓ Install the packages  petitpaquet  ")]
+    # In a terminal the name passes by while pip works, then the same line stays.
+    code, out, _, _ = _run(["check", str(root), "--no-cache"], terminal=True)
+    assert code == 0 and "⠋" in out and "\r\x1b[2K" in out
+    assert [l for l in _tui.strip(out).replace("\r", "\n").splitlines() if l.startswith("✓ Install the packages  petitpaquet  ")]
+
+
+def test_pip_says_the_names_as_they_come(tmp_path):
+    from technas.functions import _Watch, install_packages
+
+    class Listening(_Watch):
+        names: List[str] = []
+
+        def note(self, text: str) -> None:
+            self.names.append(text)
+
+    root = _bot(tmp_path)
+    (root / "requirements.txt").write_text("petitpaquet==1.0\ngrospaquet\n", encoding="utf-8")
+    target = install_packages(root, _watch=Listening())
+    assert target is not None and sorted(set(Listening.names)) == ["grospaquet", "petitpaquet"]
+    assert not list((root / ".technas" / "deps").glob("*.log"))
+
+
+def test_a_step_that_fails_stays_in_red_with_what_to_do_just_below(tmp_path):
+    root = _bot(tmp_path)
+    (root / "requirements.txt").write_text("nexistepas==1.0\n", encoding="utf-8")
+    code, out, err, _ = _run(["check", str(root)], terminal=True)
+    plain = _tui.strip(err).splitlines()
+    assert code == 1 and "\x1b[31mInstall the packages\x1b[0m" in err
+    assert plain[0] == "✗ Install the packages" and plain[1].startswith("error: invalid_function:") and plain[-1].startswith("fix: ")
+    assert "✓ Read the bot" in _tui.strip(out) and "ready to deploy" not in out
+
+
+def test_check_and_deploy_with_json_draw_no_step(tmp_path):
+    root = _bot(tmp_path)
+    for argv in (["check", str(root), "--json"], ["deploy", str(root), "--json"]):
+        code, out, err, _ = _run(argv, terminal=True)
+        assert (code, err) == (0, "") and out.startswith("{") and "✓" not in out and "\x1b" not in out and json.loads(out)
+
+
+def test_deploy_shows_its_steps_a_table_and_ends_with_a_sentence_that_changes(tmp_path, monkeypatch):
+    root = _bot(tmp_path)
+    monkeypatch.setattr(_tui, "closing", lambda style, sentences, pick=None: sentences[2] if style.humour else None)
+    code, out, err, seen = _run(["deploy", str(root)])
+    lines = out.splitlines()
+    assert (code, err, len(seen)) == (0, "", 1)
+    assert [line.split("  ")[0] for line in lines[:4]] == ["✓ Read the bot", "✓ Install the packages", "✓ Pack", "✓ Send and put in service"]
+    assert "  v3  " in lines[3] and lines[4:6] == ["", f"{NAME} is in service."]
+    assert lines[6:11] == ["  version   v3", "  runtime   python", "  events    whatsapp.message, connector.tool",
+                           "  tools     etat_commande", "  secrets   CLE_API"]
+    assert lines[11:] == [f'Try it: technas invoke {NAME} --message "42"', "Shipped. Your bot never sleeps, you may."]
+    monkeypatch.setenv("TECHNAS_PLAIN", "1")
+    code, out, _, _ = _run(["deploy", str(root)])
+    assert out.splitlines()[-1] == f'Try it: technas invoke {NAME} --message "42"'
+
+
+def test_the_closing_sentence_varies_and_never_comes_with_json(tmp_path):
+    from technas.cli import _CLOSING
+
+    style = _tui.Style(humour=True)
+    assert len(set(_CLOSING)) >= 5 and {_tui.closing(style, _CLOSING, pick=lambda s: s[i]) for i in range(len(_CLOSING))} == set(_CLOSING)
+    assert _tui.closing(style, _CLOSING) in _CLOSING
+    root = _bot(tmp_path)
+    code, out, _, _ = _run(["deploy", str(root), "--json"])
+    assert code == 0 and not [sentence for sentence in _CLOSING if sentence in out]
+
+
+def test_deploy_draws_the_step_of_the_key_and_never_its_value(tmp_path):
+    root = _bot(tmp_path, "--more")
+    code, out, _, seen = _run(["deploy", str(root)])
+    assert code == 0 and len(seen) == 2 and [l for l in out.splitlines() if l.startswith("✓ Store the key  TECHNAS_SECRET  ")]
+    assert SECRET not in out and "whsec" not in out

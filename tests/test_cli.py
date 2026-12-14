@@ -137,7 +137,9 @@ def test_deploy_sends_the_folder_and_says_what_is_in_service(tmp_path):
     assert (code, err) == (0, "")
     assert (seen[0].method, seen[0].url.path) == ("PUT", f"/v1/functions/{NAME}")
     assert set(_body(seen[0])) == {"manifest", "archive"}
-    assert out.startswith(f"Deployed {NAME}  v3  python") and "tools: etat_commande" in out
+    # 0.6.1: the steps first, one line each, then a table.
+    assert out.startswith("✓ Read the bot  ") and f"{NAME} is in service." in out.splitlines()
+    assert "  version   v3" in out.splitlines() and "  tools     etat_commande" in out.splitlines()
 
 
 def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
@@ -146,7 +148,8 @@ def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
     (root / "technas.json").write_text(json.dumps({"nom": "X", "runtime": "php", "entree": "bot.py"}), encoding="utf-8")
     code, out, err, seen = _run(["deploy", str(root)])
     assert (code, out, seen) == (1, "", [])
-    lines = err.splitlines()
+    assert err.splitlines()[0] == "✗ Read the bot"          # 0.6.1: the step that failed stays, just above its error
+    lines = err.splitlines()[1:]
     assert lines[0].startswith("error: invalid_function:") and len(lines) == 4
     assert lines[1].startswith("- `nom`") and lines[2].startswith("- `runtime`") and lines[3].startswith("fix: ")
 

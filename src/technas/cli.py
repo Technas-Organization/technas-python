@@ -20,6 +20,7 @@ function secret is ever printed.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import getpass
 import json
@@ -28,12 +29,13 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, TextIO, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO, Tuple
 
 from . import _guide, _templates, _tui, _update
 from ._version import __version__
-from .functions import (CACHE_DIR, KEY_SECRET, MANIFEST, RUNTIMES, SECRET_ENVS, Function, Functions, FunctionsError, check,
-                        message_event, run_local, tool_event)
+from . import functions as _functions
+from .functions import (CACHE_DIR, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, Function, Functions,
+                        FunctionsError, message_event, run_local, tool_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -290,8 +292,54 @@ def _size(count: int) -> str:
     return f"{count / 1024:.1f} KB" if count < 1024 * 1024 else f"{count / (1024 * 1024):.1f} MB"
 
 
+#: The steps of check and deploy, as the person reads them.
+_STEPS = {"read": "Read the bot", "install": "Install the packages", "pack": "Pack", "send": "Send and put in service",
+          "key": "Store the key"}
+#: One of these ends a deploy. Never with --json, never with TECHNAS_PLAIN=1.
+_CLOSING = ("Live. Somebody is about to say hello.", "In service. The kettle can go on.",
+            "Shipped. Your bot never sleeps, you may.", "It answers now, even on Sundays.",
+            "Deployed. No server was harmed.", "Out there. Go and write to it.",
+            "Done. That was the hard part, the rest is conversation.")
+
+
+class _Steps(_functions._Watch):
+    """Draws what check and deploy are doing: one line per step, live in a terminal."""
+
+    def __init__(self, out: _Out) -> None:
+        self._out = out
+        self._live = _tui.Live(out.style, out.show, out.beside)
+        self._step: Optional[_tui.Step] = None
+
+    @contextlib.contextmanager
+    def step(self, key: str) -> Iterator[None]:
+        with self._live.step(_STEPS.get(key, key)) as step:
+            self._step = step
+            try:
+                yield
+            finally:
+                self._step = None
+
+    def note(self, text: str) -> None:
+        if self._step is not None:
+            self._step.note(text)
+
+    def detail(self, text: str) -> None:
+        if self._step is not None:
+            self._step.detail(text)
+
+    def weigh(self, size: int, files: int) -> None:
+        style = self._out.style
+        self.detail(f"{_tui.bar(style, size, MAX_ARCHIVE_BYTES)} {_size(size)} of {_size(MAX_ARCHIVE_BYTES)}"
+                    f"{style.sign('dot')}{files} files")
+
+
+def _watch(out: _Out) -> _functions._Watch:
+    return _functions._Watch() if out.as_json else _Steps(out)
+
+
 def _check(args: argparse.Namespace, out: _Out) -> int:
-    found = check(args.directory, cache=not args.no_cache)
+    style = out.style
+    found = _functions._check(args.directory, not args.no_cache, _watch(out))
     manifest = found.manifest
     tools = [f"{tool['nom']}({', '.join((tool.get('parametres') or {}).get('properties') or {})})"
              for tool in manifest.get("outils") or []]
@@ -305,9 +353,9 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
             ("sdk", "the whole SDK is packed; deploy stores TECHNAS_SECRET for ctx.technas" if found.sdk
              else "technas.bot only (Bot(…, sdk=True) adds ctx.technas)"),
             ("archive", f"{found.files} files, {_size(found.size)} of {_size(10 * 1024 * 1024)}")]
-    lines = [f"{manifest['nom']} is ready to deploy. Nothing was sent."] + [f"  {name:<9} {value}" for name, value in rows]
-    lines += [f"warning: {warning}" for warning in found.warnings]
-    lines.append(f"Next: technas deploy {args.directory}")
+    lines = ["", f"{style.bold(manifest['nom'])} {style.green('is ready to deploy.')} Nothing was sent."] + _tui.table(style, rows)
+    lines += [f"{style.warning()} {warning}" for warning in found.warnings]
+    lines.append(f"{style.dim('Next:')} {style.bold('technas deploy ' + args.directory)}")
     out.say("\n".join(lines), {"ok": True, "manifest": manifest, "archive": {"bytes": found.size, "files": found.files},
                                "sdk": found.sdk, "warnings": found.warnings})
     return 0
@@ -322,14 +370,21 @@ def _guide_command(args: argparse.Namespace, out: _Out) -> int:
 # ── The commands that call Technas ───────────────────────────────────────────────────────────
 
 def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
-    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key)
-    lines = [f"Deployed {_summary(fn)}"]
+    style = out.style
+    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, _watch(out))
+    rows = [("version", f"v{fn.version}" if fn.version is not None else "no version"), ("runtime", fn.runtime or "-"),
+            ("events", ", ".join(fn.events) or "-"), ("tools", ", ".join(fn.tools) or "none"),
+            ("secrets", ", ".join(fn.secrets) or "none")]
+    lines = ["", f"{style.bold(fn.name)} {style.green('is in service.')}"] + _tui.table(style, rows)
     if sdk and KEY_SECRET in fn.secrets:
         lines.append(f"{KEY_SECRET} stored as a secret of this bot, so ctx.technas works")
     elif sdk:
-        lines.append(f"{KEY_SECRET} is not a secret of this bot yet, and ctx.technas needs it: "
+        lines.append(f"{style.warning()} {KEY_SECRET} is not a secret of this bot yet, and ctx.technas needs it: "
                      f"technas secrets set {fn.name} {KEY_SECRET}")
-    lines.append(f"Try it: technas invoke {fn.name} --message \"42\"")
+    lines.append(f"{style.dim('Try it:')} {style.bold('technas invoke ' + fn.name + ' --message \"42\"')}")
+    closing = _tui.closing(style, _CLOSING)
+    if closing:
+        lines.append(closing)
     out.say("\n".join(lines), fn)
     return 0
 
