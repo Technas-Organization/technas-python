@@ -71,6 +71,7 @@ PYTHON_MORE = '''"""A complete bot hosted by Technas: one example of every case.
     technas run . --tool-call frais_livraison --arg colis=12      what the guard decides before the AI calls a tool
     technas run . --before-reply "horaires"   a step into the Technas AI; also --after-reply "…", --unknown "…"
     technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
+    technas run . --message "annuler"         the person cancels that long job while it runs
     technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
     technas run . --call-keys 42              the caller enters an order: the voice asks to stay on the line
     technas run . --due '{"commande": "42"}' --channel call      ... and says the result, the person still on the call
@@ -93,9 +94,9 @@ from datetime import timedelta
 from typing import Literal, Optional
 
 from technas import Model                                    # the names of the AI models of Technas
-from technas.bot import (MAX_LATER_CHAIN, AiReply, Bot, CallEnd, CallKeys, Callback, CallbackResult, CallStart, CallTurn,
-                         Choice, Context, Decision, Due, KeysEnd, Language, MediaError, MediaKind, MediaRefused, Message,
-                         MissingSecret, Reply, Say, Team, Timezone, ToolCall, ToolResult)
+from technas.bot import (AiReply, Bot, CallEnd, CallKeys, Callback, CallbackResult, CallStart, CallTurn, Choice, Context,
+                         Decision, Due, KeysEnd, Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret,
+                         Reply, Say, Team, Timezone, ToolCall, ToolResult)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
 from boutique.livraison import CLOSES, OPENS, Fees, delivery_fees, is_open   # your own code, in a second file
@@ -192,7 +193,15 @@ class Word:
     QUESTION = "question "
     GOODBYE = "au revoir"
     REPORT = "bilan"
+    CANCEL = "annuler"
     DOCUMENT = "document"
+
+
+class Job:
+    """The keys of what this bot asks to come back later: ctx.later(key=…), ctx.callback(key=…), ctx.cancel(…)."""
+
+    REPORT = "bilan"                                         # the long job of "bilan"
+    DOCUMENT = "document"                                    # the document of the partner
 
 
 class Key:
@@ -269,6 +278,7 @@ NOTHING_HEARD = "Je n'ai rien entendu dans ce message. Pouvez-vous l'écrire ?"
 SIGNATURE = "Boutique Awa, service commandes"
 REPORT_TAKES = 40                                            # seconds the pretend server of "bilan" takes to finish
 LOOK_AGAIN = 15                                              # seconds between two looks at it
+GIVE_UP = timedelta(minutes=10)                              # no result after this long: the bot stops looking
 CHECK_TAKES = 5                                              # seconds your server takes to check an order, during a call
 DOCUMENT_NAME = "attestation.pdf"                            # the name the person sees for the document of the partner
 
@@ -342,6 +352,11 @@ def answer(message: Message, ctx: Context) -> Reply:
     # A long job: the bot answers at once and comes back with the result (see "A long job", further down).
     if word == Word.REPORT:
         return start_report(message, ctx)
+
+    # The person changes their mind while that long job runs: the bot stops coming back.
+    if word == Word.CANCEL:
+        ctx.cancel(Job.REPORT)                               # what was asked with key=Job.REPORT will not come
+        return Reply.text("C'est annulé.")                   # ctx.cancel() alone: everything that waits for this person
 
     # A job at a partner whose server calls back when it is done (see "A server that calls back", further down).
     if word == Word.DOCUMENT:
@@ -629,6 +644,7 @@ def not_answered(message: Message, ctx: Context) -> Optional[Reply]:
 # Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
 # it, and asks Technas to call it back later: ctx.later(after=…, data=…), then @bot.on_due.
 # One @bot.on_due per bot: comes_back reads the data to know which job came back.
+# key=Job.REPORT names the reminder: a second « bilan » replaces the first, « annuler » cancels it.
 # Never wait with time.sleep: a run has 30 seconds at most, and the person would read nothing meanwhile.
 # Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
 
@@ -637,14 +653,16 @@ class Report:
     """What the bot needs to find the job again. It goes in ctx.later(data=…) and comes back in due.data."""
 
     job: str                                                 # the name of the job at your server
+    started: int                                             # when the bot asked for it, in seconds since 1970
     ready_at: int                                            # when the pretend server is done, in seconds since 1970
 
 
 def start_report(message: Message, ctx: Context) -> Reply:
     # Your server starts the job. Here it pretends: the job is done REPORT_TAKES seconds from now.
-    report = Report(job=f"bilan-{message.sender}", ready_at=int(ctx.now().timestamp()) + REPORT_TAKES)
+    now = int(ctx.now().timestamp())
+    report = Report(job=f"bilan-{message.sender}", started=now, ready_at=now + REPORT_TAKES)
     # Technas calls report_due back in LOOK_AGAIN seconds, with this data (a dataclass becomes a dict).
-    ctx.later(after=LOOK_AGAIN, data=report)
+    ctx.later(after=LOOK_AGAIN, data=report, key=Job.REPORT)
     # The person reads this sentence at once.
     return Reply.text("Je m'en occupe : je vous écris dès que votre bilan est prêt.")
 
@@ -657,12 +675,13 @@ def comes_back(due: Due, ctx: Context) -> Optional[Reply]:
 
 
 def report_due(due: Due, ctx: Context) -> Optional[Reply]:
-    report = due.data                                        # what ctx.later gave: {"job": …, "ready_at": …}
+    report = due.data                                        # what ctx.later gave: {"job": …, "started": …, "ready_at": …}
     result = report_result(report, ctx)                      # ask your server: the result, or None
-    if result is None and due.attempt == MAX_LATER_CHAIN:    # the 10th look in a row: no other may follow
+    waited = ctx.now().timestamp() - report["started"]       # seconds since the person asked
+    if result is None and waited >= GIVE_UP.total_seconds():   # too long: the bot stops looking
         return Reply.text("Votre bilan prend plus de temps que prévu.").handoff(HANDED)
     if result is None:                                       # not ready yet
-        ctx.later(after=LOOK_AGAIN, data=report)             # look again later, with the same data
+        ctx.later(after=LOOK_AGAIN, data=report, key=Job.REPORT)   # look again later: same data, same key
         return None                                          # None: nothing is sent this time
     if not due.can_reply:                                    # 24 hours without a message, or your team has the conversation
         ctx.state[Kept.REPORT] = result                      # the memory is kept: given at the next message
@@ -691,17 +710,19 @@ def order_checked(due: Due, ctx: Context) -> Reply:
 # Some servers know how to call back when their work is done: here, a partner writes a document.
 # Your server cannot call back? Choose ctx.later (above): the bot goes and looks, again and again.
 # It can? Choose ctx.callback: the bot hands it a return address, and Technas wakes the bot when it is called.
-# The partner calls it ONCE: POST job.url, the header Authorization: Bearer <job.token>, a JSON body.
+# The partner calls it ONCE: POST job.url with a JSON body. Nothing else: the address is enough.
+# Keep job.url like a secret: whoever knows it can hand in a result, once, until it expires.
 # Here: technas chat . then « document », then /callback {"lien": "https://example.com/d.pdf"}
 # (/callback alone: nobody called back in time).
 
 def start_document(message: Message, ctx: Context) -> Reply:
     # A return address, valid one hour. What data holds comes back in result.data.
-    job = ctx.callback(expires=timedelta(hours=1), data={"modele": "attestation"})
+    # key=Job.DOCUMENT: a second « document » replaces this address, and the old one stops working.
+    job = ctx.callback(expires=timedelta(hours=1), data={"modele": "attestation"}, key=Job.DOCUMENT)
     try:
-        order_document(job, ctx)                             # the partner starts, and keeps job.url and job.token
+        order_document(job, ctx)                             # the partner starts, and keeps job.url
     except Exception as failure:                             # the partner refused, or the secret is missing
-        ctx.log("the partner did not start:", failure)       # ctx.log writes the token of job as ***
+        ctx.log("the partner did not start:", failure)       # ctx.log writes the address of job as …/***
         return Reply.text(SORRY).handoff(HANDED)
     # The person reads this sentence at once.
     return Reply.text("Je m'en occupe : je vous envoie votre document dès qu'il est prêt.")
@@ -743,8 +764,8 @@ def fetch_order(number: str, ctx: Context) -> dict:
 def order_document(job: Callback, ctx: Context) -> None:
     """Ask the partner for a document. Its server calls job.url when the document is ready."""
     key = ctx.secret(Secret.API_KEY)
-    # The address and the token in the BODY, never in an address: an address ends up in the journals of every server.
-    body = json.dumps({"modele": job.data["modele"], "callback_url": job.url, "callback_token": job.token}).encode()
+    # job.url in the BODY, never in an address: an address ends up in the journals of every server.
+    body = json.dumps({"modele": job.data["modele"], "callback_url": job.url}).encode()
     request = urllib.request.Request("https://api.example.com/documents", data=body, method="POST",
                                      headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=max(0.2, ctx.remaining() - 0.5)):
@@ -816,7 +837,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bot as code
-from bot import Argument, CallReason, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
+from bot import Argument, CallReason, Job, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
 from technas import Model
 from technas.bot import TEST_MESSAGE_ID, Channel, KeysEnd, MediaKind, ToolError
 
@@ -1066,12 +1087,23 @@ def test_when_our_ai_has_no_answer_the_bot_takes_over_or_lets_technas_do():
 def test_a_long_job_is_answered_at_once_then_the_bot_comes_back_until_it_is_ready():
     started = bot.test_message("bilan", now=MONDAY_NOON)
     assert started.reply.texts[0].startswith("Je m'en occupe")
-    asked = started.later[0]                                         # what ctx.later asked: after, data
+    asked = started.later[0]                                         # what ctx.later asked: after, data, key
     assert asked.after.total_seconds() == code.LOOK_AGAIN and asked.data["ready_at"] == MONDAY_NOON + code.REPORT_TAKES
-    early = bot.test_due(asked.data, now=MONDAY_NOON + 15)          # not ready: nothing sent, the bot looks again
+    assert asked.key == Job.REPORT
+    early = bot.test_due(asked.data, key=asked.key, now=MONDAY_NOON + 15)   # not ready: nothing sent, it looks again
     assert early.reply is None and not early.sent and early.later[0].data == asked.data
+    assert early.later[0].key == Job.REPORT                         # the same key: « annuler » still cancels it
     ready = bot.test_due(asked.data, attempt=3, now=MONDAY_NOON + 45)
     assert ready.sent and ready.reply.texts[0].startswith("Votre bilan est prêt")
+    stuck = dict(asked.data, ready_at=MONDAY_NOON + 3600)           # a server that takes one hour
+    slow = bot.test_due(stuck, attempt=41, now=MONDAY_NOON + 600)   # GIVE_UP reached: no other look
+    assert slow.reply.hands_off and not slow.later                  # the bot stops looking and hands over
+
+
+def test_the_person_cancels_the_long_job():
+    cancelled = bot.test_message(Word.CANCEL)
+    assert cancelled.reply.texts[0] == "C'est annulé."
+    assert cancelled.cancelled == (Job.REPORT,)                     # what ctx.cancel named: Technas forgets it
 
 
 def test_a_result_that_cannot_be_sent_is_kept_for_the_next_message():
@@ -1087,8 +1119,9 @@ def test_a_partner_calls_back_with_the_document_or_never_does():
     code.order_document = lambda job, ctx: asked.append(job)          # the partner, answered here
     started = bot.test_message(Word.DOCUMENT)
     assert started.reply.texts[0].startswith("Je m'en occupe")
-    job = started.callbacks[0]                                         # what ctx.callback gave: url, token, data
-    assert asked == [job] and job.url.startswith("https://") and job.token not in repr(job)
+    job = started.callbacks[0]                                         # what ctx.callback gave: url, data, key
+    assert asked == [job] and job.url.startswith("https://") and job.url not in repr(job)   # repr hides the address
+    assert job.key == Job.DOCUMENT and job.secret is None              # not signed: the address alone is enough
     done = bot.test_callback({"lien": "https://example.com/d.pdf"}, data=job.data)     # the partner calls job.url
     assert done.sent and done.reply.texts[0] == "Votre document est prêt."
     assert done.reply.attachments[0].url == "https://example.com/d.pdf"
@@ -1343,6 +1376,7 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas run . --after-reply "Elle part demain." --message "Où est ma commande ?"
 //   technas run . --unknown "Vous livrez sur Mars ?"              our AI has no answer
 //   technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
+//   technas run . --message "annuler"         the person cancels that long job while it runs
 //   technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
 //   technas run . --call-keys 42              the caller enters an order: the voice asks to stay on the line
 //   technas run . --due '{"commande": "42"}' --channel call      ... and says the result, the person still on the call
@@ -1350,7 +1384,7 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, KeysEnd, LIMITS, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -1383,10 +1417,17 @@ export const Key = Object.freeze({ Order: "1" });
 export const MOST_PARCELS = 10;
 /** The words a person may write, or say in a call, to reach one part of the bot. */
 const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande",
-  Catalogue: "catalogue", Receipt: "reçu", Report: "bilan", Document: "document" });
+  Catalogue: "catalogue", Receipt: "reçu", Report: "bilan", Cancel: "annuler", Document: "document" });
+/** The keys of what this bot asks to come back later: ctx.later({ key }), ctx.callback({ key }), ctx.cancel(…). */
+export const Job = Object.freeze({
+  Report: "bilan",                                          // the long job of "bilan"
+  Document: "document",                                     // the document of the partner
+});
 /** Seconds the pretend server of « bilan » takes to finish, and seconds between two looks at it. */
 export const REPORT_TAKES = 40;
 export const LOOK_AGAIN = 15;
+/** Seconds without a result after which the bot stops looking (10 minutes). */
+export const GIVE_UP = 10 * 60;
 /** Seconds your server takes to check an order, during a call. */
 export const CHECK_TAKES = 5;
 /** The name the person sees for the document of the partner. */
@@ -1524,6 +1565,12 @@ bot.onMessage(async (message, ctx) => {
   // A long job: the bot answers at once and comes back with the result (see "A long job", further down).
   if (word === Word.Report) return startReport(message, ctx);
 
+  // The person changes their mind while that long job runs: the bot stops coming back.
+  if (word === Word.Cancel) {
+    ctx.cancel(Job.Report);                                 // what was asked with key: Job.Report will not come
+    return Reply.text("C'est annulé.");                     // ctx.cancel() alone: everything that waits for this person
+  }
+
   // A job at a partner whose server calls back when it is done (see "A server that calls back", further down).
   if (word === Word.Document) return startDocument(message, ctx);
 
@@ -1642,27 +1689,30 @@ bot.onChoice(Pick.No, (message, ctx) => {
 // Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
 // it, and asks Technas to call it back later: ctx.later({ after, data }), then bot.onDue.
 // One bot.onDue per bot: it reads the data to know which job came back.
+// key: Job.Report names the reminder: a second « bilan » replaces the first, « annuler » cancels it.
 // Never wait with a pause in the code: a run has 30 seconds at most, and the person would read nothing meanwhile.
 // Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
 
 function startReport(message, ctx) {
   // Your server starts the job. Here it pretends: the job is done REPORT_TAKES seconds from now.
-  const report = { job: `bilan-${message.sender}`, readyAt: Math.floor(ctx.now().date.getTime() / 1000) + REPORT_TAKES };
+  const now = Math.floor(ctx.now().date.getTime() / 1000);   // in seconds since 1970
+  const report = { job: `bilan-${message.sender}`, started: now, readyAt: now + REPORT_TAKES };
   // Technas calls bot.onDue back in LOOK_AGAIN seconds, with this data.
-  ctx.later({ after: LOOK_AGAIN, data: report });
+  ctx.later({ after: LOOK_AGAIN, data: report, key: Job.Report });
   // The person reads this sentence at once.
   return Reply.text("Je m'en occupe : je vous écris dès que votre bilan est prêt.");
 }
 
 bot.onDue((due, ctx) => {
   if (Kept.Checking in due.data) return orderChecked(due, ctx);   // an order entered during a call (bot.onCallKeys)
-  const report = due.data;                                  // what ctx.later gave: { job, readyAt }
+  const report = due.data;                                  // what ctx.later gave: { job, started, readyAt }
   const result = reportResult(report, ctx);                 // ask your server: the result, or null
-  if (result === null && due.attempt === LIMITS.laterChain) {   // the 10th look in a row: no other may follow
+  const waited = ctx.now().date.getTime() / 1000 - report.started;   // seconds since the person asked
+  if (result === null && waited >= GIVE_UP) {               // too long: the bot stops looking
     return Reply.text("Votre bilan prend plus de temps que prévu.").handoff("Un conseiller vous répond ici.");
   }
   if (result === null) {                                    // not ready yet
-    ctx.later({ after: LOOK_AGAIN, data: report });         // look again later, with the same data
+    ctx.later({ after: LOOK_AGAIN, data: report, key: Job.Report });   // look again later: same data, same key
     return undefined;                                       // nothing is sent this time
   }
   if (!due.canReply) {                                      // 24 hours without a message, or your team has the conversation
@@ -1695,17 +1745,19 @@ async function orderChecked(due, ctx) {
 // Some servers know how to call back when their work is done: here, a partner writes a document.
 // Your server cannot call back? Choose ctx.later (above): the bot goes and looks, again and again.
 // It can? Choose ctx.callback: the bot hands it a return address, and Technas wakes the bot when it is called.
-// The partner calls it ONCE: POST job.url, the header Authorization: Bearer <job.token>, a JSON body.
+// The partner calls it ONCE: POST job.url with a JSON body. Nothing else: the address is enough.
+// Keep job.url like a secret: whoever knows it can hand in a result, once, until it expires.
 // Here: technas chat . then « document », then /callback {"lien": "https://example.com/d.pdf"}
 // (/callback alone: nobody called back in time).
 
 async function startDocument(message, ctx) {
   // A return address, valid one hour (3600 seconds). What data holds comes back in result.data.
-  const job = ctx.callback({ expires: 3600, data: { modele: "attestation" } });
+  // key: Job.Document: a second « document » replaces this address, and the old one stops working.
+  const job = ctx.callback({ expires: 3600, data: { modele: "attestation" }, key: Job.Document });
   try {
-    await orderDocument(job, ctx);                          // the partner starts, and keeps job.url and job.token
+    await orderDocument(job, ctx);                          // the partner starts, and keeps job.url
   } catch (error) {                                         // the partner refused, or the secret is missing
-    ctx.log("the partner did not start:", error.message);   // ctx.log writes the token of job as ***
+    ctx.log("the partner did not start:", error.message);   // ctx.log writes the address of job as …/***
     return Reply.text("Je n'y arrive pas pour le moment.").handoff("Un conseiller prend le relais.");
   }
   // The person reads this sentence at once.
@@ -1914,8 +1966,8 @@ async function orderDocument(job, ctx) {
   const response = await fetch("https://api.example.com/documents", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    // The address and the token in the BODY, never in an address: an address ends up in the journals of every server.
-    body: JSON.stringify({ modele: job.data.modele, callback_url: job.url, callback_token: job.token }),
+    // job.url in the BODY, never in an address: an address ends up in the journals of every server.
+    body: JSON.stringify({ modele: job.data.modele, callback_url: job.url }),
     signal: AbortSignal.timeout(Math.max(200, (ctx.remaining() - 0.5) * 1000)),
   });
   if (!response.ok) throw new Error(`the API answered ${response.status}`);   // the partner said yes: the document comes later
@@ -1982,7 +2034,7 @@ import { afterEach, test } from "node:test";
 
 import { Channel, KeysEnd, MediaKind, MediaRefused } from "technas/bot";
 
-import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -2232,13 +2284,22 @@ const at = (seconds) => new Date(seconds * 1000);
 test("a long job is answered at once, then the bot comes back until it is ready", async () => {
   const started = await bot.testMessage("bilan", { now: at(MONDAY_NOON) });
   assert.ok(started.reply.texts[0].startsWith("Je m'en occupe"));
-  const [asked] = started.later;                                        // what ctx.later asked: after, data
-  assert.deepEqual([asked.after, asked.data.readyAt], [LOOK_AGAIN, MONDAY_NOON + REPORT_TAKES]);
-  const early = await bot.testDue(asked.data, { now: at(MONDAY_NOON + 15) });   // not ready: nothing sent, the bot looks again
+  const [asked] = started.later;                                        // what ctx.later asked: after, data, key
+  assert.deepEqual([asked.after, asked.data.readyAt, asked.key], [LOOK_AGAIN, MONDAY_NOON + REPORT_TAKES, Job.Report]);
+  const early = await bot.testDue(asked.data, { key: asked.key, now: at(MONDAY_NOON + 15) });   // not ready: nothing sent, it looks again
   assert.ok(early.reply === null && !early.sent);
-  assert.deepEqual(early.later[0].data, asked.data);
+  assert.deepEqual([early.later[0].data, early.later[0].key], [asked.data, Job.Report]);   // the same key: « annuler » still cancels it
   const ready = await bot.testDue(asked.data, { attempt: 3, now: at(MONDAY_NOON + 45) });
   assert.ok(ready.sent && ready.reply.texts[0].startsWith("Votre bilan est prêt"));
+  const stuck = { ...asked.data, readyAt: MONDAY_NOON + 3600 };          // a server that takes one hour
+  const slow = await bot.testDue(stuck, { attempt: 41, now: at(MONDAY_NOON + 600) });   // GIVE_UP reached: no other look
+  assert.ok(slow.reply.handsOff && slow.later.length === 0);           // the bot stops looking and hands over
+});
+
+test("the person cancels the long job", async () => {
+  const cancelled = await bot.testMessage("annuler");
+  assert.equal(cancelled.reply.texts[0], "C'est annulé.");
+  assert.deepEqual(cancelled.cancelled, [Job.Report]);                  // what ctx.cancel named: Technas forgets it
 });
 
 test("a result that cannot be sent is kept for the next message", async () => {
@@ -2257,9 +2318,10 @@ test("a partner calls back with the document, or never does", async () => {
   };
   const started = await bot.testMessage("document", { secrets: SECRETS });
   assert.ok(started.reply.texts[0].startsWith("Je m'en occupe"));
-  const [job] = started.callbacks;                                      // what ctx.callback gave: url, token, data
-  assert.ok(job.url.startsWith("https://") && !JSON.stringify(job).includes(job.token));
-  assert.deepEqual(sent[0].body, { modele: "attestation", callback_url: job.url, callback_token: job.token });   // in the body, never in the address
+  const [job] = started.callbacks;                                      // what ctx.callback gave: url, data, key
+  assert.ok(job.url.startsWith("https://") && !JSON.stringify(job).includes(job.url));   // JSON.stringify hides the address
+  assert.ok(job.key === Job.Document && job.secret === null);           // not signed: the address alone is enough
+  assert.deepEqual(sent[0].body, { modele: "attestation", callback_url: job.url });   // in the body, never in the address
   const done = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data });   // the partner calls job.url
   assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt.");
   assert.equal(done.reply.attachments[0].url, "https://example.com/d.pdf");

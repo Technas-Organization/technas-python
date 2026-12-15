@@ -154,13 +154,23 @@ WRITING = {
              "leaves; so does ctx.later in a bot without @bot.on_due. @bot.on_due receives a Due (.data, .attempt from 1, "
              ".task, .can_reply, .blocked: Blocked.WINDOW_CLOSED or Blocked.HANDED_OVER or None, .reply_window and .late "
              "as timedelta, .origin, the person as for a message) and answers like @bot.on_message: texts, files, "
-             "choices, a hand-off, or None to send nothing; it may call ctx.later again "
-             f"({_bot.MAX_LATER_CHAIN} reminders in a row at most from one message). What is true: a reminder is played "
-             "ONCE at most, and never again when the code fails at that moment; nothing is sent when WhatsApp's 24 hours "
+             "choices, a hand-off, or None to send nothing; it may call ctx.later again. A chain (reminders and "
+             f"return addresses asked one after the other from one message) lasts {_bot.MAX_LATER_CHAIN_TIME // 3600} "
+             f"hours and {_bot.MAX_LATER_CHAIN} at most; the shortest delay grows with it: 5 seconds up to the 10th, "
+             "30 seconds up to the 30th, 60 seconds after (Technas pushes a shorter one back). To give up, count "
+             "the time: keep when the job started in data, and stop after a duration you choose. A key "
+             "(ctx.later(…, key=\"report\"), a text or a member of your Enum, 1 to 64 characters among A-Z a-z 0-9 _ . : -) "
+             "names the reminder: a new one under the same key replaces the one waiting for this person, due.key "
+             "gives it back, ctx.cancel(\"report\") cancels it and ctx.cancel() cancels everything that waits for "
+             "this person (reminders and return addresses, this bot only; 20 keys per answer). What is true: a reminder is played "
+             "once; when the code fails at that moment (an error, too late, an answer refused), Technas plays it again 2 times "
+             "at most, after 30 seconds then 2 minutes (due.retry is 1, then 2), only when nothing left: never the same "
+             "message twice, and after 3 failures it is lost, so write the work so that doing it again does no harm; "
+             "nothing is sent when WhatsApp's 24 hours "
              "are over or your team has the conversation (due.can_reply is False), but ctx.state is kept: keep the "
              f"result there and give it at the next message; {_bot.MAX_LATER_PER_PERSON} reminders wait at the same "
-             f"time per person and {_bot.MAX_LATER_PER_ACCOUNT} per account, past them the new one is refused (the "
-             "journal says so, the messages still leave). During a voice call too: ctx.later in @bot.on_call_start, "
+             f"time per person and {_bot.MAX_LATER_PER_ACCOUNT} per account (adjustable by Technas for your account), "
+             "past them the new one is refused (the journal says so, the messages still leave). During a voice call too: ctx.later in @bot.on_call_start, "
              "@bot.on_call_speech or @bot.on_call_keys keeps the person on the line while your server works. If the "
              "call is still going on when the reminder is due, due.on_call is True (due.channel is Channel.CALL, "
              "due.call_id the call): the voice says the texts returned (a Say works too, with .hangup() or "
@@ -176,21 +186,29 @@ WRITING = {
              "after its delay, /due plays it now.",
     "callback": "A long job at a server that knows how to call back when it is done: job = ctx.callback(expires="
                 "timedelta(hours=1), data={\"job\": job_id}) in @bot.on_message (or @bot.on_media, @bot.on_choice, "
-                "@bot.on_due, @bot.on_callback) gives a Callback: job.url and job.token, to hand to that server (in a header "
-                "or a body, never in an address). The server then sends POST job.url with the header Authorization: Bearer "
-                f"<job.token> and a JSON body of {_bot.MAX_CALLBACK_BODY // 1024} KB at most, once. Technas answers 202 "
-                "(taken), 401 (no token, or a wrong one), 404 (unknown, expired or already used: the same answer for the "
-                "three), 413 (body too large), 429 (too many calls, with Retry-After), 400 (not JSON: the address still "
-                "waits). Then it calls @bot.on_callback with a CallbackResult: .body (the JSON received, or None), .data, "
-                ".expired, .can_reply, .blocked, .reply_window, .attempt, .origin, the person; ctx.state as for a message. "
+                "@bot.on_due, @bot.on_callback) gives a Callback: job.url, to hand to that server in the body of a "
+                "request, never in an address. The server then sends POST job.url with a JSON body of "
+                f"{_bot.MAX_CALLBACK_BODY // 1024} KB at most, once, and no other header. Keep job.url like a secret: "
+                "whoever knows it can hand in a result, once, until it expires, and only to the code of this bot. "
+                "Technas answers 202 "
+                "(taken), 404 (unknown, expired, cancelled or already used: the same answer for all; do not try again), "
+                "413 (body too large), 429 and 503 (try again after Retry-After), 400 (not JSON: the address still "
+                "waits), 401 (a signed address without its right signature). Signature, as an option: "
+                "ctx.callback(…, signed=True) also gives job.secret, and the server sends X-Technas-Signature: "
+                "sha256=<hex of the HMAC-SHA256 of the raw body, keyed with job.secret>; callback_signature(job.secret, "
+                "body) computes it. Then Technas calls @bot.on_callback with a CallbackResult: .body (the JSON received, "
+                "or None), .data, .key, .expired, .can_reply, .blocked, .reply_window, .attempt, .retry (played again as a reminder is, the body kept), .origin, the person; "
+                "ctx.state as for a message. "
                 "It answers like @bot.on_due: texts, files, choices, a hand-off, or None to send nothing; it may call "
-                f"ctx.later and ctx.callback again. Limits: expires from {_bot.MIN_CALLBACK} seconds to 24 hours (a "
-                f"timedelta or whole seconds), data {_bot.MAX_CALLBACK_DATA:,} bytes of JSON, {_bot.MAX_CALLBACK_PER_REPLY} "
-                f"calls per answer, {_bot.MAX_CALLBACK_PER_PERSON} addresses waiting per person and "
-                f"{_bot.MAX_CALLBACK_PER_ACCOUNT} per account. What is true: an address takes ONE call; nobody called "
+                f"ctx.later, ctx.callback and ctx.cancel again. Limits: expires from {_bot.MIN_CALLBACK} seconds to 24 hours (a "
+                f"timedelta or whole seconds), within the 24 hours of its chain, data {_bot.MAX_CALLBACK_DATA:,} bytes of "
+                f"JSON, {_bot.MAX_CALLBACK_PER_REPLY} calls per answer, {_bot.MAX_CALLBACK_PER_PERSON} addresses waiting "
+                f"per person and {_bot.MAX_CALLBACK_PER_ACCOUNT} per account (adjustable by Technas for your account). "
+                "key=… works as for ctx.later: a new address under the same key replaces the old one (which answers "
+                "404), ctx.cancel(key) cancels it. What is true: an address takes ONE call; nobody called "
                 "before it expires, @bot.on_callback is called once with result.expired (body None); nothing is sent when "
                 "WhatsApp's 24 hours are over or your team has the conversation, ctx.state is kept; repr(job) and ctx.log "
-                "never show the token (***). Choose ctx.later when your server cannot call back (the bot looks itself), "
+                "write the address …/*** and never show the secret. Choose ctx.later when your server cannot call back (the bot looks itself), "
                 "ctx.callback when it can. Asked during a call (@bot.on_call_start, @bot.on_call_speech, "
                 "@bot.on_call_keys), the answer is said while the person is on the line (result.on_call), as for "
                 "ctx.later. Try it: bot.test_callback({\"ok\": True}, data=job.data), "
@@ -568,35 +586,44 @@ WIRE = {
          "answer": {"passer": True}, "or": {"actions": [{"type": "humain", "texte": "…"}]},
          "rules": "passer: the hand-off of Technas is sent; actions: 1 to 5, texte, lien, media and humain. etat is accepted in "
                   "every answer."},
-        {"event": {"type": "task.due", "channel": "whatsapp", "task": "tsk_…", "data": {"job": "a1"}, "attempt": 1,
+        {"event": {"type": "task.due", "channel": "whatsapp", "task": "tsk_…", "data": {"job": "a1"}, "key": "report", "attempt": 1, "retry": 0,
                    "scheduled": 1797000000, "due": 1797000300, "late": 2, "can_reply": True, "reply_window_s": 85000,
                    "blocked": "window_closed | handed_over | null", "origin_id": "wamid.…", "name": "Awa", **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "citer": "wamid.…", "etat": {},
-                    "plus_tard": [{"dans_s": 60, "data": {"job": "a1"}}]},
+                    "plus_tard": [{"dans_s": 60, "data": {"job": "a1"}, "cle": "report"}],
+                    "annuler": {"rappels": ["report"], "retours": True}},
          "rules": "A reminder asked with plus_tard in the answer to a written message (or to task.due): 1 to 3 "
                   "{dans_s: 5 to 86400, data: any JSON of 4,096 bytes at most}, nothing else. The answer to task.due is "
                   "the one of whatsapp.message, except that actions may be empty: nothing is sent. etat is kept even "
-                  "when can_reply is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is also read "
+                  "when can_reply is false. attempt: 1 to 100 in a chain of 24 hours at most; the shortest dans_s is "
+                  "5 up to the 10th, 30 up to the 30th, 60 after (a shorter one is pushed back). cle: optional, 1 to 64 "
+                  "characters among A-Z a-z 0-9 _ . : -, once per list; a new request under a cle that waits for the "
+                  "same person replaces it; the event gives it back in key. annuler: {rappels: true or 1 to 20 cle, "
+                  "retours: true or 1 to 20 cle}, read before plus_tard and retours, for the person of the event and "
+                  "this function only. retry: 0, then 1 and 2 when the code failed (error, timeout, answer refused) and "
+                  "nothing left: played again after 30 s then 120 s, the same event otherwise. plus_tard is also read "
                   "in the answers to call.start, call.speech and call.keys, never in call.end, ai.* and connector.tool. "
                   "A reminder asked during a call that is still going on comes with channel \"call\" and call (the id "
                   "of the call): its answer is a turn of the voice, {dire: 600 characters at most, fin: absent, "
                   "raccrocher or humain (with a dire), actions: written messages that leave by message if the 24 hours "
                   "are open, etat, citer, plus_tard, retours}. The voice cannot say it, or the call is over: the "
                   "dire is written, under the same 24 hours."},
-        {"event": {"type": "task.callback", "channel": "whatsapp", "task": "3f9c…", "data": {"job": "a1"},
-                   "body": {"ok": True}, "expired": False, "expires": 1797003600, "received": 1797001234, "attempt": 1,
+        {"event": {"type": "task.callback", "channel": "whatsapp", "task": "9b1e0c47aa21f3d0", "data": {"job": "a1"}, "key": "document",
+                   "body": {"ok": True}, "expired": False, "expires": 1797003600, "received": 1797001234, "attempt": 1, "retry": 0,
                    "scheduled": 1797000000, "can_reply": True, "reply_window_s": 85000,
                    "blocked": "window_closed | handed_over | null", "origin_id": "wamid.…", "name": "Awa",
-                   "callbacks": [{"id": "3f9c…", "url": "https://bot.technas.fr/fonctions/retours/3f9c…", "token": "…"}],
+                   "callbacks": [{"id": "hUE_…", "url": "https://bot.technas.fr/fonctions/retours/hUE_…", "secret": "…"}],
                    **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {},
-                    "retours": [{"id": "3f9c…", "expire_s": 3600, "data": {"job": "a1"}}]},
+                    "retours": [{"id": "hUE_…", "expire_s": 3600, "data": {"job": "a1"}, "cle": "document", "signe": False}]},
          "rules": "callbacks: 2 return addresses Technas prepares in whatsapp.message, call.start, call.speech, "
                   "call.keys, task.due and task.callback, when "
                   "the manifest lists task.callback. They are worth nothing until the answer claims them in retours: 1 "
                   "or 2 {id: one of the callbacks of THIS event, once each, expire_s: 30 to 86400, data: any JSON of 4,096 "
-                  "bytes at most}, nothing else. The server then sends POST url with Authorization: Bearer token and a JSON "
-                  "body (16 KB at most). task.callback is the event of task.due without due nor late, with body, expired "
+                  "bytes at most, cle: optional, signe: true or false}, nothing else. The server then sends POST url with "
+                  "a JSON body (16 KB at most) and no other header; the url is the secret (keep it like one). With signe "
+                  "true it also sends X-Technas-Signature: sha256=<hex of the HMAC-SHA256 of the raw body, keyed with the "
+                  "secret of the callback> (401 otherwise). task is an opaque mark, never the id. task.callback is the event of task.due without due nor late, with body, expired "
                   "(true: body and received are null), expires and received. Its answer is the one of task.due, on "
                   "the call too (channel \"call\"). The events call.start, call.speech and call.keys also carry "
                   "callbacks."},
@@ -818,13 +845,20 @@ def limits() -> List[Dict[str, Any]]:
          "text": f"ctx.later(data=…): {b.MAX_LATER_DATA:,} bytes of JSON at most, given back in due.data."},
         {"name": "later_per_reply", "value": b.MAX_LATER_PER_REPLY, "unit": "per answer",
          "text": f"ctx.later: {b.MAX_LATER_PER_REPLY} calls in one answer at most."},
-        {"name": "later_chain", "value": b.MAX_LATER_CHAIN, "unit": "in a row",
-         "text": f"Reminders in a row from one message: {b.MAX_LATER_CHAIN} at most (due.attempt counts them)."},
+        {"name": "later_chain", "value": b.MAX_LATER_CHAIN, "unit": "per chain",
+         "text": f"Reminders and return addresses in one chain from one message: {b.MAX_LATER_CHAIN} at most "
+                 "(due.attempt counts them)."},
+        {"name": "later_chain_time", "value": b.MAX_LATER_CHAIN_TIME // 3600, "unit": "hours",
+         "text": f"A chain lives {b.MAX_LATER_CHAIN_TIME // 3600} hours from the first one asked."},
+        {"name": "later_interval", "value": [list(step) for step in b.LATER_INTERVALS], "unit": "seconds",
+         "text": "The shortest delay of a reminder in a chain: 5 seconds up to the 10th, 30 seconds up to the 30th, "
+                 "60 seconds after. Technas pushes a shorter one back."},
         {"name": "later_per_person", "value": b.MAX_LATER_PER_PERSON, "unit": "waiting",
          "text": f"Reminders waiting at the same time: {b.MAX_LATER_PER_PERSON} per person and "
                  f"{b.MAX_LATER_PER_ACCOUNT} per account; past them the new one is refused."},
         {"name": "later_per_account", "value": b.MAX_LATER_PER_ACCOUNT, "unit": "waiting",
-         "text": "Reminders waiting at the same time for the whole account."},
+         "text": "Reminders waiting at the same time for the whole account, by default: adjustable by Technas for "
+                 "your account."},
         {"name": "callback_expires", "value": [b.MIN_CALLBACK, b.MAX_CALLBACK], "unit": "seconds",
          "text": f"ctx.callback(expires=…): {b.MIN_CALLBACK} seconds to 24 hours, whole seconds."},
         {"name": "callback_data", "value": b.MAX_CALLBACK_DATA, "unit": "bytes",
@@ -837,7 +871,12 @@ def limits() -> List[Dict[str, Any]]:
          "text": f"Return addresses waiting at the same time: {b.MAX_CALLBACK_PER_PERSON} per person and "
                  f"{b.MAX_CALLBACK_PER_ACCOUNT} per account; past them the new one is refused."},
         {"name": "callback_per_account", "value": b.MAX_CALLBACK_PER_ACCOUNT, "unit": "waiting",
-         "text": "Return addresses waiting at the same time for the whole account."},
+         "text": "Return addresses waiting at the same time for the whole account, by default: adjustable by Technas "
+                 "for your account."},
+        {"name": "key", "value": b.MAX_KEY, "unit": "characters",
+         "text": f"A key of ctx.later or ctx.callback: 1 to {b.MAX_KEY} characters among A-Z a-z 0-9 _ . : -"},
+        {"name": "cancel_keys", "value": b.MAX_CANCEL_KEYS, "unit": "per answer",
+         "text": f"ctx.cancel: {b.MAX_CANCEL_KEYS} keys in one answer at most; ctx.cancel() cancels everything."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},

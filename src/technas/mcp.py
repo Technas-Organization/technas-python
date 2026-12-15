@@ -49,8 +49,10 @@ _PLAY: Dict[str, Any] = {
     "call_end": {"type": "boolean", "description": "The call is over (@bot.on_call_end)"},
     "due": {"description": "A reminder asked with ctx.later is due (@bot.on_due): its data, any JSON value, e.g. "
                            "{\"job\": \"a1\"} (null for none)"},
-    "attempt": {"type": "integer", "minimum": 1, "maximum": 10,
-                "description": "With due or callback: its place in the chain, 1 (default) to 10"},
+    "attempt": {"type": "integer", "minimum": 1, "maximum": 100,
+                "description": "With due or callback: its place in the chain, 1 (default) to 100"},
+    "key": {"type": "string", "description": "With due or callback: the key it was asked under (ctx.later(key=…), "
+                                             "ctx.callback(key=…)), e.g. report"},
     "callback": {"description": "A return address asked with ctx.callback was called (@bot.on_callback): the body the "
                                 "server sent, any JSON value, e.g. {\"ok\": true} (null for an empty body); its data in "
                                 "`data`"},
@@ -103,7 +105,7 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
-    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "reason", "channel",
+    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "reason", "channel", "key",
                 "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"):
         value = arguments.get(key)
         if value is not None:

@@ -733,7 +733,7 @@ bot = Bot("bilan", fallback="Un conseiller vous répond dans un instant.")
 @bot.on_message
 def answer(message: Message, ctx: Context) -> Reply:
     job = start_report(message.sender)                       # votre serveur lance le travail et donne son identifiant
-    ctx.later(after=timedelta(seconds=30), data={"job": job})   # rappel dans 30 s, avec ces données
+    ctx.later(after=timedelta(seconds=30), data={"job": job}, key="bilan")   # rappel dans 30 s, avec ces données
     return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.")
 
 
@@ -741,7 +741,7 @@ def answer(message: Message, ctx: Context) -> Reply:
 def report_due(due: Due, ctx: Context) -> Optional[Reply]:
     result = read_report(due.data["job"])                    # due.data : ce que ctx.later a donné
     if result is None:                                       # pas prêt : regarder de nouveau plus tard
-        ctx.later(after=30, data=due.data)
+        ctx.later(after=30, data=due.data, key="bilan")      # la même clé : ctx.cancel("bilan") marche encore
         return None                                          # None : rien n'est envoyé
     if not due.can_reply:                                    # rien ne peut partir maintenant
         ctx.state["report"] = result                         # la mémoire est gardée : le donner au prochain message
@@ -749,35 +749,48 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
     return Reply.text(f"Votre bilan est prêt : {result}")
 ```
 
-- **`ctx.later(after, data=None)`** : `after` est un `timedelta` ou un nombre de secondes, entier, de 5
+- **`ctx.later(after, data=None, key=None)`** : `after` est un `timedelta` ou un nombre de secondes, entier, de 5
   secondes à 24 heures. `data` est un dict, une liste, un texte, ou une dataclass à vous, dépliée comme
   dans `ToolResult` : 4 096 octets de JSON au plus. 3 appels par réponse. Il marche dans
   `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, les tours d'un appel (`@bot.on_call_start`,
   `@bot.on_call_speech`, `@bot.on_call_keys`), `@bot.on_due` et `@bot.on_callback`. Une erreur lève à
   l'appel, jamais au départ de la réponse ; de même `ctx.later` dans un bot sans `@bot.on_due`.
-- **`@bot.on_due` reçoit un `Due`** : `.data`, `.attempt` (1 pour le rappel demandé par un message, puis
-  2, 3… 10 au plus à la suite), `.task`, `.can_reply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
+- **Une clé le nomme** : un texte court ou un membre de votre `Enum`, de 1 à 64 signes parmi
+  `A-Z a-z 0-9 _ . : -`. Un nouveau rappel sous la même clé REMPLACE celui qui attend pour cette personne.
+  `ctx.cancel("bilan")` annule ce qui attend sous cette clé, `ctx.cancel()` tout ce qui attend pour cette
+  personne (rappels et retours, ce bot seulement, 20 clés par réponse). Il marche là où marche
+  `ctx.later` ; l'annulation est lue d'abord, un `ctx.later` de la même réponse est donc gardé.
+- **`@bot.on_due` reçoit un `Due`** : `.data`, `.key`, `.attempt` (1 pour le rappel demandé par un message,
+  puis 2, 3…), `.retry`, `.task`, `.can_reply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
   `Blocked.HANDED_OVER` ou `None`), `.reply_window` et `.late` (`timedelta`), `.origin` (le message qui l'a
   lancé : `.quote(due.origin)` montre la réponse dessous), la personne (`.sender`, `.name`, `.country`), et
   `ctx.state` comme pour un message. Il répond comme `@bot.on_message` : textes, fichiers, choix, passage
   de main, ou `None` pour ne rien envoyer. Il peut rappeler `ctx.later`.
-- **Joué une fois au plus.** Si le code échoue à ce moment, le rappel n'est pas rejoué et rien ne part.
+- **Si le code échoue, Technas le rejoue 2 fois au plus**, après 30 secondes puis 2 minutes (`due.retry`
+  vaut 1 puis 2), et seulement si rien n'est parti : jamais deux fois le même message. Après 3 pannes, le
+  rappel est perdu. Écrivez le travail pour qu'on puisse le refaire sans dommage.
+- **Une chaîne** (un rappel qui en demande un autre) vit 24 heures et 100 rappels au plus depuis le
+  message d'origine. Le délai minimal grandit : 5 secondes jusqu'au 10e, 30 secondes jusqu'au 30e, 60
+  secondes ensuite (Technas repousse un délai plus court). Pour abandonner, comptez le temps : gardez
+  l'heure de départ dans `data`.
 - **Rien ne part quand les 24 heures de WhatsApp sont passées ou que votre équipe a la conversation**
   (`due.can_reply` vaut `False`, `due.blocked` dit lequel). Le bot tourne quand même, et `ctx.state` est
   gardé : gardez-y le résultat et donnez-le au prochain message.
 - **Pendant un appel vocal aussi** : voir [Garder la personne en ligne](#garder-la-personne-en-ligne).
   Pas dans un outil, `@bot.on_call_end` ni une reprise sur l'IA.
-- 3 rappels attendent en même temps par personne et 20 par compte. Au-delà, le nouveau est refusé, le
+- 3 rappels attendent en même temps par personne et 20 par compte (réglable par Technas pour votre
+  compte). Au-delà, le nouveau est refusé, le
   journal du bot le dit, et les messages de la réponse partent quand même.
 - Jamais d'attente avec `time.sleep` : une exécution a 30 secondes au plus.
 
 Essai sans attendre : `turn = bot.test_message("bilan")` donne `turn.later` (ce qui a été demandé), puis
-`bot.test_due(turn.later[0].data)` le joue (`attempt=2`, `can_reply=False`,
-`blocked=Blocked.HANDED_OVER`, `state=…`, `now=…`) et rend `.reply`, `.sent`, `.state`, `.later`. Au
+`bot.test_due(turn.later[0].data)` le joue (`attempt=2`, `key="bilan"`, `retry=1`, `can_reply=False`,
+`blocked=Blocked.HANDED_OVER`, `state=…`, `now=…`) et rend `.reply`, `.sent`, `.state`, `.later`,
+`.cancelled`. Au
 terminal : `technas run . --message "bilan"` affiche le rappel demandé et la ligne qui le joue,
-`technas run . --due '{"job": "a1"}' [--attempt 2]` (aussi sur `technas invoke`, où un rappel demandé
+`technas run . --due '{"job": "a1"}' [--attempt 2] [--key bilan]` (aussi sur `technas invoke`, où un rappel demandé
 pendant un essai n'est pas gardé). Dans `technas chat`, un rappel se joue tout seul après son délai, et
-`/due` le joue tout de suite. `technas init --more` montre un long travail, avec ses essais.
+`/due` le joue tout de suite. `technas init --more` montre un long travail, son annulation, et leurs essais.
 
 ### Un serveur qui prévient quand il a fini
 
@@ -798,8 +811,8 @@ bot = Bot("document", fallback="Un conseiller vous répond dans un instant.", ne
 
 @bot.on_message
 def answer(message: Message, ctx: Context) -> Reply:
-    job = ctx.callback(expires=timedelta(hours=1), data={"modele": "attestation"})
-    order_document(job.url, job.token)                       # votre partenaire garde les deux, dans un corps ou un en-tête
+    job = ctx.callback(expires=timedelta(hours=1), data={"modele": "attestation"}, key="document")
+    order_document(job.url)                                  # dans le corps de votre requête, jamais dans une adresse
     return Reply.text("Je m'en occupe, je vous envoie votre document dès qu'il est prêt.")
 
 
@@ -816,8 +829,7 @@ def document_ready(result: CallbackResult, ctx: Context) -> Optional[Reply]:
 Ce que le serveur de votre partenaire envoie, une fois, avant que l'adresse expire :
 
 ```
-POST https://bot.technas.fr/fonctions/retours/3f9c…        (job.url)
-Authorization: Bearer <job.token>
+POST https://bot.technas.fr/fonctions/retours/hUE_…        (job.url)
 Content-Type: application/json
 
 {"lien": "https://example.com/d.pdf"}
@@ -827,33 +839,65 @@ Content-Type: application/json
 |---|---|
 | `202` `{"ok": true}` | pris : `@bot.on_callback` est appelé avec ce corps |
 | `400` | le corps n'est pas du JSON : l'adresse attend toujours |
-| `401` | pas d'en-tête `Authorization: Bearer …`, ou un jeton faux |
-| `404` | adresse inconnue, expirée ou déjà servie (la même réponse dans les trois cas) |
+| `401` | une adresse signée (`signed=True`) sans sa bonne signature |
+| `404` | adresse inconnue, expirée, annulée ou déjà servie (la même réponse dans tous les cas) : ne pas réessayer |
 | `413` | le corps pèse plus de 16 Ko |
 | `429` | trop d'appels (10 par minute et par adresse) : attendre `Retry-After` |
+| `503` | Technas ne peut pas le prendre maintenant : attendre `Retry-After` |
 
-- **`ctx.callback(expires=timedelta(hours=1), data=None)`** rend un `Callback` : `.url` (aucun secret
-  dedans), `.token`, `.expires`, `.data`. `expires` est un `timedelta` ou des secondes entières, de 30
+Gardez `job.url` comme un secret : qui le connaît peut déposer un résultat, une seule fois, jusqu'à son
+expiration, et seulement au code de ce bot (jamais à la personne).
+
+En option, le corps peut être signé : `ctx.callback(…, signed=True)` donne aussi `job.secret`, et le
+serveur de votre partenaire ajoute `X-Technas-Signature: sha256=<hex du HMAC-SHA256 du corps brut, clé
+job.secret>`. En Python :
+
+```python
+import hashlib, hmac, json, urllib.request
+
+body = json.dumps({"lien": "https://example.com/d.pdf"}).encode()
+signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers={
+    "Content-Type": "application/json", "X-Technas-Signature": signature}))
+```
+
+En Node :
+
+```js
+import { createHmac } from "node:crypto";
+
+const body = JSON.stringify({ lien: "https://example.com/d.pdf" });
+const signature = "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+await fetch(url, { method: "POST", body, headers: { "Content-Type": "application/json", "X-Technas-Signature": signature } });
+```
+
+`callback_signature(job.secret, body)` (dans `technas.bot`) donne la même valeur, pour vos essais.
+
+- **`ctx.callback(expires=timedelta(hours=1), data=None, key=None, signed=False)`** rend un `Callback` :
+  `.url`, `.expires`, `.data`, `.key`, `.signed`, `.secret` (`None` sans signature). `expires` est un `timedelta` ou des secondes entières, de 30
   secondes à 24 heures ; `data` pèse 4 096 octets de JSON au plus, rendu dans `result.data`. 2 appels par
   réponse. Il marche dans `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, les tours d'un appel,
   `@bot.on_due` et `@bot.on_callback`. Une erreur lève à l'appel ; de même `ctx.callback` dans un bot sans
   `@bot.on_callback`.
-- **Le jeton est un secret** : dans un en-tête ou un corps, jamais dans une adresse. `repr(job)` ne le
-  montre jamais, et `ctx.log` l'écrit `***`.
+- **L'adresse est le secret** : dans un corps, jamais dans une adresse. `repr(job)` et `ctx.log` l'écrivent
+  `…/***`, et ne montrent jamais `job.secret`. `key` marche comme pour `ctx.later` : une nouvelle adresse
+  sous la même clé remplace l'ancienne (qui rend alors `404`), `ctx.cancel(key)` l'annule.
 - **Un seul appel par adresse.** Un second reçoit `404`. Personne n'a appelé avant l'expiration :
   `@bot.on_callback` est appelé une fois avec `result.expired` (`result.body` vaut `None`).
 - **`@bot.on_callback` reçoit un `CallbackResult`** : `.body` (le JSON reçu, ou `None`), `.data`,
-  `.expired`, `.received`, `.expires`, `.attempt`, `.can_reply`, `.blocked`, `.reply_window`, `.origin`,
+  `.key`, `.expired`, `.received`, `.expires`, `.attempt`, `.retry`, `.can_reply`, `.blocked`, `.reply_window`, `.origin`,
   la personne, et `ctx.state`. Il répond comme `@bot.on_due`, ou `None` pour ne rien envoyer, et peut
-  rappeler `ctx.later` et `ctx.callback`. Si le code échoue, il n'est pas rappelé.
+  rappeler `ctx.later`, `ctx.callback` et `ctx.cancel`. Si le code échoue, il est rejoué comme un rappel
+  (`result.retry`, le corps reçu est gardé).
 - **Rien ne part quand les 24 heures de WhatsApp sont passées ou que votre équipe a la conversation**
   (`result.can_reply` vaut `False`) : `ctx.state` est gardé.
-- 3 adresses attendent en même temps par personne et 20 par compte. Au-delà, la nouvelle est refusée, le
+- 3 adresses attendent en même temps par personne et 20 par compte (réglable par Technas pour votre
+  compte) ; l'adresse expire dans les 24 heures de sa chaîne. Au-delà, la nouvelle est refusée, le
   journal du bot le dit, et les messages de la réponse partent quand même.
 
 Essai sans serveur : `turn = bot.test_message("document")` donne `turn.callbacks` (sur cette machine,
 l'adresse est sur `example.com`), puis `bot.test_callback({"lien": "…"}, data=turn.callbacks[0].data)` joue
-l'appel (`expired=True`, `can_reply=False`, `state=…`) et rend `.reply`, `.sent`, `.state`, `.later`,
+l'appel (`expired=True`, `key=…`, `retry=…`, `can_reply=False`, `state=…`) et rend `.reply`, `.sent`, `.state`, `.later`,
 `.callbacks`. Au terminal : `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`,
 ou `--callback --expired` (aussi sur `technas invoke`). Dans `technas chat`, `/callback CORPS_JSON` joue
 l'appel et `/callback` seul l'expiration.
@@ -895,7 +939,7 @@ La règle exacte :
   les 24 heures sont ouvertes (c'est le dernier message de la personne qui les ouvre, pas l'appel) ;
   sinon rien ne part, et `ctx.state` est gardé. `due.on_call` vaut alors `False` : un `Say` est refusé,
   rendez une `Reply`.
-- **Votre code est appelé UNE fois**, où que parte la réponse.
+- **Votre code est appelé UNE fois**, où que parte la réponse (sauf panne : il est alors rejoué, voir plus haut).
 - **Rien ne dit à la personne d'attendre** : dites-le vous-même dans le tour qui demande le rappel
   (`Say("Je regarde, restez en ligne.")`), et gardez un délai court (quelques secondes).
 - `@bot.on_callback` suit la même règle (`result.on_call`).

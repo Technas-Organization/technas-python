@@ -534,7 +534,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
                   "refused.denied", "changed.replaced", ".decision.allowed", ".passed", "consignes"):
         assert shown in tests, shown
     done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0 and "25 tests passed" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and "26 tests passed" in done.stdout, done.stdout + done.stderr
     # The whole call, from the terminal, with no secret: the caller always hears something.
     assert _play(root, "--call-start")["response"]["dire"].startswith("Bonjour, ici la boutique.")
     assert _play(root, "--call-speech", "La commande 42")["response"]["fin"] == "humain"       # CLE_API is not set

@@ -1237,10 +1237,12 @@ def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "termi
 
 
 def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1, name: str = "Test",
-              state: Optional[Mapping[str, Any]] = None, channel: str = "whatsapp") -> Dict[str, Any]:
+              state: Optional[Mapping[str, Any]] = None, channel: str = "whatsapp",
+              key: Optional[str] = None) -> Dict[str, Any]:
     """A ``task.due`` event to give to ``invoke``: a reminder asked with ``ctx.later(…, data=data)`` is due (``@bot.on_due``).
 
-    ``data``: what ``ctx.later`` gave, plain JSON, 4,096 bytes at most. ``attempt``: its place in the chain, 1 to 10.
+    ``data``: what ``ctx.later`` gave, plain JSON, 4,096 bytes at most. ``attempt``: its place in the chain, 1 to
+    100. ``key``: what ``ctx.later(key=…)`` gave (``due.key``).
     Technas plays it as a try (``task: "essai"``, ``can_reply: true``): nothing is sent and a reminder it asks
     again is not kept. To play ``can_reply`` false, write ``bot.test_due(…, can_reply=False)``.
     ``channel="call"``: the person is still on the call that asked it (``run_local`` only: a try at Technas is
@@ -1253,10 +1255,17 @@ def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1
                                                 "or null") from None
     if size > 4096:
         raise FunctionsError("invalid_request", f"data weighs {size:,} bytes as JSON, 4,096 at most")
-    if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 10:
-        raise FunctionsError("invalid_request", f"attempt is a whole number from 1 to 10 (got {attempt!r})")
+    _attempt_and_key(attempt, key)
     return _with_state({"type": DUE_EVENT, "data": data, "attempt": attempt, "from": sender, "name": name,
-                        **_on_channel(channel)}, state)
+                        **({"key": key} if key is not None else {}), **_on_channel(channel)}, state)
+
+
+def _attempt_and_key(attempt: Any, key: Any) -> None:
+    """The place in a chain (1 to 100) and the key (1 to 64 characters among A-Z a-z 0-9 _ . : -, or None)."""
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 100:
+        raise FunctionsError("invalid_request", f"attempt is a whole number from 1 to 100 (got {attempt!r})")
+    if key is not None and (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", key)):
+        raise FunctionsError("invalid_request", f"key is 1 to 64 characters among A-Z a-z 0-9 _ . : - (got {key!r})")
 
 
 def _on_channel(channel: str) -> Dict[str, Any]:
@@ -1268,13 +1277,13 @@ def _on_channel(channel: str) -> Dict[str, Any]:
 
 def callback_event(body: Any = None, data: Any = None, sender: str = "22890000000", *, expired: bool = False,
                    attempt: int = 1, name: str = "Test", state: Optional[Mapping[str, Any]] = None,
-                   channel: str = "whatsapp") -> Dict[str, Any]:
+                   channel: str = "whatsapp", key: Optional[str] = None) -> Dict[str, Any]:
     """A ``task.callback`` event to give to ``invoke``: a return address asked with ``ctx.callback(…, data=data)``
     was called with ``body`` (``@bot.on_callback``), or ``expired=True``: nobody called it in time.
 
     ``body``: what the server sent, plain JSON, 16 KB at most. ``data``: what ``ctx.callback`` gave, 4,096 bytes at
-    most. Technas plays it as a try (``task: "essai"``): nothing is sent and a return address it asks again is
-    not kept.
+    most. ``key``: what ``ctx.callback(key=…)`` gave (``result.key``). Technas plays it as a try (``task: "essai"``):
+    nothing is sent and a return address it asks again is not kept.
     """
     if not isinstance(expired, bool):
         raise FunctionsError("invalid_request", f"expired is true or false (got {expired!r})")
@@ -1288,10 +1297,10 @@ def callback_event(body: Any = None, data: Any = None, sender: str = "2289000000
                                                     "false or null") from None
         if size > most:
             raise FunctionsError("invalid_request", f"{what} weighs {size:,} bytes as JSON, {most:,} at most")
-    if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 10:
-        raise FunctionsError("invalid_request", f"attempt is a whole number from 1 to 10 (got {attempt!r})")
+    _attempt_and_key(attempt, key)
     return _with_state({"type": CALLBACK_EVENT, "data": data, "body": body, "expired": expired, "attempt": attempt,
-                        "from": sender, "name": name, **_on_channel(channel)}, state)
+                        "from": sender, "name": name, **({"key": key} if key is not None else {}),
+                        **_on_channel(channel)}, state)
 
 
 def call_end_event(sender: str = "22890000000", *, reason: str = "hangup", duration: int = 0, turns: int = 0,
@@ -1411,11 +1420,11 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     # As Technas plays a try: a reminder that can reply, 24 hours less 15 minutes of window, never late.
     DUE_EVENT: (("task", "essai"), ("channel", "whatsapp"), ("data", None), ("attempt", 1), ("scheduled", 0), ("due", 0),
                 ("late", 0), ("can_reply", True), ("reply_window_s", 85500), ("blocked", None), ("origin_id", None),
-                ("name", "Test")),
+                ("key", None), ("retry", 0), ("name", "Test")),
     # The same, for a return address: called now, or expired now.
     CALLBACK_EVENT: (("task", "essai"), ("channel", "whatsapp"), ("data", None), ("body", None), ("expired", False),
                      ("attempt", 1), ("scheduled", 0), ("expires", 0), ("received", None), ("can_reply", True),
-                     ("reply_window_s", 85500), ("blocked", None), ("origin_id", None), ("name", "Test")),
+                     ("reply_window_s", 85500), ("blocked", None), ("origin_id", None), ("key", None), ("retry", 0), ("name", "Test")),
     WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
 }
 #: What every event of a conversation also carries. A web request has no conversation: the language and the clock only.

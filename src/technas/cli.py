@@ -41,7 +41,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 from . import _guide, _serve, _templates, _tui, _update
 from ._version import __version__
 from . import functions as _functions
-from .bot import CALL_REASONS, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
+from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, after_reply_event,
                         before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, due_event, message_event,
@@ -275,7 +275,7 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
-           "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--channel call], "
+           "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
            "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired); for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
@@ -283,7 +283,7 @@ _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 _BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
-              "expired", "channel")
+              "expired", "channel", "key")
 
 
 def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, Any]]:
@@ -351,6 +351,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--keys-end goes with --call-keys: --call-keys 1234 --keys-end timeout")
     if args.attempt is not None and kind not in ("due", "callback"):
         raise _Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2")
+    if getattr(args, "key", None) is not None and kind not in ("due", "callback"):
+        raise _Usage("--key goes with --due or --callback: --due '{\"job\": \"a1\"}' --key report")
     if args.expired and kind != "callback":
         raise _Usage("--expired goes with --callback: --callback --expired --data '{\"job\": \"a1\"}'")
     channel = getattr(args, "channel", None)
@@ -395,7 +397,7 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
                          "--due '{\"job\": \"a1\"}' (null for none)") from None
         try:
             return due_event(data, args.sender, attempt=1 if args.attempt is None else args.attempt,
-                             name=args.sender_name, state=state, channel=channel or "whatsapp")
+                             name=args.sender_name, state=state, channel=channel or "whatsapp", key=args.key)
         except FunctionsError as error:
             raise _Usage(f"--due: {error.message}") from None
     if kind == "callback":
@@ -409,7 +411,7 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         try:
             return callback_event(body, data, args.sender, expired=args.expired,
                                   attempt=1 if args.attempt is None else args.attempt, name=args.sender_name, state=state,
-                                  channel=channel or "whatsapp")
+                                  channel=channel or "whatsapp", key=args.key)
         except FunctionsError as error:
             raise _Usage(f"--callback: {error.message}") from None
     if kind == "before_reply":
@@ -688,10 +690,11 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     state: Dict[str, Any] = _memory(root).get(sender) or {}
     live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
-    # The reminders asked with ctx.later, as Technas keeps them: (when it is due, its place in the chain, its data).
-    reminders: List[Tuple[float, int, Any]] = []
-    # The return addresses asked with ctx.callback: (when it expires, its place in the chain, its data).
-    returns: List[Tuple[float, int, Any]] = []
+    # The reminders asked with ctx.later, as Technas keeps them: (when it is due, its place in the chain, its data,
+    # its key).
+    reminders: List[Tuple[float, int, Any, Optional[str]]] = []
+    # The return addresses asked with ctx.callback: (when it expires, its place in the chain, its data, its key).
+    returns: List[Tuple[float, int, Any, Optional[str]]] = []
     turns = 0
     with_team = False                                       # after a hand-off: the bot is silent, as in production
 
@@ -707,19 +710,29 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
         # The memory goes to the margin with the logs: what the person reads stays on its own.
         aside = [_tui.strip(lines.pop())] if kept else []
         aside += [style.state("log", line) for line in run.logs.splitlines() if line]
-        asked = _tui.later(run.response) if run.ok else []
-        claimed = _tui.callbacks(run.response) if run.ok else []
+        asked = _keyed(run.response, "plus_tard", "dans_s") if run.ok else []
+        claimed = _keyed(run.response, "retours", "expire_s") if run.ok else []
+        cancel = run.response.get("annuler") if run.ok and isinstance(run.response, dict) else None
+        if isinstance(cancel, dict):
+            # As Technas reads the answer: what it cancels first, then what it asks.
+            gone = sum(_cancelled(waiting, cancel.get(kind)) for waiting, kind in ((reminders, "rappels"), (returns, "retours")))
+            aside.append(f"cancelled: {gone} waiting" if gone else "cancelled: nothing was waiting under it")
         if (asked or claimed) and attempt >= _LATER_CHAIN:
             aside.append(style.yellow(f"{style.sign('warning')} this one is the {_LATER_CHAIN}th of its chain: "
                                       "Technas refuses the reminder or return address it asks"))
             asked, claimed = [], []
-        for seconds, data in asked:
-            reminders.append((time.monotonic() + seconds, attempt + 1, data))
-            aside.append(f"reminder in {_tui.span_seconds(seconds)}  ({_DUE} plays it now)")
-        for seconds, data in claimed:
-            returns.append((time.monotonic() + seconds, attempt + 1, data))
-            aside.append(f"callback waits {_tui.span_seconds(seconds)}  ({_CALLBACK} BODY_JSON plays the call, "
-                         f"{_CALLBACK} its expiry)")
+        for seconds, data, key in asked:
+            replaced = _cancelled(reminders, [key]) if key else 0
+            seconds = max(seconds, _later_interval(attempt + 1))     # Technas pushes a delay too short for the chain
+            reminders.append((time.monotonic() + seconds, attempt + 1, data, key))
+            aside.append(f"reminder in {_tui.span_seconds(seconds)}" + (f", replaces {key}" if replaced else "")
+                         + f"  ({_DUE} plays it now)")
+        for seconds, data, key in claimed:
+            replaced = _cancelled(returns, [key]) if key else 0
+            returns.append((time.monotonic() + seconds, attempt + 1, data, key))
+            aside.append(f"callback waits {_tui.span_seconds(seconds)} at {_LOCAL_CALLBACK}***"
+                         + (f", replaces {key}" if replaced else "")
+                         + f"  ({_CALLBACK} BODY_JSON plays the call, {_CALLBACK} its expiry)")
         lines += _tui.margin(style, aside)
         rule = f"  {style.dim(style.sign('rule'))} "
         handed = run.ok and _tui.hands_off(run.response) and not (due and with_team)
@@ -732,7 +745,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                 lines.append(rule + style.yellow(NO_TEAM))
         if not run.ok:
             lines.append(rule + style.yellow(
-                f"{style.sign('warning')} played once: it is not played again, nothing is sent" if due
+                f"{style.sign('warning')} nothing is sent: Technas plays it again after 30 s, then 2 min (2 times at most)" if due
                 else f"{style.sign('warning')} the person would receive the fallback: "
                      f"{manifest.get('repli') or 'the default sentence of Technas'}"))
         if run.ok and not (due and with_team):
@@ -750,20 +763,20 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
         """Play the reminders that are due (``every``: all of them, now), in the order they fall due."""
         reminders.sort(key=lambda reminder: reminder[0])
         while reminders and (every or reminders[0][0] <= time.monotonic()):
-            _, attempt, data = reminders.pop(0)
+            _, attempt, data, key = reminders.pop(0)
             # After a hand-off the team has the conversation: the bot runs, nothing it returns is sent.
-            event = dict(due_event(data, sender, attempt=attempt, name=who, state=state), can_reply=not with_team,
+            event = dict(due_event(data, sender, attempt=attempt, name=who, state=state, key=key), can_reply=not with_team,
                          blocked="handed_over" if with_team else None, reply_window_s=0 if with_team else 85500)
             play(event, attempt)
         # A return address nobody called before it expires: played once, expired.
         returns.sort(key=lambda waiting: waiting[0])
         while returns and returns[0][0] <= time.monotonic():
-            _, attempt, data = returns.pop(0)
-            call_back(None, attempt, data, expired=True)
+            _, attempt, data, key = returns.pop(0)
+            call_back(None, attempt, data, key, expired=True)
 
-    def call_back(body: Any, attempt: int, data: Any, expired: bool = False) -> None:
+    def call_back(body: Any, attempt: int, data: Any, key: Optional[str], expired: bool = False) -> None:
         """Play a return address: called by your server with this body, or expired."""
-        event = dict(callback_event(body, data, sender, expired=expired, attempt=attempt, name=who, state=state),
+        event = dict(callback_event(body, data, sender, expired=expired, attempt=attempt, name=who, state=state, key=key),
                      can_reply=not with_team, blocked="handed_over" if with_team else None,
                      reply_window_s=0 if with_team else 85500)
         play(event, attempt)
@@ -779,7 +792,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                     choice, text = pending[picked]          # as WhatsApp sends a button: its title as the text, its id as the choice
             if choice is None:
                 out.show(_tui.person(style, who, begun))
-                wait = (min(when for when, _, _ in reminders + returns) - time.monotonic()
+                wait = (min(waiting[0] for waiting in reminders + returns) - time.monotonic()
                         if reminders or returns else None)
                 line = _tui.read_line(out.stdin, wait)
                 if line == _tui.WOKEN:
@@ -812,11 +825,11 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                                  + "\n")
                         continue
                     returns.sort(key=lambda waiting: waiting[0])
-                    _, attempt, data = returns.pop(0)
+                    _, attempt, data, key = returns.pop(0)
                     try:
-                        call_back(body, attempt, data, expired=not written)
+                        call_back(body, attempt, data, key, expired=not written)
                     except FunctionsError as error:
-                        returns.append((time.monotonic() + 60, attempt, data))
+                        returns.append((time.monotonic() + 60, attempt, data, key))
                         out.show("\n".join(_tui.margin(style, [style.yellow(f"{style.sign('warning')} {error.message}")]))
                                  + "\n")
                     continue
@@ -868,8 +881,32 @@ _HANDBACK = "/handback"
 _DUE = "/due"
 #: In `technas chat`, the line that plays the call of a server to a return address (ctx.callback); alone, its expiry.
 _CALLBACK = "/callback"
+#: In `technas chat`, where a return address points: a pretend address on example.com, nothing listens there.
+_LOCAL_CALLBACK = "https://example.com/technas/callbacks/"
+
+
+def _keyed(response: Any, field: str, seconds: str) -> List[Tuple[int, Any, Optional[str]]]:
+    """What an answer asks under ``plus_tard`` or ``retours``: (seconds, data, key), in order."""
+    asked = response.get(field) if isinstance(response, dict) else None
+    return [(int(one.get(seconds) or 0), one.get("data"), one.get("cle") if isinstance(one.get("cle"), str) else None)
+            for one in asked if isinstance(one, dict)] if isinstance(asked, list) else []
+
+
+def _cancelled(waiting: List[Tuple[float, int, Any, Optional[str]]], which: Any) -> int:
+    """Take out of ``waiting`` what ``which`` names: ``True`` (all), or a list of keys. Returns how many went."""
+    if which is not True and not isinstance(which, list):
+        return 0
+    kept = [one for one in waiting if not (which is True or one[3] in which)]
+    gone = len(waiting) - len(kept)
+    waiting[:] = kept
+    return gone
+
+
+def _later_interval(attempt: int) -> int:
+    """The shortest delay Technas lets a reminder of this place in its chain wait."""
+    return next((seconds for up_to, seconds in LATER_INTERVALS if attempt <= up_to), LATER_INTERVALS[-1][1])
 #: A reminder asked with ctx.later, and how many of them follow one another from one message.
-_DUE_EVENT, _LATER_CHAIN = "task.due", 10
+_DUE_EVENT, _LATER_CHAIN = "task.due", MAX_LATER_CHAIN
 #: A return address asked with ctx.callback, called or expired.
 _CALLBACK_EVENT = "task.callback"
 
@@ -992,7 +1029,7 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
 def _later_row(manifest: Mapping[str, Any], deployed: bool = False) -> List[Tuple[str, str]]:
     """The rows of check and deploy for a bot called back by its reminders (ctx.later, on_due) or by a server of
     yours (ctx.callback, on_callback). No row without them."""
-    rows = [("reminders", "your code is called back after ctx.later (on_due), once at most")] \
+    rows = [("reminders", "your code is called back after ctx.later (on_due); played again 2 times at most if it fails")] \
         if _DUE_EVENT in (manifest.get("evenements") or []) else []
     if _CALLBACK_EVENT in (manifest.get("evenements") or []):
         rows.append(("callbacks", "a server of yours calls the address of ctx.callback once, or it expires "
@@ -1432,7 +1469,9 @@ def _parser() -> argparse.ArgumentParser:
                          help="a reminder asked with ctx.later is due (@bot.on_due): its data as JSON, e.g. "
                               "--due '{\"job\": \"a1\"}' (null for none)")
         sub.add_argument("--attempt", metavar="N", type=int, default=None,
-                         help="with --due or --callback: its place in the chain, 1 (default) to 10")
+                         help="with --due or --callback: its place in the chain, 1 (default) to 100")
+        sub.add_argument("--key", metavar="KEY", default=None,
+                         help="with --due or --callback: the key it was asked under (due.key, result.key), e.g. --key report")
         sub.add_argument("--callback", metavar="BODY_JSON", nargs="?", const="null",
                          help="a return address asked with ctx.callback was called (@bot.on_callback): the body your "
                               "server sends, as JSON, e.g. --callback '{\"ok\": true}'; its data with --data")

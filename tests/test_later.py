@@ -70,10 +70,13 @@ def _bot(**options: object) -> Bot:
 
 def test_the_new_names_and_the_limits():
     for name in ("Due", "Blocked", "Later", "DueTurn", "MIN_LATER", "MAX_LATER", "MAX_LATER_DATA", "MAX_LATER_PER_REPLY",
-                 "MAX_LATER_CHAIN", "MAX_LATER_PER_PERSON", "MAX_LATER_PER_ACCOUNT"):
+                 "MAX_LATER_CHAIN", "MAX_LATER_CHAIN_TIME", "LATER_INTERVALS", "MAX_LATER_PER_PERSON",
+                 "MAX_LATER_PER_ACCOUNT", "MAX_KEY", "MAX_CANCEL_KEYS", "MAX_RETRIES", "RETRY_DELAYS"):
         assert name in bot_module.__all__, name
     assert (bot_module.MIN_LATER, bot_module.MAX_LATER, bot_module.MAX_LATER_DATA) == (5, 86400, 4096)
-    assert (bot_module.MAX_LATER_PER_REPLY, bot_module.MAX_LATER_CHAIN) == (3, 10)
+    assert (bot_module.MAX_LATER_PER_REPLY, bot_module.MAX_LATER_CHAIN, bot_module.MAX_LATER_CHAIN_TIME) == (3, 100, 86400)
+    assert bot_module.LATER_INTERVALS == ((10, 5), (30, 30), (100, 60))
+    assert (bot_module.MAX_KEY, bot_module.MAX_CANCEL_KEYS, bot_module.MAX_RETRIES, bot_module.RETRY_DELAYS) == (64, 20, 2, (30, 120))
     assert (bot_module.MAX_LATER_PER_PERSON, bot_module.MAX_LATER_PER_ACCOUNT) == (3, 20)
     assert (Blocked.WINDOW_CLOSED, Blocked.HANDED_OVER) == ("window_closed", "handed_over")
     assert module.DUE_EVENT == "task.due" and "task.due" in module.EVENTS and "due_event" in module.__all__
@@ -189,8 +192,10 @@ def test_when_it_cannot_reply_nothing_is_sent_and_the_memory_is_kept():
 def test_test_due_refuses_what_technas_never_sends():
     bot = _bot()
     bot.on_due(lambda due: None)
-    for kwargs, said in (({"attempt": 0}, "1st to the 10th"), ({"attempt": 11}, "1st to the 10th"),
-                         ({"blocked": "later"}, "Blocked.WINDOW_CLOSED"), ({"can_reply": "yes"}, "True or False")):
+    for kwargs, said in (({"attempt": 0}, "1st to the 100th"), ({"attempt": 101}, "1st to the 100th"),
+                         ({"blocked": "later"}, "Blocked.WINDOW_CLOSED"), ({"can_reply": "yes"}, "True or False"),
+                         ({"key": "a b"}, "a key is a short text"), ({"key": "x" * 65}, "a key is a short text"),
+                         ({"retry": 3}, "0 the first time"), ({"retry": True}, "0 the first time")):
         with pytest.raises(BotError, match=said):
             bot.test_due({"job": "a1"}, **kwargs)
     with pytest.raises(BotError, match="4,096 at most"):
@@ -230,7 +235,9 @@ def test_a_manifest_with_task_due_is_checked_like_the_hub_checks_it():
 def test_the_event_builder_writes_the_wire_and_refuses_what_technas_refuses():
     assert due_event({"job": "a1"}, attempt=2, state={"a": 1}) == {"type": "task.due", "data": {"job": "a1"}, "attempt": 2,
                                                                   "from": "22890000000", "name": "Test", "state": {"a": 1}}
-    for kwargs in ({"data": "x" * 4095}, {"data": float("nan")}, {"attempt": 0}, {"attempt": 11}, {"attempt": True}):
+    assert due_event(None, key="report")["key"] == "report"
+    for kwargs in ({"data": "x" * 4095}, {"data": float("nan")}, {"attempt": 0}, {"attempt": 101}, {"attempt": True},
+                   {"key": "a b"}):
         with pytest.raises(FunctionsError):
             due_event(**kwargs)
 
@@ -254,7 +261,9 @@ def test_run_plays_a_reminder_and_says_how_to_play_the_next_one(tmp_path):
 
 @pytest.mark.parametrize("argv, said", [
     (["--due", "{nope"], "--due is the data of the reminder as JSON"),
-    (["--due", "{}", "--attempt", "11"], "--due: attempt is a whole number from 1 to 10"),
+    (["--due", "{}", "--attempt", "101"], "--due: attempt is a whole number from 1 to 100"),
+    (["--due", "{}", "--key", "a b"], "--due: key is 1 to 64 characters"),
+    (["--message", "x", "--key", "report"], "--key goes with --due or --callback"),
     (["--message", "x", "--attempt", "2"], "--attempt goes with --due"),
 ])
 def test_run_refuses_a_wrong_reminder(tmp_path, argv, said):
@@ -271,7 +280,7 @@ def test_a_bot_without_on_due_cannot_play_a_reminder(tmp_path):
 def test_check_says_the_bot_is_called_back_and_that_technas_has_opened_it(tmp_path):
     code, out, _, _ = _run(["check", str(_folder(tmp_path))])
     assert code == 0 and "task.due" in out
-    assert "your code is called back after ctx.later (on_due), once at most" in out and "switched off" not in out
+    assert "your code is called back after ctx.later (on_due); played again 2 times at most if it fails" in out and "switched off" not in out
 
 
 def test_invoke_sends_the_reminder_to_the_version_in_service():
@@ -316,21 +325,26 @@ def test_the_help_and_the_mcp_server_know_the_reminder(tmp_path):
 
 def test_the_guide_tells_the_reminder_as_it_is():
     said = _guide.WRITING["later"]
-    for part in ("ctx.later(after=timedelta(minutes=5)", "@bot.on_due", "ONCE at most", "can_reply", "ctx.state is kept",
+    for part in ("ctx.later(after=timedelta(minutes=5)", "@bot.on_due", "plays it again 2 times", "does no harm", "can_reply",
+                 "100 at most", "ctx.cancel(", "due.key", "ctx.state is kept",
                  "During a voice call too", "say it yourself", "Prefer ctx.callback", "bot.test_due("):
         assert part in said, part
     assert "switched off" not in said
     events = {event["event"]["type"]: event for event in _guide.WIRE["events"]}
-    assert events["task.due"]["answer"]["plus_tard"] == [{"dans_s": 60, "data": {"job": "a1"}}]
+    assert events["task.due"]["answer"]["plus_tard"] == [{"dans_s": 60, "data": {"job": "a1"}, "cle": "report"}]
+    assert events["task.due"]["answer"]["annuler"] == {"rappels": ["report"], "retours": True}
+    assert events["task.due"]["event"]["retry"] == 0
     assert "task.due" in _guide.WIRE["manifest"]["evenements"]
     limits = {limit["name"]: limit["value"] for limit in _guide.limits()}
-    assert (limits["later_delay"], limits["later_data"], limits["later_per_reply"], limits["later_chain"]) == ([5, 86400], 4096, 3, 10)
+    assert (limits["later_delay"], limits["later_data"], limits["later_per_reply"], limits["later_chain"]) == ([5, 86400], 4096, 3, 100)
+    assert (limits["later_chain_time"], limits["key"], limits["cancel_keys"]) == (24, 64, 20)
     assert (limits["later_per_person"], limits["later_per_account"]) == (3, 20)
 
 
 def test_the_complete_model_shows_a_long_job_without_sleeping():
     model = _templates.PYTHON_MORE
-    for shown in ("@bot.on_due", "def report_due(due: Due, ctx: Context) -> Optional[Reply]:", "ctx.later(after=LOOK_AGAIN, data=report)",
+    for shown in ("@bot.on_due", "def report_due(due: Due, ctx: Context) -> Optional[Reply]:", "ctx.later(after=LOOK_AGAIN, data=report, key=Job.REPORT)", "ctx.cancel(Job.REPORT)",
+                  "C'est annulé.", "GIVE_UP",
                   "if not due.can_reply:", "ctx.state[Kept.REPORT] = result", "Never wait with time.sleep: a run has 30 seconds at most",
                   "technas run . --message \"bilan\"", "restez en ligne", "due.on_call"):
         assert shown in model, shown
