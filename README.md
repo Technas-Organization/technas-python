@@ -701,8 +701,7 @@ When the bot fails during a call, Technas decides, never the caller:
 
 Some work takes longer than one answer may (a report, a check at a partner). The bot answers at once,
 and asks Technas to call it back: `ctx.later(after=…, data=…)` in a handler of written messages, then
-`@bot.on_due`. **Technas keeps this feature switched off for now: it opens later.** Until then the
-request is ignored, and `technas deploy` refuses a bot that has `@bot.on_due`.
+`@bot.on_due`. Your server knows how to call back when it is done? Prefer `ctx.callback`, below.
 
 ```python
 from datetime import timedelta
@@ -760,6 +759,85 @@ the terminal: `technas run . --message "bilan"` prints the reminder asked and th
 `technas run . --due '{"job": "a1"}' [--attempt 2]` (also on `technas invoke`, where a reminder asked
 during a try is not kept). In `technas chat`, a reminder plays by itself after its delay, and `/due`
 plays it at once. `technas init --more` shows a long job, with its tests.
+
+### A server that calls back
+
+Some servers know how to call back when their work is done (a document written by a partner, a check
+that takes minutes). The bot hands them a return address with `ctx.callback(expires=…, data=…)`,
+answers at once, and `@bot.on_callback` receives the result. Choose `ctx.later` when your server cannot
+call back (the bot goes and looks itself), `ctx.callback` when it can. **Technas keeps this feature
+switched off for now: it opens later.** Until then `technas deploy` refuses a bot that has
+`@bot.on_callback`.
+
+```python
+from datetime import timedelta
+from typing import Optional
+
+from technas.bot import Bot, CallbackResult, Context, Message, Reply
+
+bot = Bot("document", fallback="Un conseiller vous répond dans un instant.", network=["api.example.com"])
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    job = ctx.callback(expires=timedelta(hours=1), data={"modele": "attestation"})
+    order_document(job.url, job.token)                       # your partner keeps both, in a body or a header
+    return Reply.text("Je m'en occupe, je vous envoie votre document dès qu'il est prêt.")
+
+
+@bot.on_callback
+def document_ready(result: CallbackResult, ctx: Context) -> Optional[Reply]:
+    if result.expired:                                       # nobody called the address in time
+        return Reply.text("Cela n'a pas abouti. Réessayez plus tard.")
+    if not result.can_reply:                                 # nothing can leave now: keep it for the next message
+        ctx.state["document"] = result.body["lien"]
+        return None
+    return Reply.text(f"Votre document est prêt : {result.body['lien']}")
+```
+
+What the server of your partner sends, once, before the address expires:
+
+```
+POST https://bot.technas.fr/fonctions/retours/3f9c…        (job.url)
+Authorization: Bearer <job.token>
+Content-Type: application/json
+
+{"lien": "https://example.com/d.pdf"}
+```
+
+| Technas answers | When |
+|---|---|
+| `202` `{"ok": true}` | taken: `@bot.on_callback` is called with this body |
+| `400` | the body is not JSON: the address still waits |
+| `401` | no `Authorization: Bearer …` header, or a wrong token |
+| `404` | the address is unknown, expired or already used (the same answer for the three) |
+| `413` | the body weighs more than 16 KB |
+| `429` | too many calls (10 a minute per address): wait for `Retry-After` |
+
+- **`ctx.callback(expires=timedelta(hours=1), data=None)`** gives a `Callback`: `.url` (it holds no
+  secret), `.token`, `.expires`, `.data`. `expires` is a `timedelta` or whole seconds, from 30 seconds to
+  24 hours; `data` is 4,096 bytes of JSON at most, given back in `result.data`. 2 calls per answer. It
+  works in `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, `@bot.on_due` and `@bot.on_callback`.
+  A mistake raises at the call; so does `ctx.callback` in a bot without `@bot.on_callback`.
+- **The token is a secret**: put it in a header or a body, never in an address. `repr(job)` never shows
+  it, and `ctx.log` writes it `***`.
+- **One call per address.** A second call gets `404`. Nobody called before it expires:
+  `@bot.on_callback` is called once with `result.expired` (`result.body` is `None`).
+- **`@bot.on_callback` receives a `CallbackResult`**: `.body` (the JSON received, or `None`), `.data`,
+  `.expired`, `.received`, `.expires`, `.attempt`, `.can_reply`, `.blocked`, `.reply_window`, `.origin`,
+  the person, and `ctx.state`. It answers like `@bot.on_due`, or `None` to send nothing, and may call
+  `ctx.later` and `ctx.callback` again. When the code fails, it is not called again.
+- **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
+  (`result.can_reply` is `False`): `ctx.state` is kept.
+- 3 addresses wait at the same time per person and 20 per account. Past them, the new one is refused,
+  the journal of the bot says so, and the messages of the answer still leave.
+
+Try it with no server: `turn = bot.test_message("document")` gives `turn.callbacks` (on this machine the
+address is on `example.com`), then `bot.test_callback({"lien": "…"}, data=turn.callbacks[0].data)` plays the
+call (`expired=True`, `can_reply=False`, `state=…`) and gives `.reply`, `.sent`, `.state`, `.later`,
+`.callbacks`. In the terminal: `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`,
+or `--callback --expired` (also on `technas invoke`). In `technas chat`, `/callback BODY_JSON` plays the
+call and `/callback` alone the expiry.
 
 ### Step into the Technas AI
 

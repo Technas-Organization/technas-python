@@ -534,7 +534,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
                   "refused.denied", "changed.replaced", ".decision.allowed", ".passed", "consignes"):
         assert shown in tests, shown
     done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0 and "23 tests passed" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and "24 tests passed" in done.stdout, done.stdout + done.stderr
     # The whole call, from the terminal, with no secret: the caller always hears something.
     assert _play(root, "--call-start")["response"]["dire"].startswith("Bonjour, ici la boutique.")
     assert _play(root, "--call-speech", "La commande 42")["response"]["fin"] == "humain"       # CLE_API is not set
@@ -608,7 +608,8 @@ def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     assert data["version"] == technas.__version__ == "0.13.0"
     names = [c["name"] for c in data["classes"]]
     assert names[15:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
-                          "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn"]
+                          "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn",
+                          "Callback", "CallbackResult", "CallbackTurn"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
     assert {"on_call_start", "on_call_speech", "on_call_end", "before_reply", "on_tool_call", "after_reply", "on_unknown",
             "instructions", "test_call_start", "test_call_speech", "test_call_end", "test_before_reply", "test_tool_call",

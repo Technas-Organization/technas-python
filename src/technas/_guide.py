@@ -22,7 +22,8 @@ from ._version import __version__
 _CLASSES = ("Bot", "Team", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
-            "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn")
+            "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
+            "CallbackResult", "CallbackTurn")
 _EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
@@ -160,10 +161,32 @@ WRITING = {
              f"result there and give it at the next message; {_bot.MAX_LATER_PER_PERSON} reminders wait at the same "
              f"time per person and {_bot.MAX_LATER_PER_ACCOUNT} per account, past them the new one is refused (the "
              "journal says so, the messages still leave); not available during a voice call for now. Never sleep in "
-             f"the code to wait: one run has {_bot.MAX_TIMEOUT} seconds at most. Technas keeps this feature switched off "
-             "for now: it opens later, and until then technas deploy refuses a bot with @bot.on_due. Try it: "
+             f"the code to wait: one run has {_bot.MAX_TIMEOUT} seconds at most. Your server knows how to call back "
+             "when it is done? Prefer ctx.callback. Try it: "
              "bot.test_due({\"job\": \"a1\"}), bot.test_due(…, attempt=2, can_reply=False), technas run my_bot --due "
              "'{\"job\": \"a1\"}'; in technas chat a reminder plays after its delay, /due plays it now.",
+    "callback": "A long job at a server that knows how to call back when it is done: job = ctx.callback(expires="
+                "timedelta(hours=1), data={\"job\": job_id}) in @bot.on_message (or @bot.on_media, @bot.on_choice, "
+                "@bot.on_due, @bot.on_callback) gives a Callback: job.url and job.token, to hand to that server (in a header "
+                "or a body, never in an address). The server then sends POST job.url with the header Authorization: Bearer "
+                f"<job.token> and a JSON body of {_bot.MAX_CALLBACK_BODY // 1024} KB at most, once. Technas answers 202 "
+                "(taken), 401 (no token, or a wrong one), 404 (unknown, expired or already used: the same answer for the "
+                "three), 413 (body too large), 429 (too many calls, with Retry-After), 400 (not JSON: the address still "
+                "waits). Then it calls @bot.on_callback with a CallbackResult: .body (the JSON received, or None), .data, "
+                ".expired, .can_reply, .blocked, .reply_window, .attempt, .origin, the person; ctx.state as for a message. "
+                "It answers like @bot.on_due: texts, files, choices, a hand-off, or None to send nothing; it may call "
+                f"ctx.later and ctx.callback again. Limits: expires from {_bot.MIN_CALLBACK} seconds to 24 hours (a "
+                f"timedelta or whole seconds), data {_bot.MAX_CALLBACK_DATA:,} bytes of JSON, {_bot.MAX_CALLBACK_PER_REPLY} "
+                f"calls per answer, {_bot.MAX_CALLBACK_PER_PERSON} addresses waiting per person and "
+                f"{_bot.MAX_CALLBACK_PER_ACCOUNT} per account. What is true: an address takes ONE call; nobody called "
+                "before it expires, @bot.on_callback is called once with result.expired (body None); nothing is sent when "
+                "WhatsApp's 24 hours are over or your team has the conversation, ctx.state is kept; repr(job) and ctx.log "
+                "never show the token (***). Choose ctx.later when your server cannot call back (the bot looks itself), "
+                "ctx.callback when it can. Technas keeps this feature switched off for now: until it opens, technas deploy "
+                "refuses a bot with @bot.on_callback. Try it: bot.test_callback({\"ok\": True}, data=job.data), "
+                "bot.test_callback(data=…, expired=True), technas run my_bot --callback '{\"ok\": true}' --data "
+                "'{\"job\": \"a1\"}'; in technas chat the address is on example.com, /callback BODY_JSON plays the "
+                "call, /callback alone its expiry.",
     "channel": "message.channel says where a message comes from: Channel.WHATSAPP, the one channel today. When another "
                "channel opens, its messages reach the same @bot.on_message and @bot.on_media, with their own "
                "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now.",
@@ -472,7 +495,8 @@ WIRE = {
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-                                "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due"],
+                                "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
+                                "task.callback"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
                  "consignes": "…", "medias": True, "equipe": {"email": "team@example.com"}},
@@ -541,7 +565,22 @@ WIRE = {
                   "{dans_s: 5 to 86400, data: any JSON of 4,096 bytes at most}, nothing else. The answer to task.due is "
                   "the one of whatsapp.message, except that actions may be empty: nothing is sent. etat is kept even "
                   "when can_reply is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is ignored "
-                  "in the answers to call.*, ai.* and connector.tool. Switched off at Technas for now."},
+                  "in the answers to call.*, ai.* and connector.tool."},
+        {"event": {"type": "task.callback", "channel": "whatsapp", "task": "3f9c…", "data": {"job": "a1"},
+                   "body": {"ok": True}, "expired": False, "expires": 1797003600, "received": 1797001234, "attempt": 1,
+                   "scheduled": 1797000000, "can_reply": True, "reply_window_s": 85000,
+                   "blocked": "window_closed | handed_over | null", "origin_id": "wamid.…", "name": "Awa",
+                   "callbacks": [{"id": "3f9c…", "url": "https://bot.technas.fr/fonctions/retours/3f9c…", "token": "…"}],
+                   **_COMMON},
+         "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {},
+                    "retours": [{"id": "3f9c…", "expire_s": 3600, "data": {"job": "a1"}}]},
+         "rules": "callbacks: 2 return addresses Technas prepares in whatsapp.message, task.due and task.callback, when "
+                  "the manifest lists task.callback. They are worth nothing until the answer claims them in retours: 1 "
+                  "or 2 {id: one of the callbacks of THIS event, once each, expire_s: 30 to 86400, data: any JSON of 4,096 "
+                  "bytes at most}, nothing else. The server then sends POST url with Authorization: Bearer token and a JSON "
+                  "body (16 KB at most). task.callback is the event of task.due without due nor late, with body, expired "
+                  "(true: body and received are null), expires and received. Its answer is the one of task.due. Switched "
+                  "off at Technas for now."},
     ],
     "ctx": ["secrets", "log(...)", "deadline", "function", "version"],
 }
@@ -767,6 +806,19 @@ def limits() -> List[Dict[str, Any]]:
                  f"{b.MAX_LATER_PER_ACCOUNT} per account; past them the new one is refused."},
         {"name": "later_per_account", "value": b.MAX_LATER_PER_ACCOUNT, "unit": "waiting",
          "text": "Reminders waiting at the same time for the whole account."},
+        {"name": "callback_expires", "value": [b.MIN_CALLBACK, b.MAX_CALLBACK], "unit": "seconds",
+         "text": f"ctx.callback(expires=…): {b.MIN_CALLBACK} seconds to 24 hours, whole seconds."},
+        {"name": "callback_data", "value": b.MAX_CALLBACK_DATA, "unit": "bytes",
+         "text": f"ctx.callback(data=…): {b.MAX_CALLBACK_DATA:,} bytes of JSON at most, given back in result.data."},
+        {"name": "callback_body", "value": b.MAX_CALLBACK_BODY // 1024, "unit": "KB",
+         "text": f"The JSON body a server sends to a return address: {b.MAX_CALLBACK_BODY // 1024} KB at most (413 above)."},
+        {"name": "callback_per_reply", "value": b.MAX_CALLBACK_PER_REPLY, "unit": "per answer",
+         "text": f"ctx.callback: {b.MAX_CALLBACK_PER_REPLY} calls in one answer at most."},
+        {"name": "callback_per_person", "value": b.MAX_CALLBACK_PER_PERSON, "unit": "waiting",
+         "text": f"Return addresses waiting at the same time: {b.MAX_CALLBACK_PER_PERSON} per person and "
+                 f"{b.MAX_CALLBACK_PER_ACCOUNT} per account; past them the new one is refused."},
+        {"name": "callback_per_account", "value": b.MAX_CALLBACK_PER_ACCOUNT, "unit": "waiting",
+         "text": "Return addresses waiting at the same time for the whole account."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},

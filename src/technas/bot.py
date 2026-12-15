@@ -44,7 +44,12 @@ team gives the conversation back (``technas handback <number>``).
 A bot may answer now and come back later: ``ctx.later(after=timedelta(minutes=5), data={"job": "a1"})`` in a
 handler of messages asks Technas to call ``@bot.on_due`` back after that delay, with that ``data`` (a ``Due``).
 It answers like a handler of messages, may say nothing, and may ask again. Try it: ``bot.test_due({"job": "a1"})``.
-Technas keeps this feature switched off for now: it opens later.
+
+A bot may also hand a return address to a server of yours that knows how to call back when its work is done:
+``job = ctx.callback(expires=timedelta(hours=1), data={"job": "a1"})`` gives ``job.url`` and ``job.token``; that
+server sends ``POST job.url`` with ``Authorization: Bearer <job.token>`` and a JSON body, and Technas calls
+``@bot.on_callback`` with a ``CallbackResult`` (``.body``, ``.data``, ``.expired``). Try it:
+``bot.test_callback({"ok": True}, data={"job": "a1"})``. Technas keeps this one switched off for now: it opens later.
 
 This file travels with your code: ``technas deploy`` copies it into the archive, because the hosted
 function does not have the SDK. It therefore imports the standard library only.
@@ -73,6 +78,7 @@ __all__ = [
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
     "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
+    "Callback", "CallbackResult", "CallbackTurn",
     "Timezone", "Language",
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
@@ -85,6 +91,8 @@ __all__ = [
     "MAX_KEYS", "KEYS_TIMEOUT",
     "MIN_LATER", "MAX_LATER", "MAX_LATER_DATA", "MAX_LATER_PER_REPLY", "MAX_LATER_CHAIN", "MAX_LATER_PER_PERSON",
     "MAX_LATER_PER_ACCOUNT",
+    "MIN_CALLBACK", "MAX_CALLBACK", "MAX_CALLBACK_DATA", "MAX_CALLBACK_BODY", "MAX_CALLBACK_PER_REPLY",
+    "MAX_CALLBACK_PER_PERSON", "MAX_CALLBACK_PER_ACCOUNT",
 ]
 
 # ── The limits of the platform, checked here before anything is sent ─────────────────────────
@@ -155,6 +163,17 @@ MAX_LATER_CHAIN = 10
 #: Reminders waiting at the same time, for one person and for the whole account. Past them, the new one is
 #: refused and the journal of the bot says so; the messages of the answer still leave.
 MAX_LATER_PER_PERSON, MAX_LATER_PER_ACCOUNT = 3, 20
+#: Seconds a return address of ``ctx.callback(expires=…)`` waits at least, and at most (24 hours).
+MIN_CALLBACK, MAX_CALLBACK = 30, 24 * 3600
+#: Bytes of the ``data`` of ``ctx.callback``, as compact JSON: it comes back as it is, in ``result.data``.
+MAX_CALLBACK_DATA = 4096
+#: Bytes of the JSON body your server sends to the return address (``result.body``).
+MAX_CALLBACK_BODY = 16 * 1024
+#: ``ctx.callback`` calls in one answer: Technas prepares two return addresses per run.
+MAX_CALLBACK_PER_REPLY = 2
+#: Return addresses waiting at the same time, for one person and for the whole account. Past them, the new one
+#: is refused and the journal of the bot says so; the messages of the answer still leave.
+MAX_CALLBACK_PER_PERSON, MAX_CALLBACK_PER_ACCOUNT = 3, 20
 #: Images, documents, audios and videos in one reply (they count among its actions).
 MAX_ATTACHMENTS = 3
 #: Characters of the caption under an image, a video or a document.
@@ -196,6 +215,8 @@ _KEYS_RE = re.compile(r"[0-9*#]*")
 _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
 #: A reminder asked with ``ctx.later``: ``@bot.on_due`` receives it.
 _EVENT_DUE = "task.due"
+#: A return address handed out with ``ctx.callback`` was called, or expired: ``@bot.on_callback`` receives it.
+_EVENT_CALLBACK = "task.callback"
 #: event → (the decorator that receives it, how its handler is written)
 _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_START: ("on_call_start", "call: CallStart, ctx: Context) -> Say"),
@@ -943,6 +964,174 @@ class Due:
                    language=_optional(event, "language"), channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
 
 
+def _callback_seconds(expires: Any) -> int:
+    """How long a return address of ``ctx.callback`` waits, in whole seconds, refused with a sentence out of bounds."""
+    if isinstance(expires, timedelta):
+        seconds: Any = expires.total_seconds()
+    elif isinstance(expires, (int, float)) and not isinstance(expires, bool):
+        seconds = expires
+    else:
+        raise BotError(f"ctx.callback(expires=…) is a timedelta or a number of seconds (got a {_kind(expires)}): e.g. "
+                       "ctx.callback(expires=timedelta(hours=1)) or ctx.callback(expires=3600).")
+    if seconds != seconds or seconds in _INFINITE or seconds != int(seconds):
+        raise BotError(f"ctx.callback(expires=…) is a whole number of seconds (got {seconds!r}): e.g. expires=3600.")
+    if not MIN_CALLBACK <= seconds <= MAX_CALLBACK:
+        raise BotError(f"ctx.callback(expires=…) waits from {MIN_CALLBACK} seconds to 24 hours ({MAX_CALLBACK:,} "
+                       f"seconds); this one is {int(seconds):,} seconds.")
+    return int(seconds)
+
+
+def _callback_data(data: Any, where: str = "ctx.callback(data=…)") -> Any:
+    """The ``data`` of ``ctx.callback`` as plain JSON, 4,096 bytes at most, through the converter of ``ToolResult``."""
+    plain = _as_json(data, where, BotError)
+    size = len(json.dumps(plain, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if size > MAX_CALLBACK_DATA:
+        raise BotError(f"{where} weighs {size:,} bytes as JSON, {MAX_CALLBACK_DATA:,} at most: keep an id (the job "
+                       "at your server) and read the rest from there when the result comes back.")
+    return plain
+
+
+def _callback_body(body: Any) -> Any:
+    """The body a server sends to a return address, as Technas takes it: plain JSON, 16 KB at most."""
+    try:
+        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+    except (TypeError, ValueError):
+        raise BotError("body is what your server sends, plain JSON: a dict, a list, a text, a number, True, False "
+                       "or None.") from None
+    if size > MAX_CALLBACK_BODY:
+        raise BotError(f"body weighs {size:,} bytes as JSON, {MAX_CALLBACK_BODY:,} at most: Technas answers 413 "
+                       "to a larger one, and your bot never sees it.")
+    return body
+
+
+#: Where the return addresses of a run on this machine point: nothing listens there.
+LOCAL_CALLBACK_URL = "https://example.com/technas/callbacks/"
+
+
+def _local_callbacks() -> List[Dict[str, str]]:
+    """Two return addresses as Technas prepares them, for a run on this machine: on example.com, never called."""
+    import secrets as _random      # here: the file imports the same few modules at the top, wherever it runs
+
+    offers = []
+    for _ in range(MAX_CALLBACK_PER_REPLY):
+        ident = _random.token_hex(16)
+        offers.append({"id": ident, "url": LOCAL_CALLBACK_URL + ident, "token": "test_" + _random.token_urlsafe(24)})
+    return offers
+
+
+def _offers(event: Mapping[str, Any]) -> Optional[List[Dict[str, str]]]:
+    """The return addresses an event carries (``callbacks``), or ``None`` when it carries none at all."""
+    given = event.get("callbacks")
+    if not isinstance(given, list):
+        return None
+    return [{"id": one["id"], "url": one["url"], "token": one["token"]} for one in given
+            if isinstance(one, Mapping) and all(isinstance(one.get(key), str) and one.get(key) for key in ("id", "url", "token"))]
+
+
+@dataclass(frozen=True)
+class Callback:
+    """A return address asked with ``ctx.callback(…)``: give ``url`` and ``token`` to the server that does the work.
+
+        job = ctx.callback(expires=timedelta(hours=1), data={"job": "a1"})
+        # your server, when it is done:  POST job.url   Authorization: Bearer <job.token>   {"result": …}
+
+    The address takes ONE call: Technas answers 202 and calls ``@bot.on_callback``. Unused when ``expires``
+    is over, it calls ``@bot.on_callback`` once with ``result.expired``. ``token`` is never shown by ``repr``,
+    and ``ctx.log`` writes it as ``***``: never put it in an address, only in a header or a body.
+    """
+
+    #: The address your server calls with ``POST``, once. It holds no secret.
+    url: str
+    #: What your server sends in ``Authorization: Bearer <token>``. Never shown by ``repr``.
+    token: str = field(repr=False)
+    #: How long the address waits for the call: 30 seconds to 24 hours.
+    expires: timedelta = timedelta(hours=1)
+    #: What comes back in ``result.data``, as plain JSON.
+    data: Any = None
+    #: The id of the address, the last part of ``url``.
+    id: str = ""
+
+    def to_wire(self) -> Dict[str, Any]:
+        """The claim in the format Technas reads: ``{"id": …, "expire_s": 3600, "data": …}``."""
+        return {"id": self.id, "expire_s": int(self.expires.total_seconds()), "data": self.data}
+
+
+def _moment(event: Mapping[str, Any], key: str) -> Optional[datetime]:
+    """An epoch second of an event as an aware ``datetime`` in universal time, or ``None``."""
+    value = event.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return datetime.fromtimestamp(value, _utc_holder.utc)
+
+
+@dataclass(frozen=True)
+class CallbackResult:
+    """A return address handed out with ``ctx.callback`` was called, or expired: what ``@bot.on_callback`` receives.
+
+        result.body                    # the JSON your server sent, or None
+        result.data                    # what ctx.callback(data=…) gave
+        result.expired                 # True: nobody called the address in time (result.body is None)
+        result.can_reply               # False: nothing returned is sent (result.blocked says why), ctx.state is kept
+
+    ``ctx.state`` is the memory of the conversation, as for a message. Return a ``Reply`` (or a ``str``), or
+    ``None`` to send nothing.
+    """
+
+    #: What ``ctx.callback(data=…)`` gave, as plain JSON. Never read by Technas.
+    data: Any = None
+    #: The JSON body your server sent (16 KB at most), or ``None``: an empty body, or ``expired``.
+    body: Any = None
+    #: True when nobody called the address before it expired: ``body`` is ``None``. Called once, then.
+    expired: bool = False
+    #: When the address expires (or expired), in universal time.
+    expires: Optional[datetime] = None
+    #: When your server called it, in universal time; ``None`` when ``expired``.
+    received: Optional[datetime] = None
+    #: Its place in a chain of reminders and return addresses, from 1 (10 at most).
+    attempt: int = 1
+    #: The id of THIS return address. Never shown to the person.
+    task: str = ""
+    #: True when what is returned is sent. False: nothing leaves (``blocked`` says why), the memory is kept.
+    can_reply: bool = True
+    #: ``Blocked.WINDOW_CLOSED`` or ``Blocked.HANDED_OVER`` when ``can_reply`` is False, else ``None``.
+    blocked: Union[Blocked, str, None] = None
+    #: How long the bot may still write to this person (WhatsApp's 24 hours, less a margin). Zero when blocked.
+    reply_window: timedelta = timedelta(0)
+    #: The message that started the chain (``.id``), or ``None``.
+    origin: Optional[Quoted] = None
+    #: The number of the person, digits only.
+    sender: str = ""
+    #: Their first name, as WhatsApp gives it.
+    name: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: Where the conversation is: ``Channel.WHATSAPP``.
+    channel: Union[Channel, str] = Channel.WHATSAPP
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallbackResult":
+        """What a ``task.callback`` event carries."""
+        blocked, channel, origin = _optional(event, "blocked"), _optional(event, "channel"), _optional(event, "origin_id")
+        can_reply, expired = event.get("can_reply"), event.get("expired") is True
+        return CallbackResult(data=event.get("data"), body=None if expired else event.get("body"), expired=expired,
+                              expires=_moment(event, "expires"), received=None if expired else _moment(event, "received"),
+                              attempt=_count(event, "attempt", 1), task=str(event.get("task") or ""),
+                              can_reply=can_reply if isinstance(can_reply, bool) else blocked is None,
+                              blocked=_constant(blocked, Blocked) if blocked else None,
+                              reply_window=timedelta(seconds=_count(event, "reply_window_s")),
+                              origin=Quoted(origin) if origin else None, sender=str(event.get("from") or ""),
+                              name=str(event.get("name") or ""), country=_optional(event, "country"),
+                              language=_optional(event, "language"),
+                              channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
+
+
+#: Why ``ctx.callback`` is refused where it is called. ``None``: it works.
+_CALLBACK_ELSEWHERE = ("ctx.callback(…) is asked in an answer to a written message, in @bot.on_due or in "
+                       "@bot.on_callback: not in a tool, a voice call or a step into the Technas AI.")
+
+
 #: Why ``ctx.later`` is refused where it is called. ``None``: it works.
 _LATER_ELSEWHERE = ("ctx.later(…) is called back after an answer to a written message, or in @bot.on_due: not in a "
                     "tool, a voice call or a step into the Technas AI. During a call it is not available for now.")
@@ -952,7 +1141,7 @@ class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
-                 "_technas", "_later", "_later_refused")
+                 "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -975,6 +1164,10 @@ class Context:
         self._state_before = bool(self.state)
         self._later: List[Later] = []
         self._later_refused: Optional[str] = _LATER_ELSEWHERE
+        #: The return addresses Technas prepared for this run (``None``: it prepared none), and those asked.
+        self._offers: Optional[List[Dict[str, str]]] = _offers(event)
+        self._callbacks: List[Callback] = []
+        self._callback_refused: Optional[str] = _CALLBACK_ELSEWHERE
 
     @classmethod
     def local(cls, function: str = "local", *, secrets: Optional[Mapping[str, str]] = None, timeout: float = 3.0,
@@ -983,7 +1176,8 @@ class Context:
         """A context for a test on your machine: no key, no network."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
                                     deadline=time.time() + timeout, log=lambda *parts: None)
-        event: Dict[str, Any] = {"state": dict(state or {}), "timezone": timezone}
+        # Two return addresses on example.com, as Technas prepares them: ctx.callback works in a test.
+        event: Dict[str, Any] = {"state": dict(state or {}), "timezone": timezone, "callbacks": _local_callbacks()}
         if now is not None:
             event["now"] = now
         return cls(raw, event, sdk=sdk, technas=technas)
@@ -1054,7 +1248,7 @@ class Context:
 
         Played once at most: when the code fails at that moment, the reminder is not played again. Nothing is
         sent while WhatsApp's 24 hours are over or your team has the conversation (``due.can_reply``); the
-        memory is kept. Technas keeps this feature switched off for now: until it opens, the request is ignored.
+        memory is kept.
         """
         if self._later_refused:
             raise BotError(self._later_refused)
@@ -1067,12 +1261,60 @@ class Context:
         self._later.append(asked)
         return asked
 
+    def callback(self, expires: Union[timedelta, int, float] = timedelta(hours=1), data: Any = None) -> Callback:
+        """A return address for a server of yours that knows how to call back when its work is done. Returns a ``Callback``.
+
+            job = ctx.callback(expires=timedelta(hours=1), data={"job": "a1"})
+            start_the_job(callback_url=job.url, callback_token=job.token)     # your server keeps both
+            return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.")
+
+        Your server then sends ``POST job.url`` with the header ``Authorization: Bearer <job.token>`` and a JSON
+        body (16 KB at most), once. Technas answers it 202, and calls ``@bot.on_callback`` with that body and
+        ``data``. Nobody called before ``expires``: ``@bot.on_callback`` is called once with ``result.expired``.
+
+        ``expires``: a ``timedelta`` or a number of seconds, whole, from 30 seconds to 24 hours. ``data``: what
+        ``result.data`` gives back, 4,096 bytes of JSON at most (a dataclass of yours is unfolded, as in
+        ``ToolResult``). 2 calls per answer. Works in a handler of written messages, in ``@bot.on_due`` and in
+        ``@bot.on_callback``, once the bot has ``@bot.on_callback``. A mistake raises HERE, not when the answer
+        leaves. Your server cannot call back? Use ``ctx.later`` and ask it yourself. Technas keeps this feature
+        switched off for now: until it opens, ``technas deploy`` refuses a bot with ``@bot.on_callback``.
+        """
+        if self._callback_refused:
+            raise BotError(self._callback_refused)
+        seconds = _callback_seconds(expires)
+        plain = _callback_data(data)
+        if len(self._callbacks) >= MAX_CALLBACK_PER_REPLY:
+            raise BotError(f"ctx.callback(…) is called {MAX_CALLBACK_PER_REPLY} times at most in one answer: one "
+                           "address per server that does a job, e.g. data={\"jobs\": [\"a1\", \"b2\"]}.")
+        if self._offers is None:
+            raise BotError("ctx.callback(…): this run carries no return address. Technas prepares them for a bot that "
+                           "has @bot.on_callback, once the feature is open: it is switched off for now.")
+        if len(self._callbacks) >= len(self._offers):
+            raise BotError("ctx.callback(…): Technas could not prepare a return address for this run (it happens "
+                           "rarely). Catch BotError to tell the person, or ask ctx.later(…) to look again yourself.")
+        offer = self._offers[len(self._callbacks)]
+        asked = Callback(url=offer["url"], token=offer["token"], expires=timedelta(seconds=seconds), data=plain,
+                         id=offer["id"])
+        self._callbacks.append(asked)
+        return asked
+
     def log(self, *parts: Any) -> None:
-        """Write a line that ``technas logs`` shows. Never log a secret or a full message."""
+        """Write a line that ``technas logs`` shows. Never log a secret or a full message.
+
+        The token of a return address (``ctx.callback``) is written ``***``."""
+        tokens = [offer["token"] for offer in self._offers or ()]
+        if tokens:
+            parts = tuple(self._masked(str(part), tokens) for part in parts)
         self._lines.append(" ".join(str(part) for part in parts))
         log = getattr(self._raw, "log", None)
         if callable(log):
             log(*parts)
+
+    @staticmethod
+    def _masked(text: str, tokens: List[str]) -> str:
+        for token in tokens:
+            text = text.replace(token, "***")
+        return text
 
     @property
     def lines(self) -> Tuple[str, ...]:
@@ -1862,6 +2104,8 @@ class Turn:
     wire: Dict[str, Any] = field(default_factory=dict)
     #: The reminders the handler asked with ``ctx.later``, in order: play one with ``bot.test_due(later.data)``.
     later: Tuple[Later, ...] = ()
+    #: The return addresses the handler asked with ``ctx.callback``: play one with ``bot.test_callback(…, data=….data)``.
+    callbacks: Tuple[Callback, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1880,6 +2124,28 @@ class DueTurn:
     wire: Dict[str, Any] = field(default_factory=dict)
     #: The reminders asked again with ``ctx.later``: play the next one with ``bot.test_due(…, attempt=2)``.
     later: Tuple[Later, ...] = ()
+    #: The return addresses asked with ``ctx.callback``.
+    callbacks: Tuple[Callback, ...] = ()
+
+
+@dataclass(frozen=True)
+class CallbackTurn:
+    """What ``bot.test_callback`` returns: one return address called (or expired), played as Technas would."""
+
+    #: What the bot returned, or ``None`` when it said nothing.
+    reply: Optional[Reply] = None
+    #: True when the person would receive it: a reply, and ``result.can_reply``.
+    sent: bool = False
+    #: The memory of the conversation afterwards: kept even when nothing is sent.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged (the token of a return address is written ``***``).
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+    #: The reminders asked with ``ctx.later``.
+    later: Tuple[Later, ...] = ()
+    #: The return addresses asked again with ``ctx.callback``.
+    callbacks: Tuple[Callback, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -3107,6 +3373,7 @@ class Bot:
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._on_due: Optional[Tuple[_Handler, bool]] = None
+        self._on_callback: Optional[Tuple[_Handler, bool]] = None
         self._tools: Dict[str, Tool] = {}
         self._hooks: Dict[str, Tuple[_Handler, bool]] = {}
         self._instructions: Optional[str] = None
@@ -3366,12 +3633,40 @@ class Bot:
         the result there and give it at the next message. A reminder is played once at most: when this
         code fails, it is not played again and nothing is sent. Needs ``@bot.on_message`` (or
         ``@bot.on_media``, ``@bot.on_choice``): a reminder follows a written conversation. Not during a voice
-        call, for now. Technas keeps this feature switched off for now: it opens later.
+        call, for now.
         """
         if self._on_due is not None:
             raise BotError(f"A bot has ONE @bot.on_due (already `{self._on_due[0].__name__}`): branch inside it on "
                            "due.data, e.g. due.data[\"kind\"].")
         self._on_due = self._handler(function, "@bot.on_due (without parentheses)", "due: Due, ctx: Context) -> Optional[Reply]")
+        return function
+
+    def on_callback(self, function: F) -> F:
+        """Decorator: a return address asked with ``ctx.callback(…)`` was called by your server, or expired.
+
+            @bot.on_message
+            def answer(message: Message, ctx: Context) -> Reply:
+                job = ctx.callback(expires=timedelta(hours=1), data={"doc": "a1"})
+                ask_the_partner(job.url, job.token)                 # their server calls job.url when it is done
+                return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.")
+
+            @bot.on_callback
+            def document_ready(result: CallbackResult, ctx: Context) -> Optional[Reply]:
+                if result.expired:                                  # nobody called in time
+                    return Reply.text("Cela n'a pas abouti. Réessayez plus tard.")
+                return Reply.text(f"C'est prêt : {result.body['link']}")
+
+        It answers like ``@bot.on_due``: a ``Reply`` (or a ``str``), or ``None`` to send nothing; it may call
+        ``ctx.later`` and ``ctx.callback`` again. ``ctx.state`` is kept even when ``result.can_reply`` is False:
+        keep the result there and give it at the next message. Called once per address: when this code fails,
+        it is not called again and nothing is sent. Needs ``@bot.on_message`` (or ``@bot.on_media``,
+        ``@bot.on_choice``). Technas keeps this feature switched off for now: it opens later.
+        """
+        if self._on_callback is not None:
+            raise BotError(f"A bot has ONE @bot.on_callback (already `{self._on_callback[0].__name__}`): branch inside "
+                           "it on result.data, e.g. result.data[\"kind\"].")
+        self._on_callback = self._handler(function, "@bot.on_callback (without parentheses)",
+                                          "result: CallbackResult, ctx: Context) -> Optional[Reply]")
         return function
 
     def on_choice(self, *ids: str) -> Callable[[F], F]:
@@ -3429,6 +3724,12 @@ class Bot:
                                "reminder follows a conversation, asked with ctx.later(…) in @bot.on_message. Add "
                                "@bot.on_message above a function.")
             events.append(_EVENT_DUE)
+        if self._on_callback is not None:
+            if not hears:
+                raise BotError(f"The bot {self._name!r} has @bot.on_callback and nothing that answers a written message: "
+                               "a return address follows a conversation, asked with ctx.callback(…) in "
+                               "@bot.on_message. Add @bot.on_message above a function.")
+            events.append(_EVENT_CALLBACK)
         by_ai = self._calls is Calls.AI
         if by_ai and not self._tools and not self._instructions:
             raise BotError(f"The bot {self._name!r} has calls=Calls.AI and neither a tool nor instructions: our AI would "
@@ -3489,6 +3790,8 @@ class Bot:
             return self._after_call(CallEnd.from_event(event), context).wire
         if kind == _EVENT_DUE:
             return self._due(Due.from_event(event), context).wire
+        if kind == _EVENT_CALLBACK:
+            return self._returned(CallbackResult.from_event(event), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
             return self._hooked(kind, Message.from_event(event), context).wire
         if kind == _AI_AFTER:
@@ -3496,7 +3799,8 @@ class Bot:
         if kind == _AI_TOOL:
             return self._guarded(ToolCall.from_event(event), context).wire
         raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
-                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}. Update the technas package if Technas added an event.")
+                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}. Update the technas package if Technas "
+                       "added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:
         chosen = self._on_choice.get(message.choice) if message.choice else None
@@ -3510,12 +3814,14 @@ class Bot:
             raise BotError(f"The bot {self._name!r} received a message and has no @bot.on_message: add one.")
         function, takes_context = handler
         context._later_refused = self._later_refused()
+        context._callback_refused = self._callback_refused()
         reply = Reply.of(_settle(function(message, context) if takes_context else function(message)))
         wire = self._with_later(reply.to_wire(), context)
         send, state = context._state_to_wire()
         if send:
             wire["etat"] = state
-        return Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later))
+        return Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later),
+                    tuple(context._callbacks))
 
     def _later_refused(self) -> Optional[str]:
         """Why ``ctx.later`` cannot work in a handler of messages of this bot, or ``None``."""
@@ -3524,11 +3830,20 @@ class Bot:
                     "@bot.on_due above a function that receives a Due.")
         return None
 
+    def _callback_refused(self) -> Optional[str]:
+        """Why ``ctx.callback`` cannot work in a handler of this bot, or ``None``."""
+        if self._on_callback is None:
+            return (f"ctx.callback(…) calls this bot back in @bot.on_callback, and the bot {self._name!r} has none: "
+                    "add @bot.on_callback above a function that receives a CallbackResult.")
+        return None
+
     @staticmethod
     def _with_later(wire: Dict[str, Any], context: Context) -> Dict[str, Any]:
-        """The answer with the reminders the handler asked (``plus_tard``), when it asked some."""
+        """The answer with the reminders (``plus_tard``) and the return addresses (``retours``) the handler asked."""
         if context._later:
             wire["plus_tard"] = [asked.to_wire() for asked in context._later]
+        if context._callbacks:
+            wire["retours"] = [asked.to_wire() for asked in context._callbacks]
         return wire
 
     def _due(self, due: Due, context: Context) -> DueTurn:
@@ -3536,10 +3851,24 @@ class Bot:
             raise BotError(f"The bot {self._name!r} received {_EVENT_DUE} and has no @bot.on_due: add one.")
         function, takes_context = self._on_due
         context._later_refused = None
+        context._callback_refused = self._callback_refused()
         value = _settle(function(due, context) if takes_context else function(due))
         reply = None if value is None else Reply.of(value)
         wire, state = self._closed(self._with_later({"actions": []} if reply is None else reply.to_wire(), context), context)
-        return DueTurn(reply, reply is not None and due.can_reply, state, context.lines, wire, tuple(context._later))
+        return DueTurn(reply, reply is not None and due.can_reply, state, context.lines, wire, tuple(context._later),
+                       tuple(context._callbacks))
+
+    def _returned(self, result: CallbackResult, context: Context) -> CallbackTurn:
+        if self._on_callback is None:
+            raise BotError(f"The bot {self._name!r} received {_EVENT_CALLBACK} and has no @bot.on_callback: add one.")
+        function, takes_context = self._on_callback
+        context._later_refused = self._later_refused()
+        context._callback_refused = None
+        value = _settle(function(result, context) if takes_context else function(result))
+        reply = None if value is None else Reply.of(value)
+        wire, state = self._closed(self._with_later({"actions": []} if reply is None else reply.to_wire(), context), context)
+        return CallbackTurn(reply, reply is not None and result.can_reply, state, context.lines, wire,
+                            tuple(context._later), tuple(context._callbacks))
 
     def _play(self, event: str, subject: Any, context: Context) -> Any:
         handler = self._hooks.get(event)
@@ -3714,6 +4043,53 @@ class Bot:
                       origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                       language=self._language)
         return self._due(subject, self._local(state, secrets, now, technas))
+
+    def test_callback(self, body: Any = None, *, data: Any = None, expired: bool = False, attempt: int = 1,
+                      can_reply: bool = True, blocked: Union[Blocked, str, None] = None,
+                      state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
+                      country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
+                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                      task: str = "essai") -> CallbackTurn:
+        """Play a return address called by your server (or expired), here, without a server. Returns a ``CallbackTurn``.
+
+            turn = bot.test_message("document")                              # the handler asks ctx.callback(…)
+            job = turn.callbacks[0]                                           # job.url, job.token, job.data
+            done = bot.test_callback({"link": "https://example.com/d.pdf"}, data=job.data, state=turn.state)
+            assert done.sent and "d.pdf" in done.reply.texts[0]
+            late = bot.test_callback(data=job.data, expired=True)            # nobody called in time
+            kept = bot.test_callback({"link": "…"}, data=job.data, can_reply=False)   # 24 hours over: nothing sent
+
+        ``body``: what your server sends, plain JSON of 16 KB at most (``None`` for an empty body). ``data``:
+        what ``ctx.callback(data=…)`` gave. ``expired=True`` plays an address nobody called: no ``body``.
+        ``can_reply=False`` plays it as WhatsApp's 24 hours over (``blocked``: ``Blocked.WINDOW_CLOSED`` by default,
+        or ``Blocked.HANDED_OVER``): the handler runs, nothing is sent, ``.state`` is kept.
+        """
+        if not isinstance(expired, bool):
+            raise BotError(f"expired is True or False (got {expired!r}).")
+        if expired and body is not None:
+            raise BotError("expired=True plays an address nobody called: it has no body. Give body=None.")
+        sent = _callback_body(body)
+        plain = _callback_data(data, "test_callback(data=…)")
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= MAX_LATER_CHAIN:
+            raise BotError(f"attempt={attempt!r}: a return address is the 1st to the {MAX_LATER_CHAIN}th of its chain.")
+        given = _plain(blocked)
+        if given is not None and given not in {member.value for member in Blocked}:
+            raise BotError(f"blocked={blocked!r}: Blocked.WINDOW_CLOSED, Blocked.HANDED_OVER, or None.")
+        if not isinstance(can_reply, bool):
+            raise BotError(f"can_reply is True or False (got {can_reply!r}).")
+        if given is not None and can_reply:
+            can_reply = False                    # an address that is blocked cannot reply: blocked says why
+        if not can_reply and given is None:
+            given = Blocked.WINDOW_CLOSED.value
+        quoted = None if origin is None else _quote_id(origin)
+        moment = datetime.fromtimestamp(now if now is not None else time.time(), _utc_holder.utc)
+        subject = CallbackResult(data=plain, body=sent, expired=expired, expires=moment, received=None if expired else moment,
+                                 attempt=attempt, task=task, can_reply=can_reply,
+                                 blocked=Blocked(given) if given is not None else None,
+                                 reply_window=timedelta(seconds=24 * 3600 - 15 * 60) if can_reply else timedelta(0),
+                                 origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
+                                 language=self._language)
+        return self._returned(subject, self._local(state, secrets, now, technas))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
                   secrets: Optional[Mapping[str, str]] = None, technas: Any = None, **named: Any) -> ToolResult:

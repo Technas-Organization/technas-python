@@ -390,6 +390,8 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         return says(style, who, text) + says(style, AI, f"does not know ({event.get('reason') or 'unknown'})")
     if kind == "task.due":
         return [due(style, event)]
+    if kind == "task.callback":
+        return [returned(style, event)]
     picked = f"[ {event['choice']} ]" if event.get("choice") is not None else ""
     carried = sent(style, event)
     written = f"{text}  {picked}" if text and picked else text or picked
@@ -405,6 +407,38 @@ def due(style: Style, event: Mapping[str, Any]) -> str:
     return style.state(style.bold("Reminder"), f"attempt {event.get('attempt') or 1}",
                        _short(json.dumps(event.get("data"), ensure_ascii=False, separators=(",", ":")), 60),
                        None if can_reply else style.yellow(f"nothing is sent ({blocked or 'window_closed'})"))
+
+
+def returned(style: Style, event: Mapping[str, Any]) -> str:
+    """``Callback · {"link":"…"} · data {"job":"a1"}``: a return address asked with ctx.callback, called by a
+    server, or ``Callback · expired``. Says when nothing it returns can leave."""
+    blocked = event.get("blocked")
+    can_reply = event.get("can_reply", True) is not False and not blocked
+    written = lambda value: _short(json.dumps(value, ensure_ascii=False, separators=(",", ":")), 60)
+    return style.state(style.bold("Callback"), style.yellow("expired: nobody called") if event.get("expired") is True
+                       else written(event.get("body")), f"data {written(event.get('data'))}",
+                       f"attempt {event.get('attempt')}" if (event.get("attempt") or 1) > 1 else None,
+                       None if can_reply else style.yellow(f"nothing is sent ({blocked or 'window_closed'})"))
+
+
+def callbacks(response: Any) -> List[Tuple[int, Any]]:
+    """The return addresses an answer claims (``retours``): (seconds before they expire, data), in order."""
+    asked = response.get("retours") if isinstance(response, dict) else None
+    return [(int(one.get("expire_s") or 0), one.get("data")) for one in asked if isinstance(one, dict)] \
+        if isinstance(asked, list) else []
+
+
+def asked_callbacks(style: Style, response: Any, command: Optional[str] = None, attempt: int = 1) -> List[str]:
+    """One dim line per return address an answer claims: ``callback waits 1 h · {"job":"a1"}``, and how to play
+    its call here (and its expiry)."""
+    lines = []
+    for seconds, data in callbacks(response):
+        written = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        again = f" --attempt {attempt}" if attempt > 1 else ""
+        play = (f" (play it: {command} --callback '{{\"ok\":true}}' --data '{written}'{again}, "
+                f"or --callback --expired --data '{written}'{again})") if command else ""
+        lines.append(style.dim(style.state(f"callback waits {span_seconds(seconds)}", _short(written, 60)) + play))
+    return lines
 
 
 def later(response: Any) -> List[Tuple[int, Any]]:
@@ -558,7 +592,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
         else:
             return raw
         return kept()
-    if kind == "task.due":
+    if kind in ("task.due", "task.callback"):
         actions = response.get("actions", [])
         if not isinstance(actions, list) or not messages(actions):
             return raw

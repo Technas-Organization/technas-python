@@ -266,7 +266,7 @@ def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_fo
     assert '                                  a voice call: --call-start, --call-speech "TEXT", --call-keys 1234 [--keys-end timeout],' in lines
     assert '                                  --call-end [--reason silence]' in lines
     assert '                                  around the AI: --before-reply "TEXT", --tool-call NAME --arg KEY=VALUE,' in lines
-    assert "                                  --media https://… for a file, and the same --reply-to, --location, --call-*, --due and AI options as run)" in lines
+    assert "                                  --media https://… for a file, and the same --reply-to, --location, --call-*, --due, --callback and AI" in lines
     # 0.8.0: a file, a quote and a place, with what to write.
     assert '                                  a file, a quote, a place: --media FILE [--message "CAPTION"], --reply-to ID, --location LAT,LON' in lines
     assert "  chat [directory]                talk to the bot here, live: write, pick a button, send a file (/media FILE)," in lines
@@ -436,7 +436,9 @@ def test_chat_is_a_conversation_typed_with_buttons_picked_at_the_keyboard_and_a_
     assert (code, err, seen) == (0, "", [])
     assert plain.startswith(f"Technas chat · {NAME} · on this machine, nothing is sent\n"
                             "Write a message and press enter. /media FILE sends a file, /reset forgets the memory, Ctrl-C leaves.\n"
-                            "A reminder (ctx.later) plays after its delay; /due plays it now.\n\n")
+                            "A reminder (ctx.later) plays after its delay; /due plays it now.\n"
+                            "A return address (ctx.callback) is on example.com: /callback BODY_JSON plays the call of your "
+                            "server, /callback alone its expiry.\n\n")
     for said in ("Bot › Quel est le numéro de la commande à livrer ?", "  │ memory · step=waiting_number",
                  "Bot › On vous livre la commande 42 ?", "      [ Oui, livrez-moi ]  [ Non merci ]",
                  "Awa › [▸Oui, livrez-moi ]  [ Non merci ]  (arrows, enter; or write)", "Awa › [ Oui, livrez-moi ]",
@@ -606,7 +608,7 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
         assert said in out, said
     assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
     data = json.loads(_run(["guide", "--json"])[1])
-    assert list(data["writing"]) == ["name", "timeout", "constants", "objects", "messages", "media", "quote", "handoff", "later", "channel", "files", "terminal"]
+    assert list(data["writing"]) == ["name", "timeout", "constants", "objects", "messages", "media", "quote", "handoff", "later", "callback", "channel", "files", "terminal"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

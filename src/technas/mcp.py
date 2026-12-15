@@ -50,7 +50,11 @@ _PLAY: Dict[str, Any] = {
     "due": {"description": "A reminder asked with ctx.later is due (@bot.on_due): its data, any JSON value, e.g. "
                            "{\"job\": \"a1\"} (null for none)"},
     "attempt": {"type": "integer", "minimum": 1, "maximum": 10,
-                "description": "With due: its place in the chain, 1 (default) to 10"},
+                "description": "With due or callback: its place in the chain, 1 (default) to 10"},
+    "callback": {"description": "A return address asked with ctx.callback was called (@bot.on_callback): the body the "
+                                "server sent, any JSON value, e.g. {\"ok\": true} (null for an empty body); its data in "
+                                "`data`"},
+    "expired": {"type": "boolean", "description": "With callback (null): nobody called the address in time"},
     "reason": {"type": "string", "description": "With call_end: hangup, silence, bot, handoff, limit or error. "
                                                 "With unknown: unknown, unavailable, no_credits or off"},
     "before_reply": {"type": "string", "description": "A message is about to reach the Technas AI (@bot.before_reply). No model is called"},
@@ -66,7 +70,8 @@ _PLAY: Dict[str, Any] = {
     "put": {"type": "string", "description": "For a web app: a visitor sends PUT on this path, with `data` as the body"},
     "patch": {"type": "string", "description": "For a web app: a visitor sends PATCH on this path, with `data` as the body"},
     "delete": {"type": "string", "description": "For a web app: a visitor sends DELETE on this path"},
-    "data": {"description": "With post, put or patch: the body of the request, a JSON object or a list"},
+    "data": {"description": "With post, put or patch: the body of the request, a JSON object or a list. With "
+                            "callback: what ctx.callback(data=…) gave"},
     "origin": {"type": "string", "description": "With a request of a web app: the site whose page asks, as a browser "
                                                 "sends it, e.g. https://example.com"},
 }
@@ -109,6 +114,12 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
             argv.append(f"--{key.replace('_', '-')}")
     if "due" in arguments:
         argv.append("--due=" + json.dumps(arguments["due"], ensure_ascii=False))
+    if "callback" in arguments:
+        argv.append("--callback=" + json.dumps(arguments["callback"], ensure_ascii=False))
+    if arguments.get("expired") is not None and not isinstance(arguments["expired"], bool):
+        raise _Refused("`expired` is true or false.")
+    if arguments.get("expired"):
+        argv.append("--expired")
     if arguments.get("attempt") is not None:
         argv.append(f"--attempt={_whole(arguments, 'attempt')}")
     if arguments.get("data") is not None:
@@ -185,7 +196,8 @@ TOOLS: List[Tool] = [
          "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`) or `call_end`; "
          "for a step into the "
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder asked "
-         "with ctx.later, `due` (its data) with `attempt`. No call is placed and "
+         "with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) "
+         "with `data`, or `expired`. No call is placed and "
          "no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` "
          "is given. Secrets are not taken here: a bot that reads one is run by the person, with "
          "`technas run <folder> --secret KEY=test-value`. For a web app (technas.web): one request, with `get`, or "
@@ -215,7 +227,8 @@ TOOLS: List[Tool] = [
          "`message` and/or `choice`, or `tool` with `arguments`; for a file a person sends, `media` (an https:// "
          "address); for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`) or "
          "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
-         "`unknown`; for a reminder asked with ctx.later, `due` (its data) with `attempt`. No call is placed and no "
+         "`unknown`; for a reminder asked with ctx.later, `due` (its data) with `attempt`; for a return address of "
+         "ctx.callback, `callback` (the body) with `data`, or `expired`. No call is placed and no "
          "model is called. For a web app (technas.web): one request, with `get`, "
          "or `post`, `put` or `patch` with `data`, or `delete`.",
          {"name": _NAME, **_PLAY}, lambda a: ["invoke", _word(a, "name") or ""] + _play(a), required=("name",)),

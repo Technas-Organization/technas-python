@@ -269,10 +269,10 @@ def test_a_bot_without_on_due_cannot_play_a_reminder(tmp_path):
         run_local(root, due_event({"job": "a1"}))
 
 
-def test_check_says_the_bot_is_called_back_and_that_technas_keeps_it_off(tmp_path):
+def test_check_says_the_bot_is_called_back_and_that_technas_has_opened_it(tmp_path):
     code, out, _, _ = _run(["check", str(_folder(tmp_path))])
     assert code == 0 and "task.due" in out
-    assert "your code is called back after ctx.later (on_due), once at most; switched off at Technas for now" in out
+    assert "your code is called back after ctx.later (on_due), once at most" in out and "switched off" not in out
 
 
 def test_invoke_sends_the_reminder_to_the_version_in_service():
@@ -318,8 +318,9 @@ def test_the_help_and_the_mcp_server_know_the_reminder(tmp_path):
 def test_the_guide_tells_the_reminder_as_it_is():
     said = _guide.WRITING["later"]
     for part in ("ctx.later(after=timedelta(minutes=5)", "@bot.on_due", "ONCE at most", "can_reply", "ctx.state is kept",
-                 "not available during a voice call for now", "switched off", "bot.test_due("):
+                 "not available during a voice call for now", "Prefer ctx.callback", "bot.test_due("):
         assert part in said, part
+    assert "switched off" not in said
     events = {event["event"]["type"]: event for event in _guide.WIRE["events"]}
     assert events["task.due"]["answer"]["plus_tard"] == [{"dans_s": 60, "data": {"job": "a1"}}]
     assert "task.due" in _guide.WIRE["manifest"]["evenements"]
