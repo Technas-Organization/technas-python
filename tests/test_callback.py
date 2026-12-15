@@ -1,6 +1,6 @@
 """0.13.0: a server that knows how to call back. ``ctx.callback(expires=…, data=…)`` gives a ``Callback`` (``.url``,
 ``.token``) to hand to that server; it sends ``POST url`` with ``Authorization: Bearer token`` and a JSON body, and
-Technas calls ``@bot.on_callback`` with a ``CallbackResult``. Technas keeps the feature switched off for now. No test
+Technas calls ``@bot.on_callback`` with a ``CallbackResult``. Open at Technas, during a call too. No test
 here reaches a real network: the service is a stand-in."""
 
 from __future__ import annotations
@@ -170,9 +170,8 @@ def test_callback_without_on_callback_and_where_it_does_not_belong():
     bot.on_callback(lambda result: None)
     bot.on_call_speech(lambda turn, ctx: (ctx.callback(), "Oui")[1])
     bot.before_reply(lambda message, ctx: ctx.callback())
-    with pytest.raises(BotError, match="not in a tool, a voice call or a step into the Technas AI"):
-        bot.test_call_speech("bonjour")
-    with pytest.raises(BotError, match="not in a tool, a voice call or a step into the Technas AI"):
+    assert len(bot.test_call_speech("bonjour").callbacks) == 1       # a turn of a call may ask one
+    with pytest.raises(BotError, match="not in a tool, at the end of a call or in a step into the Technas AI"):
         bot.test_before_reply("bonjour")
 
 
@@ -308,11 +307,11 @@ def test_a_bot_without_on_callback_cannot_play_one(tmp_path):
         run_local(root, callback_event({"ok": True}))
 
 
-def test_check_says_the_server_calls_back_and_that_technas_keeps_it_off(tmp_path):
+def test_check_says_the_server_calls_back_with_nothing_switched_off(tmp_path):
     code, out, _, _ = _run(["check", str(_folder(tmp_path))])
     assert code == 0 and "task.callback" in out
-    assert ("a server of yours calls the address of ctx.callback once, or it expires (on_callback); switched off at "
-            "Technas for now: deploy refuses it until it opens") in out
+    assert "a server of yours calls the address of ctx.callback once, or it expires (on_callback)\n" in out
+    assert "switched off" not in out
 
 
 def test_invoke_sends_the_callback_to_the_version_in_service():
@@ -358,8 +357,9 @@ def test_the_guide_tells_the_callback_as_it_is():
     said = _guide.WRITING["callback"]
     for part in ("ctx.callback(expires=timedelta(hours=1)", "@bot.on_callback", "Authorization: Bearer", "16 KB",
                  "202", "401", "404", "413", "429", "ONE call", "result.expired", "never show the token",
-                 "Choose ctx.later when your server cannot call back", "switched off", "bot.test_callback("):
+                 "Choose ctx.later when your server cannot call back", "result.on_call", "bot.test_callback("):
         assert part in said, part
+    assert "switched off" not in said and "witched off" not in json.dumps(_guide.WIRE)
     events = {event["event"]["type"]: event for event in _guide.WIRE["events"]}
     assert events["task.callback"]["answer"]["retours"] == [{"id": "3f9c…", "expire_s": 3600, "data": {"job": "a1"}}]
     assert "task.callback" in _guide.WIRE["manifest"]["evenements"]
@@ -374,8 +374,9 @@ def test_the_complete_model_shows_a_partner_that_calls_back():
                   "job = ctx.callback(expires=timedelta(hours=1)", "if result.expired or not link:",
                   "if not result.can_reply:", "ctx.state[Kept.DOCUMENT] = link", "Choose ctx.later (above)",
                   "Choose ctx.callback", "\"callback_token\": job.token", "https://api.example.com/documents",
-                  "technas run . --message \"document\"", "remove document_ready"):
+                  "technas run . --message \"document\"", "result.on_call", "DOCUMENT_NAME"):
         assert shown in model, shown
+    assert "switched off for now" not in model and "remove document_ready" not in model
     assert "remove report_due" not in model
     tests = _templates.PYTHON_TEST
     for shown in ("bot.test_callback(", "expired=True", "can_reply=False", "started.callbacks[0]"):

@@ -89,7 +89,7 @@ WEB_EVENT = "web.request"
 #: A reminder asked with ``ctx.later(…)``: what a bot with ``@bot.on_due`` receives.
 DUE_EVENT = "task.due"
 #: A return address asked with ``ctx.callback(…)`` was called, or expired: what a bot with ``@bot.on_callback``
-#: receives. Technas keeps it switched off for now: until it opens, a manifest that lists it is refused at deploy.
+#: receives.
 CALLBACK_EVENT = "task.callback"
 EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT)
 #: The methods a route of a web app answers.
@@ -1237,12 +1237,14 @@ def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "termi
 
 
 def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1, name: str = "Test",
-              state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+              state: Optional[Mapping[str, Any]] = None, channel: str = "whatsapp") -> Dict[str, Any]:
     """A ``task.due`` event to give to ``invoke``: a reminder asked with ``ctx.later(…, data=data)`` is due (``@bot.on_due``).
 
     ``data``: what ``ctx.later`` gave, plain JSON, 4,096 bytes at most. ``attempt``: its place in the chain, 1 to 10.
     Technas plays it as a try (``task: "essai"``, ``can_reply: true``): nothing is sent and a reminder it asks
     again is not kept. To play ``can_reply`` false, write ``bot.test_due(…, can_reply=False)``.
+    ``channel="call"``: the person is still on the call that asked it (``run_local`` only: a try at Technas is
+    always written).
     """
     try:
         size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
@@ -1253,11 +1255,20 @@ def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1
         raise FunctionsError("invalid_request", f"data weighs {size:,} bytes as JSON, 4,096 at most")
     if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 10:
         raise FunctionsError("invalid_request", f"attempt is a whole number from 1 to 10 (got {attempt!r})")
-    return _with_state({"type": DUE_EVENT, "data": data, "attempt": attempt, "from": sender, "name": name}, state)
+    return _with_state({"type": DUE_EVENT, "data": data, "attempt": attempt, "from": sender, "name": name,
+                        **_on_channel(channel)}, state)
+
+
+def _on_channel(channel: str) -> Dict[str, Any]:
+    """Where a reminder or a return address is played: written (``whatsapp``), or said during the call (``call``)."""
+    if channel not in ("whatsapp", "call"):
+        raise FunctionsError("invalid_request", f"channel is \"whatsapp\" or \"call\" (got {channel!r})")
+    return {"channel": "call", "call": "essai"} if channel == "call" else {}
 
 
 def callback_event(body: Any = None, data: Any = None, sender: str = "22890000000", *, expired: bool = False,
-                   attempt: int = 1, name: str = "Test", state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                   attempt: int = 1, name: str = "Test", state: Optional[Mapping[str, Any]] = None,
+                   channel: str = "whatsapp") -> Dict[str, Any]:
     """A ``task.callback`` event to give to ``invoke``: a return address asked with ``ctx.callback(…, data=data)``
     was called with ``body`` (``@bot.on_callback``), or ``expired=True``: nobody called it in time.
 
@@ -1280,7 +1291,7 @@ def callback_event(body: Any = None, data: Any = None, sender: str = "2289000000
     if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 10:
         raise FunctionsError("invalid_request", f"attempt is a whole number from 1 to 10 (got {attempt!r})")
     return _with_state({"type": CALLBACK_EVENT, "data": data, "body": body, "expired": expired, "attempt": attempt,
-                        "from": sender, "name": name}, state)
+                        "from": sender, "name": name, **_on_channel(channel)}, state)
 
 
 def call_end_event(sender: str = "22890000000", *, reason: str = "hangup", duration: int = 0, turns: int = 0,
@@ -1465,7 +1476,8 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
         played["expires"] = played["expires"] or played["now"]
         if not played["expired"] and played["received"] is None:
             played["received"] = played["now"]
-    if (CALLBACK_EVENT in manifest.get("evenements", []) and played["type"] in ("whatsapp.message", DUE_EVENT, CALLBACK_EVENT)
+    if (CALLBACK_EVENT in manifest.get("evenements", [])
+            and played["type"] in ("whatsapp.message", "call.start", "call.speech", "call.keys", DUE_EVENT, CALLBACK_EVENT)
             and "callbacks" not in played):
         # As Technas prepares them for a bot with @bot.on_callback: two return addresses, here on example.com.
         from .bot import _local_callbacks

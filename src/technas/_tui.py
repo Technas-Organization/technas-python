@@ -406,6 +406,7 @@ def due(style: Style, event: Mapping[str, Any]) -> str:
     can_reply = event.get("can_reply", True) is not False and not blocked
     return style.state(style.bold("Reminder"), f"attempt {event.get('attempt') or 1}",
                        _short(json.dumps(event.get("data"), ensure_ascii=False, separators=(",", ":")), 60),
+                       "on the call" if event.get("channel") == "call" else None,
                        None if can_reply else style.yellow(f"nothing is sent ({blocked or 'window_closed'})"))
 
 
@@ -418,6 +419,7 @@ def returned(style: Style, event: Mapping[str, Any]) -> str:
     return style.state(style.bold("Callback"), style.yellow("expired: nobody called") if event.get("expired") is True
                        else written(event.get("body")), f"data {written(event.get('data'))}",
                        f"attempt {event.get('attempt')}" if (event.get("attempt") or 1) > 1 else None,
+                       "on the call" if event.get("channel") == "call" else None,
                        None if can_reply else style.yellow(f"nothing is sent ({blocked or 'window_closed'})"))
 
 
@@ -428,13 +430,14 @@ def callbacks(response: Any) -> List[Tuple[int, Any]]:
         if isinstance(asked, list) else []
 
 
-def asked_callbacks(style: Style, response: Any, command: Optional[str] = None, attempt: int = 1) -> List[str]:
+def asked_callbacks(style: Style, response: Any, command: Optional[str] = None, attempt: int = 1,
+                    on_call: bool = False) -> List[str]:
     """One dim line per return address an answer claims: ``callback waits 1 h · {"job":"a1"}``, and how to play
-    its call here (and its expiry)."""
+    its call here (and its expiry). ``on_call``: asked during a call, played with ``--channel call``."""
     lines = []
     for seconds, data in callbacks(response):
         written = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        again = f" --attempt {attempt}" if attempt > 1 else ""
+        again = (f" --attempt {attempt}" if attempt > 1 else "") + (" --channel call" if on_call else "")
         play = (f" (play it: {command} --callback '{{\"ok\":true}}' --data '{written}'{again}, "
                 f"or --callback --expired --data '{written}'{again})") if command else ""
         lines.append(style.dim(style.state(f"callback waits {span_seconds(seconds)}", _short(written, 60)) + play))
@@ -448,13 +451,15 @@ def later(response: Any) -> List[Tuple[int, Any]]:
         if isinstance(asked, list) else []
 
 
-def asked_later(style: Style, response: Any, command: Optional[str] = None, attempt: int = 1) -> List[str]:
+def asked_later(style: Style, response: Any, command: Optional[str] = None, attempt: int = 1,
+                on_call: bool = False) -> List[str]:
     """One dim line per reminder an answer asks: ``reminder in 30 s · {"job":"a1"}``, and how to play it here.
-    ``attempt``: the place in the chain of the reminder asked (2 when a reminder asks one)."""
+    ``attempt``: the place in the chain of the reminder asked (2 when a reminder asks one). ``on_call``: asked
+    during a call, played with ``--channel call`` (the person still on the line)."""
     lines = []
     for seconds, data in later(response):
         written = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        again = f" --attempt {attempt}" if attempt > 1 else ""
+        again = (f" --attempt {attempt}" if attempt > 1 else "") + (" --channel call" if on_call else "")
         play = f" (play it: {command} --due '{written}'{again})" if command else ""
         lines.append(style.dim(style.state(f"reminder in {span_seconds(seconds)}", _short(written, 60)) + play))
     return lines
@@ -591,6 +596,16 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             lines.append(f"{style.warning()} {style.state('replaced', _given(response.get('arguments')))}")
         else:
             return raw
+        return kept()
+    if kind in ("task.due", "task.callback") and isinstance(response.get("dire"), str):
+        # Played during the call: the voice says the sentence, the other messages leave by message.
+        lines.extend(says(style, VOICE, response["dire"]))
+        if isinstance(response.get("actions"), list) and not messages(response["actions"]):
+            return raw
+        if response.get("fin") == "raccrocher":
+            lines.append(under + style.yellow("hangs up"))
+        elif response.get("fin") == "humain":
+            lines.extend(handed)
         return kept()
     if kind in ("task.due", "task.callback"):
         actions = response.get("actions", [])

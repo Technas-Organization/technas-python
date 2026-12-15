@@ -131,14 +131,13 @@ def test_later_without_on_due_says_what_to_add():
         _bot().test_message("x")
 
 
-def test_later_works_in_a_message_and_in_on_due_only():
+def test_later_works_in_a_message_a_turn_of_a_call_and_on_due_only():
     bot = _bot()
     bot.on_due(lambda due: None)
     bot.on_call_speech(lambda turn, ctx: (ctx.later(after=30), "Oui")[1])
     bot.before_reply(lambda message, ctx: ctx.later(after=30))
-    with pytest.raises(BotError, match="During a call it is not available for now"):
-        bot.test_call_speech("bonjour")
-    with pytest.raises(BotError, match="not in a tool, a voice call or a step into the Technas AI"):
+    assert [one.after for one in bot.test_call_speech("bonjour").later] == [timedelta(seconds=30)]   # a turn of a call may ask one
+    with pytest.raises(BotError, match="not in a tool, at the end of a call or in a step into the Technas AI"):
         bot.test_before_reply("bonjour")
 
 
@@ -318,7 +317,7 @@ def test_the_help_and_the_mcp_server_know_the_reminder(tmp_path):
 def test_the_guide_tells_the_reminder_as_it_is():
     said = _guide.WRITING["later"]
     for part in ("ctx.later(after=timedelta(minutes=5)", "@bot.on_due", "ONCE at most", "can_reply", "ctx.state is kept",
-                 "not available during a voice call for now", "Prefer ctx.callback", "bot.test_due("):
+                 "During a voice call too", "say it yourself", "Prefer ctx.callback", "bot.test_due("):
         assert part in said, part
     assert "switched off" not in said
     events = {event["event"]["type"]: event for event in _guide.WIRE["events"]}
@@ -333,7 +332,7 @@ def test_the_complete_model_shows_a_long_job_without_sleeping():
     model = _templates.PYTHON_MORE
     for shown in ("@bot.on_due", "def report_due(due: Due, ctx: Context) -> Optional[Reply]:", "ctx.later(after=LOOK_AGAIN, data=report)",
                   "if not due.can_reply:", "ctx.state[Kept.REPORT] = result", "Never wait with time.sleep: a run has 30 seconds at most",
-                  "Technas keeps this switched off for now", "technas run . --message \"bilan\""):
+                  "technas run . --message \"bilan\"", "restez en ligne", "due.on_call"):
         assert shown in model, shown
     assert "sleep(" not in model
     tests = _templates.PYTHON_TEST

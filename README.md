@@ -734,7 +734,8 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
 - **`ctx.later(after, data=None)`**: `after` is a `timedelta` or a number of seconds, whole, from 5
   seconds to 24 hours. `data` is a dict, a list, a text, or a dataclass of yours, unfolded as in
   `ToolResult`: 4,096 bytes of JSON at most. 3 calls per answer. It works in `@bot.on_message`,
-  `@bot.on_media`, `@bot.on_choice` and `@bot.on_due`. A mistake raises at the call, never when the
+  `@bot.on_media`, `@bot.on_choice`, the turns of a call (`@bot.on_call_start`, `@bot.on_call_speech`,
+  `@bot.on_call_keys`), `@bot.on_due` and `@bot.on_callback`. A mistake raises at the call, never when the
   answer leaves; so does `ctx.later` in a bot without `@bot.on_due`.
 - **`@bot.on_due` receives a `Due`**: `.data`, `.attempt` (1 for the reminder a message asked, then 2,
   3… 10 at most in a row), `.task`, `.can_reply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
@@ -747,7 +748,8 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
 - **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
   (`due.can_reply` is `False`, `due.blocked` says which). The bot still runs, and `ctx.state` is kept:
   keep the result there and give it at the next message.
-- **Not during a voice call, for now**: `ctx.later` raises in a call handler, a tool or a step into the AI.
+- **During a voice call too**: see [Keep the caller on the line](#keep-the-caller-on-the-line). Not in
+  a tool, `@bot.on_call_end` or a step into the AI.
 - 3 reminders wait at the same time per person and 20 per account. Past them, the new one is refused,
   the journal of the bot says so, and the messages of the answer still leave.
 - Never wait with `time.sleep`: one run has 30 seconds at most.
@@ -765,9 +767,7 @@ plays it at once. `technas init --more` shows a long job, with its tests.
 Some servers know how to call back when their work is done (a document written by a partner, a check
 that takes minutes). The bot hands them a return address with `ctx.callback(expires=…, data=…)`,
 answers at once, and `@bot.on_callback` receives the result. Choose `ctx.later` when your server cannot
-call back (the bot goes and looks itself), `ctx.callback` when it can. **Technas keeps this feature
-switched off for now: it opens later.** Until then `technas deploy` refuses a bot that has
-`@bot.on_callback`.
+call back (the bot goes and looks itself), `ctx.callback` when it can.
 
 ```python
 from datetime import timedelta
@@ -817,8 +817,8 @@ Content-Type: application/json
 - **`ctx.callback(expires=timedelta(hours=1), data=None)`** gives a `Callback`: `.url` (it holds no
   secret), `.token`, `.expires`, `.data`. `expires` is a `timedelta` or whole seconds, from 30 seconds to
   24 hours; `data` is 4,096 bytes of JSON at most, given back in `result.data`. 2 calls per answer. It
-  works in `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, `@bot.on_due` and `@bot.on_callback`.
-  A mistake raises at the call; so does `ctx.callback` in a bot without `@bot.on_callback`.
+  works in `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, the turns of a call, `@bot.on_due` and
+  `@bot.on_callback`. A mistake raises at the call; so does `ctx.callback` in a bot without `@bot.on_callback`.
 - **The token is a secret**: put it in a header or a body, never in an address. `repr(job)` never shows
   it, and `ctx.log` writes it `***`.
 - **One call per address.** A second call gets `404`. Nobody called before it expires:
@@ -838,6 +838,52 @@ call (`expired=True`, `can_reply=False`, `state=…`) and gives `.reply`, `.sent
 `.callbacks`. In the terminal: `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`,
 or `--callback --expired` (also on `technas invoke`). In `technas chat`, `/callback BODY_JSON` plays the
 call and `/callback` alone the expiry.
+
+### Keep the caller on the line
+
+A check takes a few seconds at your server, and the person is on the phone. Ask `ctx.later` (or
+`ctx.callback`) in `@bot.on_call_start`, `@bot.on_call_speech` or `@bot.on_call_keys`, and say that you
+are looking: the person waits on the line, and the voice says the result.
+
+```python
+from technas.bot import CallKeys, Context, Due, Reply, Say
+
+
+@bot.on_call_keys
+def keys_typed(entry: CallKeys, ctx: Context) -> Say:
+    ctx.later(after=5, data={"commande": entry.digits})     # call back in 5 s
+    return Say("Je regarde votre commande, restez en ligne.")  # the voice says it: nothing else will
+
+
+@bot.on_due
+def order_checked(due: Due, ctx: Context) -> Reply:
+    state = read_order(due.data["commande"])
+    # The same Reply for both cases. Still on the call (due.on_call): the voice says the text, and the
+    # link leaves by message. The call is over: both are written.
+    return (Reply.text(f"Votre commande {due.data['commande']} est {state}. Je vous envoie le suivi par message.")
+            .link("Suivre ma commande", button="Ouvrir", url=f"https://example.com/c/{due.data['commande']}"))
+```
+
+The exact rule:
+
+- **The call is still going on** when the reminder is due: `due.on_call` is `True`
+  (`due.channel is Channel.CALL`, `due.call_id` is the `id` of the call). The voice SAYS the texts of
+  what you return (600 characters at most, as one sentence); its links, files and choices leave by
+  message, if WhatsApp's 24 hours are open. A hand-off at the end (`Reply.handoff(…)`,
+  `Say(…).handoff()`) ends the call and tells your team; `Say(…).hangup()` hangs up after the sentence.
+  A `Say` works too, with its `.text(…)`, `.link(…)` and files.
+- **The call is over, or the voice cannot say it**: the same answer is written on WhatsApp, if the 24
+  hours are open (the last message of the person, not the call, opens them); else nothing leaves, and
+  `ctx.state` is kept. `due.on_call` is `False`: a `Say` is refused then, return a `Reply`.
+- **Your code is called ONCE**, wherever the answer goes.
+- **Nothing tells the person to wait**: say it yourself in the turn that asks the reminder
+  (`Say("Je regarde, restez en ligne.")`), and keep the delay short (a few seconds).
+- `@bot.on_callback` follows the same rule (`result.on_call`).
+
+Try it: `bot.test_due({"commande": "42"}, channel=Channel.CALL)` gives `.say` (what the voice says) and
+`.reply` (what leaves by message); `bot.test_call_keys("42")` gives `.later`. In the terminal:
+`technas run . --due '{"commande": "42"}' --channel call` (on this machine only: a try at Technas is
+always written).
 
 ### Step into the Technas AI
 

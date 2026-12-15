@@ -275,7 +275,7 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
-           "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2], "
+           "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--channel call], "
            "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired); for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
@@ -283,7 +283,7 @@ _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 _BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
-              "expired")
+              "expired", "channel")
 
 
 def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, Any]]:
@@ -353,6 +353,12 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2")
     if args.expired and kind != "callback":
         raise _Usage("--expired goes with --callback: --callback --expired --data '{\"job\": \"a1\"}'")
+    channel = getattr(args, "channel", None)
+    if channel is not None and kind not in ("due", "callback"):
+        raise _Usage("--channel goes with --due or --callback: --due '{\"job\": \"a1\"}' --channel call")
+    if channel == "call" and hasattr(args, "event"):
+        raise _Usage("--channel call is played on this machine only: technas run . --due '{\"job\": \"a1\"}' "
+                     "--channel call (a try at Technas is written, never on a call)")
     if args.reason is not None:
         reasons = {"call_end": CALL_REASONS, "unknown": UNKNOWN_REASONS}.get(kind)
         if reasons is None:
@@ -389,7 +395,7 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
                          "--due '{\"job\": \"a1\"}' (null for none)") from None
         try:
             return due_event(data, args.sender, attempt=1 if args.attempt is None else args.attempt,
-                             name=args.sender_name, state=state)
+                             name=args.sender_name, state=state, channel=channel or "whatsapp")
         except FunctionsError as error:
             raise _Usage(f"--due: {error.message}") from None
     if kind == "callback":
@@ -402,7 +408,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             raise _Usage("an expired return address has no body: --callback --expired --data '{\"job\": \"a1\"}'")
         try:
             return callback_event(body, data, args.sender, expired=args.expired,
-                                  attempt=1 if args.attempt is None else args.attempt, name=args.sender_name, state=state)
+                                  attempt=1 if args.attempt is None else args.attempt, name=args.sender_name, state=state,
+                                  channel=channel or "whatsapp")
         except FunctionsError as error:
             raise _Usage(f"--callback: {error.message}") from None
     if kind == "before_reply":
@@ -489,11 +496,12 @@ def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run
         # A return address asked with ctx.callback: played here with --callback; during a try, it is not kept.
         following = int(event.get("attempt") or 1) + 1 if event.get("type") in (_DUE_EVENT, _CALLBACK_EVENT) else 1
         command = f"technas run {args.directory}" if where == "local" else None
-        lines += (_tui.asked_later(style, run.response, command, following) if where == "local"
+        on_call = event.get("type") in ("call.start", "call.speech", "call.keys") or event.get("channel") == "call"
+        lines += (_tui.asked_later(style, run.response, command, following, on_call) if where == "local"
                   else [style.dim(line) for line in _tui.asked_later(style, run.response)]
                   + ([style.dim("a reminder asked during a try is not kept: nothing comes back")]
                      if _tui.later(run.response) else []))
-        lines += (_tui.asked_callbacks(style, run.response, command, following) if where == "local"
+        lines += (_tui.asked_callbacks(style, run.response, command, following, on_call) if where == "local"
                   else _tui.asked_callbacks(style, run.response)
                   + ([style.dim("a return address asked during a try is not kept: nothing comes back")]
                      if _tui.callbacks(run.response) else []))
@@ -988,8 +996,7 @@ def _later_row(manifest: Mapping[str, Any], deployed: bool = False) -> List[Tupl
         if _DUE_EVENT in (manifest.get("evenements") or []) else []
     if _CALLBACK_EVENT in (manifest.get("evenements") or []):
         rows.append(("callbacks", "a server of yours calls the address of ctx.callback once, or it expires "
-                                  "(on_callback)" + ("" if deployed else "; switched off at Technas for now: deploy "
-                                                                         "refuses it until it opens")))
+                                  "(on_callback)"))
     return rows
 
 
@@ -1104,7 +1111,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "--call-end [--reason silence]\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
          "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
-         "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2]\n"
+         "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--channel call]\n"
          "a return address of ctx.callback: --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}',\n"
          "or --callback --expired --data '{\"job\": \"a1\"}'\n"
          "a web app: --web [--port 8787] serves it here, one line per request;\n"
@@ -1431,6 +1438,9 @@ def _parser() -> argparse.ArgumentParser:
                               "server sends, as JSON, e.g. --callback '{\"ok\": true}'; its data with --data")
         sub.add_argument("--expired", action="store_true",
                          help="with --callback: nobody called the address in time (no body)")
+        sub.add_argument("--channel", choices=("whatsapp", "call"), default=None,
+                         help="with --due or --callback: whatsapp (written, default) or call (the person is still on "
+                              "the call that asked it: the voice says the answer). call: technas run only")
         sub.add_argument("--reason", metavar="WHY",
                          help=f"with --call-end: {', '.join(CALL_REASONS)} (default hangup); "
                               f"with --unknown: {', '.join(UNKNOWN_REASONS)} (default unknown)")
@@ -1492,6 +1502,7 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
                "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
                "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
+               "technas run my_bot --due '{\"commande\": \"42\"}' --channel call",
                "technas run my_bot --callback '{\"ok\": true}' --data '{\"job\": \"a1\"}'",
                "technas run my_bot --callback --expired --data '{\"job\": \"a1\"}'",
                "technas run my_api --web", "technas run my_api --web --port 8080",

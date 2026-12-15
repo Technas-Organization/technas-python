@@ -160,11 +160,20 @@ WRITING = {
              "are over or your team has the conversation (due.can_reply is False), but ctx.state is kept: keep the "
              f"result there and give it at the next message; {_bot.MAX_LATER_PER_PERSON} reminders wait at the same "
              f"time per person and {_bot.MAX_LATER_PER_ACCOUNT} per account, past them the new one is refused (the "
-             "journal says so, the messages still leave); not available during a voice call for now. Never sleep in "
+             "journal says so, the messages still leave). During a voice call too: ctx.later in @bot.on_call_start, "
+             "@bot.on_call_speech or @bot.on_call_keys keeps the person on the line while your server works. If the "
+             "call is still going on when the reminder is due, due.on_call is True (due.channel is Channel.CALL, "
+             "due.call_id the call): the voice says the texts returned (a Say works too, with .hangup() or "
+             ".handoff()), the links, files and choices leave by message. The call is over, or the voice cannot say "
+             "it: the same answer is written, if WhatsApp's 24 hours are open, else nothing leaves. The code is "
+             "called once either way. The voice does not tell the person to wait: say it yourself, e.g. "
+             "Say(\"Je regarde, restez en ligne.\"). Never sleep in "
              f"the code to wait: one run has {_bot.MAX_TIMEOUT} seconds at most. Your server knows how to call back "
              "when it is done? Prefer ctx.callback. Try it: "
              "bot.test_due({\"job\": \"a1\"}), bot.test_due(…, attempt=2, can_reply=False), technas run my_bot --due "
-             "'{\"job\": \"a1\"}'; in technas chat a reminder plays after its delay, /due plays it now.",
+             "'{\"job\": \"a1\"}' (--channel call: the person still on the call); bot.test_due(…, channel=Channel.CALL) "
+             "gives .say (what the voice says) and .reply (what leaves by message); in technas chat a reminder plays "
+             "after its delay, /due plays it now.",
     "callback": "A long job at a server that knows how to call back when it is done: job = ctx.callback(expires="
                 "timedelta(hours=1), data={\"job\": job_id}) in @bot.on_message (or @bot.on_media, @bot.on_choice, "
                 "@bot.on_due, @bot.on_callback) gives a Callback: job.url and job.token, to hand to that server (in a header "
@@ -182,14 +191,17 @@ WRITING = {
                 "before it expires, @bot.on_callback is called once with result.expired (body None); nothing is sent when "
                 "WhatsApp's 24 hours are over or your team has the conversation, ctx.state is kept; repr(job) and ctx.log "
                 "never show the token (***). Choose ctx.later when your server cannot call back (the bot looks itself), "
-                "ctx.callback when it can. Technas keeps this feature switched off for now: until it opens, technas deploy "
-                "refuses a bot with @bot.on_callback. Try it: bot.test_callback({\"ok\": True}, data=job.data), "
+                "ctx.callback when it can. Asked during a call (@bot.on_call_start, @bot.on_call_speech, "
+                "@bot.on_call_keys), the answer is said while the person is on the line (result.on_call), as for "
+                "ctx.later. Try it: bot.test_callback({\"ok\": True}, data=job.data), "
                 "bot.test_callback(data=…, expired=True), technas run my_bot --callback '{\"ok\": true}' --data "
                 "'{\"job\": \"a1\"}'; in technas chat the address is on example.com, /callback BODY_JSON plays the "
                 "call, /callback alone its expiry.",
     "channel": "message.channel says where a message comes from: Channel.WHATSAPP, the one channel today. When another "
                "channel opens, its messages reach the same @bot.on_message and @bot.on_media, with their own "
-               "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now.",
+               "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now. Channel.CALL is "
+               "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
+               "(result.channel) played while the person is still on the call that asked it.",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
              "way. Python: put a folder next to bot.py and import it (from boutique.livraison import delivery_fees). "
              "Node: import your files with a relative path (import { x } from \"./boutique/livraison.mjs\"). "
@@ -564,8 +576,13 @@ WIRE = {
          "rules": "A reminder asked with plus_tard in the answer to a written message (or to task.due): 1 to 3 "
                   "{dans_s: 5 to 86400, data: any JSON of 4,096 bytes at most}, nothing else. The answer to task.due is "
                   "the one of whatsapp.message, except that actions may be empty: nothing is sent. etat is kept even "
-                  "when can_reply is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is ignored "
-                  "in the answers to call.*, ai.* and connector.tool."},
+                  "when can_reply is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is also read "
+                  "in the answers to call.start, call.speech and call.keys, never in call.end, ai.* and connector.tool. "
+                  "A reminder asked during a call that is still going on comes with channel \"call\" and call (the id "
+                  "of the call): its answer is a turn of the voice, {dire: 600 characters at most, fin: absent, "
+                  "raccrocher or humain (with a dire), actions: written messages that leave by message if the 24 hours "
+                  "are open, etat, citer, plus_tard, retours}. The voice cannot say it, or the call is over: the "
+                  "dire is written, under the same 24 hours."},
         {"event": {"type": "task.callback", "channel": "whatsapp", "task": "3f9c…", "data": {"job": "a1"},
                    "body": {"ok": True}, "expired": False, "expires": 1797003600, "received": 1797001234, "attempt": 1,
                    "scheduled": 1797000000, "can_reply": True, "reply_window_s": 85000,
@@ -574,13 +591,15 @@ WIRE = {
                    **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {},
                     "retours": [{"id": "3f9c…", "expire_s": 3600, "data": {"job": "a1"}}]},
-         "rules": "callbacks: 2 return addresses Technas prepares in whatsapp.message, task.due and task.callback, when "
+         "rules": "callbacks: 2 return addresses Technas prepares in whatsapp.message, call.start, call.speech, "
+                  "call.keys, task.due and task.callback, when "
                   "the manifest lists task.callback. They are worth nothing until the answer claims them in retours: 1 "
                   "or 2 {id: one of the callbacks of THIS event, once each, expire_s: 30 to 86400, data: any JSON of 4,096 "
                   "bytes at most}, nothing else. The server then sends POST url with Authorization: Bearer token and a JSON "
                   "body (16 KB at most). task.callback is the event of task.due without due nor late, with body, expired "
-                  "(true: body and received are null), expires and received. Its answer is the one of task.due. Switched "
-                  "off at Technas for now."},
+                  "(true: body and received are null), expires and received. Its answer is the one of task.due, on "
+                  "the call too (channel \"call\"). The events call.start, call.speech and call.keys also carry "
+                  "callbacks."},
     ],
     "ctx": ["secrets", "log(...)", "deadline", "function", "version"],
 }

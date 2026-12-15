@@ -752,8 +752,9 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
 - **`ctx.later(after, data=None)`** : `after` est un `timedelta` ou un nombre de secondes, entier, de 5
   secondes à 24 heures. `data` est un dict, une liste, un texte, ou une dataclass à vous, dépliée comme
   dans `ToolResult` : 4 096 octets de JSON au plus. 3 appels par réponse. Il marche dans
-  `@bot.on_message`, `@bot.on_media`, `@bot.on_choice` et `@bot.on_due`. Une erreur lève à l'appel,
-  jamais au départ de la réponse ; de même `ctx.later` dans un bot sans `@bot.on_due`.
+  `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, les tours d'un appel (`@bot.on_call_start`,
+  `@bot.on_call_speech`, `@bot.on_call_keys`), `@bot.on_due` et `@bot.on_callback`. Une erreur lève à
+  l'appel, jamais au départ de la réponse ; de même `ctx.later` dans un bot sans `@bot.on_due`.
 - **`@bot.on_due` reçoit un `Due`** : `.data`, `.attempt` (1 pour le rappel demandé par un message, puis
   2, 3… 10 au plus à la suite), `.task`, `.can_reply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
   `Blocked.HANDED_OVER` ou `None`), `.reply_window` et `.late` (`timedelta`), `.origin` (le message qui l'a
@@ -764,8 +765,8 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
 - **Rien ne part quand les 24 heures de WhatsApp sont passées ou que votre équipe a la conversation**
   (`due.can_reply` vaut `False`, `due.blocked` dit lequel). Le bot tourne quand même, et `ctx.state` est
   gardé : gardez-y le résultat et donnez-le au prochain message.
-- **Pas pendant un appel vocal, pour l'instant** : `ctx.later` lève dans une fonction d'appel, un outil
-  ou une reprise sur l'IA.
+- **Pendant un appel vocal aussi** : voir [Garder la personne en ligne](#garder-la-personne-en-ligne).
+  Pas dans un outil, `@bot.on_call_end` ni une reprise sur l'IA.
 - 3 rappels attendent en même temps par personne et 20 par compte. Au-delà, le nouveau est refusé, le
   journal du bot le dit, et les messages de la réponse partent quand même.
 - Jamais d'attente avec `time.sleep` : une exécution a 30 secondes au plus.
@@ -784,8 +785,7 @@ Certains serveurs savent prévenir quand leur travail est fini (un document écr
 vérification de quelques minutes). Le bot leur donne une adresse de retour avec
 `ctx.callback(expires=…, data=…)`, répond tout de suite, et `@bot.on_callback` reçoit le résultat.
 Choisissez `ctx.later` quand votre serveur ne sait pas prévenir (le bot va voir lui-même),
-`ctx.callback` quand il sait. **Technas garde cette fonction éteinte pour l'instant : elle ouvrira plus
-tard.** D'ici là `technas deploy` refuse un bot qui a `@bot.on_callback`.
+`ctx.callback` quand il sait.
 
 ```python
 from datetime import timedelta
@@ -835,8 +835,8 @@ Content-Type: application/json
 - **`ctx.callback(expires=timedelta(hours=1), data=None)`** rend un `Callback` : `.url` (aucun secret
   dedans), `.token`, `.expires`, `.data`. `expires` est un `timedelta` ou des secondes entières, de 30
   secondes à 24 heures ; `data` pèse 4 096 octets de JSON au plus, rendu dans `result.data`. 2 appels par
-  réponse. Il marche dans `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, `@bot.on_due` et
-  `@bot.on_callback`. Une erreur lève à l'appel ; de même `ctx.callback` dans un bot sans
+  réponse. Il marche dans `@bot.on_message`, `@bot.on_media`, `@bot.on_choice`, les tours d'un appel,
+  `@bot.on_due` et `@bot.on_callback`. Une erreur lève à l'appel ; de même `ctx.callback` dans un bot sans
   `@bot.on_callback`.
 - **Le jeton est un secret** : dans un en-tête ou un corps, jamais dans une adresse. `repr(job)` ne le
   montre jamais, et `ctx.log` l'écrit `***`.
@@ -857,6 +857,53 @@ l'appel (`expired=True`, `can_reply=False`, `state=…`) et rend `.reply`, `.sen
 `.callbacks`. Au terminal : `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`,
 ou `--callback --expired` (aussi sur `technas invoke`). Dans `technas chat`, `/callback CORPS_JSON` joue
 l'appel et `/callback` seul l'expiration.
+
+### Garder la personne en ligne
+
+Une vérification prend quelques secondes chez votre serveur, et la personne est au téléphone. Demandez
+`ctx.later` (ou `ctx.callback`) dans `@bot.on_call_start`, `@bot.on_call_speech` ou `@bot.on_call_keys`,
+et dites que vous regardez : la personne attend en ligne, et la voix dit le résultat.
+
+```python
+from technas.bot import CallKeys, Context, Due, Reply, Say
+
+
+@bot.on_call_keys
+def keys_typed(entry: CallKeys, ctx: Context) -> Say:
+    ctx.later(after=5, data={"commande": entry.digits})     # rappel dans 5 s
+    return Say("Je regarde votre commande, restez en ligne.")  # la voix le dit : rien d'autre ne le dira
+
+
+@bot.on_due
+def order_checked(due: Due, ctx: Context) -> Reply:
+    state = read_order(due.data["commande"])
+    # La même Reply pour les deux cas. Encore en ligne (due.on_call) : la voix dit le texte, et le lien
+    # part par message. L'appel est fini : les deux sont écrits.
+    return (Reply.text(f"Votre commande {due.data['commande']} est {state}. Je vous envoie le suivi par message.")
+            .link("Suivre ma commande", button="Ouvrir", url=f"https://example.com/c/{due.data['commande']}"))
+```
+
+La règle exacte :
+
+- **L'appel est encore ouvert** à l'échéance : `due.on_call` vaut `True` (`due.channel is Channel.CALL`,
+  `due.call_id` est l'`id` de l'appel). La voix DIT les textes de ce que vous rendez (600 signes au
+  plus, en une phrase) ; ses liens, fichiers et choix partent par message, si les 24 heures de WhatsApp
+  sont ouvertes. Un passage de main à la fin (`Reply.handoff(…)`, `Say(…).handoff()`) finit l'appel et
+  prévient votre équipe ; `Say(…).hangup()` raccroche après la phrase. Un `Say` marche aussi, avec ses
+  `.text(…)`, `.link(…)` et fichiers.
+- **L'appel est fini, ou la voix ne peut pas le dire** : la même réponse part par écrit sur WhatsApp, si
+  les 24 heures sont ouvertes (c'est le dernier message de la personne qui les ouvre, pas l'appel) ;
+  sinon rien ne part, et `ctx.state` est gardé. `due.on_call` vaut alors `False` : un `Say` est refusé,
+  rendez une `Reply`.
+- **Votre code est appelé UNE fois**, où que parte la réponse.
+- **Rien ne dit à la personne d'attendre** : dites-le vous-même dans le tour qui demande le rappel
+  (`Say("Je regarde, restez en ligne.")`), et gardez un délai court (quelques secondes).
+- `@bot.on_callback` suit la même règle (`result.on_call`).
+
+Pour l'essayer : `bot.test_due({"commande": "42"}, channel=Channel.CALL)` rend `.say` (ce que dit la voix)
+et `.reply` (ce qui part par message) ; `bot.test_call_keys("42")` rend `.later`. Au terminal :
+`technas run . --due '{"commande": "42"}' --channel call` (sur cette machine seulement : un essai chez
+Technas part toujours par écrit).
 
 ### Points de reprise sur notre IA
 

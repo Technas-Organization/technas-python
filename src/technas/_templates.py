@@ -72,6 +72,8 @@ PYTHON_MORE = '''"""A complete bot hosted by Technas: one example of every case.
     technas run . --before-reply "horaires"   a step into the Technas AI; also --after-reply "…", --unknown "…"
     technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
     technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
+    technas run . --call-keys 42              the caller enters an order: the voice asks to stay on the line
+    technas run . --due '{"commande": "42"}' --channel call      ... and says the result, the person still on the call
     technas check .                           everything deploy verifies, and nothing is sent
     technas deploy .                          put it online
     technas guide                             every class, command, limit and error
@@ -162,6 +164,7 @@ class Kept:
     CALLED_ABOUT = "called_about"                            # the order a caller asked about, during a voice call
     REPORT = "report"                                        # a long job that ended when the bot could not write
     DOCUMENT = "document"                                    # a document that came back when the bot could not write
+    CHECKING = "commande"                                    # in the data of a reminder: an order checked during a call
 
 
 class Pick:
@@ -266,6 +269,8 @@ NOTHING_HEARD = "Je n'ai rien entendu dans ce message. Pouvez-vous l'écrire ?"
 SIGNATURE = "Boutique Awa, service commandes"
 REPORT_TAKES = 40                                            # seconds the pretend server of "bilan" takes to finish
 LOOK_AGAIN = 15                                              # seconds between two looks at it
+CHECK_TAKES = 5                                              # seconds your server takes to check an order, during a call
+DOCUMENT_NAME = "attestation.pdf"                            # the name the person sees for the document of the partner
 
 
 # ---- A person wrote ---------------------------------------------------------------------------------
@@ -539,7 +544,11 @@ def keys_typed(entry: CallKeys, ctx: Context) -> Say:
         return Say(KEYPAD)                                   # the menu, said again by the voice
     if entry.end is not KeysEnd.TERMINATOR:                  # the caller stopped before #: maybe a digit is missing
         return Say(f"J'ai noté {' '.join(entry.digits)}. Si c'est bien le numéro, composez-le à nouveau, puis dièse.")
-    return order_on_the_phone(entry.digits, ctx)
+    # Here the check takes a few seconds at your server: the person stays on the line meanwhile.
+    # ctx.later asks Technas to call the bot back in CHECK_TAKES seconds (see order_checked, further down).
+    ctx.later(after=CHECK_TAKES, data={Kept.CHECKING: entry.digits})
+    # Say it yourself: nothing else tells the person to wait.
+    return Say("Je regarde votre commande, restez en ligne.")
 
 
 def order_on_the_phone(number: str, ctx: Context) -> Say:
@@ -619,6 +628,7 @@ def not_answered(message: Message, ctx: Context) -> Optional[Reply]:
 # ---- A long job: answer now, come back later --------------------------------------------------------
 # Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
 # it, and asks Technas to call it back later: ctx.later(after=…, data=…), then @bot.on_due.
+# One @bot.on_due per bot: comes_back reads the data to know which job came back.
 # Never wait with time.sleep: a run has 30 seconds at most, and the person would read nothing meanwhile.
 # Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
 
@@ -640,6 +650,12 @@ def start_report(message: Message, ctx: Context) -> Reply:
 
 
 @bot.on_due
+def comes_back(due: Due, ctx: Context) -> Optional[Reply]:
+    if Kept.CHECKING in due.data:                            # an order entered during a call (keys_typed, above)
+        return order_checked(due, ctx)
+    return report_due(due, ctx)
+
+
 def report_due(due: Due, ctx: Context) -> Optional[Reply]:
     report = due.data                                        # what ctx.later gave: {"job": …, "ready_at": …}
     result = report_result(report, ctx)                      # ask your server: the result, or None
@@ -651,7 +667,24 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
     if not due.can_reply:                                    # 24 hours without a message, or your team has the conversation
         ctx.state[Kept.REPORT] = result                      # the memory is kept: given at the next message
         return None
+    # Asked during a call, and the person is still on the line (due.on_call)? The voice SAYS this same
+    # sentence. Otherwise it is written. Nothing to change here.
     return Reply.text(f"Votre bilan est prêt : {result}")
+
+
+def order_checked(due: Due, ctx: Context) -> Reply:
+    # The reminder asked by keys_typed: the person may still be on the call, or may have hung up.
+    number = due.data[Kept.CHECKING]
+    try:
+        order = fetch_order(number, ctx)
+    except Exception as failure:                             # the API is down: the person still gets an answer
+        ctx.log("order lookup failed after a call:", failure)
+        return Reply.handoff("Je n'arrive pas à lire cette commande. Un conseiller vous rappelle.")
+    ctx.state[Kept.CALLED_ABOUT] = number
+    # ONE Reply for both cases. Still on the call (due.on_call): the voice says the text, and the link
+    # leaves by message. The call is over: the text and the link are written, as for any message.
+    return (Reply.text(f"Votre commande {number} est {order['etat']}. Je vous envoie le suivi par message.")
+            .link("Suivre ma commande", button="Ouvrir", url=order["url"]))
 
 
 # ---- A server that calls back: a document made by a partner -----------------------------------------
@@ -659,8 +692,6 @@ def report_due(due: Due, ctx: Context) -> Optional[Reply]:
 # Your server cannot call back? Choose ctx.later (above): the bot goes and looks, again and again.
 # It can? Choose ctx.callback: the bot hands it a return address, and Technas wakes the bot when it is called.
 # The partner calls it ONCE: POST job.url, the header Authorization: Bearer <job.token>, a JSON body.
-# Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
-# @bot.on_callback. To deploy this model today, remove document_ready and the « document » branch above.
 # Here: technas chat . then « document », then /callback {"lien": "https://example.com/d.pdf"}
 # (/callback alone: nobody called back in time).
 
@@ -684,7 +715,10 @@ def document_ready(result: CallbackResult, ctx: Context) -> Optional[Reply]:
     if not result.can_reply:                                 # 24 hours without a message, or your team has the conversation
         ctx.state[Kept.DOCUMENT] = link                      # the memory is kept: given at the next message
         return None
-    return Reply.text(f"Votre document est prêt : {link}")
+    # Asked during a call and the person is still on the line (result.on_call): the voice says the text,
+    # and the document leaves by message. Otherwise both are written.
+    said = "Votre document est prêt, je vous l'envoie par message." if result.on_call else "Votre document est prêt."
+    return Reply.text(said).document(link, name=DOCUMENT_NAME)
 
 
 # ---- Your own API -----------------------------------------------------------------------------------
@@ -784,7 +818,7 @@ from types import SimpleNamespace
 import bot as code
 from bot import Argument, CallReason, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
 from technas import Model
-from technas.bot import TEST_MESSAGE_ID, KeysEnd, MediaKind, ToolError
+from technas.bot import TEST_MESSAGE_ID, Channel, KeysEnd, MediaKind, ToolError
 
 SECRETS = {Secret.API_KEY: "test"}
 MONDAY_NOON = 1797249600         # 2026-12-14 12:00 in Lomé
@@ -965,12 +999,25 @@ def test_the_keys_a_caller_presses_are_answered_like_words():
     assert bot.test_call_keys(Key.ORDER).say.sentence == code.ORDER_NUMBER   # 1 then #: the voice asks for the number
     assert bot.test_call_keys("*").say.sentence == code.KEYPAD           # no digit: the menu again
     assert bot.test_call_keys(Key.ADVISER).say.hands_off
+    typed = bot.test_call_keys("42")                                   # 4, 2 then #
+    assert typed.say.sentence == "Je regarde votre commande, restez en ligne."     # the person waits on the line
+    assert typed.later[0].data == {Kept.CHECKING: "42"} and typed.later[0].after.total_seconds() == code.CHECK_TAKES
+    assert "42" not in " ".join(typed.logs)                            # never the keys in a log
+    waited = bot.test_call_keys("42", end=KeysEnd.TIMEOUT)             # no # : the voice checks first
+    assert waited.say.sentence.startswith("J'ai noté 4 2.") and not waited.later
+
+
+def test_an_order_checked_during_a_call_is_said_if_the_person_is_still_there_else_written():
     api("expédiée")
-    typed = bot.test_call_keys("42", secrets=SECRETS)                  # 4, 2 then #
-    assert typed.say.sentence == "Votre commande est expédiée. Je vous envoie le suivi sur WhatsApp."
-    assert typed.state == {Kept.CALLED_ABOUT: "42"} and "42" not in " ".join(typed.logs)     # never the keys in a log
-    waited = bot.test_call_keys("42", end=KeysEnd.TIMEOUT, secrets=SECRETS)       # no # : the voice checks first
-    assert waited.say.sentence.startswith("J'ai noté 4 2.") and waited.state == {}
+    data = bot.test_call_keys("42").later[0].data
+    said = bot.test_due(data, channel=Channel.CALL, secrets=SECRETS)   # still on the call: the voice says it
+    assert said.say.sentence == "Votre commande 42 est expédiée. Je vous envoie le suivi par message."
+    assert said.reply.links[0].url == "https://example.com/c/42"       # the link leaves by message
+    written = bot.test_due(data, secrets=SECRETS)                     # the call is over: both are written
+    assert written.say is None and written.reply.texts[0].startswith("Votre commande 42 est expédiée")
+    assert written.state == {Kept.CALLED_ABOUT: "42"}
+    api(None)                                                          # the API is down: handed to the team
+    assert bot.test_due(data, channel=Channel.CALL, secrets=SECRETS).say.hands_off
     code.fetch_order = real_fetch_order
 
 
@@ -1043,7 +1090,11 @@ def test_a_partner_calls_back_with_the_document_or_never_does():
     job = started.callbacks[0]                                         # what ctx.callback gave: url, token, data
     assert asked == [job] and job.url.startswith("https://") and job.token not in repr(job)
     done = bot.test_callback({"lien": "https://example.com/d.pdf"}, data=job.data)     # the partner calls job.url
-    assert done.sent and done.reply.texts[0] == "Votre document est prêt : https://example.com/d.pdf"
+    assert done.sent and done.reply.texts[0] == "Votre document est prêt."
+    assert done.reply.attachments[0].url == "https://example.com/d.pdf"
+    on_call = bot.test_callback({"lien": "https://example.com/d.pdf"}, data=job.data, channel=Channel.CALL)
+    assert on_call.say.sentence == "Votre document est prêt, je vous l'envoie par message."   # said
+    assert on_call.reply.attachments[0].name == code.DOCUMENT_NAME     # and the document leaves by message
     late = bot.test_callback(data=job.data, expired=True)              # nobody called back in time
     assert late.reply.texts[0].startswith("Cela n'a pas abouti")
     kept = bot.test_callback({"lien": "https://example.com/d.pdf"}, data=job.data, can_reply=False)
@@ -1293,6 +1344,8 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas run . --unknown "Vous livrez sur Mars ?"              our AI has no answer
 //   technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
 //   technas run . --message "document"        a partner's server calls back when it is done (prints --callback)
+//   technas run . --call-keys 42              the caller enters an order: the voice asks to stay on the line
+//   technas run . --due '{"commande": "42"}' --channel call      ... and says the result, the person still on the call
 //   node --test                               its tests (bot.test.mjs), on this machine
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
@@ -1309,8 +1362,9 @@ import { deliveryFees, isOpen, OPENS, CLOSES } from "./boutique/livraison.mjs";
 
 /** Where a conversation is. Kept in ctx.state between two messages of the same person. */
 export const Step = Object.freeze({ WaitingNumber: "waiting_number", WaitingConfirmation: "waiting_confirmation" });
-/** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. */
-export const Kept = Object.freeze({ Report: "report", Document: "document" });
+/** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. Checking: in the
+ * data of a reminder, an order entered during a call. */
+export const Kept = Object.freeze({ Report: "report", Document: "document", Checking: "commande" });
 /** The buttons the bot offers: what Reply.choices shows, and what bot.onChoice answers. */
 export const Pick = Object.freeze({ Yes: "oui", No: "non" });
 /** The secrets the bot reads. Set each one with: technas secrets set <name of the bot> <SECRET> */
@@ -1333,6 +1387,10 @@ const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "pay
 /** Seconds the pretend server of « bilan » takes to finish, and seconds between two looks at it. */
 export const REPORT_TAKES = 40;
 export const LOOK_AGAIN = 15;
+/** Seconds your server takes to check an order, during a call. */
+export const CHECK_TAKES = 5;
+/** The name the person sees for the document of the partner. */
+export const DOCUMENT_NAME = "attestation.pdf";
 /** The files the bot sends. Each one is an https address: put your files online first, the bot sends what the address gives. */
 export const Files = Object.freeze({ Catalogue: "https://example.com/catalogue.jpg", Prices: "https://example.com/tarifs.pdf", PricesName: "tarifs.pdf" });
 const HOURS = `Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`;
@@ -1583,6 +1641,7 @@ bot.onChoice(Pick.No, (message, ctx) => {
 // ---- A long job: answer now, come back later --------------------------------------------------------
 // Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
 // it, and asks Technas to call it back later: ctx.later({ after, data }), then bot.onDue.
+// One bot.onDue per bot: it reads the data to know which job came back.
 // Never wait with a pause in the code: a run has 30 seconds at most, and the person would read nothing meanwhile.
 // Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
 
@@ -1596,6 +1655,7 @@ function startReport(message, ctx) {
 }
 
 bot.onDue((due, ctx) => {
+  if (Kept.Checking in due.data) return orderChecked(due, ctx);   // an order entered during a call (bot.onCallKeys)
   const report = due.data;                                  // what ctx.later gave: { job, readyAt }
   const result = reportResult(report, ctx);                 // ask your server: the result, or null
   if (result === null && due.attempt === LIMITS.laterChain) {   // the 10th look in a row: no other may follow
@@ -1609,16 +1669,33 @@ bot.onDue((due, ctx) => {
     ctx.state[Kept.Report] = result;                        // the memory is kept: given at the next message
     return undefined;
   }
+  // Asked during a call, and the person is still on the line (due.onCall)? The voice SAYS this same
+  // sentence. Otherwise it is written. Nothing to change here.
   return Reply.text(`Votre bilan est prêt : ${result}`);
 });
+
+async function orderChecked(due, ctx) {
+  // The reminder asked by bot.onCallKeys: the person may still be on the call, or may have hung up.
+  const number = due.data[Kept.Checking];
+  let order;
+  try {
+    order = await fetchOrder(number, ctx);
+  } catch (error) {                                         // the API is down: the person still gets an answer
+    ctx.log("order lookup failed after a call:", error.message);
+    return Reply.handoff("Je n'arrive pas à lire cette commande. Un conseiller vous rappelle.");
+  }
+  ctx.state.order = number;
+  // ONE Reply for both cases. Still on the call (due.onCall): the voice says the text, and the link
+  // leaves by message. The call is over: the text and the link are written, as for any message.
+  return Reply.text(`Votre commande ${number} est ${order.etat}. Je vous envoie le suivi par message.`)
+    .link("Suivre ma commande", { button: "Ouvrir", url: order.url });
+}
 
 // ---- A server that calls back: a document made by a partner -----------------------------------------
 // Some servers know how to call back when their work is done: here, a partner writes a document.
 // Your server cannot call back? Choose ctx.later (above): the bot goes and looks, again and again.
 // It can? Choose ctx.callback: the bot hands it a return address, and Technas wakes the bot when it is called.
 // The partner calls it ONCE: POST job.url, the header Authorization: Bearer <job.token>, a JSON body.
-// Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
-// bot.onCallback. To deploy this model today, remove bot.onCallback below and the « document » branch above.
 // Here: technas chat . then « document », then /callback {"lien": "https://example.com/d.pdf"}
 // (/callback alone: nobody called back in time).
 
@@ -1644,7 +1721,10 @@ bot.onCallback((result, ctx) => {
     ctx.state[Kept.Document] = link;                        // the memory is kept: given at the next message
     return undefined;
   }
-  return Reply.text(`Votre document est prêt : ${link}`);
+  // Asked during a call and the person is still on the line (result.onCall): the voice says the text,
+  // and the document leaves by message. Otherwise both are written.
+  const said = result.onCall ? "Votre document est prêt, je vous l'envoie par message." : "Votre document est prêt.";
+  return Reply.text(said).document(link, { name: DOCUMENT_NAME });
 });
 
 // ---- What our AI may ask your code ------------------------------------------------------------------
@@ -1735,8 +1815,11 @@ bot.onCallKeys((turn, ctx) => {
   // The menu the voice reads: for an order, 1; or the order number, then #.
   if (turn.keys === Key.Order) return new Say("Votre numéro de commande, puis dièse.");
   if (turn.end === KeysEnd.Terminator && turn.digits) {
-    ctx.state.order = turn.digits;                          // the same memory as the written messages
-    return new Say(`La commande ${turn.digits} est en préparation.`);
+    // Here the check takes a few seconds at your server: the person stays on the line meanwhile.
+    // ctx.later asks Technas to call the bot back in CHECK_TAKES seconds (see orderChecked, above).
+    ctx.later({ after: CHECK_TAKES, data: { [Kept.Checking]: turn.digits } });
+    // Say it yourself: nothing else tells the person to wait.
+    return new Say("Je regarde votre commande, restez en ligne.");
   }
   return new Say("Pour une commande, le 1 ; ou votre numéro de commande, puis dièse.");
 });
@@ -1897,9 +1980,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { KeysEnd, MediaKind, MediaRefused } from "technas/bot";
+import { Channel, KeysEnd, MediaKind, MediaRefused } from "technas/bot";
 
-import { CallReason, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -2082,9 +2165,23 @@ test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff
 test("keys pressed during a call: the menu, an order number, anything else", async () => {
   assert.ok((await bot.testCallKeys(Key.Order)).say.sentence.includes("puis dièse"));
   const order = await bot.testCallKeys("42", { end: KeysEnd.Terminator });
-  assert.equal(order.say.sentence, "La commande 42 est en préparation.");
-  assert.deepEqual(order.state, { order: "42" });                       // the same memory as written messages
+  assert.equal(order.say.sentence, "Je regarde votre commande, restez en ligne.");   // the person waits on the line
+  assert.deepEqual(order.later[0].data, { [Kept.Checking]: "42" });
+  assert.equal(order.later[0].after, CHECK_TAKES);
   assert.ok((await bot.testCallKeys("42", { end: KeysEnd.Timeout })).say.sentence.startsWith("Pour une commande"));
+});
+
+test("an order checked during a call is said if the person is still there, written otherwise", async () => {
+  api(200, { etat: "expédiée" });
+  const [asked] = (await bot.testCallKeys("42")).later;
+  const said = await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS });   // still on the call
+  assert.equal(said.say.sentence, "Votre commande 42 est expédiée. Je vous envoie le suivi par message.");
+  assert.equal(said.reply.links[0].url, "https://example.com/c/42");   // the link leaves by message
+  const written = await bot.testDue(asked.data, { secrets: SECRETS });   // the call is over: both are written
+  assert.ok(written.say === null && written.reply.texts[0].startsWith("Votre commande 42 est expédiée"));
+  assert.deepEqual(written.state, { order: "42" });
+  api(500, {});                                                         // the API is down: handed to the team
+  assert.ok((await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS })).say.handsOff);
 });
 
 test("after the call: a message, a word about the silence, or nothing", async () => {
@@ -2164,7 +2261,11 @@ test("a partner calls back with the document, or never does", async () => {
   assert.ok(job.url.startsWith("https://") && !JSON.stringify(job).includes(job.token));
   assert.deepEqual(sent[0].body, { modele: "attestation", callback_url: job.url, callback_token: job.token });   // in the body, never in the address
   const done = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data });   // the partner calls job.url
-  assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt : https://example.com/d.pdf");
+  assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt.");
+  assert.equal(done.reply.attachments[0].url, "https://example.com/d.pdf");
+  const onCall = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, channel: Channel.Call });
+  assert.equal(onCall.say.sentence, "Votre document est prêt, je vous l'envoie par message.");   // said
+  assert.equal(onCall.reply.attachments[0].name, DOCUMENT_NAME);       // and the document leaves by message
   const late = await bot.testCallback(null, { data: job.data, expired: true });   // nobody called back in time
   assert.ok(late.reply.texts[0].startsWith("Cela n'a pas abouti"));
   const kept = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, canReply: false });

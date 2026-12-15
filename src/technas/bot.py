@@ -49,7 +49,11 @@ A bot may also hand a return address to a server of yours that knows how to call
 ``job = ctx.callback(expires=timedelta(hours=1), data={"job": "a1"})`` gives ``job.url`` and ``job.token``; that
 server sends ``POST job.url`` with ``Authorization: Bearer <job.token>`` and a JSON body, and Technas calls
 ``@bot.on_callback`` with a ``CallbackResult`` (``.body``, ``.data``, ``.expired``). Try it:
-``bot.test_callback({"ok": True}, data={"job": "a1"})``. Technas keeps this one switched off for now: it opens later.
+``bot.test_callback({"ok": True}, data={"job": "a1"})``.
+
+Both work during a voice call too (``ctx.later`` in ``@bot.on_call_speech``…): while the person is still on the
+line, ``due.on_call`` is True and the voice says the texts returned, the links and files leave by message. Try
+it: ``bot.test_due({"job": "a1"}, channel=Channel.CALL)``.
 
 This file travels with your code: ``technas deploy`` copies it into the archive, because the hosted
 function does not have the SDK. It therefore imports the standard library only.
@@ -377,13 +381,17 @@ class _Constant(str, Enum):
 
 
 class Channel(_Constant):
-    """Where a message comes from: ``message.channel == Channel.WHATSAPP``.
+    """Where a message comes from: ``message.channel == Channel.WHATSAPP``. Where a reminder is answered:
+    ``due.channel is Channel.CALL`` (or ``due.on_call``) while the person is still on the call that asked it.
 
-    One channel today. When another one opens, its messages reach the same ``@bot.on_message``, with
+    One written channel today. When another one opens, its messages reach the same ``@bot.on_message``, with
     their own ``message.channel``.
     """
 
     WHATSAPP = "whatsapp"
+    #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
+    #: Never the channel of a written message.
+    CALL = "call"
 
 
 class Calls(_Constant):
@@ -916,9 +924,11 @@ class Due:
         due.attempt                    # 1 for the reminder a message asked, 2 for the one that reminder asked…
         due.can_reply                  # False: nothing returned is sent (due.blocked says why), ctx.state is kept
         due.reply_window               # how long the bot may still write to this person (a timedelta)
+        due.on_call                    # True: the person is still on the call that asked it, the voice says the answer
 
     ``ctx.state`` is the memory of the conversation, as for a message. Return a ``Reply`` (or a ``str``), or
-    ``None`` to send nothing; ``ctx.later(…)`` asks to be called back once more.
+    ``None`` to send nothing; ``ctx.later(…)`` asks to be called back once more. During a call (``due.on_call``)
+    the voice says the texts; links, files and choices leave by message.
     """
 
     #: What ``ctx.later(data=…)`` gave, as plain JSON (a dict, a list, a text, a number…). Never read by Technas.
@@ -947,8 +957,17 @@ class Due:
     country: Optional[str] = None
     #: The language of the bot (``Bot(language=…)``).
     language: Optional[str] = None
-    #: Where the conversation is: ``Channel.WHATSAPP``.
+    #: Where the answer goes: ``Channel.CALL`` while the person is still on the call that asked this reminder
+    #: (the voice says it), else ``Channel.WHATSAPP`` (it is written).
     channel: Union[Channel, str] = Channel.WHATSAPP
+    #: The call that asked this reminder, while it is still going on (the ``id`` of ``CallStart``,
+    #: ``CallTurn`` and ``CallKeys``), else ``None``.
+    call_id: Optional[str] = None
+
+    @property
+    def on_call(self) -> bool:
+        """True while the person is still on the call that asked this reminder: what you return is said by the voice."""
+        return self.channel == Channel.CALL
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "Due":
@@ -961,7 +980,8 @@ class Due:
                    reply_window=timedelta(seconds=_count(event, "reply_window_s")), late=timedelta(seconds=_count(event, "late")),
                    origin=Quoted(origin) if origin else None, sender=str(event.get("from") or ""),
                    name=str(event.get("name") or ""), country=_optional(event, "country"),
-                   language=_optional(event, "language"), channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
+                   language=_optional(event, "language"), channel=_constant(channel, Channel) if channel else Channel.WHATSAPP,
+                   call_id=_optional(event, "call") if channel == Channel.CALL.value else None)
 
 
 def _callback_seconds(expires: Any) -> int:
@@ -1072,9 +1092,11 @@ class CallbackResult:
         result.data                    # what ctx.callback(data=…) gave
         result.expired                 # True: nobody called the address in time (result.body is None)
         result.can_reply               # False: nothing returned is sent (result.blocked says why), ctx.state is kept
+        result.on_call                 # True: the person is still on the call that asked it, the voice says the answer
 
     ``ctx.state`` is the memory of the conversation, as for a message. Return a ``Reply`` (or a ``str``), or
-    ``None`` to send nothing.
+    ``None`` to send nothing. During a call (``result.on_call``) the voice says the texts; links, files and
+    choices leave by message.
     """
 
     #: What ``ctx.callback(data=…)`` gave, as plain JSON. Never read by Technas.
@@ -1107,8 +1129,17 @@ class CallbackResult:
     country: Optional[str] = None
     #: The language of the bot (``Bot(language=…)``).
     language: Optional[str] = None
-    #: Where the conversation is: ``Channel.WHATSAPP``.
+    #: Where the answer goes: ``Channel.CALL`` while the person is still on the call that asked this address
+    #: (the voice says it), else ``Channel.WHATSAPP`` (it is written).
     channel: Union[Channel, str] = Channel.WHATSAPP
+    #: The call that asked this address, while it is still going on (the ``id`` of ``CallStart``, ``CallTurn``
+    #: and ``CallKeys``), else ``None``.
+    call_id: Optional[str] = None
+
+    @property
+    def on_call(self) -> bool:
+        """True while the person is still on the call that asked this address: what you return is said by the voice."""
+        return self.channel == Channel.CALL
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallbackResult":
@@ -1124,17 +1155,20 @@ class CallbackResult:
                               origin=Quoted(origin) if origin else None, sender=str(event.get("from") or ""),
                               name=str(event.get("name") or ""), country=_optional(event, "country"),
                               language=_optional(event, "language"),
-                              channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
+                              channel=_constant(channel, Channel) if channel else Channel.WHATSAPP,
+                              call_id=_optional(event, "call") if channel == Channel.CALL.value else None)
 
 
 #: Why ``ctx.callback`` is refused where it is called. ``None``: it works.
-_CALLBACK_ELSEWHERE = ("ctx.callback(…) is asked in an answer to a written message, in @bot.on_due or in "
-                       "@bot.on_callback: not in a tool, a voice call or a step into the Technas AI.")
+_CALLBACK_ELSEWHERE = ("ctx.callback(…) is asked in an answer to a written message, to a turn of a call "
+                       "(@bot.on_call_start, @bot.on_call_speech, @bot.on_call_keys), in @bot.on_due or in "
+                       "@bot.on_callback: not in a tool, at the end of a call or in a step into the Technas AI.")
 
 
 #: Why ``ctx.later`` is refused where it is called. ``None``: it works.
-_LATER_ELSEWHERE = ("ctx.later(…) is called back after an answer to a written message, or in @bot.on_due: not in a "
-                    "tool, a voice call or a step into the Technas AI. During a call it is not available for now.")
+_LATER_ELSEWHERE = ("ctx.later(…) is called back after an answer to a written message, to a turn of a call "
+                    "(@bot.on_call_start, @bot.on_call_speech, @bot.on_call_keys), in @bot.on_due or in "
+                    "@bot.on_callback: not in a tool, at the end of a call or in a step into the Technas AI.")
 
 
 class Context:
@@ -1243,12 +1277,18 @@ class Context:
         ``after``: a ``timedelta`` or a number of seconds, whole, from 5 seconds to 24 hours. ``data``: what
         ``due.data`` gives back, 4,096 bytes of JSON at most: a dict, a list, a text, or a dataclass of yours
         (unfolded into an object, as in ``ToolResult``). 3 calls per answer. Works in a handler of written
-        messages (``@bot.on_message``, ``@bot.on_media``, ``@bot.on_choice``) and in ``@bot.on_due``, once the
-        bot has ``@bot.on_due``. A mistake raises HERE, not when the answer leaves.
+        messages (``@bot.on_message``, ``@bot.on_media``, ``@bot.on_choice``), in a turn of a call
+        (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``), in ``@bot.on_due`` and in
+        ``@bot.on_callback``, once the bot has ``@bot.on_due``. A mistake raises HERE, not when the answer leaves.
 
         Played once at most: when the code fails at that moment, the reminder is not played again. Nothing is
         sent while WhatsApp's 24 hours are over or your team has the conversation (``due.can_reply``); the
         memory is kept.
+
+        Asked during a call, it keeps the person on the line while your server works: the voice says what
+        ``@bot.on_due`` returns if the call is still going on (``due.on_call``). The call is over, or the voice
+        cannot say it: the sentence is written on WhatsApp, if the 24 hours are open. Your code is called once
+        either way. Nothing tells the person to wait: say it yourself, e.g. ``Say("Je regarde, restez en ligne.")``.
         """
         if self._later_refused:
             raise BotError(self._later_refused)
@@ -1274,10 +1314,12 @@ class Context:
 
         ``expires``: a ``timedelta`` or a number of seconds, whole, from 30 seconds to 24 hours. ``data``: what
         ``result.data`` gives back, 4,096 bytes of JSON at most (a dataclass of yours is unfolded, as in
-        ``ToolResult``). 2 calls per answer. Works in a handler of written messages, in ``@bot.on_due`` and in
+        ``ToolResult``). 2 calls per answer. Works in a handler of written messages, in a turn of a call
+        (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``), in ``@bot.on_due`` and in
         ``@bot.on_callback``, once the bot has ``@bot.on_callback``. A mistake raises HERE, not when the answer
-        leaves. Your server cannot call back? Use ``ctx.later`` and ask it yourself. Technas keeps this feature
-        switched off for now: until it opens, ``technas deploy`` refuses a bot with ``@bot.on_callback``.
+        leaves. Your server cannot call back? Use ``ctx.later`` and ask it yourself. Asked during a call, the
+        voice says what ``@bot.on_callback`` returns if the person is still on the line (``result.on_call``), as
+        for ``ctx.later``.
         """
         if self._callback_refused:
             raise BotError(self._callback_refused)
@@ -1288,7 +1330,7 @@ class Context:
                            "address per server that does a job, e.g. data={\"jobs\": [\"a1\", \"b2\"]}.")
         if self._offers is None:
             raise BotError("ctx.callback(…): this run carries no return address. Technas prepares them for a bot that "
-                           "has @bot.on_callback, once the feature is open: it is switched off for now.")
+                           "has @bot.on_callback: deploy this version, then try again.")
         if len(self._callbacks) >= len(self._offers):
             raise BotError("ctx.callback(…): Technas could not prepare a return address for this run (it happens "
                            "rarely). Catch BotError to tell the person, or ask ctx.later(…) to look again yourself.")
@@ -2090,6 +2132,62 @@ class ToolCall:
                        "call.replace(…). Returning nothing allows the call.")
 
 
+def _test_channel(channel: Any, method: str) -> Channel:
+    """The channel a reminder is played on, in a test: ``Channel.WHATSAPP`` or ``Channel.CALL``."""
+    given = _plain(channel)
+    if given not in (Channel.WHATSAPP.value, Channel.CALL.value):
+        raise BotError(f"{method}(channel={channel!r}): Channel.WHATSAPP (written, the default) or Channel.CALL (the "
+                       "person is still on the call that asked it).")
+    return Channel(given)
+
+
+def _come_back(value: Any, on_call: bool, where: str, subject: str) -> Tuple[Optional[Reply], Optional[Say], Dict[str, Any]]:
+    """What ``@bot.on_due`` or ``@bot.on_callback`` returned: (what is written, what the voice says, the answer).
+
+    Written (``on_call`` False): a ``Reply`` or a ``str``, as for a message. During the call (``on_call`` True):
+    a ``Say`` (its ``.text(…)``, ``.link(…)`` and files leave by message), a ``str``, or a ``Reply``: its texts
+    are said as one sentence, its links, files and choices leave by message, a hand-off at the end ends the call."""
+    if value is None:
+        return None, None, {"actions": []}
+    if not on_call:
+        if isinstance(value, Say):
+            raise ReplyError(f"{where} returned a Say, and nobody is on a call now ({subject}.on_call is False): what "
+                             "you return is written on WhatsApp. Return a Reply: the same Reply is said during a call "
+                             "(its texts) and written after it.")
+        reply = Reply.of(value)
+        return reply, None, reply.to_wire()
+    if isinstance(value, str):
+        value = Say(value)
+    if isinstance(value, Say):
+        say = Say(value.sentence, value.end)
+        written: Tuple[Any, ...] = value.messages
+        quoted = None
+    elif isinstance(value, Reply):
+        actions, quoted = value.actions, value.quoted
+        ending = actions[-1] if actions and isinstance(actions[-1], _Handoff) else None
+        spoken = [action.text.strip() for action in actions if isinstance(action, (_Text, _Handoff))]
+        written = tuple(action for action in actions if not isinstance(action, (_Text, _Handoff)))
+        try:
+            say = Say(" ".join(spoken), _HANDOFF if ending is not None else None) if spoken else None
+        except ReplyError:
+            raise ReplyError(f"{where} returned a Reply whose texts make {len(' '.join(spoken)):,} characters, and the "
+                             f"person is still on the call ({subject}.on_call): the voice says them, {MAX_SAY} "
+                             "characters at most. Say less, and send the details by message: "
+                             "Say(\"…\").text(\"…\").") from None
+    else:
+        raise ReplyError(f"{where} returned a {_kind(value)}, and the person is still on the call ({subject}.on_call): "
+                         "return Say(\"…\"), a str or a Reply; or None to say nothing.")
+    wire: Dict[str, Any] = say.to_wire() if say is not None else {}
+    reply = Reply(written, quoted) if written else None
+    if written:
+        wire["actions"] = _wire_actions(written)      # sent by message, while the voice speaks
+    if quoted is not None:
+        wire["citer"] = quoted
+    if not wire:
+        wire = {"actions": []}
+    return reply, say, wire
+
+
 @dataclass(frozen=True)
 class Turn:
     """What ``bot.test_message`` returns: one exchange, as the person would live it."""
@@ -2112,9 +2210,10 @@ class Turn:
 class DueTurn:
     """What ``bot.test_due`` returns: one reminder, played as Technas would play it."""
 
-    #: What the bot returned, or ``None`` when it said nothing.
+    #: What is written to the person, or ``None``. During the call: the links, files and choices sent by
+    #: message while the voice speaks.
     reply: Optional[Reply] = None
-    #: True when the person would receive it: a reply, and ``due.can_reply``.
+    #: True when the person would receive it: a reply (or a sentence said on the call), and ``due.can_reply``.
     sent: bool = False
     #: The memory of the conversation after the reminder: kept even when nothing is sent.
     state: Dict[str, Any] = field(default_factory=dict)
@@ -2126,15 +2225,19 @@ class DueTurn:
     later: Tuple[Later, ...] = ()
     #: The return addresses asked with ``ctx.callback``.
     callbacks: Tuple[Callback, ...] = ()
+    #: What the voice says (``.sentence``, ``.hands_off``, ``.hangs_up``), when the reminder is played during the
+    #: call (``channel=Channel.CALL``), else ``None``.
+    say: Optional[Say] = None
 
 
 @dataclass(frozen=True)
 class CallbackTurn:
     """What ``bot.test_callback`` returns: one return address called (or expired), played as Technas would."""
 
-    #: What the bot returned, or ``None`` when it said nothing.
+    #: What is written to the person, or ``None``. During the call: the links, files and choices sent by
+    #: message while the voice speaks.
     reply: Optional[Reply] = None
-    #: True when the person would receive it: a reply, and ``result.can_reply``.
+    #: True when the person would receive it: a reply (or a sentence said on the call), and ``result.can_reply``.
     sent: bool = False
     #: The memory of the conversation afterwards: kept even when nothing is sent.
     state: Dict[str, Any] = field(default_factory=dict)
@@ -2146,6 +2249,9 @@ class CallbackTurn:
     later: Tuple[Later, ...] = ()
     #: The return addresses asked again with ``ctx.callback``.
     callbacks: Tuple[Callback, ...] = ()
+    #: What the voice says (``.sentence``, ``.hands_off``, ``.hangs_up``), when the address is played during the
+    #: call (``channel=Channel.CALL``), else ``None``.
+    say: Optional[Say] = None
 
 
 @dataclass(frozen=True)
@@ -2160,6 +2266,11 @@ class Spoken:
     logs: Tuple[str, ...] = ()
     #: The exact answer sent to Technas.
     wire: Dict[str, Any] = field(default_factory=dict)
+    #: The reminders the handler asked with ``ctx.later``: play one on the call with
+    #: ``bot.test_due(later.data, channel=Channel.CALL)``.
+    later: Tuple[Later, ...] = ()
+    #: The return addresses the handler asked with ``ctx.callback``.
+    callbacks: Tuple[Callback, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -3486,7 +3597,8 @@ class Bot:
                 return Say("Votre commande part demain.")
 
         Never nothing: a call is never silent. ``ctx.state`` is the same memory as for written messages.
-        One bot per account answers calls.
+        One bot per account answers calls. A long check? ``ctx.later(after=5, data=…)`` and
+        ``Say("Je regarde, restez en ligne.")``: ``@bot.on_due`` says the result while the person waits.
         """
         return self._declare(_CALL_SPEECH, function)
 
@@ -3632,8 +3744,14 @@ class Bot:
         ``due.can_reply`` is False (WhatsApp's 24 hours are over, or your team has the conversation): keep
         the result there and give it at the next message. A reminder is played once at most: when this
         code fails, it is not played again and nothing is sent. Needs ``@bot.on_message`` (or
-        ``@bot.on_media``, ``@bot.on_choice``): a reminder follows a written conversation. Not during a voice
-        call, for now.
+        ``@bot.on_media``, ``@bot.on_choice``).
+
+        A reminder asked during a call (``ctx.later`` in ``@bot.on_call_speech``, for instance) keeps the person on
+        the line: while the call goes on, ``due.on_call`` is True and the voice SAYS the texts you return; links,
+        files and choices leave by message; a ``Say`` works too (``.hangup()``, ``.handoff()``). The call is over,
+        or the voice cannot say it: what you return is written, if WhatsApp's 24 hours are open. This code is
+        called once either way. The voice does not tell the person to wait: say it yourself when you ask the
+        reminder, e.g. ``Say("Je regarde, restez en ligne.")``.
         """
         if self._on_due is not None:
             raise BotError(f"A bot has ONE @bot.on_due (already `{self._on_due[0].__name__}`): branch inside it on "
@@ -3660,7 +3778,8 @@ class Bot:
         ``ctx.later`` and ``ctx.callback`` again. ``ctx.state`` is kept even when ``result.can_reply`` is False:
         keep the result there and give it at the next message. Called once per address: when this code fails,
         it is not called again and nothing is sent. Needs ``@bot.on_message`` (or ``@bot.on_media``,
-        ``@bot.on_choice``). Technas keeps this feature switched off for now: it opens later.
+        ``@bot.on_choice``). Asked during a call, the answer is said while the person is on the line
+        (``result.on_call``), as for ``@bot.on_due``.
         """
         if self._on_callback is not None:
             raise BotError(f"A bot has ONE @bot.on_callback (already `{self._on_callback[0].__name__}`): branch inside "
@@ -3853,10 +3972,10 @@ class Bot:
         context._later_refused = None
         context._callback_refused = self._callback_refused()
         value = _settle(function(due, context) if takes_context else function(due))
-        reply = None if value is None else Reply.of(value)
-        wire, state = self._closed(self._with_later({"actions": []} if reply is None else reply.to_wire(), context), context)
-        return DueTurn(reply, reply is not None and due.can_reply, state, context.lines, wire, tuple(context._later),
-                       tuple(context._callbacks))
+        reply, say, wire = _come_back(value, due.on_call, "@bot.on_due", "due")
+        wire, state = self._closed(self._with_later(wire, context), context)
+        return DueTurn(reply, (reply is not None or say is not None) and due.can_reply, state, context.lines, wire,
+                       tuple(context._later), tuple(context._callbacks), say)
 
     def _returned(self, result: CallbackResult, context: Context) -> CallbackTurn:
         if self._on_callback is None:
@@ -3865,10 +3984,10 @@ class Bot:
         context._later_refused = self._later_refused()
         context._callback_refused = None
         value = _settle(function(result, context) if takes_context else function(result))
-        reply = None if value is None else Reply.of(value)
-        wire, state = self._closed(self._with_later({"actions": []} if reply is None else reply.to_wire(), context), context)
-        return CallbackTurn(reply, reply is not None and result.can_reply, state, context.lines, wire,
-                            tuple(context._later), tuple(context._callbacks))
+        reply, say, wire = _come_back(value, result.on_call, "@bot.on_callback", "result")
+        wire, state = self._closed(self._with_later(wire, context), context)
+        return CallbackTurn(reply, (reply is not None or say is not None) and result.can_reply, state, context.lines, wire,
+                            tuple(context._later), tuple(context._callbacks), say)
 
     def _play(self, event: str, subject: Any, context: Context) -> Any:
         handler = self._hooks.get(event)
@@ -3890,6 +4009,9 @@ class Bot:
         return _weigh(wire, ReplyError), state or {}
 
     def _speak(self, event: str, subject: Any, context: Context) -> Spoken:
+        # A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.
+        context._later_refused = self._later_refused()
+        context._callback_refused = self._callback_refused()
         say = Say.of(self._play(event, subject, context))
         if event == _CALL_START:
             if say.end is not None or say.messages:
@@ -3898,8 +4020,8 @@ class Bot:
             if not MIN_GREETING <= len(say.sentence.strip()) or len(say.sentence) > MAX_GREETING:
                 raise ReplyError(f"The greeting of a call has {MIN_GREETING} to {MAX_GREETING} characters; this one "
                                  f"has {len(say.sentence.strip()):,}. Say who answers and that you listen.")
-        wire, state = self._closed(say.to_wire(), context)
-        return Spoken(say, state, context.lines, wire)
+        wire, state = self._closed(self._with_later(say.to_wire(), context), context)
+        return Spoken(say, state, context.lines, wire, tuple(context._later), tuple(context._callbacks))
 
     def _after_call(self, call: CallEnd, context: Context) -> AfterCall:
         value = self._play(_CALL_END, call, context)
@@ -4010,14 +4132,18 @@ class Bot:
                  state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
                  country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
                  secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
-                 task: str = "essai") -> DueTurn:
+                 task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai") -> DueTurn:
         """Play a reminder asked with ``ctx.later``, here, without waiting. Returns a ``DueTurn``.
 
             turn = bot.test_message("analyse")                          # the handler asks ctx.later(…)
             due = bot.test_due(turn.later[0].data, state=turn.state)     # what Technas plays after the delay
             assert due.sent and due.reply.texts[0].startswith("C'est prêt")
             again = bot.test_due(turn.later[0].data, attempt=2, can_reply=False)   # 24 hours over: nothing sent
+            said = bot.test_due({"order": "42"}, channel=Channel.CALL)   # the person is still on the call
+            assert said.say.sentence.startswith("Votre commande")
 
+        ``channel=Channel.CALL`` plays it while the person is still on the call that asked it (``due.on_call``,
+        ``due.call_id`` is ``call``): ``.say`` is what the voice says, ``.reply`` what leaves by message meanwhile.
         ``data``: what ``ctx.later(data=…)`` gave (a dataclass is unfolded, as there). ``attempt``: its place in
         the chain, 1 to 10. ``can_reply=False`` plays it as WhatsApp's 24 hours over (``blocked``:
         ``Blocked.WINDOW_CLOSED`` by default, or ``Blocked.HANDED_OVER``): the handler runs, nothing is sent,
@@ -4037,11 +4163,12 @@ class Bot:
             given = Blocked.WINDOW_CLOSED.value
         late = late if isinstance(late, timedelta) else timedelta(seconds=late)
         quoted = None if origin is None else _quote_id(origin)
+        where = _test_channel(channel, "test_due")
         subject = Due(data=plain, attempt=attempt, task=task, can_reply=can_reply,
                       blocked=Blocked(given) if given is not None else None,
                       reply_window=timedelta(seconds=24 * 3600 - 15 * 60) if can_reply else timedelta(0), late=late,
                       origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
-                      language=self._language)
+                      language=self._language, channel=where, call_id=call if where is Channel.CALL else None)
         return self._due(subject, self._local(state, secrets, now, technas))
 
     def test_callback(self, body: Any = None, *, data: Any = None, expired: bool = False, attempt: int = 1,
@@ -4049,7 +4176,7 @@ class Bot:
                       state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
                       country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
-                      task: str = "essai") -> CallbackTurn:
+                      task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai") -> CallbackTurn:
         """Play a return address called by your server (or expired), here, without a server. Returns a ``CallbackTurn``.
 
             turn = bot.test_message("document")                              # the handler asks ctx.callback(…)
@@ -4062,7 +4189,8 @@ class Bot:
         ``body``: what your server sends, plain JSON of 16 KB at most (``None`` for an empty body). ``data``:
         what ``ctx.callback(data=…)`` gave. ``expired=True`` plays an address nobody called: no ``body``.
         ``can_reply=False`` plays it as WhatsApp's 24 hours over (``blocked``: ``Blocked.WINDOW_CLOSED`` by default,
-        or ``Blocked.HANDED_OVER``): the handler runs, nothing is sent, ``.state`` is kept.
+        or ``Blocked.HANDED_OVER``): the handler runs, nothing is sent, ``.state`` is kept. ``channel=Channel.CALL``
+        plays it while the person is still on the call that asked it: ``.say`` is what the voice says.
         """
         if not isinstance(expired, bool):
             raise BotError(f"expired is True or False (got {expired!r}).")
@@ -4082,13 +4210,14 @@ class Bot:
         if not can_reply and given is None:
             given = Blocked.WINDOW_CLOSED.value
         quoted = None if origin is None else _quote_id(origin)
+        where = _test_channel(channel, "test_callback")
         moment = datetime.fromtimestamp(now if now is not None else time.time(), _utc_holder.utc)
         subject = CallbackResult(data=plain, body=sent, expired=expired, expires=moment, received=None if expired else moment,
                                  attempt=attempt, task=task, can_reply=can_reply,
                                  blocked=Blocked(given) if given is not None else None,
                                  reply_window=timedelta(seconds=24 * 3600 - 15 * 60) if can_reply else timedelta(0),
                                  origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
-                                 language=self._language)
+                                 language=self._language, channel=where, call_id=call if where is Channel.CALL else None)
         return self._returned(subject, self._local(state, secrets, now, technas))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
