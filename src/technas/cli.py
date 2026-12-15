@@ -44,7 +44,8 @@ from . import functions as _functions
 from .bot import CALL_REASONS, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, after_reply_event,
-                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, message_event, run_local,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, due_event, message_event,
+                        run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
@@ -274,13 +275,13 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
-           "--after-reply \"answer\", --unknown \"text\"; for a web app --get /path (or --post /path --data '{…}', "
+           "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2]; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
 _BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
-              "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event")
+              "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt")
 
 
 def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, Any]]:
@@ -332,7 +333,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("call_start", args.call_start), ("call_speech", args.call_speech is not None),
         ("call_keys", args.call_keys is not None), ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
-        ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None)) if there]
+        ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
+        ("due", args.due is not None)) if there]
     if len(given) != 1:
         raise _Usage(f"say what to play, {_PLAYED}" + (", or the event as JSON" if hasattr(args, "event") else ""))
     kind = given[0]
@@ -345,6 +347,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             raise _Usage(f"{flag} goes with a message a person sends: --message \"text\" {flag} …")
     if args.keys_end is not None and kind != "call_keys":
         raise _Usage("--keys-end goes with --call-keys: --call-keys 1234 --keys-end timeout")
+    if args.attempt is not None and kind != "due":
+        raise _Usage("--attempt goes with --due: --due '{\"job\": \"a1\"}' --attempt 2")
     if args.reason is not None:
         reasons = {"call_end": CALL_REASONS, "unknown": UNKNOWN_REASONS}.get(kind)
         if reasons is None:
@@ -373,6 +377,17 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             raise _Usage(f"--call-keys: {error.message}") from None
     if kind == "call_end":
         return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
+    if kind == "due":
+        try:
+            data = json.loads(args.due)
+        except ValueError:
+            raise _Usage("--due is the data of the reminder as JSON, what ctx.later(data=…) gave, e.g. "
+                         "--due '{\"job\": \"a1\"}' (null for none)") from None
+        try:
+            return due_event(data, args.sender, attempt=1 if args.attempt is None else args.attempt,
+                             name=args.sender_name, state=state)
+        except FunctionsError as error:
+            raise _Usage(f"--due: {error.message}") from None
     if kind == "before_reply":
         return before_reply_event(args.before_reply, args.sender, args.sender_name, state=state)
     if kind == "tool_call":
@@ -452,6 +467,13 @@ def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run
     handed = (_after_handoff(style, event, team() if team else None)
               if not out.as_json and _tui.hands_off(run.response) else [])
     lines = _tui.said(style, event) + _tui.answer(style, run.response, event, handed)
+    if run.ok:
+        # A reminder asked with ctx.later: played here with --due; during a try at Technas, it is not kept.
+        following = int(event.get("attempt") or 1) + 1 if event.get("type") == _DUE_EVENT else 1
+        lines += (_tui.asked_later(style, run.response, f"technas run {args.directory}", following) if where == "local"
+                  else [style.dim(line) for line in _tui.asked_later(style, run.response)]
+                  + ([style.dim("a reminder asked during a try is not kept: nothing comes back")]
+                     if _tui.later(run.response) else []))
     lines.append(style.status(run.outcome or ("ok" if run.ok else "failed"), where,
                               style.dim(_tui.duration(run.ms)) if run.ms is not None else ""))
     if run.logs:
@@ -554,7 +576,7 @@ def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str,
     """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
     style = out.style
     given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_keys",
-                               "keys_end", "call_end",
+                               "keys_end", "call_end", "due", "attempt",
                                "before_reply", "tool_call", "after_reply", "unknown", "data", "origin", "raw", *_WEB_FLAGS)
              if getattr(args, flag, None) not in (None, False)]
     if given:
@@ -625,14 +647,77 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                         fix=f"Serve it here: technas run {args.directory} --web")
     out.show("\n".join([style.state(style.bold("Technas chat"), style.bold(manifest["nom"]), "on this machine, nothing is sent"),
                         style.dim("Write a message and press enter. /media FILE sends a file, /reset forgets the memory, "
-                                  "Ctrl-C leaves."), *_calls_here(style, manifest, args.directory), "", ""]))
+                                  "Ctrl-C leaves."),
+                        *([style.dim(f"A reminder (ctx.later) plays after its delay; {_DUE} plays it now.")]
+                          if _DUE_EVENT in (manifest.get("evenements") or []) else []),
+                        *_calls_here(style, manifest, args.directory), "", ""]))
     state: Dict[str, Any] = _memory(root).get(sender) or {}
     live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
+    # The reminders asked with ctx.later, as Technas keeps them: (when it is due, its place in the chain, its data).
+    reminders: List[Tuple[float, int, Any]] = []
     turns = 0
     with_team = False                                       # after a hand-off: the bot is silent, as in production
+
+    def play(event: Dict[str, Any], attempt: int = 0) -> None:
+        """One run of the bot, shown as the person lives it. ``attempt``: the place of a reminder in its chain."""
+        nonlocal state, pending, turns, with_team
+        with live.step(f"{_tui.BOT} is writing", transient=True):
+            run = run_local(root, event, secrets=secrets)
+        turns += 1
+        due = event.get("type") == _DUE_EVENT
+        kept = isinstance(run.response, dict) and "etat" in run.response
+        lines = (_tui.said(style, event) if due else []) + _tui.answer(style, run.response, event if due else None)
+        # The memory goes to the margin with the logs: what the person reads stays on its own.
+        aside = [_tui.strip(lines.pop())] if kept else []
+        aside += [style.state("log", line) for line in run.logs.splitlines() if line]
+        asked = _tui.later(run.response) if run.ok else []
+        if asked and attempt >= _LATER_CHAIN:
+            aside.append(style.yellow(f"{style.sign('warning')} this reminder is the {_LATER_CHAIN}th of its chain: "
+                                      "Technas refuses the one it asks"))
+            asked = []
+        for seconds, data in asked:
+            reminders.append((time.monotonic() + seconds, attempt + 1, data))
+            aside.append(f"reminder in {_tui.span_seconds(seconds)}  ({_DUE} plays it now)")
+        lines += _tui.margin(style, aside)
+        rule = f"  {style.dim(style.sign('rule'))} "
+        handed = run.ok and _tui.hands_off(run.response) and not (due and with_team)
+        lines.append(rule + style.status(run.outcome or ("ok" if run.ok else "failed"),
+                                         style.dim(_tui.duration(run.ms)) if run.ms is not None else "",
+                                         style.yellow("with your team") if handed else ""))
+        if handed:
+            with_team = True
+            if not manifest.get("equipe"):
+                lines.append(rule + style.yellow(NO_TEAM))
+        if not run.ok:
+            lines.append(rule + style.yellow(
+                f"{style.sign('warning')} a reminder is played once: it is not played again, nothing is sent" if due
+                else f"{style.sign('warning')} the person would receive the fallback: "
+                     f"{manifest.get('repli') or 'the default sentence of Technas'}"))
+        if run.ok and not (due and with_team):
+            pending = _tui.offered(run.response) or (pending if due else [])
+        elif not run.ok and not due:
+            pending = []
+        if run.ok and kept:
+            state = dict(run.response["etat"] or {})
+            _remember(root, sender, state)
+        if pending and out.keys is None:
+            lines += _tui.margin(style, [f"to pick a button, write its number (1 to {len(pending)})"])
+        out.show("\n".join(lines + [""]) + "\n")
+
+    def remind(every: bool = False) -> None:
+        """Play the reminders that are due (``every``: all of them, now), in the order they fall due."""
+        reminders.sort(key=lambda reminder: reminder[0])
+        while reminders and (every or reminders[0][0] <= time.monotonic()):
+            _, attempt, data = reminders.pop(0)
+            # After a hand-off the team has the conversation: the bot runs, nothing it returns is sent.
+            event = dict(due_event(data, sender, attempt=attempt, name=who, state=state), can_reply=not with_team,
+                         blocked="handed_over" if with_team else None, reply_window_s=0 if with_team else 85500)
+            play(event, attempt)
+
     try:
         while True:
+            remind()
             choice: Optional[str] = None
             text, begun = "", ""
             if pending and out.keys is not None:
@@ -641,7 +726,11 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                     choice, text = pending[picked]          # as WhatsApp sends a button: its title as the text, its id as the choice
             if choice is None:
                 out.show(_tui.person(style, who, begun))
-                line = _tui.read_line(out.stdin)
+                wait = min(when for when, _, _ in reminders) - time.monotonic() if reminders else None
+                line = _tui.read_line(out.stdin, wait)
+                if line == _tui.WOKEN:
+                    out.show("\n")                    # a reminder is due: it speaks, then the person writes again
+                    continue
                 if line is None:
                     out.show("\n")
                     break
@@ -650,8 +739,13 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                     continue
                 if text in ("/quit", "/exit"):
                     break
+                if text == _DUE:
+                    if not reminders:
+                        out.show("\n".join(_tui.margin(style, ["no reminder is waiting: ctx.later(…) asks one"])) + "\n")
+                    remind(every=True)
+                    continue
                 if text == "/reset":
-                    state, pending = {}, []
+                    state, pending, reminders[:] = {}, [], []
                     _remember(root, sender, None)
                     out.show("\n".join(_tui.margin(style, [style.state("memory", "forgotten")])) + "\n")
                     continue
@@ -677,39 +771,12 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                         raise FunctionsError("usage", f"{_MEDIA} is followed by the path of a file, then its caption if "
                                                       f"it has one: {_MEDIA} ./photo.jpg Ma facture")
                     out.show("\n".join(_tui.said(style, event)) + "\n")     # what the bot receives: kind, name, weight
-                with live.step(f"{_tui.BOT} is writing", transient=True):
-                    run = run_local(root, event, secrets=secrets)
+                play(event)
             except FunctionsError as error:
                 if media is None:
                     raise
                 out.show("\n".join(_tui.margin(style, [style.yellow(f"{style.sign('warning')} {error.message}")]) + [""]) + "\n")
                 continue
-            turns += 1
-            kept = isinstance(run.response, dict) and "etat" in run.response
-            lines = _tui.answer(style, run.response)
-            # The memory goes to the margin with the logs: what the person reads stays on its own.
-            aside = [_tui.strip(lines.pop())] if kept else []
-            aside += [style.state("log", line) for line in run.logs.splitlines() if line]
-            lines += _tui.margin(style, aside)
-            rule = f"  {style.dim(style.sign('rule'))} "
-            handed = run.ok and _tui.hands_off(run.response)
-            lines.append(rule + style.status(run.outcome or ("ok" if run.ok else "failed"),
-                                             style.dim(_tui.duration(run.ms)) if run.ms is not None else "",
-                                             style.yellow("with your team") if handed else ""))
-            if handed:
-                with_team = True
-                if not manifest.get("equipe"):
-                    lines.append(rule + style.yellow(NO_TEAM))
-            if not run.ok:
-                lines.append(rule + style.yellow(f"{style.sign('warning')} the person would receive the fallback: "
-                                                 f"{manifest.get('repli') or 'the default sentence of Technas'}"))
-            pending = _tui.offered(run.response) if run.ok else []
-            if run.ok and kept:
-                state = dict(run.response["etat"] or {})
-                _remember(root, sender, state)
-            if pending and out.keys is None:
-                lines += _tui.margin(style, [f"to pick a button, write its number (1 to {len(pending)})"])
-            out.show("\n".join(lines + [""]) + "\n")
     except (KeyboardInterrupt, EOFError):
         out.show("\n")
     out.show(style.dim(style.state("Conversation over", f"{turns} message{'' if turns == 1 else 's'}",
@@ -721,6 +788,10 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
 _MEDIA = "/media"
 #: In `technas chat`, the line that gives the conversation back to the bot after a hand-off.
 _HANDBACK = "/handback"
+#: In `technas chat`, the line that plays now the reminders asked with ctx.later, without waiting for their delay.
+_DUE = "/due"
+#: A reminder asked with ctx.later, and how many of them follow one another from one message.
+_DUE_EVENT, _LATER_CHAIN = "task.due", 10
 
 
 def _attached(line: str) -> Tuple[str, str]:
@@ -838,6 +909,14 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
     return []
 
 
+def _later_row(manifest: Mapping[str, Any], deployed: bool = False) -> List[Tuple[str, str]]:
+    """The row of check and deploy for a bot called back by its reminders (ctx.later). No row without on_due."""
+    if _DUE_EVENT not in (manifest.get("evenements") or []):
+        return []
+    return [("reminders", "your code is called back after ctx.later (on_due), once at most" + (
+        "" if deployed else "; switched off at Technas for now: deploy refuses it until it opens"))]
+
+
 def _calls_here(style: _tui.Style, manifest: Mapping[str, Any], directory: Any) -> List[str]:
     """One dim line for a bot whose calls are answered by our AI: what can be played on this machine."""
     if not _by_ai(manifest):
@@ -873,6 +952,7 @@ def _check(args: argparse.Namespace, out: _Out) -> int:
             ("clock", f"{manifest.get('fuseau') or 'the time zone of each number'}, language {manifest.get('langue') or 'not set'}"),
             ("fallback", manifest.get("repli") or "the default sentence of Technas"),
             *_calls_row(manifest),
+            *_later_row(manifest),
             *([("ai", "your code steps in: " + ", ".join(event[len("ai."):] for event in steps))] if steps else []),
             *([("instructions", "yes")] if manifest.get("consignes") else []),
             *([("media", f"received (kept {MEDIA_KEPT_HOURS} h, link valid {MEDIA_LINK_MINUTES} min)")]
@@ -948,14 +1028,15 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "--call-end [--reason silence]\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
          "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
+         "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2]\n"
          "a web app: --web [--port 8787] serves it here, one line per request;\n"
          "--get PATH, --post PATH --data '{…}' (also --put, --patch, --delete) play one request"),
         ("chat [directory]", "talk to the bot here, live: write, pick a button, send a file (/media FILE),\n"
-                             "see its memory and its journal"),
+                             "see its memory and its journal; a reminder plays after its delay, /due plays it now"),
         ("check [directory]", "everything deploy checks, without sending"),
         ("invoke <name> --message \"42\"",
          "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\n"
-         "--media https://… for a file, and the same --reply-to, --location, --call-* and AI options as run)\n"
+         "--media https://… for a file, and the same --reply-to, --location, --call-*, --due and AI options as run)\n"
          "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"))),
     ("Ship", f"at Technas, with {SECRET_ENVS[0]}", (
         ("deploy [directory]", "put the code of a folder in service, as a new version"),
@@ -1029,6 +1110,7 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         return 0
     if watch.manifest is not None:
         rows += _calls_row(watch.manifest)                   # from the folder too: who answers the phone
+        rows += _later_row(watch.manifest, deployed=True)
         rows.append(_team_row(style, watch.manifest))        # from the folder: Technas never gives the address back
     lines = ["", f"{style.done()} Deployed {deployed}"] + (_tui.table(style, rows) if rows else [])
     if sdk and KEY_SECRET in fn.secrets:
@@ -1259,6 +1341,11 @@ def _parser() -> argparse.ArgumentParser:
                          help="with --call-keys: how the keys ended, terminator (the caller pressed #, default), "
                               "timeout (3 seconds without a key) or max (32 keys)")
         sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
+        sub.add_argument("--due", metavar="DATA_JSON",
+                         help="a reminder asked with ctx.later is due (@bot.on_due): its data as JSON, e.g. "
+                              "--due '{\"job\": \"a1\"}' (null for none)")
+        sub.add_argument("--attempt", metavar="N", type=int, default=None,
+                         help="with --due: its place in the chain, 1 (default) to 10")
         sub.add_argument("--reason", metavar="WHY",
                          help=f"with --call-end: {', '.join(CALL_REASONS)} (default hangup); "
                               f"with --unknown: {', '.join(UNKNOWN_REASONS)} (default unknown)")
@@ -1302,7 +1389,8 @@ def _parser() -> argparse.ArgumentParser:
                       help="the complete, commented model: several messages, link, choices, memory of the conversation, "
                            "hand-off, typed tools, secret, logs, outbound call, error caught, a file received and "
                            "read, an image and a document sent, a reply to one message, a voice call, the four "
-                           "steps into the Technas AI, a second file, and its tests")
+                           "steps into the Technas AI, a long job that calls the bot back (ctx.later), a second file, "
+                           "and its tests")
 
     run = add(commands, "run", "play the bot of a folder on THIS machine: no key, no deploy",
               ["technas run my_bot --message \"42\"", "technas run my_bot --choice oui",
@@ -1316,6 +1404,7 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --tool-call rembourser --arg montant=150",
                "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
                "technas run my_bot --unknown \"Vous livrez sur Mars ?\" --reason unknown",
+               "technas run my_bot --due '{\"job\": \"a1\"}'", "technas run my_bot --due '{\"job\": \"a1\"}' --attempt 2",
                "technas run my_api --web", "technas run my_api --web --port 8080",
                "technas run my_api --get \"/api/tarifs?jour=2026-12-20\"",
                "technas run my_api --post /api/rendez-vous --data '{\"service\": \"vidange\"}'"])
@@ -1334,7 +1423,8 @@ def _parser() -> argparse.ArgumentParser:
     chat = add(commands, "chat", "talk with the bot of a folder on THIS machine, in a terminal: write, pick a button with "
                                  "the arrows, send a file with /media FILE [caption], read the memory and the logs in "
                                  "the margin, until Ctrl-C. After a hand-off the bot is silent, as in production: "
-                                 "/handback gives the conversation back to it",
+                                 "/handback gives the conversation back to it. A reminder asked with ctx.later plays "
+                                 "after its delay; /due plays it now",
                ["technas chat my_bot", "technas chat my_bot --secret CLE_API=test", "technas chat my_bot --sender-name Awa"])
     chat.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     chat.add_argument("--sender", metavar="NUMBER", default="22890000000",
@@ -1396,6 +1486,7 @@ def _parser() -> argparse.ArgumentParser:
                   "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
                   "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
                   "technas invoke my_bot --unknown \"Vous livrez sur Mars ?\"",
+                  "technas invoke my_bot --due '{\"job\": \"a1\"}'",
                   "technas invoke my_api --get /api/tarifs",
                   "technas invoke my_api --post /api/rendez-vous --data '{\"service\": \"vidange\"}'"])
     invoke.add_argument("name", help="the name of the bot")

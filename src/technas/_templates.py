@@ -70,6 +70,7 @@ PYTHON_MORE = '''"""A complete bot hosted by Technas: one example of every case.
     technas run . --call-keys 42              the caller presses 4, 2, then # on the phone; also --keys-end timeout
     technas run . --tool-call frais_livraison --arg colis=12      what the guard decides before the AI calls a tool
     technas run . --before-reply "horaires"   a step into the Technas AI; also --after-reply "…", --unknown "…"
+    technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
     technas check .                           everything deploy verifies, and nothing is sent
     technas deploy .                          put it online
     technas guide                             every class, command, limit and error
@@ -88,9 +89,9 @@ import urllib.request
 from typing import Literal, Optional
 
 from technas import Model                                    # the names of the AI models of Technas
-from technas.bot import (AiReply, Bot, CallEnd, CallKeys, CallStart, CallTurn, Choice, Context, Decision, KeysEnd,
-                         Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret, Reply,
-                         Say, Team, Timezone, ToolCall, ToolResult)
+from technas.bot import (MAX_LATER_CHAIN, AiReply, Bot, CallEnd, CallKeys, CallStart, CallTurn, Choice, Context,
+                         Decision, Due, KeysEnd, Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret,
+                         Reply, Say, Team, Timezone, ToolCall, ToolResult)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
 from boutique.livraison import CLOSES, OPENS, Fees, delivery_fees, is_open   # your own code, in a second file
@@ -157,6 +158,7 @@ class Kept:
     STEP = "step"
     ORDER = "order"
     CALLED_ABOUT = "called_about"                            # the order a caller asked about, during a voice call
+    REPORT = "report"                                        # a long job that ended when the bot could not write
 
 
 class Pick:
@@ -183,6 +185,7 @@ class Word:
     ADVISER = "conseiller"
     QUESTION = "question "
     GOODBYE = "au revoir"
+    REPORT = "bilan"
 
 
 class Key:
@@ -257,6 +260,8 @@ NOT_KEPT = "Je n'ai pas pu enregistrer ce reçu. Pouvez-vous l'envoyer à nouvea
 NOT_TRANSCRIBED = "Je n'ai pas pu écouter ce message. Écrivez-moi, je vous réponds."
 NOTHING_HEARD = "Je n'ai rien entendu dans ce message. Pouvez-vous l'écrire ?"
 SIGNATURE = "Boutique Awa, service commandes"
+REPORT_TAKES = 40                                            # seconds the pretend server of "bilan" takes to finish
+LOOK_AGAIN = 15                                              # seconds between two looks at it
 
 
 # ---- A person wrote ---------------------------------------------------------------------------------
@@ -268,6 +273,9 @@ def answer(message: Message, ctx: Context) -> Reply:
     text = message.text.strip()
     word = text.lower()
     ctx.log("message from", message.sender, text)            # a line you read with `technas logs`. Never log a secret.
+    # A long job ended while the bot could not write (see "A long job", further down): give it now.
+    if Kept.REPORT in ctx.state:
+        return Reply.text(f"Votre bilan est arrivé : {ctx.state.pop(Kept.REPORT)}").text(MENU)
     # message.channel says where the message comes from: Channel.WHATSAPP today. The same function will
     # receive the messages of the other channels when they open.
 
@@ -319,6 +327,10 @@ def answer(message: Message, ctx: Context) -> Reply:
         # The person answered ONE message in particular: message.reply_to.id is the id of that message.
         # .quote(…) shows this reply as an answer to it. One quote per reply.
         return reply.quote(message.reply_to) if message.reply_to else reply
+
+    # A long job: the bot answers at once and comes back with the result (see "A long job", further down).
+    if word == Word.REPORT:
+        return start_report(message, ctx)
 
     # Hand the conversation over to a person of your team. Nothing can follow it in the reply.
     # The person receives this sentence, your team is told by e-mail (team, at the top of this file),
@@ -594,7 +606,54 @@ def not_answered(message: Message, ctx: Context) -> Optional[Reply]:
     return None
 
 
+# ---- A long job: answer now, come back later --------------------------------------------------------
+# Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
+# it, and asks Technas to call it back later: ctx.later(after=…, data=…), then @bot.on_due.
+# Never wait with time.sleep: a run has 30 seconds at most, and the person would read nothing meanwhile.
+# Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
+# @bot.on_due. To deploy this model today, remove report_due and the « bilan » branch above.
+# Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
+
+@dataclasses.dataclass(frozen=True)
+class Report:
+    """What the bot needs to find the job again. It goes in ctx.later(data=…) and comes back in due.data."""
+
+    job: str                                                 # the name of the job at your server
+    ready_at: int                                            # when the pretend server is done, in seconds since 1970
+
+
+def start_report(message: Message, ctx: Context) -> Reply:
+    # Your server starts the job. Here it pretends: the job is done REPORT_TAKES seconds from now.
+    report = Report(job=f"bilan-{message.sender}", ready_at=int(ctx.now().timestamp()) + REPORT_TAKES)
+    # Technas calls report_due back in LOOK_AGAIN seconds, with this data (a dataclass becomes a dict).
+    ctx.later(after=LOOK_AGAIN, data=report)
+    # The person reads this sentence at once.
+    return Reply.text("Je m'en occupe : je vous écris dès que votre bilan est prêt.")
+
+
+@bot.on_due
+def report_due(due: Due, ctx: Context) -> Optional[Reply]:
+    report = due.data                                        # what ctx.later gave: {"job": …, "ready_at": …}
+    result = report_result(report, ctx)                      # ask your server: the result, or None
+    if result is None and due.attempt == MAX_LATER_CHAIN:    # the 10th look in a row: no other may follow
+        return Reply.text("Votre bilan prend plus de temps que prévu.").handoff(HANDED)
+    if result is None:                                       # not ready yet
+        ctx.later(after=LOOK_AGAIN, data=report)             # look again later, with the same data
+        return None                                          # None: nothing is sent this time
+    if not due.can_reply:                                    # 24 hours without a message, or your team has the conversation
+        ctx.state[Kept.REPORT] = result                      # the memory is kept: given at the next message
+        return None
+    return Reply.text(f"Votre bilan est prêt : {result}")
+
+
 # ---- Your own API -----------------------------------------------------------------------------------
+
+def report_result(report: dict, ctx: Context) -> Optional[str]:
+    """Your server, pretended: the job is done once its time has come. A real one is asked like fetch_order."""
+    if ctx.now().timestamp() < report["ready_at"]:
+        return None
+    return "12 commandes ce mois-ci, dont 3 en livraison."
+
 
 def fetch_order(number: str, ctx: Context) -> dict:
     key = ctx.secret(Secret.API_KEY)                         # set by `technas secrets set`; not set: MissingSecret
@@ -904,13 +963,32 @@ def test_when_our_ai_has_no_answer_the_bot_takes_over_or_lets_technas_do():
         assert bot.test_unknown("Bonjour", reason=reason).passed       # Technas hands the person to your team
 
 
+def test_a_long_job_is_answered_at_once_then_the_bot_comes_back_until_it_is_ready():
+    started = bot.test_message("bilan", now=MONDAY_NOON)
+    assert started.reply.texts[0].startswith("Je m'en occupe")
+    asked = started.later[0]                                         # what ctx.later asked: after, data
+    assert asked.after.total_seconds() == code.LOOK_AGAIN and asked.data["ready_at"] == MONDAY_NOON + code.REPORT_TAKES
+    early = bot.test_due(asked.data, now=MONDAY_NOON + 15)          # not ready: nothing sent, the bot looks again
+    assert early.reply is None and not early.sent and early.later[0].data == asked.data
+    ready = bot.test_due(asked.data, attempt=3, now=MONDAY_NOON + 45)
+    assert ready.sent and ready.reply.texts[0].startswith("Votre bilan est prêt")
+
+
+def test_a_result_that_cannot_be_sent_is_kept_for_the_next_message():
+    data = bot.test_message("bilan", now=MONDAY_NOON).later[0].data
+    late = bot.test_due(data, attempt=3, can_reply=False, now=MONDAY_NOON + 45)   # 24 hours over: nothing sent
+    assert not late.sent and late.state[Kept.REPORT].startswith("12 commandes")
+    back = bot.test_message("Bonjour", state=late.state)             # the person writes again
+    assert back.reply.texts[0].startswith("Votre bilan est arrivé") and Kept.REPORT not in back.state
+
+
 def test_the_instructions_are_added_to_the_technas_ai_and_every_moment_is_declared():
     manifest = bot.manifest()
     assert manifest["consignes"].startswith("Vouvoie toujours.")
     assert manifest["medias"] is True                                  # @bot.on_media: Technas keeps the files people send
     assert bot.team is not None and "equipe" in manifest               # team: who is told at each hand-off
     assert {"call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply",
-            "ai.unknown"} <= set(manifest["evenements"])
+            "ai.unknown", "task.due"} <= set(manifest["evenements"])
 
 
 if __name__ == "__main__":
@@ -1143,11 +1221,12 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas run . --tool-call frais_livraison --arg colis=12      our AI is about to ask your code something
 //   technas run . --after-reply "Elle part demain." --message "Où est ma commande ?"
 //   technas run . --unknown "Vous livrez sur Mars ?"              our AI has no answer
+//   technas run . --message "bilan"           a long job: the bot answers now, and prints how to play its comeback (--due)
 //   node --test                               its tests (bot.test.mjs), on this machine
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, Choice, KeysEnd, LIMITS, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -1159,6 +1238,8 @@ import { deliveryFees, isOpen, OPENS, CLOSES } from "./boutique/livraison.mjs";
 
 /** Where a conversation is. Kept in ctx.state between two messages of the same person. */
 export const Step = Object.freeze({ WaitingNumber: "waiting_number", WaitingConfirmation: "waiting_confirmation" });
+/** What else the bot keeps in ctx.state: a long job that ended when the bot could not write. */
+export const Kept = Object.freeze({ Report: "report" });
 /** The buttons the bot offers: what Reply.choices shows, and what bot.onChoice answers. */
 export const Pick = Object.freeze({ Yes: "oui", No: "non" });
 /** The secrets the bot reads. Set each one with: technas secrets set <name of the bot> <SECRET> */
@@ -1177,7 +1258,10 @@ export const Key = Object.freeze({ Order: "1" });
 export const MOST_PARCELS = 10;
 /** The words a person may write, or say in a call, to reach one part of the bot. */
 const Word = Object.freeze({ Delivery: "livraison", Hours: "horaires", Pay: "payer", Adviser: "conseiller", Question: "question ", Goodbye: "au revoir", Order: "commande",
-  Catalogue: "catalogue", Receipt: "reçu" });
+  Catalogue: "catalogue", Receipt: "reçu", Report: "bilan" });
+/** Seconds the pretend server of « bilan » takes to finish, and seconds between two looks at it. */
+export const REPORT_TAKES = 40;
+export const LOOK_AGAIN = 15;
 /** The files the bot sends. Each one is an https address: put your files online first, the bot sends what the address gives. */
 export const Files = Object.freeze({ Catalogue: "https://example.com/catalogue.jpg", Prices: "https://example.com/tarifs.pdf", PricesName: "tarifs.pdf" });
 const HOURS = `Nous ouvrons du lundi au samedi, de ${OPENS} h à ${CLOSES} h.`;
@@ -1232,6 +1316,13 @@ bot.onMessage(async (message, ctx) => {
   const text = message.text.trim();
   const word = text.toLowerCase();
   ctx.log("message from", message.sender, text);            // a line you read with `technas logs`. Never write a secret in it.
+
+  // A long job ended while the bot could not write (see "A long job", further down): give it now.
+  if (Kept.Report in ctx.state) {
+    const report = ctx.state[Kept.Report];
+    delete ctx.state[Kept.Report];
+    return Reply.text(`Votre bilan est arrivé : ${report}`).text(MENU);
+  }
 
   // A conversation in two messages. First message below (« livraison »): the bot asks a question and
   // REMEMBERS where it is. Second message here: ctx.state is found as it was left.
@@ -1295,6 +1386,9 @@ bot.onMessage(async (message, ctx) => {
   //   technas handback <number>
   // Here, `technas chat .` shows that silence, and /handback ends it.
   if (word === Word.Adviser) return Reply.handoff("Je préviens l'équipe : un conseiller vous répond ici.");
+
+  // A long job: the bot answers at once and comes back with the result (see "A long job", further down).
+  if (word === Word.Report) return startReport(message, ctx);
 
   try {
     // Technas inside the bot: ctx.technas is the Technas client, already connected with your account
@@ -1405,6 +1499,40 @@ bot.onChoice(Pick.Yes, (message, ctx) => {
 bot.onChoice(Pick.No, (message, ctx) => {
   ctx.clearState();
   return "Très bien, la commande vous attend en boutique.";
+});
+
+// ---- A long job: answer now, come back later --------------------------------------------------------
+// Some work takes longer than one answer may (a report, a check at a partner). The bot says it is on
+// it, and asks Technas to call it back later: ctx.later({ after, data }), then bot.onDue.
+// Never wait with a pause in the code: a run has 30 seconds at most, and the person would read nothing meanwhile.
+// Technas keeps this switched off for now: until it opens, `technas deploy` refuses a bot with
+// bot.onDue. To deploy this model today, remove bot.onDue below and the « bilan » branch above.
+// Here: technas chat . then « bilan »: the bot comes back by itself after its delay (/due: at once).
+
+function startReport(message, ctx) {
+  // Your server starts the job. Here it pretends: the job is done REPORT_TAKES seconds from now.
+  const report = { job: `bilan-${message.sender}`, readyAt: Math.floor(ctx.now().date.getTime() / 1000) + REPORT_TAKES };
+  // Technas calls bot.onDue back in LOOK_AGAIN seconds, with this data.
+  ctx.later({ after: LOOK_AGAIN, data: report });
+  // The person reads this sentence at once.
+  return Reply.text("Je m'en occupe : je vous écris dès que votre bilan est prêt.");
+}
+
+bot.onDue((due, ctx) => {
+  const report = due.data;                                  // what ctx.later gave: { job, readyAt }
+  const result = reportResult(report, ctx);                 // ask your server: the result, or null
+  if (result === null && due.attempt === LIMITS.laterChain) {   // the 10th look in a row: no other may follow
+    return Reply.text("Votre bilan prend plus de temps que prévu.").handoff("Un conseiller vous répond ici.");
+  }
+  if (result === null) {                                    // not ready yet
+    ctx.later({ after: LOOK_AGAIN, data: report });         // look again later, with the same data
+    return undefined;                                       // nothing is sent this time
+  }
+  if (!due.canReply) {                                      // 24 hours without a message, or your team has the conversation
+    ctx.state[Kept.Report] = result;                        // the memory is kept: given at the next message
+    return undefined;
+  }
+  return Reply.text(`Votre bilan est prêt : ${result}`);
 });
 
 // ---- What our AI may ask your code ------------------------------------------------------------------
@@ -1564,6 +1692,12 @@ bot.onUnknown((message, ctx) => {
 
 // ---- Your own API -----------------------------------------------------------------------------------
 
+// Your server, pretended: the job is done once its time has come. A real one is asked like fetchOrder.
+function reportResult(report, ctx) {
+  if (ctx.now().date.getTime() / 1000 < report.readyAt) return null;
+  return "12 commandes ce mois-ci, dont 3 en livraison.";
+}
+
 // Keeps the photo of a receipt in your own storage: the bytes go to your API, which gives back its id.
 async function keepReceipt(data, media, sender, ctx) {
   const key = ctx.secret(Secret.OrdersApiKey);
@@ -1640,7 +1774,7 @@ import { afterEach, test } from "node:test";
 
 import { KeysEnd, MediaKind, MediaRefused } from "technas/bot";
 
-import { CallReason, Detail, Files, Key, MOST_PARCELS, NoAnswer, Pick, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CallReason, Detail, Files, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -1869,9 +2003,33 @@ test("our AI has no answer: the bot hands over itself, or lets Technas do it", a
   }
 });
 
+// A Monday at noon, as seconds and as a Date: the clock of the pretend server of « bilan ».
+const MONDAY_NOON = Date.parse("2026-12-14T12:00:00Z") / 1000;
+const at = (seconds) => new Date(seconds * 1000);
+
+test("a long job is answered at once, then the bot comes back until it is ready", async () => {
+  const started = await bot.testMessage("bilan", { now: at(MONDAY_NOON) });
+  assert.ok(started.reply.texts[0].startsWith("Je m'en occupe"));
+  const [asked] = started.later;                                        // what ctx.later asked: after, data
+  assert.deepEqual([asked.after, asked.data.readyAt], [LOOK_AGAIN, MONDAY_NOON + REPORT_TAKES]);
+  const early = await bot.testDue(asked.data, { now: at(MONDAY_NOON + 15) });   // not ready: nothing sent, the bot looks again
+  assert.ok(early.reply === null && !early.sent);
+  assert.deepEqual(early.later[0].data, asked.data);
+  const ready = await bot.testDue(asked.data, { attempt: 3, now: at(MONDAY_NOON + 45) });
+  assert.ok(ready.sent && ready.reply.texts[0].startsWith("Votre bilan est prêt"));
+});
+
+test("a result that cannot be sent is kept for the next message", async () => {
+  const { data } = (await bot.testMessage("bilan", { now: at(MONDAY_NOON) })).later[0];
+  const late = await bot.testDue(data, { attempt: 3, canReply: false, now: at(MONDAY_NOON + 45) });   // 24 hours over: nothing sent
+  assert.ok(!late.sent && late.state[Kept.Report].startsWith("12 commandes"));
+  const back = await bot.testMessage("Bonjour", { state: late.state });   // the person writes again
+  assert.ok(back.reply.texts[0].startsWith("Votre bilan est arrivé") && !(Kept.Report in back.state));
+});
+
 test("what Technas receives: the events of the handlers, and the instructions", () => {
   const manifest = bot.manifest();
-  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"]) {
+  for (const event of ["call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due"]) {
     assert.ok(manifest.evenements.includes(event), event);
   }
   assert.ok(bot.hasInstructions);

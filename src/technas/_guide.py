@@ -22,7 +22,7 @@ from ._version import __version__
 _CLASSES = ("Bot", "Team", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
-            "ToolCall", "Decision", "AiReply", "Hooked", "Guarded")
+            "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn")
 _EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
@@ -145,6 +145,25 @@ WRITING = {
                "t.functions.hand_back_all() give conversations back. On your machine, technas run says under a "
                "hand-off what happens next in production, and technas chat plays it: the bot is silent until "
                "/handback.",
+    "later": "A long job: answer now, come back later. In @bot.on_message (or @bot.on_media, @bot.on_choice), "
+             "ctx.later(after=timedelta(minutes=5), data={\"job\": job_id}) asks Technas to call @bot.on_due back after "
+             f"that delay ({_bot.MIN_LATER} seconds to 24 hours; after=30 is 30 seconds), with that data "
+             f"({_bot.MAX_LATER_DATA:,} bytes of JSON at most: a dict, a list, or a dataclass of yours, unfolded as in "
+             f"ToolResult; {_bot.MAX_LATER_PER_REPLY} calls per answer). A mistake raises at the call, not when the answer "
+             "leaves; so does ctx.later in a bot without @bot.on_due. @bot.on_due receives a Due (.data, .attempt from 1, "
+             ".task, .can_reply, .blocked: Blocked.WINDOW_CLOSED or Blocked.HANDED_OVER or None, .reply_window and .late "
+             "as timedelta, .origin, the person as for a message) and answers like @bot.on_message: texts, files, "
+             "choices, a hand-off, or None to send nothing; it may call ctx.later again "
+             f"({_bot.MAX_LATER_CHAIN} reminders in a row at most from one message). What is true: a reminder is played "
+             "ONCE at most, and never again when the code fails at that moment; nothing is sent when WhatsApp's 24 hours "
+             "are over or your team has the conversation (due.can_reply is False), but ctx.state is kept: keep the "
+             f"result there and give it at the next message; {_bot.MAX_LATER_PER_PERSON} reminders wait at the same "
+             f"time per person and {_bot.MAX_LATER_PER_ACCOUNT} per account, past them the new one is refused (the "
+             "journal says so, the messages still leave); not available during a voice call for now. Never sleep in "
+             f"the code to wait: one run has {_bot.MAX_TIMEOUT} seconds at most. Technas keeps this feature switched off "
+             "for now: it opens later, and until then technas deploy refuses a bot with @bot.on_due. Try it: "
+             "bot.test_due({\"job\": \"a1\"}), bot.test_due(…, attempt=2, can_reply=False), technas run my_bot --due "
+             "'{\"job\": \"a1\"}'; in technas chat a reminder plays after its delay, /due plays it now.",
     "channel": "message.channel says where a message comes from: Channel.WHATSAPP, the one channel today. When another "
                "channel opens, its messages reach the same @bot.on_message and @bot.on_media, with their own "
                "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now.",
@@ -453,7 +472,7 @@ WIRE = {
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-                                "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"],
+                                "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
                  "consignes": "…", "medias": True, "equipe": {"email": "team@example.com"}},
@@ -513,6 +532,16 @@ WIRE = {
          "answer": {"passer": True}, "or": {"actions": [{"type": "humain", "texte": "…"}]},
          "rules": "passer: the hand-off of Technas is sent; actions: 1 to 5, texte, lien, media and humain. etat is accepted in "
                   "every answer."},
+        {"event": {"type": "task.due", "channel": "whatsapp", "task": "tsk_…", "data": {"job": "a1"}, "attempt": 1,
+                   "scheduled": 1797000000, "due": 1797000300, "late": 2, "can_reply": True, "reply_window_s": 85000,
+                   "blocked": "window_closed | handed_over | null", "origin_id": "wamid.…", "name": "Awa", **_COMMON},
+         "answer": {"actions": [{"type": "texte", "texte": "…"}], "citer": "wamid.…", "etat": {},
+                    "plus_tard": [{"dans_s": 60, "data": {"job": "a1"}}]},
+         "rules": "A reminder asked with plus_tard in the answer to a written message (or to task.due): 1 to 3 "
+                  "{dans_s: 5 to 86400, data: any JSON of 4,096 bytes at most}, nothing else. The answer to task.due is "
+                  "the one of whatsapp.message, except that actions may be empty: nothing is sent. etat is kept even "
+                  "when can_reply is false. attempt: 1 to 10 in a chain. Played once at most. plus_tard is ignored "
+                  "in the answers to call.*, ai.* and connector.tool. Switched off at Technas for now."},
     ],
     "ctx": ["secrets", "log(...)", "deadline", "function", "version"],
 }
@@ -725,6 +754,19 @@ def limits() -> List[Dict[str, Any]]:
                  f"voice answers with 1 to {b.MAX_SAY} characters, as for a spoken turn."},
         {"name": "call_keys_silence", "value": b.KEYS_TIMEOUT, "unit": "seconds",
          "text": "Seconds without a key that end the keys a caller presses."},
+        {"name": "later_delay", "value": [b.MIN_LATER, b.MAX_LATER], "unit": "seconds",
+         "text": f"ctx.later(after=…): {b.MIN_LATER} seconds to 24 hours, whole seconds."},
+        {"name": "later_data", "value": b.MAX_LATER_DATA, "unit": "bytes",
+         "text": f"ctx.later(data=…): {b.MAX_LATER_DATA:,} bytes of JSON at most, given back in due.data."},
+        {"name": "later_per_reply", "value": b.MAX_LATER_PER_REPLY, "unit": "per answer",
+         "text": f"ctx.later: {b.MAX_LATER_PER_REPLY} calls in one answer at most."},
+        {"name": "later_chain", "value": b.MAX_LATER_CHAIN, "unit": "in a row",
+         "text": f"Reminders in a row from one message: {b.MAX_LATER_CHAIN} at most (due.attempt counts them)."},
+        {"name": "later_per_person", "value": b.MAX_LATER_PER_PERSON, "unit": "waiting",
+         "text": f"Reminders waiting at the same time: {b.MAX_LATER_PER_PERSON} per person and "
+                 f"{b.MAX_LATER_PER_ACCOUNT} per account; past them the new one is refused."},
+        {"name": "later_per_account", "value": b.MAX_LATER_PER_ACCOUNT, "unit": "waiting",
+         "text": "Reminders waiting at the same time for the whole account."},
         {"name": "memory", "value": f.MAX_MEMORY_MB, "unit": "MB", "text": f"Memory: {f.MAX_MEMORY_MB} MB, fixed."},
         {"name": "answer", "value": b.MAX_RESPONSE_BYTES // 1024, "unit": "KB",
          "text": f"One answer: {b.MAX_RESPONSE_BYTES // 1024} KB of JSON at most."},

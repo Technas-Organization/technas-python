@@ -41,6 +41,11 @@ person receives the sentence, your team is told by e-mail at the address the bot
 (``Bot(…, team=Team(email="…"))``), and the bot stays silent for this person for 2 hours, or until your
 team gives the conversation back (``technas handback <number>``).
 
+A bot may answer now and come back later: ``ctx.later(after=timedelta(minutes=5), data={"job": "a1"})`` in a
+handler of messages asks Technas to call ``@bot.on_due`` back after that delay, with that ``data`` (a ``Due``).
+It answers like a handler of messages, may say nothing, and may ask again. Try it: ``bot.test_due({"job": "a1"})``.
+Technas keeps this feature switched off for now: it opens later.
+
 This file travels with your code: ``technas deploy`` copies it into the archive, because the hosted
 function does not have the SDK. It therefore imports the standard library only.
 """
@@ -67,7 +72,7 @@ __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
     "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
-    "Spoken", "AfterCall", "Hooked", "Guarded",
+    "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Timezone", "Language",
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
@@ -78,6 +83,8 @@ __all__ = [
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
     "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS", "Calls", "MAX_CALL_TOOLS", "MAX_CALL_TOOL_CALLS",
     "MAX_KEYS", "KEYS_TIMEOUT",
+    "MIN_LATER", "MAX_LATER", "MAX_LATER_DATA", "MAX_LATER_PER_REPLY", "MAX_LATER_CHAIN", "MAX_LATER_PER_PERSON",
+    "MAX_LATER_PER_ACCOUNT",
 ]
 
 # ── The limits of the platform, checked here before anything is sent ─────────────────────────
@@ -137,6 +144,17 @@ MAX_CALL_TOOL_CALLS = 40
 MAX_KEYS = 32
 #: Seconds without a key that end an entry on the keypad (``KeysEnd.TIMEOUT``).
 KEYS_TIMEOUT = 3
+#: Seconds ``ctx.later(after=…)`` waits at least, and at most (24 hours).
+MIN_LATER, MAX_LATER = 5, 24 * 3600
+#: Bytes of the ``data`` of ``ctx.later``, as compact JSON: it comes back as it is, in ``due.data``.
+MAX_LATER_DATA = 4096
+#: ``ctx.later`` calls in one answer.
+MAX_LATER_PER_REPLY = 3
+#: Reminders in a row from one message (``due.attempt`` counts them): the tenth one cannot ask again.
+MAX_LATER_CHAIN = 10
+#: Reminders waiting at the same time, for one person and for the whole account. Past them, the new one is
+#: refused and the journal of the bot says so; the messages of the answer still leave.
+MAX_LATER_PER_PERSON, MAX_LATER_PER_ACCOUNT = 3, 20
 #: Images, documents, audios and videos in one reply (they count among its actions).
 MAX_ATTACHMENTS = 3
 #: Characters of the caption under an image, a video or a document.
@@ -176,6 +194,8 @@ _CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END = "call.start", "call.speech", 
 #: The keys of a phone keypad, as ``CallKeys.keys`` holds them.
 _KEYS_RE = re.compile(r"[0-9*#]*")
 _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
+#: A reminder asked with ``ctx.later``: ``@bot.on_due`` receives it.
+_EVENT_DUE = "task.due"
 #: event → (the decorator that receives it, how its handler is written)
 _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_START: ("on_call_start", "call: CallStart, ctx: Context) -> Say"),
@@ -387,6 +407,16 @@ class MediaRefused(_Constant):
     TOO_LARGE = "too_large"
     #: It could not be read or stored this time.
     UNAVAILABLE = "unavailable"
+
+
+class Blocked(_Constant):
+    """Why nothing a reminder returns can be sent: ``due.blocked is Blocked.WINDOW_CLOSED``. ``None`` when it can."""
+
+    #: WhatsApp lets a bot write for 24 hours after the last message of the person (Technas keeps 15 minutes
+    #: of margin): that time is over. The memory is kept all the same; the person reads the rest next time.
+    WINDOW_CLOSED = "window_closed"
+    #: Your team has the conversation (a hand-off): the bot stays silent until it gets it back.
+    HANDED_OVER = "handed_over"
 
 
 def _constant(value: Any, constants: Type[_Constant]) -> Any:
@@ -813,11 +843,116 @@ class AiReply:
                        sender=str(event.get("from") or ""))
 
 
+def _later_seconds(after: Any) -> int:
+    """The delay of ``ctx.later``, in whole seconds, refused with a sentence when it is out of bounds."""
+    if isinstance(after, timedelta):
+        seconds: Any = after.total_seconds()
+    elif isinstance(after, (int, float)) and not isinstance(after, bool):
+        seconds = after
+    else:
+        raise BotError(f"ctx.later(after=…) is a timedelta or a number of seconds (got a {_kind(after)}): e.g. "
+                       "ctx.later(after=timedelta(minutes=5)) or ctx.later(after=30).")
+    if seconds != seconds or seconds in _INFINITE or seconds != int(seconds):
+        raise BotError(f"ctx.later(after=…) is a whole number of seconds (got {seconds!r}): e.g. after=30.")
+    if not MIN_LATER <= seconds <= MAX_LATER:
+        raise BotError(f"ctx.later(after=…) waits from {MIN_LATER} seconds to 24 hours ({MAX_LATER:,} seconds); "
+                       f"this one is {int(seconds):,} seconds.")
+    return int(seconds)
+
+
+def _later_data(data: Any) -> Any:
+    """The ``data`` of ``ctx.later`` as plain JSON, 4,096 bytes at most, through the converter of ``ToolResult``."""
+    plain = _as_json(data, "ctx.later(data=…)", BotError)
+    size = len(json.dumps(plain, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if size > MAX_LATER_DATA:
+        raise BotError(f"ctx.later(data=…) weighs {size:,} bytes as JSON, {MAX_LATER_DATA:,} at most: keep an id "
+                       "(the job at your server) and read the rest from there when the bot is called back.")
+    return plain
+
+
+@dataclass(frozen=True)
+class Later:
+    """A reminder asked with ``ctx.later(…)``: Technas calls ``@bot.on_due`` back after ``after``, with ``data``.
+
+    ``ctx.later`` returns it; ``turn.later`` lists what a played answer asked. Build it with ``ctx.later``.
+    """
+
+    #: How long Technas waits before calling the bot back: 5 seconds to 24 hours, whole seconds.
+    after: timedelta
+    #: What comes back in ``due.data``, as plain JSON (a dataclass is unfolded into an object, as in ``ToolResult``).
+    data: Any = None
+
+    def to_wire(self) -> Dict[str, Any]:
+        """The request in the format Technas reads: ``{"dans_s": 300, "data": …}``."""
+        return {"dans_s": int(self.after.total_seconds()), "data": self.data}
+
+
+@dataclass(frozen=True)
+class Due:
+    """A reminder asked with ``ctx.later``, now due: what ``@bot.on_due`` receives.
+
+        due.data                       # what ctx.later(data=…) gave, as plain JSON
+        due.attempt                    # 1 for the reminder a message asked, 2 for the one that reminder asked…
+        due.can_reply                  # False: nothing returned is sent (due.blocked says why), ctx.state is kept
+        due.reply_window               # how long the bot may still write to this person (a timedelta)
+
+    ``ctx.state`` is the memory of the conversation, as for a message. Return a ``Reply`` (or a ``str``), or
+    ``None`` to send nothing; ``ctx.later(…)`` asks to be called back once more.
+    """
+
+    #: What ``ctx.later(data=…)`` gave, as plain JSON (a dict, a list, a text, a number…). Never read by Technas.
+    data: Any = None
+    #: Its place in a chain, from 1: the reminder a message asked is 1, the one it asks in turn is 2… (10 at most).
+    #: A reminder is never played twice: this is not a count of tries.
+    attempt: int = 1
+    #: The id of THIS reminder: a new one for each reminder of a chain. Never shown to the person.
+    task: str = ""
+    #: True when what is returned is sent. False: nothing leaves (``blocked`` says why), the memory is kept.
+    can_reply: bool = True
+    #: ``Blocked.WINDOW_CLOSED`` or ``Blocked.HANDED_OVER`` when ``can_reply`` is False, else ``None``.
+    blocked: Union[Blocked, str, None] = None
+    #: How long the bot may still write to this person (WhatsApp's 24 hours, less a margin). Zero when blocked.
+    reply_window: timedelta = timedelta(0)
+    #: How late the reminder is played, after the moment it was due.
+    late: timedelta = timedelta(0)
+    #: The message that started the chain (``.id``), or ``None``. When there is one,
+    #: ``Reply.text("…").quote(due.origin)`` shows the answer under it.
+    origin: Optional[Quoted] = None
+    #: The number of the person, digits only.
+    sender: str = ""
+    #: Their first name, as WhatsApp gives it.
+    name: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: Where the conversation is: ``Channel.WHATSAPP``.
+    channel: Union[Channel, str] = Channel.WHATSAPP
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "Due":
+        """The reminder carried by a ``task.due`` event."""
+        blocked, channel, origin = _optional(event, "blocked"), _optional(event, "channel"), _optional(event, "origin_id")
+        can_reply = event.get("can_reply")
+        return Due(data=event.get("data"), attempt=_count(event, "attempt", 1), task=str(event.get("task") or ""),
+                   can_reply=can_reply if isinstance(can_reply, bool) else blocked is None,
+                   blocked=_constant(blocked, Blocked) if blocked else None,
+                   reply_window=timedelta(seconds=_count(event, "reply_window_s")), late=timedelta(seconds=_count(event, "late")),
+                   origin=Quoted(origin) if origin else None, sender=str(event.get("from") or ""),
+                   name=str(event.get("name") or ""), country=_optional(event, "country"),
+                   language=_optional(event, "language"), channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
+
+
+#: Why ``ctx.later`` is refused where it is called. ``None``: it works.
+_LATER_ELSEWHERE = ("ctx.later(…) is called back after an answer to a written message, or in @bot.on_due: not in a "
+                    "tool, a voice call or a step into the Technas AI. During a call it is not available for now.")
+
+
 class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
-                 "_technas")
+                 "_technas", "_later", "_later_refused")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -838,6 +973,8 @@ class Context:
         #: of JSON at most). ``ctx.state.clear()`` forgets everything. Empty in a tool.
         self.state: Dict[str, Any] = json.loads(json.dumps(before)) if isinstance(before, dict) else {}
         self._state_before = bool(self.state)
+        self._later: List[Later] = []
+        self._later_refused: Optional[str] = _LATER_ELSEWHERE
 
     @classmethod
     def local(cls, function: str = "local", *, secrets: Optional[Mapping[str, str]] = None, timeout: float = 3.0,
@@ -902,6 +1039,33 @@ class Context:
                                "deploy with the `technas` command, which packs it for Bot(…, sdk=True).") from None
             self._technas = Technas(secret, timeout=max(0.1, self.remaining()))
         return self._technas
+
+    def later(self, after: Union[timedelta, int, float], data: Any = None) -> Later:
+        """Ask Technas to call this bot back after ``after``, in ``@bot.on_due``, with ``data``. Returns the ``Later``.
+
+            ctx.later(after=timedelta(minutes=5), data={"job": job_id})      # or after=300 (seconds)
+            return Reply.text("Je lance l'analyse, je reviens vers vous.")
+
+        ``after``: a ``timedelta`` or a number of seconds, whole, from 5 seconds to 24 hours. ``data``: what
+        ``due.data`` gives back, 4,096 bytes of JSON at most: a dict, a list, a text, or a dataclass of yours
+        (unfolded into an object, as in ``ToolResult``). 3 calls per answer. Works in a handler of written
+        messages (``@bot.on_message``, ``@bot.on_media``, ``@bot.on_choice``) and in ``@bot.on_due``, once the
+        bot has ``@bot.on_due``. A mistake raises HERE, not when the answer leaves.
+
+        Played once at most: when the code fails at that moment, the reminder is not played again. Nothing is
+        sent while WhatsApp's 24 hours are over or your team has the conversation (``due.can_reply``); the
+        memory is kept. Technas keeps this feature switched off for now: until it opens, the request is ignored.
+        """
+        if self._later_refused:
+            raise BotError(self._later_refused)
+        seconds = _later_seconds(after)
+        plain = _later_data(data)
+        if len(self._later) >= MAX_LATER_PER_REPLY:
+            raise BotError(f"ctx.later(…) is called {MAX_LATER_PER_REPLY} times at most in one answer: put what the "
+                           "reminders share in one data, e.g. data={\"jobs\": [\"a1\", \"b2\"]}.")
+        asked = Later(timedelta(seconds=seconds), plain)
+        self._later.append(asked)
+        return asked
 
     def log(self, *parts: Any) -> None:
         """Write a line that ``technas logs`` shows. Never log a secret or a full message."""
@@ -1696,6 +1860,26 @@ class Turn:
     logs: Tuple[str, ...] = ()
     #: The exact answer sent to Technas.
     wire: Dict[str, Any] = field(default_factory=dict)
+    #: The reminders the handler asked with ``ctx.later``, in order: play one with ``bot.test_due(later.data)``.
+    later: Tuple[Later, ...] = ()
+
+
+@dataclass(frozen=True)
+class DueTurn:
+    """What ``bot.test_due`` returns: one reminder, played as Technas would play it."""
+
+    #: What the bot returned, or ``None`` when it said nothing.
+    reply: Optional[Reply] = None
+    #: True when the person would receive it: a reply, and ``due.can_reply``.
+    sent: bool = False
+    #: The memory of the conversation after the reminder: kept even when nothing is sent.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+    #: The reminders asked again with ``ctx.later``: play the next one with ``bot.test_due(…, attempt=2)``.
+    later: Tuple[Later, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -2922,6 +3106,7 @@ class Bot:
         self._on_message: Optional[Tuple[_Handler, bool]] = None
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
+        self._on_due: Optional[Tuple[_Handler, bool]] = None
         self._tools: Dict[str, Tool] = {}
         self._hooks: Dict[str, Tuple[_Handler, bool]] = {}
         self._instructions: Optional[str] = None
@@ -3159,6 +3344,36 @@ class Bot:
         self._on_media = self._handler(function, "@bot.on_media (without parentheses)")
         return function
 
+    def on_due(self, function: F) -> F:
+        """Decorator: a reminder asked with ``ctx.later(…)`` is due. It answers like ``@bot.on_message``.
+
+            @bot.on_message
+            def answer(message: Message, ctx: Context) -> Reply:
+                ctx.later(after=timedelta(minutes=5), data={"job": start_the_job(message.text)})
+                return Reply.text("Je m'en occupe, je reviens vers vous.")
+
+            @bot.on_due
+            def come_back(due: Due, ctx: Context) -> Optional[Reply]:
+                result = read_the_job(due.data["job"])
+                if result is None:                                  # not ready: once more, later
+                    ctx.later(after=60, data=due.data)
+                    return None                                     # nothing is sent
+                return Reply.text(f"C'est prêt : {result}.")
+
+        Return a ``Reply`` (or a ``str``): texts, links, files, choices, a hand-off, as for a message. Return
+        ``None`` to send nothing. ``ctx.state`` is the memory of the conversation, and is kept even when
+        ``due.can_reply`` is False (WhatsApp's 24 hours are over, or your team has the conversation): keep
+        the result there and give it at the next message. A reminder is played once at most: when this
+        code fails, it is not played again and nothing is sent. Needs ``@bot.on_message`` (or
+        ``@bot.on_media``, ``@bot.on_choice``): a reminder follows a written conversation. Not during a voice
+        call, for now. Technas keeps this feature switched off for now: it opens later.
+        """
+        if self._on_due is not None:
+            raise BotError(f"A bot has ONE @bot.on_due (already `{self._on_due[0].__name__}`): branch inside it on "
+                           "due.data, e.g. due.data[\"kind\"].")
+        self._on_due = self._handler(function, "@bot.on_due (without parentheses)", "due: Due, ctx: Context) -> Optional[Reply]")
+        return function
+
     def on_choice(self, *ids: str) -> Callable[[F], F]:
         """Decorator: this function answers when the person picks one of these choices.
 
@@ -3205,9 +3420,15 @@ class Bot:
 
     def manifest(self) -> Dict[str, Any]:
         """What ``technas deploy`` sends for this bot, in the format Technas reads. Nothing to write by hand."""
-        events = ([_EVENT_MESSAGE] if self._on_message or self._on_choice or self._on_media else []) \
-            + ([_EVENT_TOOL] if self._tools else [])
+        hears = bool(self._on_message or self._on_choice or self._on_media)
+        events = ([_EVENT_MESSAGE] if hears else []) + ([_EVENT_TOOL] if self._tools else [])
         events += [event for event in _HOOKS if event in self._hooks]
+        if self._on_due is not None:
+            if not hears:
+                raise BotError(f"The bot {self._name!r} has @bot.on_due and nothing that answers a written message: a "
+                               "reminder follows a conversation, asked with ctx.later(…) in @bot.on_message. Add "
+                               "@bot.on_message above a function.")
+            events.append(_EVENT_DUE)
         by_ai = self._calls is Calls.AI
         if by_ai and not self._tools and not self._instructions:
             raise BotError(f"The bot {self._name!r} has calls=Calls.AI and neither a tool nor instructions: our AI would "
@@ -3266,6 +3487,8 @@ class Bot:
             return self._speak(kind, CallKeys.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
+        if kind == _EVENT_DUE:
+            return self._due(Due.from_event(event), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
             return self._hooked(kind, Message.from_event(event), context).wire
         if kind == _AI_AFTER:
@@ -3273,7 +3496,7 @@ class Bot:
         if kind == _AI_TOOL:
             return self._guarded(ToolCall.from_event(event), context).wire
         raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
-                       f"{', '.join(_HOOKS)}. Update the technas package if Technas added an event.")
+                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}. Update the technas package if Technas added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:
         chosen = self._on_choice.get(message.choice) if message.choice else None
@@ -3286,12 +3509,37 @@ class Bot:
                                "or @bot.on_message to receive every message.")
             raise BotError(f"The bot {self._name!r} received a message and has no @bot.on_message: add one.")
         function, takes_context = handler
+        context._later_refused = self._later_refused()
         reply = Reply.of(_settle(function(message, context) if takes_context else function(message)))
-        wire = reply.to_wire()
+        wire = self._with_later(reply.to_wire(), context)
         send, state = context._state_to_wire()
         if send:
             wire["etat"] = state
-        return Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError))
+        return Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later))
+
+    def _later_refused(self) -> Optional[str]:
+        """Why ``ctx.later`` cannot work in a handler of messages of this bot, or ``None``."""
+        if self._on_due is None:
+            return (f"ctx.later(…) calls this bot back in @bot.on_due, and the bot {self._name!r} has none: add "
+                    "@bot.on_due above a function that receives a Due.")
+        return None
+
+    @staticmethod
+    def _with_later(wire: Dict[str, Any], context: Context) -> Dict[str, Any]:
+        """The answer with the reminders the handler asked (``plus_tard``), when it asked some."""
+        if context._later:
+            wire["plus_tard"] = [asked.to_wire() for asked in context._later]
+        return wire
+
+    def _due(self, due: Due, context: Context) -> DueTurn:
+        if self._on_due is None:
+            raise BotError(f"The bot {self._name!r} received {_EVENT_DUE} and has no @bot.on_due: add one.")
+        function, takes_context = self._on_due
+        context._later_refused = None
+        value = _settle(function(due, context) if takes_context else function(due))
+        reply = None if value is None else Reply.of(value)
+        wire, state = self._closed(self._with_later({"actions": []} if reply is None else reply.to_wire(), context), context)
+        return DueTurn(reply, reply is not None and due.can_reply, state, context.lines, wire, tuple(context._later))
 
     def _play(self, event: str, subject: Any, context: Context) -> Any:
         handler = self._hooks.get(event)
@@ -3427,6 +3675,45 @@ class Bot:
             media, refused = None, MediaRefused.TOO_LARGE
         return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
                             self._local(state, secrets, now, technas))
+
+    def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
+                 blocked: Union[Blocked, str, None] = None, late: Union[timedelta, int] = 0,
+                 state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
+                 country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
+                 secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                 task: str = "essai") -> DueTurn:
+        """Play a reminder asked with ``ctx.later``, here, without waiting. Returns a ``DueTurn``.
+
+            turn = bot.test_message("analyse")                          # the handler asks ctx.later(…)
+            due = bot.test_due(turn.later[0].data, state=turn.state)     # what Technas plays after the delay
+            assert due.sent and due.reply.texts[0].startswith("C'est prêt")
+            again = bot.test_due(turn.later[0].data, attempt=2, can_reply=False)   # 24 hours over: nothing sent
+
+        ``data``: what ``ctx.later(data=…)`` gave (a dataclass is unfolded, as there). ``attempt``: its place in
+        the chain, 1 to 10. ``can_reply=False`` plays it as WhatsApp's 24 hours over (``blocked``:
+        ``Blocked.WINDOW_CLOSED`` by default, or ``Blocked.HANDED_OVER``): the handler runs, nothing is sent,
+        ``.state`` is kept. ``origin``: the id of the message that started the chain (``due.origin``).
+        """
+        plain = _later_data(data)
+        if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= MAX_LATER_CHAIN:
+            raise BotError(f"attempt={attempt!r}: a reminder is the 1st to the {MAX_LATER_CHAIN}th of its chain.")
+        given = _plain(blocked)
+        if given is not None and given not in {member.value for member in Blocked}:
+            raise BotError(f"blocked={blocked!r}: Blocked.WINDOW_CLOSED, Blocked.HANDED_OVER, or None.")
+        if not isinstance(can_reply, bool):
+            raise BotError(f"can_reply is True or False (got {can_reply!r}).")
+        if given is not None and can_reply:
+            can_reply = False                    # a reminder that is blocked cannot reply: blocked says why
+        if not can_reply and given is None:
+            given = Blocked.WINDOW_CLOSED.value
+        late = late if isinstance(late, timedelta) else timedelta(seconds=late)
+        quoted = None if origin is None else _quote_id(origin)
+        subject = Due(data=plain, attempt=attempt, task=task, can_reply=can_reply,
+                      blocked=Blocked(given) if given is not None else None,
+                      reply_window=timedelta(seconds=24 * 3600 - 15 * 60) if can_reply else timedelta(0), late=late,
+                      origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
+                      language=self._language)
+        return self._due(subject, self._local(state, secrets, now, technas))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
                   secrets: Optional[Mapping[str, str]] = None, technas: Any = None, **named: Any) -> ToolResult:

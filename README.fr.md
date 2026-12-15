@@ -714,6 +714,71 @@ Quand le bot échoue pendant un appel, c'est Technas qui décide, jamais l'appel
 | `@bot.on_call_speech` ou `@bot.on_call_keys` échoue deux fois de suite | La voix dit le `fallback` et raccroche ; `@bot.on_call_end` reçoit la raison `error` |
 | `@bot.on_call_end` plante ou traîne | Rien n'est envoyé : l'appel est déjà fini |
 
+### Répondre tout de suite, revenir plus tard
+
+Certains travaux prennent plus de temps qu'une réponse n'en a (un bilan, une vérification chez un
+partenaire). Le bot répond tout de suite et demande à Technas de le rappeler : `ctx.later(after=…,
+data=…)` dans une fonction des messages écrits, puis `@bot.on_due`. **Technas garde cette fonction
+éteinte pour l'instant : elle ouvrira plus tard.** D'ici là la demande est ignorée, et `technas deploy`
+refuse un bot qui a `@bot.on_due`.
+
+```python
+from datetime import timedelta
+from typing import Optional
+
+from technas.bot import Bot, Context, Due, Message, Reply
+
+bot = Bot("bilan", fallback="Un conseiller vous répond dans un instant.")
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    job = start_report(message.sender)                       # votre serveur lance le travail et donne son identifiant
+    ctx.later(after=timedelta(seconds=30), data={"job": job})   # rappel dans 30 s, avec ces données
+    return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.")
+
+
+@bot.on_due
+def report_due(due: Due, ctx: Context) -> Optional[Reply]:
+    result = read_report(due.data["job"])                    # due.data : ce que ctx.later a donné
+    if result is None:                                       # pas prêt : regarder de nouveau plus tard
+        ctx.later(after=30, data=due.data)
+        return None                                          # None : rien n'est envoyé
+    if not due.can_reply:                                    # rien ne peut partir maintenant
+        ctx.state["report"] = result                         # la mémoire est gardée : le donner au prochain message
+        return None
+    return Reply.text(f"Votre bilan est prêt : {result}")
+```
+
+- **`ctx.later(after, data=None)`** : `after` est un `timedelta` ou un nombre de secondes, entier, de 5
+  secondes à 24 heures. `data` est un dict, une liste, un texte, ou une dataclass à vous, dépliée comme
+  dans `ToolResult` : 4 096 octets de JSON au plus. 3 appels par réponse. Il marche dans
+  `@bot.on_message`, `@bot.on_media`, `@bot.on_choice` et `@bot.on_due`. Une erreur lève à l'appel,
+  jamais au départ de la réponse ; de même `ctx.later` dans un bot sans `@bot.on_due`.
+- **`@bot.on_due` reçoit un `Due`** : `.data`, `.attempt` (1 pour le rappel demandé par un message, puis
+  2, 3… 10 au plus à la suite), `.task`, `.can_reply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
+  `Blocked.HANDED_OVER` ou `None`), `.reply_window` et `.late` (`timedelta`), `.origin` (le message qui l'a
+  lancé : `.quote(due.origin)` montre la réponse dessous), la personne (`.sender`, `.name`, `.country`), et
+  `ctx.state` comme pour un message. Il répond comme `@bot.on_message` : textes, fichiers, choix, passage
+  de main, ou `None` pour ne rien envoyer. Il peut rappeler `ctx.later`.
+- **Joué une fois au plus.** Si le code échoue à ce moment, le rappel n'est pas rejoué et rien ne part.
+- **Rien ne part quand les 24 heures de WhatsApp sont passées ou que votre équipe a la conversation**
+  (`due.can_reply` vaut `False`, `due.blocked` dit lequel). Le bot tourne quand même, et `ctx.state` est
+  gardé : gardez-y le résultat et donnez-le au prochain message.
+- **Pas pendant un appel vocal, pour l'instant** : `ctx.later` lève dans une fonction d'appel, un outil
+  ou une reprise sur l'IA.
+- 3 rappels attendent en même temps par personne et 20 par compte. Au-delà, le nouveau est refusé, le
+  journal du bot le dit, et les messages de la réponse partent quand même.
+- Jamais d'attente avec `time.sleep` : une exécution a 30 secondes au plus.
+
+Essai sans attendre : `turn = bot.test_message("bilan")` donne `turn.later` (ce qui a été demandé), puis
+`bot.test_due(turn.later[0].data)` le joue (`attempt=2`, `can_reply=False`,
+`blocked=Blocked.HANDED_OVER`, `state=…`, `now=…`) et rend `.reply`, `.sent`, `.state`, `.later`. Au
+terminal : `technas run . --message "bilan"` affiche le rappel demandé et la ligne qui le joue,
+`technas run . --due '{"job": "a1"}' [--attempt 2]` (aussi sur `technas invoke`, où un rappel demandé
+pendant un essai n'est pas gardé). Dans `technas chat`, un rappel se joue tout seul après son délai, et
+`/due` le joue tout de suite. `technas init --more` montre un long travail, avec ses essais.
+
 ### Points de reprise sur notre IA
 
 Dans une étape de parcours faite avec `ai_with_functions(bot)`, c'est l'IA de Technas qui répond.

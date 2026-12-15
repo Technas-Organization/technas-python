@@ -47,6 +47,10 @@ _PLAY: Dict[str, Any] = {
                  "description": "With call_keys: how the keys ended, terminator (the caller pressed #, default), "
                                 "timeout (3 seconds without a key) or max (32 keys)"},
     "call_end": {"type": "boolean", "description": "The call is over (@bot.on_call_end)"},
+    "due": {"description": "A reminder asked with ctx.later is due (@bot.on_due): its data, any JSON value, e.g. "
+                           "{\"job\": \"a1\"} (null for none)"},
+    "attempt": {"type": "integer", "minimum": 1, "maximum": 10,
+                "description": "With due: its place in the chain, 1 (default) to 10"},
     "reason": {"type": "string", "description": "With call_end: hangup, silence, bot, handoff, limit or error. "
                                                 "With unknown: unknown, unavailable, no_credits or off"},
     "before_reply": {"type": "string", "description": "A message is about to reach the Technas AI (@bot.before_reply). No model is called"},
@@ -103,6 +107,10 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
             raise _Refused(f"`{key}` is true or false.")
         if arguments.get(key):
             argv.append(f"--{key.replace('_', '-')}")
+    if "due" in arguments:
+        argv.append("--due=" + json.dumps(arguments["due"], ensure_ascii=False))
+    if arguments.get("attempt") is not None:
+        argv.append(f"--attempt={_whole(arguments, 'attempt')}")
     if arguments.get("data") is not None:
         if not isinstance(arguments["data"], (dict, list)):
             raise _Refused("`data` is an object or a list.")
@@ -176,7 +184,8 @@ TOOLS: List[Tool] = [
          "`tool` with `arguments`; for a file a person sends, `media` (a path here), with `reply_to` and `location` "
          "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`) or `call_end`; "
          "for a step into the "
-         "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`. No call is placed and "
+         "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder asked "
+         "with ctx.later, `due` (its data) with `attempt`. No call is placed and "
          "no model is called. The memory of the conversation is kept between two runs (per sender) unless `state` "
          "is given. Secrets are not taken here: a bot that reads one is run by the person, with "
          "`technas run <folder> --secret KEY=test-value`. For a web app (technas.web): one request, with `get`, or "
@@ -206,7 +215,8 @@ TOOLS: List[Tool] = [
          "`message` and/or `choice`, or `tool` with `arguments`; for a file a person sends, `media` (an https:// "
          "address); for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`) or "
          "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
-         "`unknown`. No call is placed and no model is called. For a web app (technas.web): one request, with `get`, "
+         "`unknown`; for a reminder asked with ctx.later, `due` (its data) with `attempt`. No call is placed and no "
+         "model is called. For a web app (technas.web): one request, with `get`, "
          "or `post`, `put` or `patch` with `data`, or `delete`.",
          {"name": _NAME, **_PLAY}, lambda a: ["invoke", _word(a, "name") or ""] + _play(a), required=("name",)),
     Tool("technas_remove", "Delete a bot, its versions and its secrets. This cannot be undone: ask the person first.",

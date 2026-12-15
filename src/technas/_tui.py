@@ -46,6 +46,7 @@ Everything is written by hand on the standard library: ANSI sequences, and the k
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -387,11 +388,47 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         return says(style, AI, str(event.get("reply") or ""))
     if kind == "ai.unknown":
         return says(style, who, text) + says(style, AI, f"does not know ({event.get('reason') or 'unknown'})")
+    if kind == "task.due":
+        return [due(style, event)]
     picked = f"[ {event['choice']} ]" if event.get("choice") is not None else ""
     carried = sent(style, event)
     written = f"{text}  {picked}" if text and picked else text or picked
     return (says(style, who, f"{carried} {written}".strip() if carried else written)
             + _quoting(style, event.get("reply_to"), " " * (len(who) + 3)))
+
+
+def due(style: Style, event: Mapping[str, Any]) -> str:
+    """``Reminder · attempt 2 · {"job":"a1"}``: a reminder asked with ctx.later, now played. Says when nothing
+    it returns can leave (WhatsApp's 24 hours over, or the team has the conversation)."""
+    blocked = event.get("blocked")
+    can_reply = event.get("can_reply", True) is not False and not blocked
+    return style.state(style.bold("Reminder"), f"attempt {event.get('attempt') or 1}",
+                       _short(json.dumps(event.get("data"), ensure_ascii=False, separators=(",", ":")), 60),
+                       None if can_reply else style.yellow(f"nothing is sent ({blocked or 'window_closed'})"))
+
+
+def later(response: Any) -> List[Tuple[int, Any]]:
+    """The reminders an answer asks (``plus_tard``): (seconds, data), in order. Empty when it asks none."""
+    asked = response.get("plus_tard") if isinstance(response, dict) else None
+    return [(int(one.get("dans_s") or 0), one.get("data")) for one in asked if isinstance(one, dict)] \
+        if isinstance(asked, list) else []
+
+
+def asked_later(style: Style, response: Any, command: Optional[str] = None, attempt: int = 1) -> List[str]:
+    """One dim line per reminder an answer asks: ``reminder in 30 s · {"job":"a1"}``, and how to play it here.
+    ``attempt``: the place in the chain of the reminder asked (2 when a reminder asks one)."""
+    lines = []
+    for seconds, data in later(response):
+        written = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        again = f" --attempt {attempt}" if attempt > 1 else ""
+        play = f" (play it: {command} --due '{written}'{again})" if command else ""
+        lines.append(style.dim(style.state(f"reminder in {span_seconds(seconds)}", _short(written, 60)) + play))
+    return lines
+
+
+def span_seconds(seconds: int) -> str:
+    """``30 s`` under a minute, else ``5 min``, ``1 h 30``: a delay of ctx.later, as a person reads it."""
+    return f"{seconds} s" if seconds < 60 else span(seconds)
 
 
 def buttons(style: Style, titles: Sequence[str], current: Optional[int] = None) -> str:
@@ -520,6 +557,15 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             lines.append(f"{style.warning()} {style.state('replaced', _given(response.get('arguments')))}")
         else:
             return raw
+        return kept()
+    if kind == "task.due":
+        actions = response.get("actions", [])
+        if not isinstance(actions, list) or not messages(actions):
+            return raw
+        if not actions:
+            lines.append(under + style.dim("nothing sent"))
+        elif event is not None and (event.get("can_reply") is False or event.get("blocked")):
+            lines.append(under + style.yellow("not sent: the bot cannot write to this person now (the memory is kept)"))
         return kept()
     if kind in _LEFT and response.get("passer") is True:
         lines.append(under + style.dim(_LEFT[kind]))
@@ -736,8 +782,23 @@ def keyboard(stdin: Any) -> Optional[Keys]:
         return None
 
 
-def read_line(stdin: TextIO) -> Optional[str]:
-    """One line typed, without its line break. ``None`` at the end of the input."""
+#: What ``read_line`` returns when ``wait`` seconds pass with nothing typed.
+WOKEN = "\x00woken"
+
+
+def read_line(stdin: TextIO, wait: Optional[float] = None) -> Optional[str]:
+    """One line typed, without its line break. ``None`` at the end of the input. ``wait``: seconds after which
+    ``WOKEN`` is returned when nothing was typed (a reminder is due); only on an input that can be watched,
+    such as a terminal. Elsewhere the line is read as usual."""
+    if wait is not None:
+        try:
+            import select as _select
+
+            ready, _, _ = _select.select([stdin], [], [], max(0.0, wait))
+            if not ready:
+                return WOKEN
+        except (OSError, ValueError, TypeError, AttributeError, io.UnsupportedOperation):
+            pass
     line = stdin.readline()
     if line == "":
         return None

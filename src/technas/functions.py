@@ -58,7 +58,8 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
-    "after_reply_event", "unknown_event", "web_event", "FunctionWeb", "CALL_EVENTS", "AI_EVENTS", "WEB_EVENT",
+    "after_reply_event", "unknown_event", "due_event", "web_event", "FunctionWeb", "CALL_EVENTS", "AI_EVENTS",
+    "DUE_EVENT", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -85,7 +86,10 @@ _KEYS_ENDS = ("terminator", "timeout", "max")
 AI_EVENTS = ("ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown")
 #: A web app (``technas.web``): the one event it receives. A function is either a bot or a web app.
 WEB_EVENT = "web.request"
-EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS
+#: A reminder asked with ``ctx.later(…)``: what a bot with ``@bot.on_due`` receives. Technas keeps it switched off
+#: for now: until it opens, a manifest that lists it is refused at deploy.
+DUE_EVENT = "task.due"
+EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT,)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -478,6 +482,9 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
+        elif DUE_EVENT in events and "whatsapp.message" not in events:
+            defects.append("`evenements` lists \"task.due\" without \"whatsapp.message\": a reminder follows a "
+                           "conversation, asked with ctx.later(…) in @bot.on_message. Add @bot.on_message above a function")
         elif not by_ai and not wrong_calls and "call.speech" not in events and "call.keys" in events:
             defects.append("`evenements` lists \"call.keys\" without \"call.speech\": nobody would answer what the "
                            "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
@@ -1224,6 +1231,26 @@ def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "termi
                         "elapsed": elapsed}, state)
 
 
+def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1, name: str = "Test",
+              state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``task.due`` event to give to ``invoke``: a reminder asked with ``ctx.later(…, data=data)`` is due (``@bot.on_due``).
+
+    ``data``: what ``ctx.later`` gave, plain JSON, 4,096 bytes at most. ``attempt``: its place in the chain, 1 to 10.
+    Technas plays it as a try (``task: "essai"``, ``can_reply: true``): nothing is sent and a reminder it asks
+    again is not kept. To play ``can_reply`` false, write ``bot.test_due(…, can_reply=False)``.
+    """
+    try:
+        size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+    except (TypeError, ValueError):
+        raise FunctionsError("invalid_request", "data is plain JSON: an object, a list, a text, a number, true, false "
+                                                "or null") from None
+    if size > 4096:
+        raise FunctionsError("invalid_request", f"data weighs {size:,} bytes as JSON, 4,096 at most")
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 10:
+        raise FunctionsError("invalid_request", f"attempt is a whole number from 1 to 10 (got {attempt!r})")
+    return _with_state({"type": DUE_EVENT, "data": data, "attempt": attempt, "from": sender, "name": name}, state)
+
+
 def call_end_event(sender: str = "22890000000", *, reason: str = "hangup", duration: int = 0, turns: int = 0,
                    transcript: Sequence[Mapping[str, str]] = (), state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """A ``call.end`` event to give to ``invoke``: the call is over (``@bot.on_call_end``).
@@ -1325,7 +1352,7 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
@@ -1338,6 +1365,10 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "ai.tool_call": (("arguments", {}), ("text", "")),
     "ai.after_reply": (("text", ""), ("reply", ""), ("tools", [])),
     "ai.unknown": (("text", ""), ("reason", "unknown")),
+    # As Technas plays a try: a reminder that can reply, 24 hours less 15 minutes of window, never late.
+    DUE_EVENT: (("task", "essai"), ("channel", "whatsapp"), ("data", None), ("attempt", 1), ("scheduled", 0), ("due", 0),
+                ("late", 0), ("can_reply", True), ("reply_window_s", 85500), ("blocked", None), ("origin_id", None),
+                ("name", "Test")),
     WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
 }
 #: What every event of a conversation also carries. A web request has no conversation: the language and the clock only.
@@ -1590,7 +1621,7 @@ class Functions:
         ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``;
         for a call, ``call_start_event()``, ``call_speech_event("…")``, ``call_keys_event("12")``, ``call_end_event(reason="silence")``;
         for the Technas AI, ``before_reply_event("…")``, ``tool_call_event("rembourser", {"montant": 150})``,
-        ``after_reply_event("…")``, ``unknown_event("…")``. The server completes the country, the time
+        ``after_reply_event("…")``, ``unknown_event("…")``; for a reminder, ``due_event({"job": "a1"})``. The server completes the country, the time
         zone, the language and the memory of the conversation as for a real person, and keeps the memory
         the code returns. No call is placed and no model is called. A code that crashes does not raise:
         read ``ok`` and ``outcome``.

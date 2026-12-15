@@ -697,6 +697,70 @@ When the bot fails during a call, Technas decides, never the caller:
 | `@bot.on_call_speech` or `@bot.on_call_keys` fails twice in a row | The voice says the `fallback` and hangs up; `@bot.on_call_end` receives the reason `error` |
 | `@bot.on_call_end` crashes or is too slow | Nothing is sent: the call is already over |
 
+### Answer now, come back later
+
+Some work takes longer than one answer may (a report, a check at a partner). The bot answers at once,
+and asks Technas to call it back: `ctx.later(after=…, data=…)` in a handler of written messages, then
+`@bot.on_due`. **Technas keeps this feature switched off for now: it opens later.** Until then the
+request is ignored, and `technas deploy` refuses a bot that has `@bot.on_due`.
+
+```python
+from datetime import timedelta
+from typing import Optional
+
+from technas.bot import Bot, Context, Due, Message, Reply
+
+bot = Bot("bilan", fallback="Un conseiller vous répond dans un instant.")
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    job = start_report(message.sender)                       # your server starts the job and gives its id
+    ctx.later(after=timedelta(seconds=30), data={"job": job})   # call back in 30 s, with this data
+    return Reply.text("Je m'en occupe, je vous écris dès que c'est prêt.")
+
+
+@bot.on_due
+def report_due(due: Due, ctx: Context) -> Optional[Reply]:
+    result = read_report(due.data["job"])                    # due.data: what ctx.later gave
+    if result is None:                                       # not ready: look again later
+        ctx.later(after=30, data=due.data)
+        return None                                          # None: nothing is sent
+    if not due.can_reply:                                    # nothing can leave now
+        ctx.state["report"] = result                         # the memory is kept: give it at the next message
+        return None
+    return Reply.text(f"Votre bilan est prêt : {result}")
+```
+
+- **`ctx.later(after, data=None)`**: `after` is a `timedelta` or a number of seconds, whole, from 5
+  seconds to 24 hours. `data` is a dict, a list, a text, or a dataclass of yours, unfolded as in
+  `ToolResult`: 4,096 bytes of JSON at most. 3 calls per answer. It works in `@bot.on_message`,
+  `@bot.on_media`, `@bot.on_choice` and `@bot.on_due`. A mistake raises at the call, never when the
+  answer leaves; so does `ctx.later` in a bot without `@bot.on_due`.
+- **`@bot.on_due` receives a `Due`**: `.data`, `.attempt` (1 for the reminder a message asked, then 2,
+  3… 10 at most in a row), `.task`, `.can_reply`, `.blocked` (`Blocked.WINDOW_CLOSED`,
+  `Blocked.HANDED_OVER` or `None`), `.reply_window` and `.late` (`timedelta`), `.origin` (the message
+  that started it: `.quote(due.origin)` shows the answer under it), the person (`.sender`, `.name`,
+  `.country`), and `ctx.state` as for a message. It answers like `@bot.on_message`: texts, files,
+  choices, a hand-off, or `None` to send nothing. It may call `ctx.later` again.
+- **Played once at most.** When the code fails at that moment, the reminder is not played again and
+  nothing is sent.
+- **Nothing is sent when WhatsApp's 24 hours are over or your team has the conversation**
+  (`due.can_reply` is `False`, `due.blocked` says which). The bot still runs, and `ctx.state` is kept:
+  keep the result there and give it at the next message.
+- **Not during a voice call, for now**: `ctx.later` raises in a call handler, a tool or a step into the AI.
+- 3 reminders wait at the same time per person and 20 per account. Past them, the new one is refused,
+  the journal of the bot says so, and the messages of the answer still leave.
+- Never wait with `time.sleep`: one run has 30 seconds at most.
+
+Try it with no wait: `turn = bot.test_message("bilan")` gives `turn.later` (what was asked), then
+`bot.test_due(turn.later[0].data)` plays it (`attempt=2`, `can_reply=False`,
+`blocked=Blocked.HANDED_OVER`, `state=…`, `now=…`) and gives `.reply`, `.sent`, `.state`, `.later`. In
+the terminal: `technas run . --message "bilan"` prints the reminder asked and the line that plays it,
+`technas run . --due '{"job": "a1"}' [--attempt 2]` (also on `technas invoke`, where a reminder asked
+during a try is not kept). In `technas chat`, a reminder plays by itself after its delay, and `/due`
+plays it at once. `technas init --more` shows a long job, with its tests.
+
 ### Step into the Technas AI
 
 In a flow step built with `ai_with_functions(bot)`, the AI of Technas answers. Your bot steps in at
