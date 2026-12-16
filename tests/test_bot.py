@@ -395,8 +395,11 @@ def test_handle_answers_a_message_and_a_tool_call():
     assert tool == {"contenu": {"numero": "42", "etat": "en préparation", "cle": "k"}}
     json.dumps(tool)
     with pytest.raises(BotError) as caught:
-        bot.handle({"type": "whatsapp.status"})
+        bot.handle({"type": "whatsapp.reaction"})
     assert "Unknown event type" in str(caught.value)
+    with pytest.raises(BotError) as caught:                     # a status, and no @bot.on_status to hear it
+        bot.handle({"type": "whatsapp.status", "status": "read"})
+    assert "@bot.on_status" in str(caught.value)
 
 
 def test_a_choice_goes_to_its_handler_and_an_unhandled_one_to_on_message():

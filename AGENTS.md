@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.14.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.15.0"`.
 
 ```python
 # technas_client.py
@@ -29,6 +29,7 @@ t = Technas()   # lit TECHNAS_SECRET
 | Vérifier un parcours sans rien enregistrer | `t.whatsapp.flows.validate(flow)` | ci-dessous |
 | Mettre un parcours sur un numéro (remplace l'ancien) | `t.whatsapp.flows.put(phone_number_id, flow, not_understood=...)` | ci-dessous |
 | Lire ou retirer le parcours d'un numéro | `t.whatsapp.flows.get(phone_number_id)`, `t.whatsapp.flows.remove(phone_number_id)` | ci-dessous |
+| Savoir si un message libre peut encore partir vers une personne (24 h) | `t.whatsapp.reply_window(number)` | [Savoir ce qu'est devenu un message](#savoir-ce-quest-devenu-un-message--track-botonstatus) |
 | Brancher le bot sur un service (agenda, catalogue) | `t.whatsapp.connectors.catalog()`, `t.whatsapp.connectors.list(phone_number_id)`, `t.whatsapp.connectors.put(phone_number_id, name, config)`, `t.whatsapp.connectors.remove(phone_number_id, name)` | [Connecteurs](#whatsapp--connecteurs) |
 | Un bot de salon prêt à l'emploi (soins, prix, créneaux, lien de réservation) | `t.whatsapp.salon_bot(phone_number_id, beautygo_key)`, `salon_flow(...)` | [Bot de salon](#bot-de-salon-tout-prêt) |
 | Mettre SA logique derrière le bot WhatsApp (code hébergé par Technas) | `t.functions.deploy(directory)`, `t.functions.invoke(name, event)`, ou la commande `technas` | [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot) |
@@ -518,6 +519,16 @@ Règles à tenir :
 - `@bot.on_callback` reçoit un `CallbackResult` (`.body` : le JSON reçu ou `None`, `.data`, `.key`, `.expired`, `.received`, `.expires`, `.attempt`, `.retry`, `.can_reply`, `.blocked`, `.reply_window`, `.origin`, la personne) et `ctx.state` ; il répond comme `@bot.on_due`, ou `None`, et peut rappeler `ctx.later`, `ctx.callback` et `ctx.cancel`. Il faut aussi `@bot.on_message`.
 - À dire tel quel : **un seul appel par adresse** ; personne n'a appelé avant l'expiration : `@bot.on_callback` est appelé **une fois** avec `result.expired` ; le code qui échoue est rejoué comme un rappel (`result.retry`, le corps reçu est gardé) ; **rien ne part** quand les 24 heures de WhatsApp sont passées ou que l'équipe a la conversation, mais `ctx.state` est gardé ; 3 adresses en attente par personne, 20 par compte (réglable par Technas pour votre compte).
 - Essais : `bot.test_message("document").callbacks`, `bot.test_callback({"lien": "…"}, data=…, key="document", retry=0, expired=False, can_reply=True)` (rend `.reply`, `.sent`, `.state`, `.later`, `.callbacks`) ; `technas run <dossier> --callback '{"lien": "…"}' --data '{"job": "a1"}'` ou `--callback --expired` (même option sur `technas invoke`) ; dans `technas chat`, l'adresse est sur `example.com`, `/callback CORPS_JSON` joue l'appel et `/callback` seul l'expiration. Le modèle de `technas init --more` montre un document fait par un partenaire.
+
+### Savoir ce qu'est devenu un message : `.track`, `@bot.on_status`
+
+**Le bot doit savoir si un message est arrivé, a été lu ou a échoué** (mesurer un temps de réflexion, relancer un message en échec) **→ faites ceci**.
+
+- Sur la réponse qui compte : `Reply.text("Question 1 : …").track("q1")` (clé de 1 à 64 signes parmi `A-Z a-z 0-9 _ . : -`, ou un membre de votre `Enum`) ; marche dans `@bot.on_message`, `@bot.on_due`, `@bot.on_callback`. Seul le DERNIER message de la réponse est suivi. `.track` sans `@bot.on_status` lève.
+- `@bot.on_status(StatusKind.READ, StatusKind.FAILED)` (ou `@bot.on_status` seul : les quatre ; nommer les statuts réduit les appels) reçoit un `Status` (`.kind` : `StatusKind.SENT`, `DELIVERED`, `READ`, `FAILED` ; `.key`, `.message_id`, `.at`, `.sent_at`, `.error_code`, `.error_title`, `.read`, `.failed`, la personne) et `ctx.state` ; il rend `None` et ne peut que changer `ctx.state` (rien n'est envoyé). Il faut aussi `@bot.on_message`.
+- À dire tel quel : **`read` peut ne jamais venir** (la personne a coupé les confirmations de lecture) ; ne jamais l'attendre ni en faire une condition, mesurer depuis `status.sent_at` quand il manque. Chaque statut vient une fois, pas toujours dans l'ordre parti, arrivé, lu.
+- `ctx.reply_window_until` (message, rappel, retour, statut) : jusqu'à quand un message libre peut encore partir vers cette personne, un `datetime` avec le fuseau du bot, `None` une fois fermée. Hors d'un bot : `t.whatsapp.reply_window("+22890123456")` rend `.open`, `.until` (UTC), `.lines` ; une personne qui n'a jamais écrit à un numéro de CETTE app répond « fermée », comme une fenêtre fermée.
+- Essai sans réseau : `bot.test_message("…").reply.tracked`, puis `bot.test_status(StatusKind.READ, key="q1")` rend `.state`, `.logs`, `.wire` ; au terminal `technas run . --status read --key q1`.
 
 ### Garder la personne en ligne pendant un appel : `ctx.later` dans un tour d'appel
 

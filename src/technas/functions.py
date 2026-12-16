@@ -58,8 +58,8 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
-    "after_reply_event", "unknown_event", "due_event", "callback_event", "web_event", "FunctionWeb", "CALL_EVENTS",
-    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "WEB_EVENT",
+    "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
+    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -91,7 +91,11 @@ DUE_EVENT = "task.due"
 #: A return address asked with ``ctx.callback(…)`` was called, or expired: what a bot with ``@bot.on_callback``
 #: receives.
 CALLBACK_EVENT = "task.callback"
-EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT)
+#: Meta tells how a tracked message went (``Reply.track(key)``): what a bot with ``@bot.on_status`` receives.
+STATUS_EVENT = "whatsapp.status"
+#: The statuses Meta sends. ``read`` never comes when the person turned read receipts off: never wait for it.
+STATUSES = ("sent", "delivered", "read", "failed")
+EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -442,7 +446,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web")
+               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -490,6 +494,9 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif CALLBACK_EVENT in events and "whatsapp.message" not in events:
             defects.append("`evenements` lists \"task.callback\" without \"whatsapp.message\": a return address follows a "
                            "conversation, asked with ctx.callback(…) in @bot.on_message. Add @bot.on_message above a function")
+        elif STATUS_EVENT in events and "whatsapp.message" not in events:
+            defects.append("`evenements` lists \"whatsapp.status\" without \"whatsapp.message\": a status follows a "
+                           "message your bot sent with .track(key) in @bot.on_message. Add @bot.on_message above a function")
         elif not by_ai and not wrong_calls and "call.speech" not in events and "call.keys" in events:
             defects.append("`evenements` lists \"call.keys\" without \"call.speech\": nobody would answer what the "
                            "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
@@ -497,6 +504,14 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif not by_ai and not wrong_calls and "call.speech" not in events and ("call.start" in events or "call.end" in events):
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
+    if "statuts" in manifest:
+        statuses = manifest["statuts"]
+        if STATUS_EVENT not in (manifest.get("evenements") or []):
+            defects.append("`statuts` without \"whatsapp.status\" in `evenements`: add @bot.on_status above a function")
+        elif (not isinstance(statuses, list) or not statuses or len(set(map(str, statuses))) != len(statuses)
+              or any(status not in STATUSES for status in statuses)):
+            defects.append("`statuts` is a list among " + ", ".join(f"\"{s}\"" for s in STATUSES)
+                           + ", each once (none: the four)")
     defects += _web_defects(manifest)
     if "outils" in manifest:
         tools = manifest["outils"]
@@ -1260,6 +1275,36 @@ def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1
                         **({"key": key} if key is not None else {}), **_on_channel(channel)}, state)
 
 
+def status_event(status: Any = "read", sender: str = "22890000000", *, key: Optional[str] = None,
+                 message_id: str = "wamid.essai", at: Optional[int] = None, error: Optional[Mapping[str, Any]] = None,
+                 state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``whatsapp.status`` event to give to ``invoke``: Meta says how a message sent with ``.track(key)`` went
+    (``@bot.on_status``).
+
+    ``status``: ``sent``, ``delivered``, ``read`` or ``failed`` (or a ``StatusKind``). ``at``: when Meta saw it,
+    in seconds since 1970 (now if None). ``error``: ``{"code": 131047, "title": "…"}``, for ``failed`` only.
+    ``read`` may never come (the person turned read receipts off): a bot never waits for it.
+    """
+    status = getattr(status, "value", status)
+    if status not in STATUSES:
+        raise FunctionsError("invalid_request", f"status is one of {', '.join(STATUSES)} (got {status!r})")
+    _attempt_and_key(1, key)
+    if at is not None and (isinstance(at, bool) or not isinstance(at, int) or at <= 0):
+        raise FunctionsError("invalid_request", f"at is a time in seconds since 1970 (got {at!r})")
+    if error is not None and (status != "failed" or not isinstance(error, Mapping)):
+        raise FunctionsError("invalid_request", "error goes with status \"failed\" only: {\"code\": 131047, \"title\": \"…\"}")
+    if not isinstance(message_id, str) or not message_id or len(message_id) > 200:
+        raise FunctionsError("invalid_request", "message_id is the id of the message Meta gave, 1 to 200 characters")
+    event: Dict[str, Any] = {"type": STATUS_EVENT, "status": status, "from": sender, "id": message_id}
+    if key is not None:
+        event["key"] = key
+    if at is not None:
+        event["at"] = at
+    if error is not None:
+        event["error"] = {"code": error.get("code"), "title": error.get("title")}
+    return _with_state(event, state)
+
+
 def _attempt_and_key(attempt: Any, key: Any) -> None:
     """The place in a chain (1 to 100) and the key (1 to 64 characters among A-Z a-z 0-9 _ . : -, or None)."""
     if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 100:
@@ -1404,7 +1449,7 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
@@ -1425,6 +1470,9 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     CALLBACK_EVENT: (("task", "essai"), ("channel", "whatsapp"), ("data", None), ("body", None), ("expired", False),
                      ("attempt", 1), ("scheduled", 0), ("expires", 0), ("received", None), ("can_reply", True),
                      ("reply_window_s", 85500), ("blocked", None), ("origin_id", None), ("key", None), ("retry", 0), ("name", "Test")),
+    # As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
+    STATUS_EVENT: (("channel", "whatsapp"), ("id", "wamid.essai"), ("key", None), ("status", "read"), ("at", 0),
+                   ("sent_at", 0), ("error", None), ("name", "Test")),
     WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
 }
 #: What every event of a conversation also carries. A web request has no conversation: the language and the clock only.
@@ -1481,6 +1529,16 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
                 ("now", int(time.time())), ("state", {})):
             if played["type"] != WEB_EVENT or key not in _CONVERSATION_DEFAULTS:
                 played.setdefault(key, value)
+    if played["type"] == STATUS_EVENT:
+        played["at"] = played["at"] or played["now"]
+        played["sent_at"] = played["sent_at"] or played["at"]
+        if played["status"] == "failed" and played["error"] is None:
+            played["error"] = {"code": 131047, "title": "Re-engagement message"}
+    if played["type"] in ("whatsapp.message", DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT) and "reply_window_until" not in played:
+        # As Technas tells it: until when a free reply can still go (24 hours less 15 minutes), None once closed.
+        remains = played.get("reply_window_s", 85500) if played["type"] in (DUE_EVENT, CALLBACK_EVENT) else 85500
+        remains = remains if isinstance(remains, int) and not isinstance(remains, bool) else 0
+        played["reply_window_until"] = played["now"] + remains if remains > 0 else None
     if played["type"] == CALLBACK_EVENT:
         played["expires"] = played["expires"] or played["now"]
         if not played["expired"] and played["received"] is None:

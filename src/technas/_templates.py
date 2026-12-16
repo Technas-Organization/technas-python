@@ -96,7 +96,7 @@ from typing import Literal, Optional
 from technas import Model                                    # the names of the AI models of Technas
 from technas.bot import (AiReply, Bot, CallEnd, CallKeys, Callback, CallbackResult, CallStart, CallTurn, Choice, Context,
                          Decision, Due, KeysEnd, Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret,
-                         Reply, Say, Team, Timezone, ToolCall, ToolResult)
+                         Reply, Say, Team, Timezone, ToolCall, ToolResult, Status, StatusKind)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
 from boutique.livraison import CLOSES, OPENS, Fees, delivery_fees, is_open   # your own code, in a second file
@@ -166,6 +166,7 @@ class Kept:
     REPORT = "report"                                        # a long job that ended when the bot could not write
     DOCUMENT = "document"                                    # a document that came back when the bot could not write
     CHECKING = "commande"                                    # in the data of a reminder: an order checked during a call
+    CATALOGUE = "catalogue"                                  # what became of the catalogue sent: delivered, read, failed
 
 
 class Pick:
@@ -202,6 +203,12 @@ class Job:
 
     REPORT = "bilan"                                         # the long job of "bilan"
     DOCUMENT = "document"                                    # the document of the partner
+
+
+class Tracked:
+    """The keys of the replies whose fate this bot wants to hear: Reply.track(key), then status.key."""
+
+    CATALOGUE = "catalogue"
 
 
 class Key:
@@ -343,8 +350,10 @@ def answer(message: Message, ctx: Context) -> Reply:
     # Files sent by the bot: an image with a sentence under it (its caption), then a document with the
     # name the person sees. Also .audio(url) and .video(url, caption=…). 3 files at most in a reply.
     if word == Word.CATALOGUE:
+        # .track(key): Meta then tells @bot.on_status (further down) whether it arrived, was read, or failed.
         reply = (Reply.image(CATALOGUE_PICTURE, caption="Notre catalogue du mois.")
-                 .document(PRICES_FILE, name=PRICES_NAME, caption="Tous nos tarifs."))
+                 .document(PRICES_FILE, name=PRICES_NAME, caption="Tous nos tarifs.")
+                 .track(Tracked.CATALOGUE))
         # The person answered ONE message in particular: message.reply_to.id is the id of that message.
         # .quote(…) shows this reply as an answer to it. One quote per reply.
         return reply.quote(message.reply_to) if message.reply_to else reply
@@ -742,6 +751,22 @@ def document_ready(result: CallbackResult, ctx: Context) -> Optional[Reply]:
     return Reply.text(said).document(link, name=DOCUMENT_NAME)
 
 
+# ---- What became of a message: sent, delivered, read, failed -----------------------------------------
+# .track(key) on a reply (see the catalogue): Meta then tells how its LAST message went, and this function
+# hears it. Here: technas run . --status read --key catalogue
+# "read" never comes when the person turned read receipts off: never wait for it, never make it a condition.
+# A status answers nothing: return None. Only ctx.state changes. Listing the kinds keeps the calls few.
+
+@bot.on_status(StatusKind.DELIVERED, StatusKind.READ, StatusKind.FAILED)
+def catalogue_fate(status: Status, ctx: Context) -> None:
+    if status.key != Tracked.CATALOGUE:
+        return None
+    if status.failed:                                        # status.error_code says why (131047: 24 hours over)
+        ctx.log("the catalogue did not arrive:", status.error_code)
+    ctx.state[Kept.CATALOGUE] = str(status.kind)
+    return None
+
+
 # ---- Your own API -----------------------------------------------------------------------------------
 
 def report_result(report: dict, ctx: Context) -> Optional[str]:
@@ -837,9 +862,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bot as code
-from bot import Argument, CallReason, Job, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Word, bot
+from bot import Argument, CallReason, Job, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Tracked, Word, bot
 from technas import Model
-from technas.bot import TEST_MESSAGE_ID, Channel, KeysEnd, MediaKind, ToolError
+from technas.bot import TEST_MESSAGE_ID, Channel, KeysEnd, MediaKind, StatusKind, ToolError
 
 SECRETS = {Secret.API_KEY: "test"}
 MONDAY_NOON = 1797249600         # 2026-12-14 12:00 in Lomé
@@ -969,6 +994,15 @@ def test_the_catalogue_is_an_image_then_a_document_and_quotes_the_message_answer
 
     answered = bot.test_message(Word.CATALOGUE, reply_to="wamid.1")    # the person answers one message in particular
     assert answered.reply.quoted == "wamid.1"
+
+
+def test_the_bot_hears_what_became_of_the_catalogue_without_waiting_for_read():
+    assert bot.test_message(Word.CATALOGUE).reply.tracked == Tracked.CATALOGUE
+    assert bot.test_status(StatusKind.DELIVERED, key=Tracked.CATALOGUE).state[Kept.CATALOGUE] == StatusKind.DELIVERED
+    assert bot.test_status(StatusKind.READ, key=Tracked.CATALOGUE).state[Kept.CATALOGUE] == StatusKind.READ
+    lost = bot.test_status(StatusKind.FAILED, key=Tracked.CATALOGUE, error_code=131047)
+    assert lost.state[Kept.CATALOGUE] == StatusKind.FAILED and "131047" in " ".join(lost.logs)
+    assert bot.test_status(StatusKind.READ, key="autre").state == {}    # another key: nothing kept
 
 
 def test_a_place_shared_by_a_person_is_read():
@@ -1142,7 +1176,8 @@ def test_the_instructions_are_added_to_the_technas_ai_and_every_moment_is_declar
     assert manifest["medias"] is True                                  # @bot.on_media: Technas keeps the files people send
     assert bot.team is not None and "equipe" in manifest               # team: who is told at each hand-off
     assert {"call.start", "call.speech", "call.keys", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply",
-            "ai.unknown", "task.due", "task.callback"} <= set(manifest["evenements"])
+            "ai.unknown", "task.due", "task.callback", "whatsapp.status"} <= set(manifest["evenements"])
+    assert manifest["statuts"] == ["delivered", "read", "failed"]       # "sent" is not asked: fewer calls
 
 
 if __name__ == "__main__":

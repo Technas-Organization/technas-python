@@ -87,6 +87,7 @@ __all__ = [
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
     "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
+    "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
     "Timezone", "Language",
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
@@ -248,6 +249,10 @@ _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call"
 _EVENT_DUE = "task.due"
 #: A return address handed out with ``ctx.callback`` was called, or expired: ``@bot.on_callback`` receives it.
 _EVENT_CALLBACK = "task.callback"
+#: WhatsApp says what became of a message the bot sent with ``Reply.….track(key)``: ``@bot.on_status`` receives it.
+_EVENT_STATUS = "whatsapp.status"
+#: How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps.
+_WINDOW_SECONDS = 24 * 3600 - 15 * 60
 #: event → (the decorator that receives it, how its handler is written)
 _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_START: ("on_call_start", "call: CallStart, ctx: Context) -> Say"),
@@ -473,6 +478,24 @@ class Blocked(_Constant):
     WINDOW_CLOSED = "window_closed"
     #: Your team has the conversation (a hand-off): the bot stays silent until it gets it back.
     HANDED_OVER = "handed_over"
+
+
+class StatusKind(_Constant):
+    """What WhatsApp says of a message the bot sent: ``status.kind is StatusKind.READ``.
+
+    ``READ`` may NEVER come: a person who turned read receipts off sends none, and WhatsApp does not say they are
+    off. Never make it a condition: measure from ``SENT`` (or from the moment you answered) when it is missing.
+    """
+
+    #: WhatsApp took the message and sent it.
+    SENT = "sent"
+    #: It reached the phone of the person.
+    DELIVERED = "delivered"
+    #: The person opened the conversation and saw it (only when read receipts are on).
+    READ = "read"
+    #: It could not be delivered: ``status.error_code`` says why (131047: the 24 hours were over; 131026: the
+    #: number cannot receive it).
+    FAILED = "failed"
 
 
 def _constant(value: Any, constants: Type[_Constant]) -> Any:
@@ -1053,6 +1076,72 @@ class Due:
                    call_id=_optional(event, "call") if channel == Channel.CALL.value else None, key=_event_key(event))
 
 
+def _wire_moment(value: Any) -> Optional[datetime]:
+    """An epoch of the wire as an aware ``datetime`` (UTC), or ``None``."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+        return datetime.fromtimestamp(value, _utc_holder.utc)
+    return None
+
+
+@dataclass(frozen=True)
+class Status:
+    """What WhatsApp says of a message the bot sent with ``.track(key)``: what ``@bot.on_status`` receives.
+
+        status.kind                    # StatusKind.SENT, DELIVERED, READ or FAILED
+        status.key                     # what Reply.….track(key) gave: which message it is
+        status.at                      # when WhatsApp says it happened (an aware datetime)
+        status.error_code              # FAILED only: WhatsApp's code (131047: the 24 hours were over)
+
+    ``READ`` may never come (the person turned read receipts off): never wait for it. Several statuses of one
+    message may arrive in any order, and each one once. Nothing is sent back: keep what you learn in ``ctx.state``.
+    """
+
+    #: ``StatusKind.SENT``, ``DELIVERED``, ``READ`` or ``FAILED``.
+    kind: Union[StatusKind, str] = StatusKind.SENT
+    #: What ``.track(key)`` gave to the reply whose last message this is.
+    key: Optional[str] = None
+    #: The id WhatsApp gave the message (``wamid.…``): ``Reply.text("…").quote(status.message_id)`` answers under it.
+    message_id: str = ""
+    #: When WhatsApp says it happened, an aware ``datetime`` (UTC; compare it with ``ctx.now()`` freely).
+    at: Optional[datetime] = None
+    #: When Technas sent the message, an aware ``datetime`` (UTC), or ``None``.
+    sent_at: Optional[datetime] = None
+    #: ``FAILED`` only: WhatsApp's error code, else ``None``.
+    error_code: Optional[int] = None
+    #: ``FAILED`` only: WhatsApp's short reason, else ``None``.
+    error_title: Optional[str] = None
+    #: The number of the person, digits only.
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: ``Channel.WHATSAPP``.
+    channel: Union[Channel, str] = Channel.WHATSAPP
+
+    @property
+    def read(self) -> bool:
+        return self.kind == StatusKind.READ
+
+    @property
+    def failed(self) -> bool:
+        return self.kind == StatusKind.FAILED
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "Status":
+        """The status carried by a ``whatsapp.status`` event."""
+        error = event.get("error") if isinstance(event.get("error"), Mapping) else {}
+        code = error.get("code")
+        channel = _optional(event, "channel")
+        return Status(kind=_constant(str(event.get("status") or ""), StatusKind), key=_event_key(event),
+                      message_id=str(event.get("id") or ""), at=_wire_moment(event.get("at")),
+                      sent_at=_wire_moment(event.get("sent_at")),
+                      error_code=code if isinstance(code, int) and not isinstance(code, bool) else None,
+                      error_title=_optional(error, "title"), sender=str(event.get("from") or ""),
+                      country=_optional(event, "country"), language=_optional(event, "language"),
+                      channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
+
+
 def _callback_seconds(expires: Any) -> int:
     """How long a return address of ``ctx.callback`` waits, in whole seconds, refused with a sentence out of bounds."""
     if isinstance(expires, timedelta):
@@ -1298,7 +1387,7 @@ class Context:
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused")
+                 "_cancelled_all", "_cancel_refused", "_window")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1313,6 +1402,9 @@ class Context:
         now = event.get("now")
         self._now: Optional[float] = float(now) if isinstance(now, (int, float)) and not isinstance(now, bool) else None
         self._timezone = str(event.get("timezone") or timezone or "UTC")
+        window = event.get("reply_window_until")
+        self._window: Optional[float] = (float(window) if isinstance(window, (int, float)) and not isinstance(window, bool)
+                                         and window > 0 else None)
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -1333,14 +1425,18 @@ class Context:
     @classmethod
     def local(cls, function: str = "local", *, secrets: Optional[Mapping[str, str]] = None, timeout: float = 3.0,
               state: Optional[Mapping[str, Any]] = None, timezone: Optional[str] = None,
-              now: Optional[float] = None, sdk: bool = False, technas: Any = None) -> "Context":
-        """A context for a test on your machine: no key, no network."""
+              now: Optional[float] = None, sdk: bool = False, technas: Any = None,
+              reply_window_until: Optional[float] = None) -> "Context":
+        """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
+        (the 24 hours are over)."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
                                     deadline=time.time() + timeout, log=lambda *parts: None)
         # Two return addresses on example.com, as Technas prepares them: ctx.callback works in a test.
         event: Dict[str, Any] = {"state": dict(state or {}), "timezone": timezone, "callbacks": _local_callbacks()}
         if now is not None:
             event["now"] = now
+        if reply_window_until is not None:
+            event["reply_window_until"] = reply_window_until
         return cls(raw, event, sdk=sdk, technas=technas)
 
     @property
@@ -1556,6 +1652,23 @@ class Context:
         """The time it is for the person, as an aware ``datetime``. Everything else on the server is UTC."""
         moment = self._now if self._now is not None else time.time()
         return datetime.fromtimestamp(moment, _zone(self._timezone))
+
+    @property
+    def reply_window_until(self) -> Optional[datetime]:
+        """Until when the bot may still write to this person, as an aware ``datetime`` (the time zone of
+        ``ctx.now()``), or ``None`` when that time is over.
+
+        WhatsApp lets a business write freely for 24 hours after the LAST message of the person; Technas closes
+        15 minutes earlier, to keep a margin. Known in ``@bot.on_message`` (and ``@bot.on_media``,
+        ``@bot.on_choice``), ``@bot.on_due``, ``@bot.on_callback`` and ``@bot.on_status``; ``None`` in a tool or a
+        call, where it is not given. ``ctx.reply_window_until - ctx.now()`` is the time left.
+        """
+        if self._window is None:
+            return None
+        moment = self._now if self._now is not None else time.time()
+        if self._window <= moment:
+            return None
+        return datetime.fromtimestamp(self._window, _zone(self._timezone))
 
     def _state_to_wire(self) -> Tuple[bool, Optional[Dict[str, Any]]]:
         """(whether to send ``etat``, its value): a dict replaces the memory, ``None`` erases it."""
@@ -1813,6 +1926,9 @@ class Reply:
     actions: Tuple[_Action, ...] = ()
     #: The id of the message this reply answers in particular (set by ``.quote(…)``), or ``None``.
     quoted: Optional[str] = None
+    #: The key given to ``.track(key)``: WhatsApp's statuses of the last message of this reply reach
+    #: ``@bot.on_status`` with it. ``None``: not tracked.
+    tracked: Optional[str] = None
 
     def __post_init__(self) -> None:
         actions = tuple(self.actions)
@@ -1822,6 +1938,8 @@ class Reply:
                              ".video(…), .choices(…) and .handoff(…).")
         if self.quoted is not None:
             object.__setattr__(self, "quoted", _quote_id(self.quoted))
+        if self.tracked is not None:
+            object.__setattr__(self, "tracked", _key(self.tracked, "Reply.track(key)"))
         for action in actions[:-1]:
             if isinstance(action, _Handoff):
                 raise ReplyError("Nothing can follow a hand-off: it ends the reply. Put texts and links BEFORE .handoff(…).")
@@ -1840,7 +1958,7 @@ class Reply:
                              "give their address in a text.")
 
     def _then(self, action: _Action) -> "Reply":
-        return Reply(self.actions + (action,), self.quoted)
+        return Reply(self.actions + (action,), self.quoted, self.tracked)
 
     def _add_text(self, text: str) -> "Reply":
         """Add one message. ``Reply.text("…")`` starts a reply, ``.text("…")`` adds a second message."""
@@ -1899,7 +2017,7 @@ class Reply:
         """
         if self.quoted is not None:
             raise ReplyError("A reply quotes ONE message, and this one already does: keep one .quote(…).")
-        return Reply(self.actions, _quote_id(message))
+        return Reply(self.actions, _quote_id(message), self.tracked)
 
     text = _Starts[_TextCall](_add_text)
     handoff = _Starts[_TextCall](_add_handoff)
@@ -1909,6 +2027,21 @@ class Reply:
     audio = _Starts[_AudioCall](_add_audio)
     video = _Starts[_CaptionedCall](_add_video)
     quote = _Starts[_QuoteCall](_add_quote)
+
+    def track(self, key: Union[str, Enum]) -> "Reply":
+        """Follow the LAST message of this reply: WhatsApp's statuses (sent, delivered, read, failed) reach
+        ``@bot.on_status`` with ``status.key == key``. Needs ``@bot.on_status`` in the bot.
+
+            return Reply.text("Question 3 :").choices("Your answer?", a="A", b="B").track("q3")
+
+        ``key``: 1 to 64 characters among A-Z a-z 0-9 _ . : - (or a member of your ``Enum``). Only the last message
+        is followed (the question, the choices: what the person reads last; reading it reads those before). Each
+        status is one more run of your code: 3 per message at most, fewer with ``@bot.on_status(StatusKind.READ)``.
+        ``READ`` may never come: read receipts can be off. A reply without ``.track`` costs nothing more.
+        """
+        if self.tracked is not None:
+            raise ReplyError("A reply is tracked under ONE key, and this one already is: keep one .track(…).")
+        return Reply(self.actions, self.quoted, _key(key, "Reply.track(key)"))
 
     def link(self, text: str, *, button: str, url: str) -> "Reply":
         """Add a button that opens a page (``https://`` only). 2 links at most, after at least one text."""
@@ -1965,6 +2098,8 @@ class Reply:
         wire: Dict[str, Any] = {"actions": _wire_actions(self.actions)}
         if self.quoted is not None:
             wire["citer"] = self.quoted
+        if self.tracked is not None:
+            wire["suivre"] = self.tracked
         return wire
 
 
@@ -2446,6 +2581,18 @@ class CallbackTurn:
     cancelled: Tuple[str, ...] = ()
     #: True when the handler cancelled everything that waits for this person (``ctx.cancel()``).
     cancelled_all: bool = False
+
+
+@dataclass(frozen=True)
+class StatusTurn:
+    """What ``bot.test_status`` returns: one status of a tracked message, played as Technas would play it."""
+
+    #: The memory of the conversation after it (``@bot.on_status`` keeps what it learns there).
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas: ``{}``, or ``{"etat": …}``. Nothing is ever sent to the person.
+    wire: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -3683,6 +3830,8 @@ class Bot:
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._on_due: Optional[Tuple[_Handler, bool]] = None
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
+        self._on_status: Optional[Tuple[_Handler, bool]] = None
+        self._status_kinds: Tuple[StatusKind, ...] = ()
         self._tools: Dict[str, Tool] = {}
         self._hooks: Dict[str, Tuple[_Handler, bool]] = {}
         self._instructions: Optional[str] = None
@@ -3984,6 +4133,49 @@ class Bot:
                                           "result: CallbackResult, ctx: Context) -> Optional[Reply]")
         return function
 
+    def on_status(self, *kinds: Any) -> Any:
+        """Decorator: WhatsApp says what became of a message the bot sent with ``.track(key)``.
+
+            @bot.on_message
+            def ask(message: Message, ctx: Context) -> Reply:
+                ctx.state["asked_at"] = ctx.now().timestamp()
+                return Reply.text("Question 1 :").choices("Your answer?", a="A", b="B").track("q1")
+
+            @bot.on_status(StatusKind.READ)                  # only READ: one run per message, not three
+            def seen(status: Status, ctx: Context) -> None:
+                ctx.state["read_at"] = status.at.timestamp()
+
+        ``@bot.on_status`` alone receives the four kinds (``SENT``, ``DELIVERED``, ``READ``, ``FAILED``); name
+        the ones you need, each kind is one run of your code per tracked message. It returns ``None``: nothing is
+        sent to the person; keep what you learn in ``ctx.state`` (merged with what a message changes meanwhile).
+        🔴 ``READ`` may never come: a person who turned read receipts off sends none, and nobody can tell. Never
+        wait for it: measure from the moment you answered when it is missing. Needs ``@bot.on_message`` (or
+        ``@bot.on_media``, ``@bot.on_choice``). One ``@bot.on_status`` per bot.
+        """
+        if len(kinds) == 1 and callable(kinds[0]) and not isinstance(kinds[0], (str, Enum)):
+            return self._register_status(kinds[0], ())
+        named: List[StatusKind] = []
+        for kind in kinds:
+            plain = _plain(kind)
+            if plain not in {member.value for member in StatusKind}:
+                raise BotError(f"@bot.on_status({kind!r}): name kinds of StatusKind, e.g. "
+                               "@bot.on_status(StatusKind.READ, StatusKind.FAILED), or nothing to receive all four.")
+            if StatusKind(plain) in named:
+                raise BotError(f"@bot.on_status names {StatusKind(plain)!r} twice.")
+            named.append(StatusKind(plain))
+        if not named:
+            raise BotError("@bot.on_status() with empty parentheses: write @bot.on_status (all four kinds) or name "
+                           "them, e.g. @bot.on_status(StatusKind.READ).")
+        return lambda function: self._register_status(function, tuple(named))
+
+    def _register_status(self, function: F, kinds: Tuple[StatusKind, ...]) -> F:
+        if self._on_status is not None:
+            raise BotError(f"A bot has ONE @bot.on_status (already `{self._on_status[0].__name__}`): branch inside it "
+                           "on status.kind and status.key.")
+        self._on_status = self._handler(function, "@bot.on_status", "status: Status, ctx: Context) -> None")
+        self._status_kinds = kinds
+        return function
+
     def on_choice(self, *ids: str) -> Callable[[F], F]:
         """Decorator: this function answers when the person picks one of these choices.
 
@@ -4045,6 +4237,12 @@ class Bot:
                                "a return address follows a conversation, asked with ctx.callback(…) in "
                                "@bot.on_message. Add @bot.on_message above a function.")
             events.append(_EVENT_CALLBACK)
+        if self._on_status is not None:
+            if not hears:
+                raise BotError(f"The bot {self._name!r} has @bot.on_status and nothing that answers a written message: "
+                               "a status follows a message the bot sent with .track(key), in @bot.on_message. Add "
+                               "@bot.on_message above a function.")
+            events.append(_EVENT_STATUS)
         by_ai = self._calls is Calls.AI
         if by_ai and not self._tools and not self._instructions:
             raise BotError(f"The bot {self._name!r} has calls=Calls.AI and neither a tool nor instructions: our AI would "
@@ -4080,6 +4278,8 @@ class Bot:
             manifest["equipe"] = self._team.to_wire()      # who is told by e-mail at each hand-off
         if by_ai:
             manifest["appels"] = {"mode": Calls.AI.value}  # Calls.CODE writes nothing: what a bot always did
+        if self._status_kinds:
+            manifest["statuts"] = [kind.value for kind in self._status_kinds]   # absent: the four kinds
         return manifest
 
     # ── Running ──────────────────────────────────────────────────────────────────────────────
@@ -4107,6 +4307,8 @@ class Bot:
             return self._due(Due.from_event(event), context).wire
         if kind == _EVENT_CALLBACK:
             return self._returned(CallbackResult.from_event(event), context).wire
+        if kind == _EVENT_STATUS:
+            return self._status(Status.from_event(event), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
             return self._hooked(kind, Message.from_event(event), context).wire
         if kind == _AI_AFTER:
@@ -4114,7 +4316,7 @@ class Bot:
         if kind == _AI_TOOL:
             return self._guarded(ToolCall.from_event(event), context).wire
         raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
-                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}. Update the technas package if Technas "
+                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}. Update the technas package if Technas "
                        "added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:
@@ -4175,6 +4377,10 @@ class Bot:
             if self._on_callback is not None:
                 cancel["retours"] = which
             wire["annuler"] = cancel
+        if "suivre" in wire and self._on_status is None:
+            raise ReplyError(f"The reply is tracked (.track({wire['suivre']!r})) and the bot {self._name!r} has no "
+                             "@bot.on_status: nobody would receive the statuses. Add @bot.on_status above a function, "
+                             "or remove .track(…).")
         if context._later:
             wire["plus_tard"] = [asked.to_wire() for asked in context._later]
         if context._callbacks:
@@ -4192,6 +4398,17 @@ class Bot:
         return DueTurn(reply, (reply is not None or say is not None) and due.can_reply, state, context.lines, wire,
                        tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
                        context._cancelled_all)
+
+    def _status(self, status: Status, context: Context) -> StatusTurn:
+        if self._on_status is None:
+            raise BotError(f"The bot {self._name!r} received {_EVENT_STATUS} and has no @bot.on_status: add one.")
+        function, takes_context = self._on_status
+        value = _settle(function(status, context) if takes_context else function(status))
+        if value is not None:
+            raise ReplyError(f"@bot.on_status returned a {_kind(value)}: a status sends nothing to the person. Return "
+                             "None, and keep what you learn in ctx.state (the next message reads it).")
+        wire, state = self._closed({}, context)
+        return StatusTurn(state, context.lines, wire)
 
     def _returned(self, result: CallbackResult, context: Context) -> CallbackTurn:
         if self._on_callback is None:
@@ -4390,7 +4607,8 @@ class Bot:
                       origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                       language=self._language, channel=where, call_id=call if where is Channel.CALL else None, key=named,
                       retry=retry)
-        return self._due(subject, self._local(state, secrets, now, technas))
+        return self._due(subject, self._local(state, secrets, now, technas,
+                                              window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_callback(self, body: Any = None, *, data: Any = None, expired: bool = False, attempt: int = 1,
                       can_reply: bool = True, blocked: Union[Blocked, str, None] = None,
@@ -4446,7 +4664,48 @@ class Bot:
                                  origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                                  language=self._language, channel=where, call_id=call if where is Channel.CALL else None,
                                  key=named, retry=retry)
-        return self._returned(subject, self._local(state, secrets, now, technas))
+        return self._returned(subject, self._local(state, secrets, now, technas,
+                                                   window=given != Blocked.WINDOW_CLOSED.value))
+
+    def test_status(self, kind: Union[StatusKind, str] = StatusKind.READ, *, key: Union[str, Enum, None] = None,
+                    at: Union[datetime, float, None] = None, sent_at: Union[datetime, float, None] = None,
+                    message_id: str = "wamid.test", error_code: Optional[int] = None, error_title: Optional[str] = None,
+                    state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
+                    country: Optional[str] = None, secrets: Optional[Mapping[str, str]] = None,
+                    now: Optional[float] = None, technas: Any = None) -> StatusTurn:
+        """Play a status of a tracked message, here: what ``@bot.on_status`` receives. Returns a ``StatusTurn``.
+
+            asked = bot.test_message("go", now=MONDAY_NOON)                       # .track("q1") in the reply
+            seen = bot.test_status(StatusKind.READ, key="q1", at=MONDAY_NOON + 20, state=asked.state)
+            answer = bot.test_message("b", state=seen.state, now=MONDAY_NOON + 32)   # 12 s after it was read
+
+        ``kind``: a ``StatusKind`` the bot receives (raises when ``@bot.on_status(…)`` does not name it: Technas
+        would not call it). ``at`` and ``sent_at``: a ``datetime`` or an epoch (default: ``now``). ``error_code`` and
+        ``error_title``: for ``StatusKind.FAILED``.
+        """
+        plain = _plain(kind)
+        if plain not in {member.value for member in StatusKind}:
+            raise BotError(f"test_status({kind!r}): StatusKind.SENT, DELIVERED, READ or FAILED.")
+        kind = StatusKind(plain)
+        if self._on_status is not None and self._status_kinds and kind not in self._status_kinds:
+            raise BotError(f"The bot receives {', '.join(map(repr, self._status_kinds))} only "
+                           f"(@bot.on_status(…)): Technas would not call it for {kind!r}.")
+        if (error_code is not None or error_title is not None) and kind is not StatusKind.FAILED:
+            raise BotError("error_code and error_title come with StatusKind.FAILED only.")
+        moment = now if now is not None else time.time()
+
+        def when(value: Union[datetime, float, None]) -> Optional[datetime]:
+            if value is None:
+                return datetime.fromtimestamp(moment, _utc_holder.utc)
+            if isinstance(value, datetime):
+                if value.tzinfo is None:
+                    raise BotError("at and sent_at are aware datetimes (with a time zone), or epochs.")
+                return value
+            return datetime.fromtimestamp(float(value), _utc_holder.utc)
+        subject = Status(kind=kind, key=_key(key, "test_status(key=…)"), message_id=message_id, at=when(at),
+                         sent_at=when(sent_at), error_code=error_code, error_title=error_title, sender=sender,
+                         country=country, language=self._language)
+        return self._status(subject, self._local(state, secrets, now, technas))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
                   secrets: Optional[Mapping[str, str]] = None, technas: Any = None, **named: Any) -> ToolResult:
@@ -4462,9 +4721,12 @@ class Bot:
         return result
 
     def _local(self, state: Optional[Mapping[str, Any]], secrets: Optional[Mapping[str, str]], now: Optional[float],
-               technas: Any) -> Context:
+               technas: Any, window: bool = True) -> Context:
+        """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over."""
+        moment = now if now is not None else time.time()
         return Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
-                             timezone=self._timezone, now=now, sdk=self._sdk, technas=technas)
+                             timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
+                             reply_window_until=moment + _WINDOW_SECONDS if window else None)
 
     def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,

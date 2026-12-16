@@ -526,7 +526,8 @@ WIRE = {
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
-                                "task.callback"],
+                                "task.callback", "whatsapp.status"],
+                 "statuts": ["delivered", "read", "failed"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
                  "consignes": "…", "medias": True, "equipe": {"email": "team@example.com"}},
@@ -627,6 +628,20 @@ WIRE = {
                   "(true: body and received are null), expires and received. Its answer is the one of task.due, on "
                   "the call too (channel \"call\"). The events call.start, call.speech and call.keys also carry "
                   "callbacks."},
+        {"event": {"type": "whatsapp.status", "channel": "whatsapp", "id": "wamid.…", "key": "q1",
+                   "status": "sent | delivered | read | failed", "at": 1797000060, "sent_at": 1797000000,
+                   "error": {"code": 131047, "title": "Re-engagement message"}, "reply_window_until": 1797085500,
+                   "name": "Awa", **_COMMON},
+         "answer": {"etat": {}},
+         "rules": "Only for a function whose manifest lists whatsapp.status (with whatsapp.message), and only for a reply "
+                  "that asked for it with suivre: \"<key>\" (1 to 64 characters among A-Z a-z 0-9 _ . : -) in its answer "
+                  "to whatsapp.message, task.due or task.callback. Meta then tells how the LAST message of that reply "
+                  "went: sent, delivered, read, failed (error: its code and title; null otherwise). statuts in the "
+                  "manifest keeps only some (none: the four). Each status comes once, in the order Meta sends them, which "
+                  "is not always sent then delivered then read. read NEVER comes when the person turned read receipts "
+                  "off: never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. "
+                  "reply_window_until (also in whatsapp.message, task.due and task.callback): until when a free message "
+                  "may still go, in seconds since 1970, null once closed."},
     ],
     "ctx": ["secrets", "log(...)", "deadline", "function", "version"],
 }

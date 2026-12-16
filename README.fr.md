@@ -64,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.14.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.15.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -189,6 +189,12 @@ print(f"Sur WhatsApp, écrivez  test {numeros.pilot_join_code}  au {pilote.displ
   lit les vrais soins, prix et créneaux, puis envoie un bouton qui ouvre la réservation dans
   BeautyGo ; il ne réserve jamais lui-même. `from technas.whatsapp import salon_flow` rend le même
   parcours sans aucun appel.
+- **Un message libre peut-il encore partir ?** `fenetre = t.whatsapp.reply_window("+22890123456")`
+  donne `fenetre.open` et `fenetre.until` (UTC) : WhatsApp laisse partir un message libre pendant
+  24 heures après le dernier message de la personne, et Technas garde 15 minutes de marge. Au-delà,
+  seul un modèle approuvé part. Seule une personne qui a écrit à un numéro de CETTE app a une
+  fenêtre : tout autre numéro répond « fermée », la même réponse, pour qu'une clé ne sonde jamais
+  un numéro. Le numéro voyage dans le corps, jamais dans l'adresse.
 - **Erreurs** : `WhatsAppError` (`code`, `message`, `status`, `retryable`) : `not_found` (numéro
   hors de votre app, ou rien de rangé pour `remove`), `line_taken`, `too_large` (plus de 192 Ko),
   `invalid_flow` et `invalid_connector` (lisez `defects`), `invalid_request` (lisez `errors`), `rate_limited`,
@@ -901,6 +907,53 @@ l'appel (`expired=True`, `key=…`, `retry=…`, `can_reply=False`, `state=…`)
 `.callbacks`. Au terminal : `technas run . --callback '{"lien": "…"}' --data '{"modele": "attestation"}'`,
 ou `--callback --expired` (aussi sur `technas invoke`). Dans `technas chat`, `/callback CORPS_JSON` joue
 l'appel et `/callback` seul l'expiration.
+
+### Savoir ce qu'est devenu un message : `.track`, `@bot.on_status`
+
+Meta dit si un message est parti, arrivé, lu ou en échec. Demandez-le sur les réponses qui comptent :
+`.track(cle)`, et `@bot.on_status` apprend ce qu'est devenu le DERNIER message de cette réponse.
+
+```python
+from technas.bot import Bot, Context, Message, Reply, Status, StatusKind
+
+bot = Bot("quiz", fallback="Un souci, réessayez.")
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    return Reply.text("Question 1 : combien font 3 × 4 ?").track("q1")
+
+
+@bot.on_status(StatusKind.READ, StatusKind.FAILED)           # ceux-là seulement : moins d'appels
+def heard(status: Status, ctx: Context) -> None:
+    if status.read:
+        ctx.state["lu_a"] = status.at.timestamp()             # le temps de réflexion part d'ici, quand il vient
+    elif status.failed:
+        ctx.log("q1 n'est pas arrivée :", status.error_code)
+
+
+handle = bot.handle
+```
+
+- **`read` peut ne jamais venir** : une personne qui a coupé les confirmations de lecture envoie
+  `delivered`, jamais `read`. Ne l'attendez jamais, n'en faites jamais une condition : mesurez depuis
+  `status.sent_at` quand il manque.
+- **`Status`** : `.kind` (`StatusKind.SENT`, `DELIVERED`, `READ`, `FAILED`), `.key`, `.message_id`,
+  `.at` (quand Meta l'a vu), `.sent_at`, `.error_code` et `.error_title` (sur `FAILED`), `.read`,
+  `.failed`, la personne. Chaque statut vient une fois, dans l'ordre où Meta les envoie (pas
+  toujours parti, arrivé, lu).
+- **Il ne répond rien** : la fonction rend `None` et ne peut que changer `ctx.state`.
+- `.track(cle)` marche sur les réponses de `@bot.on_message`, `@bot.on_due` et `@bot.on_callback` ;
+  une clé fait 1 à 64 signes parmi `A-Z a-z 0-9 _ . : -`. Sans `@bot.on_status`, `.track` lève.
+  `@bot.on_status` demande `@bot.on_message`. Sans statut nommé, les quatre viennent.
+- **`ctx.reply_window_until`** : dans un message, un rappel, un retour ou un statut, jusqu'à quand un
+  message libre peut encore partir vers cette personne (un `datetime` avec fuseau, celui du bot),
+  `None` une fois fermée. `due.reply_window` dit toujours le temps qui reste.
+
+L'essayer sans réseau : `bot.test_message("…").reply.tracked` est la clé, puis
+`bot.test_status(StatusKind.READ, key="q1")` joue un statut (`at=…`, `sent_at=…`, `error_code=…`,
+`state=…`) et rend `.state` et `.logs`. Au terminal : `technas run . --status read --key q1`
+(aussi sur `technas invoke`).
 
 ### Garder la personne en ligne
 

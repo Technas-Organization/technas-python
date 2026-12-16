@@ -263,7 +263,7 @@ def test_run_plays_a_reminder_and_says_how_to_play_the_next_one(tmp_path):
     (["--due", "{nope"], "--due is the data of the reminder as JSON"),
     (["--due", "{}", "--attempt", "101"], "--due: attempt is a whole number from 1 to 100"),
     (["--due", "{}", "--key", "a b"], "--due: key is 1 to 64 characters"),
-    (["--message", "x", "--key", "report"], "--key goes with --due or --callback"),
+    (["--message", "x", "--key", "report"], "--key goes with --due, --callback or --status"),
     (["--message", "x", "--attempt", "2"], "--attempt goes with --due"),
 ])
 def test_run_refuses_a_wrong_reminder(tmp_path, argv, said):

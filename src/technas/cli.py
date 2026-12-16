@@ -44,7 +44,7 @@ from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, after_reply_event,
-                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, due_event, message_event,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, due_event, message_event, status_event,
                         run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 
@@ -276,14 +276,14 @@ _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --loca
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
-           "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired); for a web app --get /path (or --post /path --data '{…}', "
+           "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1]; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
 _BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
-              "expired", "channel", "key")
+              "expired", "channel", "key", "status")
 
 
 def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, Any]]:
@@ -336,7 +336,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("call_keys", args.call_keys is not None), ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
         ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
-        ("due", args.due is not None), ("callback", args.callback is not None)) if there]
+        ("due", args.due is not None), ("callback", args.callback is not None),
+        ("status", getattr(args, "status", None) is not None)) if there]
     if len(given) != 1:
         raise _Usage(f"say what to play, {_PLAYED}" + (", or the event as JSON" if hasattr(args, "event") else ""))
     kind = given[0]
@@ -351,8 +352,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--keys-end goes with --call-keys: --call-keys 1234 --keys-end timeout")
     if args.attempt is not None and kind not in ("due", "callback"):
         raise _Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2")
-    if getattr(args, "key", None) is not None and kind not in ("due", "callback"):
-        raise _Usage("--key goes with --due or --callback: --due '{\"job\": \"a1\"}' --key report")
+    if getattr(args, "key", None) is not None and kind not in ("due", "callback", "status"):
+        raise _Usage("--key goes with --due, --callback or --status: --due '{\"job\": \"a1\"}' --key report")
     if args.expired and kind != "callback":
         raise _Usage("--expired goes with --callback: --callback --expired --data '{\"job\": \"a1\"}'")
     channel = getattr(args, "channel", None)
@@ -414,6 +415,11 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
                                   channel=channel or "whatsapp", key=args.key)
         except FunctionsError as error:
             raise _Usage(f"--callback: {error.message}") from None
+    if kind == "status":
+        try:
+            return status_event(args.status, args.sender, key=args.key, state=state)
+        except FunctionsError as error:
+            raise _Usage(f"--status: {error.message}") from None
     if kind == "before_reply":
         return before_reply_event(args.before_reply, args.sender, args.sender_name, state=state)
     if kind == "tool_call":
@@ -1471,7 +1477,11 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--attempt", metavar="N", type=int, default=None,
                          help="with --due or --callback: its place in the chain, 1 (default) to 100")
         sub.add_argument("--key", metavar="KEY", default=None,
-                         help="with --due or --callback: the key it was asked under (due.key, result.key), e.g. --key report")
+                         help="with --due, --callback or --status: the key it was asked under (due.key, result.key, "
+                              "status.key), e.g. --key report")
+        sub.add_argument("--status", choices=("sent", "delivered", "read", "failed"), default=None,
+                         help="Meta says how a message sent with .track(key) went (@bot.on_status), e.g. --status read "
+                              "--key q1. read may never come: never wait for it")
         sub.add_argument("--callback", metavar="BODY_JSON", nargs="?", const="null",
                          help="a return address asked with ctx.callback was called (@bot.on_callback): the body your "
                               "server sends, as JSON, e.g. --callback '{\"ok\": true}'; its data with --data")

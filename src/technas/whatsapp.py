@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Generic, List, Literal, Mapping, Optional, TypedDict, TypeVar, Union
 
 import httpx
@@ -32,7 +33,7 @@ __all__ = [
     "Line", "Lines", "Validation", "FlowState",
     "Flow", "Step", "Action", "TextAction", "ChoiceAction", "Choice", "MediaAction", "LinkAction",
     "PaymentAction", "HumanAction", "AIAction",
-    "Connector", "LineConnector", "LineConnectors", "salon_flow", "reply_with_function", "ai_with_functions",
+    "Connector", "LineConnector", "LineConnectors", "ReplyWindow", "LineWindow", "salon_flow", "reply_with_function", "ai_with_functions",
 ]
 
 DEFAULT_BASE_URL = "https://pay-api.technas.fr"
@@ -40,6 +41,8 @@ SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 _SECRET_RE = re.compile(r"^tps_(live|test)_([^.\s]+)\.([^.\s]+)$")
 #: What the server accepts as a line id: 5 to 30 digits. Anything else is refused before any call.
 _PHONE_NUMBER_ID_RE = re.compile(r"[0-9]{5,30}")
+#: A person's number, international, with or without its ``+``: 5 to 30 digits.
+_WA_NUMBER_RE = re.compile(r"\+?[0-9]{5,30}")
 _RETRYABLE = {"rate_limited", "unavailable"}
 _USER_AGENT = f"technas-python/{__version__}"
 
@@ -292,6 +295,58 @@ class LineConnectors:
     def parse(raw: Mapping[str, Any]) -> "LineConnectors":
         return LineConnectors(phone_number_id=str(raw["phone_number_id"]),
                               connectors=[LineConnector.parse(x) for x in raw.get("connectors") or []])
+
+
+def _when(epoch: Any) -> Optional[datetime]:
+    if isinstance(epoch, bool) or not isinstance(epoch, (int, float)) or epoch <= 0:
+        return None
+    return datetime.fromtimestamp(epoch, tz=timezone.utc)
+
+
+@dataclass(frozen=True)
+class LineWindow:
+    """One of your numbers this person wrote to, and until when it may still write freely."""
+
+    phone_number_id: str
+    until: datetime
+
+
+@dataclass(frozen=True)
+class ReplyWindow:
+    """Until when a free message may still go to this person (WhatsApp: 24 hours after their last message, less 15
+    minutes that Technas keeps as a margin). Outside it, only an approved template goes.
+
+    Only a person who wrote to a number of THIS app has a window: any other number reads as closed, the same
+    answer, so a key never learns whether a number exists.
+    """
+
+    open: bool
+    #: When the window closes (UTC, aware), ``None`` when it is closed. The latest of ``lines``.
+    until: Optional[datetime] = None
+    #: Each of your numbers this person wrote to in the last 24 hours, the latest first.
+    lines: List[LineWindow] = field(default_factory=list)
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "ReplyWindow":
+        until = _when(raw.get("until_ts"))
+        lines = []
+        for line in raw.get("lines") or []:
+            when = _when(_epoch_of(line.get("until"))) if isinstance(line, Mapping) else None
+            if when is not None:
+                lines.append(LineWindow(phone_number_id=str(line.get("phone_number_id") or ""), until=when))
+        return ReplyWindow(open=bool(raw.get("open")) and until is not None, until=until, lines=lines)
+
+
+def _epoch_of(value: Any) -> Optional[float]:
+    """``2026-12-16T10:00:00Z`` (as the server writes it), or already an epoch."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            return None
+    return None
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────────────────────
@@ -555,6 +610,17 @@ class WhatsApp:
         name = salon_name or linked.preview.get("nom")
         return salon_flow(name if isinstance(name, str) else None, welcome=welcome, instruction=instruction,
                           handoff=handoff, home_word=home_word)
+
+    def reply_window(self, number: str) -> ReplyWindow:
+        """Until when a free message may still go to ``number`` (``"+22890123456"`` or ``"22890123456"``).
+
+        ``window.open``, ``window.until`` (UTC). Only a person who wrote to a number of this app has one: any
+        other number reads as closed. The number travels in the body, never in the address.
+        """
+        if not isinstance(number, str) or not _WA_NUMBER_RE.fullmatch(number.replace(" ", "")):
+            raise WhatsAppError("invalid_request", "number is an international number of 5 to 30 digits, with or "
+                                                   "without its +, e.g. \"+22890123456\"")
+        return self._send(_Call("POST", "/v1/whatsapp/reply-window", ReplyWindow.parse, {"to": number.replace(" ", "")}))
 
     def close(self) -> None:
         if self._owns_http:
