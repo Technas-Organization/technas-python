@@ -79,7 +79,7 @@ import typing
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone as _utc_holder, tzinfo
 from enum import Enum
-from typing import (Any, Callable, Dict, Generic, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
+from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
                     cast)
 
 __all__ = [
@@ -90,7 +90,9 @@ __all__ = [
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
     "Timezone", "Language",
-    "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
+    "Setting", "Settings",
+    "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError", "SettingError",
+    "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
     "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_BUTTONS", "MAX_CHOICE_TEXT",
@@ -301,6 +303,10 @@ class MissingSecret(BotError):
         super().__init__(f"The secret {name} is not set on {function}. Set it: {self.command} "
                          f"(the value is read on standard input). " + (why or f"For a local try: "
                          f"technas run --secret {name}=test-value, or bot.test_message(…, secrets={{\"{name}\": \"…\"}})."))
+
+
+class SettingError(BotError):
+    """A setting declared wrong, or a value it does not allow (in a test on your machine)."""
 
 
 class MediaError(BotError):
@@ -1387,7 +1393,7 @@ class Context:
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window")
+                 "_cancelled_all", "_cancel_refused", "_window", "_settings")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1405,6 +1411,8 @@ class Context:
         window = event.get("reply_window_until")
         self._window: Optional[float] = (float(window) if isinstance(window, (int, float)) and not isinstance(window, bool)
                                          and window > 0 else None)
+        given = event.get("settings")
+        self._settings = Settings(given if isinstance(given, Mapping) else None)
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -1426,7 +1434,8 @@ class Context:
     def local(cls, function: str = "local", *, secrets: Optional[Mapping[str, str]] = None, timeout: float = 3.0,
               state: Optional[Mapping[str, Any]] = None, timezone: Optional[str] = None,
               now: Optional[float] = None, sdk: bool = False, technas: Any = None,
-              reply_window_until: Optional[float] = None) -> "Context":
+              reply_window_until: Optional[float] = None,
+              settings: Optional[Mapping[str, Any]] = None) -> "Context":
         """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
         (the 24 hours are over)."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
@@ -1437,6 +1446,8 @@ class Context:
             event["now"] = now
         if reply_window_until is not None:
             event["reply_window_until"] = reply_window_until
+        if settings is not None:
+            event["settings"] = dict(settings)
         return cls(raw, event, sdk=sdk, technas=technas)
 
     @property
@@ -1652,6 +1663,14 @@ class Context:
         """The time it is for the person, as an aware ``datetime``. Everything else on the server is UTC."""
         moment = self._now if self._now is not None else time.time()
         return datetime.fromtimestamp(moment, _zone(self._timezone))
+
+    @property
+    def settings(self) -> Settings:
+        """The settings of the bot as they are set NOW: ``ctx.settings["images"]``, or
+        ``ctx.settings.get("images", "noir_et_blanc")``. Each declared setting is there, with its default when
+        nobody set it. Changed with ``technas settings set <bot> <name> <value>``, without deploying: the next
+        event carries the new value. Read-only."""
+        return self._settings
 
     @property
     def reply_window_until(self) -> Optional[datetime]:
@@ -3742,6 +3761,161 @@ class Team:
         return {"email": self.email}
 
 
+#: Settings of a bot, choices of a setting, characters of a text value, of a description (as Technas checks them).
+MAX_SETTINGS = 20
+MAX_SETTING_CHOICES = 20
+MAX_SETTING_TEXT = 500
+MAX_SETTING_DESCRIPTION = 200
+_SETTING_NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+#: The type of a value, as people read it, and as the manifest says it.
+_SETTING_WIRE = {"string": "texte", "number": "nombre", "boolean": "booleen"}
+
+
+def _setting_type(value: Any) -> Optional[str]:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number" if value == value and abs(value) < 1e15 else None
+    if isinstance(value, str):
+        return "string" if len(value) <= MAX_SETTING_TEXT else None
+    return None
+
+
+class Setting:
+    """A value the owner of the bot changes WITHOUT deploying again: ``Bot(…, settings=[Setting(…)])``.
+
+        bot = Bot("anglais", settings=[
+            Setting("images", choices=["noir_et_blanc", "couleur"], default="noir_et_blanc"),
+            Setting("questions", default=20, description="Questions per test"),
+        ])
+
+        @bot.on_message
+        def answer(message, ctx):
+            if ctx.settings["images"] == "couleur": …
+
+    Change it with ``technas settings set anglais images couleur`` (or ``t.functions.settings.set``, or the
+    Console): the next event of the bot carries the new value, defaults included. The type is the one of
+    ``default``: a text, a number or ``True``/``False``. ``choices`` (texts or numbers) lists the values
+    allowed; Technas refuses any other. A setting is not a secret: it is shown in the Console. A key goes in
+    ``technas secrets set``.
+    """
+
+    __slots__ = ("name", "default", "choices", "description", "type")
+
+    def __init__(self, name: str, *, default: Any, choices: Optional[Iterable[Any]] = None,
+                 description: Optional[str] = None) -> None:
+        if not isinstance(name, str) or not _SETTING_NAME_RE.fullmatch(name):
+            raise SettingError(f"Setting name {name!r}: a lowercase letter, then up to 39 lowercase letters, digits or "
+                               "underscores, e.g. Setting(\"images\", default=\"couleur\").")
+        default = _plain(default)
+        kind = _setting_type(default)
+        if kind is None:
+            raise SettingError(f"The default of the setting {name!r} is a text of {MAX_SETTING_TEXT} characters at most, "
+                               f"a number or True/False (got a {_kind(default)}): it also gives the type of the setting.")
+        allowed: Optional[Tuple[Any, ...]] = None
+        if choices is not None:
+            if isinstance(choices, (str, bytes, Mapping)):
+                raise SettingError(f"choices of the setting {name!r} is a list, e.g. choices=[\"noir_et_blanc\", "
+                                   "\"couleur\"].")
+            allowed = tuple(_plain(choice) for choice in choices)
+            if kind == "boolean":
+                raise SettingError(f"The setting {name!r} is True or False: it takes no choices.")
+            if not 1 <= len(allowed) <= MAX_SETTING_CHOICES:
+                raise SettingError(f"The setting {name!r} has {len(allowed)} choices: 1 to {MAX_SETTING_CHOICES}.")
+            for choice in allowed:
+                if _setting_type(choice) != kind:
+                    raise SettingError(f"The choice {choice!r} of the setting {name!r} is not a {kind} like its default.")
+            if len({json.dumps(choice) for choice in allowed}) != len(allowed):
+                raise SettingError(f"The setting {name!r} lists a choice twice.")
+            if default not in allowed:
+                raise SettingError(f"The default {default!r} of the setting {name!r} is not among its choices "
+                                   f"({', '.join(map(repr, allowed))}).")
+        if description is not None and (not isinstance(description, str) or len(description) > MAX_SETTING_DESCRIPTION):
+            raise SettingError(f"The description of the setting {name!r} is a text of {MAX_SETTING_DESCRIPTION} "
+                               "characters at most.")
+        self.name = name
+        self.default = default
+        self.choices = allowed
+        self.description = description.strip() if description else None
+        #: ``"string"``, ``"number"`` or ``"boolean"``: the type of ``default``.
+        self.type = kind
+
+    def __repr__(self) -> str:
+        return (f"Setting({self.name!r}, default={self.default!r}"
+                + (f", choices={list(self.choices)!r}" if self.choices else "") + ")")
+
+    def allows(self, value: Any) -> bool:
+        """Whether ``value`` may be set: its type, then its choices."""
+        value = _plain(value)
+        return _setting_type(value) == self.type and (self.choices is None or value in self.choices)
+
+    def check(self, value: Any) -> Any:
+        """``value`` when allowed, else ``SettingError`` that says what is."""
+        value = _plain(value)
+        if not self.allows(value):
+            raise SettingError(f"The setting {self.name!r} does not allow {value!r}: "
+                               + (f"one of {', '.join(map(repr, self.choices))}." if self.choices else f"a {self.type}."))
+        return value
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"nom": self.name, "type": _SETTING_WIRE[self.type], "defaut": self.default}
+        if self.choices is not None:
+            wire["choix"] = list(self.choices)
+        if self.description:
+            wire["description"] = self.description
+        return wire
+
+
+class Settings(Mapping[str, Any]):
+    """``ctx.settings``: the settings of the bot, as they are set now (the default when nobody set one).
+    Read-only: change them with ``technas settings set``, never from the code."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: Optional[Mapping[str, Any]] = None) -> None:
+        self._values: Dict[str, Any] = dict(values or {})
+
+    def __getitem__(self, name: str) -> Any:
+        try:
+            return self._values[name]
+        except KeyError:
+            known = ", ".join(sorted(self._values)) or "none"
+            raise KeyError(f"No setting {name!r} (declared: {known}). Declare it with Bot(…, settings=[Setting({name!r}, "
+                           "default=…)]), or read it with ctx.settings.get(name, default).") from None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"Settings({self._values!r})"
+
+
+def _setting_values(declared: Mapping[str, Setting], given: Any, *, strict: bool) -> Dict[str, Any]:
+    """The value of each declared setting: the one given when allowed, else its default. ``strict`` (a test on your
+    machine): an unknown setting or a value not allowed raises ``SettingError`` instead of being left out."""
+    values = {name: setting.default for name, setting in declared.items()}
+    if not isinstance(given, Mapping):
+        if strict and given is not None:
+            raise SettingError(f"settings is a dict, e.g. settings={{\"images\": \"couleur\"}} (got a {_kind(given)}).")
+        return values
+    for name, value in given.items():
+        setting = declared.get(name)
+        if setting is None:
+            if strict:
+                raise SettingError(f"The bot declares no setting {name!r} (declared: "
+                                   f"{', '.join(declared) or 'none'}): add Setting({name!r}, default=…) to "
+                                   "Bot(…, settings=[…]).")
+            continue
+        if strict:
+            values[name] = setting.check(value)
+        elif setting.allows(value):
+            values[name] = _plain(value)
+    return values
+
+
 class Bot:
     """The code of a bot, hosted by Technas.
 
@@ -3785,7 +3959,8 @@ class Bot:
                  timezone: Union[Timezone, tzinfo, str, None] = Timezone.AFRICA_LOME,
                  language: Union[Language, str, None] = Language.FR,
                  network: Iterable[str] = (), sdk: bool = False, media: bool = False,
-                 team: Optional[Team] = None, calls: Optional[Calls] = None) -> None:
+                 team: Optional[Team] = None, calls: Optional[Calls] = None,
+                 settings: Iterable[Setting] = ()) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -3825,6 +4000,19 @@ class Bot:
                            "with the tools and the instructions of this bot) or calls=Calls.CODE (your code answers each "
                            "turn, in @bot.on_call_speech).")
         self._calls = calls
+        if isinstance(settings, (str, Setting, Mapping)):
+            raise SettingError("settings is a list: write settings=[Setting(\"images\", default=\"couleur\")].")
+        declared: Dict[str, Setting] = {}
+        for setting in settings:
+            if not isinstance(setting, Setting):
+                raise SettingError(f"settings holds Setting(…) (got a {_kind(setting)}): write "
+                                   "settings=[Setting(\"images\", default=\"couleur\")].")
+            if setting.name in declared:
+                raise SettingError(f"Two settings are named {setting.name!r}.")
+            declared[setting.name] = setting
+        if len(declared) > MAX_SETTINGS:
+            raise SettingError(f"The bot declares {len(declared)} settings, {MAX_SETTINGS} at most.")
+        self._settings = declared
         self._on_message: Optional[Tuple[_Handler, bool]] = None
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
@@ -4280,7 +4468,14 @@ class Bot:
             manifest["appels"] = {"mode": Calls.AI.value}  # Calls.CODE writes nothing: what a bot always did
         if self._status_kinds:
             manifest["statuts"] = [kind.value for kind in self._status_kinds]   # absent: the four kinds
+        if self._settings:
+            manifest["reglages"] = [setting.to_wire() for setting in self._settings.values()]
         return manifest
+
+    @property
+    def settings(self) -> Dict[str, Setting]:
+        """The settings this bot declares, by name (``Bot(…, settings=[…])``)."""
+        return dict(self._settings)
 
     # ── Running ──────────────────────────────────────────────────────────────────────────────
 
@@ -4289,6 +4484,9 @@ class Bot:
         if not isinstance(event, Mapping):
             raise BotError("handle(event, ctx) receives the event as a dict.")
         context = ctx if isinstance(ctx, Context) else Context(ctx, event, timezone=self._timezone, sdk=self._sdk)
+        # What Technas sends, completed by the defaults of this bot (a value it no longer allows gives the default).
+        context._settings = Settings(_setting_values(
+            self._settings, event.get("settings") if "settings" in event else dict(context.settings), strict=False))
         kind = event.get("type")
         if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):     # whatsapp.message, and the next channels
             return self._answer(Message.from_event(event), context).wire
@@ -4500,7 +4698,7 @@ class Bot:
     def test_message(self, text: str = "", *, choice: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
                      sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                     technas: Any = None, id: Optional[str] = TEST_MESSAGE_ID,
+                     technas: Any = None, settings: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
                      reply_to: Union[Message, Quoted, str, None] = None,
                      location: Union[Location, Tuple[float, float], None] = None,
                      channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
@@ -4517,7 +4715,7 @@ class Bot:
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
         """
         return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
-                            self._local(state, secrets, now, technas))
+                            self._local(state, secrets, now, technas, settings=settings))
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
@@ -4535,7 +4733,7 @@ class Bot:
                    mime: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
                    sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                    secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                   technas: Any = None, id: Optional[str] = TEST_MESSAGE_ID,
+                   technas: Any = None, settings: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
                    reply_to: Union[Message, Quoted, str, None] = None,
                    channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
         """Play a message that carries a file of this machine, here. Returns a ``Turn``, as ``test_message``.
@@ -4558,13 +4756,13 @@ class Bot:
         if media is not None and media.size > MAX_MEDIA_BYTES:
             media, refused = None, MediaRefused.TOO_LARGE
         return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
-                            self._local(state, secrets, now, technas))
+                            self._local(state, secrets, now, technas, settings=settings))
 
     def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
                  blocked: Union[Blocked, str, None] = None, late: Union[timedelta, int] = 0,
                  state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
                  country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
-                 secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                 secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
                  task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai",
                  key: Union[str, Enum, None] = None, retry: int = 0) -> DueTurn:
         """Play a reminder asked with ``ctx.later``, here, without waiting. Returns a ``DueTurn``.
@@ -4607,14 +4805,14 @@ class Bot:
                       origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                       language=self._language, channel=where, call_id=call if where is Channel.CALL else None, key=named,
                       retry=retry)
-        return self._due(subject, self._local(state, secrets, now, technas,
+        return self._due(subject, self._local(state, secrets, now, technas, settings=settings,
                                               window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_callback(self, body: Any = None, *, data: Any = None, expired: bool = False, attempt: int = 1,
                       can_reply: bool = True, blocked: Union[Blocked, str, None] = None,
                       state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
                       country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
-                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
                       task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai",
                       key: Union[str, Enum, None] = None, retry: int = 0) -> CallbackTurn:
         """Play a return address called by your server (or expired), here, without a server. Returns a ``CallbackTurn``.
@@ -4664,7 +4862,7 @@ class Bot:
                                  origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                                  language=self._language, channel=where, call_id=call if where is Channel.CALL else None,
                                  key=named, retry=retry)
-        return self._returned(subject, self._local(state, secrets, now, technas,
+        return self._returned(subject, self._local(state, secrets, now, technas, settings=settings,
                                                    window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_status(self, kind: Union[StatusKind, str] = StatusKind.READ, *, key: Union[str, Enum, None] = None,
@@ -4672,7 +4870,7 @@ class Bot:
                     message_id: str = "wamid.test", error_code: Optional[int] = None, error_title: Optional[str] = None,
                     state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
                     country: Optional[str] = None, secrets: Optional[Mapping[str, str]] = None,
-                    now: Optional[float] = None, technas: Any = None) -> StatusTurn:
+                    now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> StatusTurn:
         """Play a status of a tracked message, here: what ``@bot.on_status`` receives. Returns a ``StatusTurn``.
 
             asked = bot.test_message("go", now=MONDAY_NOON)                       # .track("q1") in the reply
@@ -4705,43 +4903,45 @@ class Bot:
         subject = Status(kind=kind, key=_key(key, "test_status(key=…)"), message_id=message_id, at=when(at),
                          sent_at=when(sent_at), error_code=error_code, error_title=error_title, sender=sender,
                          country=country, language=self._language)
-        return self._status(subject, self._local(state, secrets, now, technas))
+        return self._status(subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
-                  secrets: Optional[Mapping[str, str]] = None, technas: Any = None, **named: Any) -> ToolResult:
+                  secrets: Optional[Mapping[str, str]] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, **named: Any) -> ToolResult:
         """Call one tool as the AI would, here: ``bot.test_tool("etat_commande", numero="42")``.
 
         A wrong or missing argument raises ``ToolError``. For a parameter named ``secrets`` or
         ``technas``, give the arguments as a dict: ``bot.test_tool("my_tool", {"secrets": "…"})``.
         """
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=self._timezone,
-                                sdk=self._sdk, technas=technas)
+                                sdk=self._sdk, technas=technas,
+                                settings=_setting_values(self._settings, settings, strict=True))
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
 
     def _local(self, state: Optional[Mapping[str, Any]], secrets: Optional[Mapping[str, str]], now: Optional[float],
-               technas: Any, window: bool = True) -> Context:
+               technas: Any, window: bool = True, settings: Optional[Mapping[str, Any]] = None) -> Context:
         """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over."""
         moment = now if now is not None else time.time()
         return Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
                              timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
-                             reply_window_until=moment + _WINDOW_SECONDS if window else None)
+                             reply_window_until=moment + _WINDOW_SECONDS if window else None,
+                             settings=_setting_values(self._settings, settings, strict=True))
 
     def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
-                        now: Optional[float] = None, technas: Any = None) -> Spoken:
+                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Spoken:
         """Play the start of a call, here: ``bot.test_call_start().say.sentence`` is the greeting.
 
         Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``. No call is placed, nothing is heard.
         """
         subject = CallStart(id=call, sender=sender, country=country, language=self._language)
-        return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas))
+        return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_call_speech(self, text: str, *, turn: int = 1, elapsed: int = 0, sender: str = "22890000000",
                          state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                         technas: Any = None) -> Spoken:
+                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Spoken:
         """Play one thing the caller says, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_speech("au revoir")
@@ -4750,12 +4950,12 @@ class Bot:
         """
         subject = CallTurn(text=text, id=call, turn=turn, elapsed=elapsed, sender=sender, country=country,
                            language=self._language)
-        return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas))
+        return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_call_keys(self, keys: str, *, end: Union[KeysEnd, str] = KeysEnd.TERMINATOR, turn: int = 1, elapsed: int = 0,
                        sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                        country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
-                       now: Optional[float] = None, technas: Any = None) -> Spoken:
+                       now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Spoken:
         """Play keys the caller types on the keypad, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_keys("1234")                         # typed 1234, then #
@@ -4774,12 +4974,12 @@ class Bot:
             raise BotError(f"end={end!r}: an entry ends with KeysEnd.TERMINATOR (#), KeysEnd.TIMEOUT or KeysEnd.MAX.")
         subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
                            country=country, language=self._language)
-        return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas))
+        return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",
                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                      technas: Any = None) -> AfterCall:
+                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> AfterCall:
         """Play the end of a call, here. Returns an ``AfterCall``: ``.reply`` (or ``None``), ``.state``, ``.logs``.
 
             after = bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?"), ("bot", "Bonjour.")])
@@ -4801,12 +5001,12 @@ class Bot:
                 raise BotError(f"In a transcript, who is \"caller\" or \"bot\" (got {line.who!r}).")
             lines.append(line)
         subject = CallEnd(id=call, reason=reason, duration=duration, turns=turns, transcript=tuple(lines), sender=sender)
-        return self._after_call(subject, self._local(state, secrets, now, technas))
+        return self._after_call(subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_before_reply(self, text: str, *, state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
                           name: str = "Test", country: Optional[str] = None,
                           secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                          technas: Any = None) -> Hooked:
+                          technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Hooked:
         """Play a message that is about to reach the Technas AI, here. Returns a ``Hooked``.
 
             assert bot.test_before_reply("horaires").reply.texts == ("Ouvert de 8 h à 18 h.",)
@@ -4815,11 +5015,11 @@ class Bot:
         No model is called.
         """
         message = Message(text=text, sender=sender, name=name, country=country, language=self._language)
-        return self._hooked(_AI_BEFORE, message, self._local(state, secrets, now, technas))
+        return self._hooked(_AI_BEFORE, message, self._local(state, secrets, now, technas, settings=settings))
 
     def test_tool_call(self, tool: str, arguments: Optional[Mapping[str, Any]] = None, /, *, question: str = "",
                        state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
-                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
                        **named: Any) -> Guarded:
         """Play a tool call the Technas AI is about to make, here: ``bot.test_tool_call("rembourser", montant=150)``.
 
@@ -4831,12 +5031,12 @@ class Bot:
         if not isinstance(tool, str) or not tool.strip():
             raise BotError("Name the tool the AI calls: bot.test_tool_call(\"rembourser\", montant=150).")
         subject = ToolCall(tool=tool, arguments={**dict(arguments or {}), **named}, text=question, sender=sender)
-        return self._guarded(subject, self._local(state, secrets, now, technas))
+        return self._guarded(subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_after_reply(self, reply: str, *, question: str = "", tools: Iterable[str] = (),
                          state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                         technas: Any = None) -> Hooked:
+                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Hooked:
         """Play an answer the Technas AI is about to send, here. Returns a ``Hooked``.
 
             hooked = bot.test_after_reply("Votre commande part demain.", question="Où est ma commande ?")
@@ -4847,12 +5047,12 @@ class Bot:
         if isinstance(tools, str):
             raise BotError(f"tools is a list of tool names: write tools=[\"{tools}\"].")
         subject = AiReply(text=reply, question=question, tools=tuple(tools), sender=sender)
-        return self._hooked(_AI_AFTER, subject, self._local(state, secrets, now, technas))
+        return self._hooked(_AI_AFTER, subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_unknown(self, text: str, *, reason: str = "unknown", state: Optional[Mapping[str, Any]] = None,
                      sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                     technas: Any = None) -> Hooked:
+                     technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Hooked:
         """Play a message the Technas AI does not answer, here. Returns a ``Hooked``.
 
             hooked = bot.test_unknown("Vous livrez sur Mars ?", reason="unknown")
@@ -4863,4 +5063,4 @@ class Bot:
         if reason not in UNKNOWN_REASONS:
             raise BotError(f"reason={reason!r}: the AI does not answer for one of {', '.join(UNKNOWN_REASONS)}.")
         message = Message(text=text, sender=sender, name=name, country=country, language=self._language, reason=reason)
-        return self._hooked(_AI_UNKNOWN, message, self._local(state, secrets, now, technas))
+        return self._hooked(_AI_UNKNOWN, message, self._local(state, secrets, now, technas, settings=settings))

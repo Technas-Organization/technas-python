@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.15.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.16.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -81,7 +81,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `handoffs`, `hand_back`, `hand_back_all` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
@@ -934,6 +934,57 @@ Try it with no network: `bot.test_message("…").reply.tracked` is the key, then
 `state=…`) and gives `.state` and `.logs`. In the terminal: `technas run . --status read --key q1`
 (also on `technas invoke`).
 
+### Settings changed without deploying: `Setting`, `ctx.settings`
+
+A value the owner changes from the terminal or the Console, read by the code at each event: no new
+version, no deploy.
+
+```python
+from technas.bot import Bot, Context, Message, Reply, Setting
+
+bot = Bot("anglais", settings=[
+    Setting("images", choices=["noir_et_blanc", "couleur"], default="noir_et_blanc",
+            description="The images of the test"),
+    Setting("questions", default=20),                     # a number: its type is the one of default
+])
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    colour = ctx.settings["images"] == "couleur"          # always the value set now, else the default
+    count = ctx.settings.get("questions", 20)
+    style = ctx.settings.get("images", "noir_et_blanc")     # .get works too, with its fallback
+    return Reply.text(f"{count} questions, images {'en couleur' if colour else 'en noir et blanc'}.")
+
+
+handle = bot.handle
+```
+
+```bash
+technas settings list anglais                 # each setting: type, choices, default, value now
+technas settings set anglais images couleur   # the next event carries it
+technas settings unset anglais images         # back to the default
+```
+
+- **Declared, then set**: `Setting(name, default=…, choices=[…], description=…)`. The type is the one
+  of `default` (a text, a number, `True`/`False`); `choices` lists the values allowed. Technas checks
+  every value against the version in service: an unknown setting or a value not allowed is refused
+  (`invalid_function`), and nothing changes. A value a new version no longer allows gives the default.
+- **Every event carries them**: messages, choices, files, tools, calls, AI steps, reminders, return
+  addresses, statuses. `ctx.settings` is read-only; `ctx.settings["x"]` for an undeclared `x` raises
+  `KeyError` that names the declared ones.
+- **Not a secret**: a setting is shown in the Console and in `technas settings list`. A key goes in
+  `technas secrets set`.
+- From code: `t.functions.settings.list(name)`, `.set(name, "images", "couleur")`, `.unset(name,
+  "images")`, `.put(name, {"images": "couleur", "questions": None})` (`None`: the default), each
+  returning `FunctionSetting`s (`name`, `type`, `choices`, `default`, `value`, `is_set`). In the
+  Console: one line per setting of each hosted bot.
+- 20 settings per bot, 20 choices each, a text of 500 characters at most.
+
+Try it with no network: `bot.test_message("…", settings={"images": "couleur"})` (every `bot.test_…`
+takes `settings=`; an unknown setting or a value not allowed raises `SettingError`). In the terminal:
+`technas run . --message "…" --setting images=couleur` (also on `technas chat`).
+
 ### Keep the caller on the line
 
 A check takes a few seconds at your server, and the person is on the phone. Ask `ctx.later` (or
@@ -1100,6 +1151,8 @@ When a step fails, Technas decides:
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
+| `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
+| `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` looks every 2 seconds and prints the new runs, until Ctrl-C |
 | `technas invoke <name> --message "42"` | Runs the version in service once. Also `--choice`, `--state`, `--tool … --arg key=value`, `--raw`, `--media https://…` (an address the hosted bot reads), `--reply-to`, `--location`, the call and AI options of `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), or the event as JSON. Sends nothing to anyone |
 | `technas handoffs` | Who the bot handed over to your team, the most recent first: the number, when, what handed over (`bot`, `AI`, `call`, `failure`), what the person wrote, and whether the bot is still silent for them. `--json`: the answer of the API |
@@ -1191,6 +1244,7 @@ try:
 except FunctionsError as e:
     raise SystemExit("\n".join([e.code, *e.defects]))    # invalid_function: what to fix, one sentence each
 t.functions.secrets.put(fn.name, {"CLE_API": "…", "ANCIENNE": None})   # None removes; only the names come back
+t.functions.settings.set(fn.name, "images", "couleur")   # ctx.settings, no deploy; .unset, .list, .put
 run = t.functions.invoke(fn.name, tool_event("etat_commande", {"numero": "42"}))
 for log in t.functions.logs(fn.name, limit=20):          # Log: at, version, event, outcome, ms, lines
     print(log.outcome, log.ms, log.lines)

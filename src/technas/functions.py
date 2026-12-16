@@ -54,7 +54,7 @@ import httpx
 from ._version import __version__
 
 __all__ = [
-    "Functions", "FunctionsError", "Function", "FunctionVersion", "Log", "Invocation",
+    "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
@@ -204,6 +204,9 @@ class Function:
     web: Optional[FunctionWeb] = None
     #: ``"ia"`` only when our AI leads the voice calls of this bot (``Bot(…, calls=Calls.AI)``). ``None`` otherwise.
     calls: Optional[str] = None
+    #: The settings the bot declares and the value of each now (``technas settings list``). ``None`` when Technas
+    #: did not say (an older server).
+    settings: Optional[List["FunctionSetting"]] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Function":
@@ -215,7 +218,34 @@ class Function:
                         secrets=[str(x) for x in raw.get("secrets") or []],
                         instructions=raw.get("instructions") is True,
                         web=FunctionWeb.parse(raw["web"]) if isinstance(raw.get("web"), Mapping) else None,
-                        calls="ia" if (raw.get("calls") or raw.get("appels")) == "ia" else None)
+                        calls="ia" if (raw.get("calls") or raw.get("appels")) == "ia" else None,
+                        settings=[FunctionSetting.parse(x) for x in raw["settings"] if isinstance(x, Mapping)]
+                        if isinstance(raw.get("settings"), list) else None)
+
+
+@dataclass(frozen=True)
+class FunctionSetting:
+    """One setting of a hosted bot, as Technas keeps it: what the bot declares, and the value now in force."""
+
+    name: str
+    #: ``"string"``, ``"number"`` or ``"boolean"``.
+    type: str
+    default: Any
+    #: The value the next event carries: the one set, else the default.
+    value: Any
+    #: The values allowed, or ``None`` for any value of its type.
+    choices: Optional[List[Any]] = None
+    description: Optional[str] = None
+    #: True when someone set it (``technas settings set``); False when it is the default.
+    is_set: bool = False
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "FunctionSetting":
+        choices = raw.get("choices")
+        return FunctionSetting(name=str(raw.get("name")), type=str(raw.get("type")), default=raw.get("default"),
+                               value=raw.get("value"), choices=list(choices) if isinstance(choices, list) else None,
+                               description=raw.get("description") if isinstance(raw.get("description"), str) else None,
+                               is_set=raw.get("set") is True)
 
 
 @dataclass(frozen=True)
@@ -446,7 +476,7 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts")
+               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -1487,8 +1517,40 @@ def _led(manifest: Mapping[str, Any], run: "Invocation") -> "Invocation":
     return run
 
 
+#: The type of a setting as the manifest says it, and the Python types that fit it.
+_SETTING_TYPES = {"texte": (str,), "nombre": (int, float), "booleen": (bool,)}
+
+
+def _fits(declared: Mapping[str, Any], value: Any) -> bool:
+    kind = declared.get("type")
+    if kind != "booleen" and isinstance(value, bool):
+        return False
+    if not isinstance(value, _SETTING_TYPES.get(kind, ())):
+        return False
+    return declared.get("choix") is None or value in declared["choix"]
+
+
+def local_settings(manifest: Mapping[str, Any], given: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """What ``ctx.settings`` holds in a run on this machine: the default of each setting of the manifest, replaced by
+    ``given``. A setting the bot does not declare, or a value it does not allow, raises ``FunctionsError`` (as
+    Technas refuses it)."""
+    declared = {str(x.get("nom")): x for x in manifest.get("reglages") or [] if isinstance(x, Mapping)}
+    values = {name: x.get("defaut") for name, x in declared.items()}
+    for name, value in (given or {}).items():
+        if name not in declared:
+            raise FunctionsError("invalid_request", f"this bot declares no setting {name!r} (declared: "
+                                                    f"{', '.join(declared) or 'none'})")
+        if not _fits(declared[name], value):
+            allowed = declared[name].get("choix")
+            raise FunctionsError("invalid_request", f"the setting {name!r} does not allow {value!r}: "
+                                 + (f"one of {', '.join(map(repr, allowed))}" if allowed else
+                                    f"a {({'texte': 'string', 'nombre': 'number', 'booleen': 'boolean'}).get(declared[name].get('type'))}"))
+        values[name] = value
+    return values
+
+
 def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
-              secrets: Optional[Mapping[str, str]] = None) -> Invocation:
+              secrets: Optional[Mapping[str, str]] = None, settings: Optional[Mapping[str, Any]] = None) -> Invocation:
     """Play one event on THIS machine, in a process of the bot's runtime: no key, no deploy, no network of ours.
 
     The event is completed as the server does (language and time zone of the bot, the time it is, an
@@ -1523,6 +1585,8 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
                                                 "or create it with Bot(…, media=True) to read message.media in "
                                                 "@bot.on_message")
     played = dict(event)
+    # As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
+    played["settings"] = local_settings(manifest, settings)
     if played["type"] != "connector.tool":
         for key, value in _EVENT_DEFAULTS[played["type"]] + (
                 ("country", None), ("language", manifest.get("langue")), ("timezone", manifest.get("fuseau") or "UTC"),
@@ -1623,6 +1687,46 @@ class _Secrets:
                                 {"values": dict(values)}))
 
 
+class _Settings:
+    """What your code reads in ``ctx.settings``: values changed WITHOUT deploying again. The next event carries them."""
+
+    def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
+        self._send = send
+
+    @staticmethod
+    def _parse(raw: Any) -> List[FunctionSetting]:
+        return [FunctionSetting.parse(x) for x in raw.get("settings") or [] if isinstance(x, Mapping)]
+
+    def list(self, name: str) -> List[FunctionSetting]:
+        """Each setting the bot declares: its type, its choices, its default, and the value in force now."""
+        return self._send(_Call("GET", _path(name, "/settings"), self._parse))
+
+    def put(self, name: str, values: Mapping[str, Any]) -> List[FunctionSetting]:
+        """Set several at once (``{"images": "couleur"}``); ``None`` gives a setting back its default. Technas checks
+        each value against what the bot in service declares: an unknown setting or a value not allowed is refused
+        (``FunctionsError`` ``invalid_function``, and nothing changes)."""
+        if not isinstance(values, Mapping) or not values:
+            raise FunctionsError("invalid_request", "values is an object, e.g. {\"images\": \"couleur\"} "
+                                                    "(None gives the default back)")
+        for key, value in values.items():
+            if not isinstance(key, str) or not key.strip():
+                raise FunctionsError("invalid_request", "a setting name is a string, e.g. images")
+            if value is not None and not isinstance(value, (str, int, float, bool)):
+                raise FunctionsError("invalid_request", f"the value of {key} is a text, a number, True or False "
+                                                        "(None gives the default back)")
+        return self._send(_Call("PUT", _path(name, "/settings"), self._parse, {"values": dict(values)}))
+
+    def set(self, name: str, setting: str, value: Any) -> List[FunctionSetting]:
+        """``t.functions.settings.set("anglais", "images", "couleur")``: the next event of the bot carries it."""
+        if value is None:
+            raise FunctionsError("invalid_request", "a value to set: use settings.unset(…) to go back to the default")
+        return self.put(name, {setting: value})
+
+    def unset(self, name: str, setting: str) -> List[FunctionSetting]:
+        """Go back to the default the bot declares."""
+        return self.put(name, {setting: None})
+
+
 class Functions:
     """Your hosted functions. Created by ``Technas().functions``, or on its own with the same options."""
 
@@ -1637,6 +1741,7 @@ class Functions:
         self._http = http_client or httpx.Client(timeout=timeout)
         self._owns_http = http_client is None
         self.secrets = _Secrets(self._send)
+        self.settings = _Settings(self._send)
 
     def __repr__(self) -> str:
         return f"Functions(base_url={self._base_url!r})"

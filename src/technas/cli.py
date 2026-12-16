@@ -7,6 +7,7 @@
     technas check my_bot                     # everything deploy verifies, nothing sent
     technas deploy my_bot                    # a new version in service
     technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
+    technas settings set my_bot images couleur   # a setting of the bot, changed without deploying
     technas invoke my_bot --message "42"     # run the version in service once, as a person would write to it
     technas logs my_bot -n 20
     technas rollback my_bot
@@ -116,7 +117,7 @@ class _Out:
 
 #: What only a web app has, and what only a bot whose calls are led by our AI has. Left out of the JSON of the
 #: others, which stays what it was.
-_WEB_ONLY = {Function: ("web", "calls"), Log: ("method", "path", "status")}
+_WEB_ONLY = {Function: ("web", "calls", "settings"), Log: ("method", "path", "status")}
 
 
 def _plain(value: Any) -> Any:
@@ -564,9 +565,41 @@ def _test_secrets(args: argparse.Namespace, out: _Out) -> Dict[str, str]:
     return secrets
 
 
+def _setting_value(text: str) -> Any:
+    """A value typed on the command line: true/false, a number, else the text as it is."""
+    if text in ("true", "false"):
+        return text == "true"
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        number = float(text)
+    except ValueError:
+        return text
+    return number if number == number and number not in (float("inf"), float("-inf")) else text
+
+
+def _as_declared(declared: Optional[Mapping[str, Any]], text: str) -> Any:
+    """The value typed, read as the type the bot declares (``texte`` keeps ``"20"`` a text)."""
+    kind = (declared or {}).get("type")
+    if kind in ("texte", "string"):
+        return text
+    return _setting_value(text)
+
+
+def _test_settings(args: argparse.Namespace, root: Path) -> Optional[Dict[str, Any]]:
+    given = _pairs(getattr(args, "setting", None), "--setting")
+    if not given:
+        return None
+    declared = {str(x.get("nom")): x for x in _functions.read_manifest(root).get("reglages") or [] if isinstance(x, Mapping)}
+    return {name: _as_declared(declared.get(name), value) for name, value in given.items()}
+
+
 def _run(args: argparse.Namespace, out: _Out) -> int:
     root = Path(args.directory)
     secrets = _test_secrets(args, out)
+    settings = _test_settings(args, root)
     if args.web:
         return _run_web(args, out, root, secrets)
     if args.port is not None:
@@ -580,7 +613,7 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
             _remember(root, sender, event["state"])        # --state replaces the memory kept
         else:
             event["state"] = _memory(root).get(sender) or {}
-    run = run_local(root, event, secrets=secrets)
+    run = run_local(root, event, secrets=secrets, settings=settings)
     more = []
     if conversation and run.ok and isinstance(run.response, dict) and "etat" in run.response:
         kept = run.response["etat"]
@@ -681,6 +714,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     style, root, sender, who = out.style, Path(args.directory), args.sender, args.sender_name
     secrets = _test_secrets(args, out)
     manifest = _functions.read_manifest(root)               # a folder that does not load says so before the first word
+    settings = _test_settings(args, root)
     if isinstance(manifest.get("web"), dict):
         return out.fail("not_a_bot", f"{manifest['nom']} is a web app: there is no conversation to have with it.",
                         fix=f"Serve it here: technas run {args.directory} --web")
@@ -708,7 +742,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
         """One run of the bot, shown as the person lives it. ``attempt``: the place of a reminder in its chain."""
         nonlocal state, pending, turns, with_team
         with live.step(f"{_tui.BOT} is writing", transient=True):
-            run = run_local(root, event, secrets=secrets)
+            run = run_local(root, event, secrets=secrets, settings=settings)
         turns += 1
         due = event.get("type") in (_DUE_EVENT, _CALLBACK_EVENT)        # played by Technas, not written by the person
         kept = isinstance(run.response, dict) and "etat" in run.response
@@ -1173,6 +1207,9 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"),
         ("secrets unset <name> <KEY>", "remove a secret"),
         ("secrets list <name>", "the names of the secrets (never their values)"),
+        ("settings set <name> <setting> <value>", "change a setting of the bot (ctx.settings), without deploying"),
+        ("settings unset <name> <setting>", "give a setting back its default"),
+        ("settings list <name>", "the settings of the bot: type, choices, default, value now"),
         ("rollback <name> [version]", "put an earlier version back in service (default: the previous one)"),
         ("remove <name>", "delete a bot, its versions and its secrets"))),
     ("Watch", f"at Technas, with {SECRET_ENVS[0]}", (
@@ -1293,6 +1330,46 @@ def _read_secret(key: str, stdin: TextIO, ask: Callable[[str], str]) -> str:
     if not value:
         raise _Usage("no value received: pipe it on standard input, e.g. `technas secrets set NAME KEY < key.txt`")
     return value
+
+
+def _show_settings(name: str, settings: Sequence[Any]) -> str:
+    if not settings:
+        return (f"{name} declares no setting: add Bot(…, settings=[Setting(\"images\", default=\"couleur\")]) and "
+                "deploy it once")
+    lines = []
+    for x in settings:
+        allowed = f" (one of {', '.join(json.dumps(c, ensure_ascii=False) for c in x.choices)})" if x.choices else f" ({x.type})"
+        lines.append(f"{x.name} = {json.dumps(x.value, ensure_ascii=False)}"
+                     + ("" if x.is_set else " (default)") + allowed)
+    return "\n".join(lines)
+
+
+def _settings_wire(settings: Sequence[Any]) -> List[Dict[str, Any]]:
+    return [{"name": x.name, "type": x.type, "choices": x.choices, "default": x.default, "description": x.description,
+             "value": x.value, "set": x.is_set} for x in settings]
+
+
+def _settings(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    if args.action == "list":
+        found = functions.settings.list(args.name)
+        out.say(_show_settings(args.name, found), {"settings": _settings_wire(found)})
+        return 0
+    if args.action == "set":
+        if args.value is None:
+            raise _Usage("a value is missing: technas settings set NAME SETTING VALUE (technas settings unset to go back "
+                         "to the default)")
+        declared = next((x for x in functions.settings.list(args.name) if x.name == args.setting), None)
+        found = functions.settings.set(args.name, args.setting,
+                                       _as_declared({"type": declared.type} if declared else None, args.value))
+        verb = "set"
+    else:
+        found = functions.settings.unset(args.name, args.setting)
+        verb = "back to its default"
+    now = next((x for x in found if x.name == args.setting), None)
+    said = f" = {json.dumps(now.value, ensure_ascii=False)}" if now is not None else ""
+    out.say(f"{args.setting} {verb} on {args.name}{said}. The next event of the bot carries it, no deploy needed.",
+            {"settings": _settings_wire(found)})
+    return 0
 
 
 def _secrets(args: argparse.Namespace, out: _Out, functions: Functions, stdin: TextIO, ask: Callable[[str], str]) -> int:
@@ -1564,6 +1641,9 @@ def _parser() -> argparse.ArgumentParser:
              "--message is then its caption. The bot reads the file itself: nothing is sent")
     run.add_argument("--secret", metavar="KEY=VALUE", action="append",
                      help="a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`")
+    run.add_argument("--setting", metavar="NAME=VALUE", action="append",
+                     help="a setting for this run only (repeat it), e.g. --setting images=couleur. Without it, the "
+                          "defaults of the bot. In service: technas settings set")
     run.add_argument("--web", action="store_true",
                      help="for a web app: serve it on this machine (127.0.0.1) until Ctrl-C, one line per request. It "
                           "answers 404, 405, 413, 400 and the preflight as Technas does, without calling your code")
@@ -1582,6 +1662,8 @@ def _parser() -> argparse.ArgumentParser:
     chat.add_argument("--sender-name", metavar="NAME", default="Test", help="their first name (default Test)")
     chat.add_argument("--secret", metavar="KEY=VALUE", action="append",
                       help="a secret for this conversation only (repeat it). A test value, never the real one")
+    chat.add_argument("--setting", metavar="NAME=VALUE", action="append",
+                      help="a setting for this conversation only (repeat it), e.g. --setting images=couleur")
 
     checked = add(commands, "check", "verify everything deploy verifies (the bot loads, manifest, limits, packages, "
                                      "archive) and send nothing", ["technas check my_bot", "technas check my_bot --json"])
@@ -1617,6 +1699,23 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("name", help="the name of the bot")
         if action != "list":
             sub.add_argument("key", help="the name of the secret, e.g. CLE_API")
+
+    settings = commands.add_parser("settings", help="what the code reads with ctx.settings, changed without deploying",
+                                   description="what the code reads with ctx.settings, changed without deploying",
+                                   parents=[common])
+    actions = settings.add_subparsers(dest="action", metavar="set|unset|list", parser_class=_Parser)
+    for action, help_, examples in (
+            ("set", "change a setting: the next event of the bot carries it",
+             ["technas settings set my_bot images couleur", "technas settings set my_bot questions 10"]),
+            ("unset", "give a setting back the default the bot declares", ["technas settings unset my_bot images"]),
+            ("list", "each setting: type, choices, default, and the value now", ["technas settings list my_bot",
+                                                                                  "technas settings list my_bot --json"])):
+        sub = add(actions, action, help_, examples)
+        sub.add_argument("name", help="the name of the bot")
+        if action != "list":
+            sub.add_argument("setting", help="the name of the setting, e.g. images")
+        if action == "set":
+            sub.add_argument("value", nargs="?", help="the value: a text, a number, true or false")
 
     logs = add(commands, "logs", "the last runs of a bot: outcome, duration, what ctx.log wrote",
                ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"])
@@ -1738,7 +1837,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         if [a for a in arguments if a not in ("--json", "--no-color")] in (["--help"], ["-h"]):
             return _help(out)
         args = parser.parse_args(arguments)
-        if args.command is None or (args.command == "secrets" and args.action is None):
+        if args.command is None or (args.command in ("secrets", "settings") and args.action is None):
             raise _Usage("a command is missing. Try: technas --help (or: technas guide)")
         if args.command in _LOCAL:
             return _LOCAL[args.command](args, out)
@@ -1750,13 +1849,15 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         try:
             if args.command == "secrets":
                 return _secrets(args, out, client, stdin or sys.stdin, ask)
+            if args.command == "settings":
+                return _settings(args, out, client)
             return _REMOTE[args.command](args, out, client)
         finally:
             if functions is None:
                 client.close()
     except _Usage as usage:
         command = next((a for a in arguments if not a.startswith("-")), None)
-        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "mcp": 0} else None
+        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         if not arguments:
             # `technas` alone: the help follows, where the error went.
