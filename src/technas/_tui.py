@@ -554,7 +554,12 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             elif what == "choix":
                 options = action.get("options") if isinstance(action.get("options"), list) else []
                 titles = [str(o.get("titre") or o.get("id") or "") if isinstance(o, dict) else "" for o in options]
-                lines.extend(says(style, BOT, action.get("texte") or "") + [under + buttons(style, titles)])
+                from .bot import MAX_BUTTONS
+                if len(titles) > MAX_BUTTONS:     # WhatsApp then shows a list: a button that opens one line per choice
+                    lines.extend(says(style, BOT, action.get("texte") or "") + [under + style.dim("list:")]
+                                 + [under + f"  {index + 1}. {title}" for index, title in enumerate(titles)])
+                else:
+                    lines.extend(says(style, BOT, action.get("texte") or "") + [under + buttons(style, titles)])
             elif what == "humain":
                 lines.extend(says(style, BOT, action.get("texte") or "") + handed)
             else:

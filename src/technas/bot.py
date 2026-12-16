@@ -92,7 +92,8 @@ __all__ = [
     "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
     "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL",
-    "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_CHOICE_TEXT", "MAX_CHOICE_TITLE",
+    "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_BUTTONS", "MAX_CHOICE_TEXT",
+    "MAX_CHOICE_TITLE", "MAX_LIST_ROW",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
@@ -115,8 +116,12 @@ MAX_TEXT = 3500
 MAX_LINKS = 2
 #: Characters on the button of a link.
 MAX_BUTTON = 20
-#: Buttons of a question with choices.
-MAX_CHOICES = 3
+#: Choices of one question: up to ``MAX_BUTTONS`` they are buttons, beyond that a WhatsApp list.
+MAX_CHOICES = 10
+#: Choices shown as buttons; more are a list (a button that opens them, then one line per choice).
+MAX_BUTTONS = 3
+#: A choice title in a list, counted as WhatsApp counts it (UTF-16 units: an emoji outside the basic plane is 2).
+MAX_LIST_ROW = 24
 #: Characters of the question above the buttons.
 MAX_CHOICE_TEXT = 1000
 #: Characters on a choice button.
@@ -1611,7 +1616,8 @@ class Link:
 
 @dataclass(frozen=True)
 class Choice:
-    """One button of a question: ``Choice("oui", "Oui")``. The person's pick comes back as ``message.choice``."""
+    """One choice of a question: ``Choice("oui", "Oui")``, a button (or a line of a list, beyond 3 choices).
+    The person's pick comes back as ``message.choice``."""
 
     #: What your code receives: lowercase letters, digits and underscores, 40 at most.
     id: str
@@ -1661,8 +1667,14 @@ class _Ask:
         if any(not isinstance(choice, Choice) for choice in self.choices):
             raise ReplyError("Each choice is a Choice(id, title), or a keyword: .choices(\"…\", oui=\"Oui\", non=\"Non\").")
         if not 1 <= len(self.choices) <= MAX_CHOICES:
-            raise ReplyError(f"A question has 1 to {MAX_CHOICES} choices (WhatsApp shows {MAX_CHOICES} buttons at most); "
-                             f"this one has {len(self.choices)}. For more, list them in a text and read the answer typed.")
+            raise ReplyError(f"A question has 1 to {MAX_CHOICES} choices (up to {MAX_BUTTONS} buttons, then a WhatsApp "
+                             f"list); this one has {len(self.choices)}. For more, list them in a text and read the answer "
+                             "typed.")
+        if len(self.choices) > MAX_BUTTONS:
+            long = next((c for c in self.choices if len(c.title.encode("utf-16-le")) // 2 > MAX_LIST_ROW), None)
+            if long is not None:
+                raise ReplyError(f"Beyond {MAX_BUTTONS} choices WhatsApp shows a list, whose lines hold {MAX_LIST_ROW} "
+                                 f"units (an emoji counts 2): the title of {long.id!r} is too long there.")
         ids = [choice.id for choice in self.choices]
         twice = sorted({i for i in ids if ids.count(i) > 1})
         if twice:

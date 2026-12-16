@@ -900,7 +900,9 @@ def limits() -> List[Dict[str, Any]]:
          "text": f"Links: {b.MAX_LINKS} per reply or tool result, a button of {b.MAX_BUTTON} characters at most, https:// only."},
         {"name": "button", "value": b.MAX_BUTTON, "unit": "characters", "text": "The button of a link."},
         {"name": "choices", "value": b.MAX_CHOICES, "unit": "per question",
-         "text": f"Choices: 1 to {b.MAX_CHOICES} buttons, a title of {b.MAX_CHOICE_TITLE} characters at most, a question "
+         "text": f"Choices: 1 to {b.MAX_CHOICES}; up to {b.MAX_BUTTONS} they are buttons, beyond that a WhatsApp list "
+                 f"(its lines: {b.MAX_LIST_ROW} UTF-16 units, an emoji counts 2) whose pick comes back like a button; "
+                 f"a title of {b.MAX_CHOICE_TITLE} characters at most, a question "
                  f"of {b.MAX_CHOICE_TEXT:,} characters at most, an id of 1 to 40 lowercase letters, digits or "
                  "underscores, each id once. Choices end the reply."},
         {"name": "state", "value": b.MAX_STATE_BYTES, "unit": "bytes",

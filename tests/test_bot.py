@@ -93,6 +93,18 @@ def test_choices_are_one_to_three_buttons_that_end_the_reply():
         {"type": "choix", "texte": "Alors ?", "options": [{"id": "oui", "titre": "Oui"}]}]}
 
 
+def test_beyond_three_choices_a_whatsapp_list_of_ten_at_most():
+    """0.14.0: 4 to 10 choices go out as a WhatsApp list; the wire is the same, the pick comes back the same way."""
+    from technas.bot import MAX_BUTTONS, MAX_CHOICES, MAX_LIST_ROW
+    assert (MAX_BUTTONS, MAX_CHOICES, MAX_LIST_ROW) == (3, 10, 24)
+    ten = [Choice(f"c{i}", f"Réponse {i}") for i in range(10)]
+    assert Reply.choices("Laquelle ?", *ten).to_wire() == {"actions": [
+        {"type": "choix", "texte": "Laquelle ?", "options": [{"id": f"c{i}", "titre": f"Réponse {i}"} for i in range(10)]}]}
+    # three buttons keep what they always accepted, emojis included (the 24 units are a rule of the list only)
+    assert len(Reply.choices("q", *[Choice(f"c{i}", "🙂" * 13) for i in range(3)]).offered) == 3
+    assert len(Reply.choices("q", *[Choice(f"c{i}", "é" * 20) for i in range(4)]).offered) == 4
+
+
 def test_handoff_gives_the_conversation_to_a_person():
     reply = Reply.text("Je regarde.").handoff("Un conseiller prend le relais.")
     assert reply.to_wire()["actions"][-1] == {"type": "humain", "texte": "Un conseiller prend le relais."}
@@ -113,8 +125,9 @@ def test_handoff_gives_the_conversation_to_a_person():
     (lambda: Reply.text("1").text("2").text("3").text("4").text("5").text("6"), "5 actions at most"),
     (lambda: Reply.choices("q", oui="Oui").text("après"), "Nothing can follow choices"),
     (lambda: Reply.handoff("h").text("après"), "Nothing can follow a hand-off"),
-    (lambda: Reply.choices("q"), "1 to 3 choices"),
-    (lambda: Reply.choices("q", a="1", b="2", c="3", d="4"), "1 to 3 choices"),
+    (lambda: Reply.choices("q"), "1 to 10 choices"),
+    (lambda: Reply.choices("q", *[Choice(f"c{i}", str(i)) for i in range(11)]), "1 to 10 choices"),
+    (lambda: Reply.choices("q", *[Choice(f"c{i}", "🙂" * 13) for i in range(4)]), "a list"),
     (lambda: Reply.choices("q", Choice("oui", "Oui"), Choice("oui", "Encore")), "its own id"),
     (lambda: Reply.choices("q", Choice("OUI", "Oui")), "lowercase"),
     (lambda: Reply.choices("q", oui="x" * 21), "20 at most"),

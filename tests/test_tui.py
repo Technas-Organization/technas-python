@@ -250,6 +250,12 @@ def test_a_reply_reads_as_a_conversation():
         "Awa › 42", "Bot › Commande 42 : expédiée.", "Bot › Suivre ma commande", "      [Ouvrir] https://example.com/c/42",
         "Bot › On vous la livre ?", "      [ Oui ]  [ Non ]", "memory · order=42"]
     assert _tui.offered(response) == [("oui", "Oui"), ("non", "Non")]
+    # 0.14.0: beyond 3 choices WhatsApp shows a list, and so does the terminal; the pick is read the same way
+    liste = {"actions": [{"type": "choix", "texte": "Laquelle ?",
+                          "options": [{"id": f"c{i}", "titre": t} for i, t in enumerate("ABCD")]}]}
+    assert _tui.answer(style, liste) == ["Bot › Laquelle ?", "      list:", "        1. A", "        2. B",
+                                         "        3. C", "        4. D"]
+    assert _tui.offered(liste) == [("c0", "A"), ("c1", "B"), ("c2", "C"), ("c3", "D")]
     assert _tui.said(style, {"type": "whatsapp.message", "text": "", "choice": "oui", "name": "Awa"}) == ["Awa › [ oui ]"]
     assert _tui.said(style, {"type": "whatsapp.message", "text": "Oui", "choice": "oui"}) == ["Test › Oui  [ oui ]"]
     assert _tui.answer(style, {"actions": [{"type": "humain", "texte": "Un conseiller arrive."}], "etat": {}}) == [
