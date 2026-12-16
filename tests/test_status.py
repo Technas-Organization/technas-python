@@ -17,7 +17,7 @@ import pytest
 import technas
 from technas import bot as bot_module
 from technas import functions as module
-from technas.bot import Bot, BotError, Context, Reply, Status, StatusKind, StatusTurn
+from technas.bot import Bot, BotError, Context, Reply, ReplyError, Status, StatusKind, StatusTurn
 from technas.functions import FunctionsError, check, run_local, status_event
 from technas.whatsapp import ReplyWindow, WhatsAppError
 from tests.test_cli_calls import _run
