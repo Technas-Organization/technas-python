@@ -85,7 +85,7 @@ from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapp
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
-    "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -99,7 +99,8 @@ __all__ = [
     "MAX_CHOICE_TITLE", "MAX_LIST_ROW",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
-    "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
+    "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_PLAYS", "MAX_PLAY_SECONDS",
+    "MAX_PLAY_BYTES", "MAX_PLAY_URL", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
     "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS", "Calls", "MAX_CALL_TOOLS", "MAX_CALL_TOOL_CALLS",
     "MAX_KEYS", "KEYS_TIMEOUT",
     "MIN_LATER", "MAX_LATER", "MAX_LATER_DATA", "MAX_LATER_PER_REPLY", "MAX_LATER_CHAIN", "MAX_LATER_CHAIN_TIME",
@@ -156,6 +157,14 @@ MAX_SAY = 600
 MIN_GREETING, MAX_GREETING = 3, 400
 #: WhatsApp messages (texts and links) sent during a call turn, or after the call.
 MAX_CALL_MESSAGES = 3
+#: Audio files one ``Say`` plays as they are (``Say.play``).
+MAX_PLAYS = 3
+#: Seconds of one played file: Technas cuts it there.
+MAX_PLAY_SECONDS = 180
+#: Bytes of one played file: a bigger one is not played (the call goes on).
+MAX_PLAY_BYTES = 10 * 1024 * 1024
+#: Characters of the address of a played file (a signed link is about 600).
+MAX_PLAY_URL = 2048
 #: Characters of the reason given to the AI when a tool call is denied.
 MAX_DENY_REASON = 300
 #: Characters of ``bot.instructions(…)``.
@@ -2195,6 +2204,50 @@ _ENDS = {_HANGUP: "raccrocher", _HANDOFF: "humain"}
 
 
 @dataclass(frozen=True)
+class Play:
+    """An audio file played AS IT IS in the call, without the voice model: what ``Say.play`` adds.
+
+    ``url``: ``https://`` only (a signed link works: it is never written in a log). mp3, wav, flac or ogg;
+    ``MAX_PLAY_SECONDS`` seconds at most (cut beyond), ``MAX_PLAY_BYTES`` bytes at most (not played beyond, the
+    call goes on). ``after``: a short sentence the voice says once the file has played.
+    """
+
+    url: str
+    after: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.url, str):
+            raise ReplyError(f"Say.play(url): the url is a str, not {_kind(self.url)}.")
+        if not self.url.startswith("https://") or any(c.isspace() for c in self.url):
+            raise ReplyError("Say.play(url): the file is played from an https:// address without spaces, e.g. "
+                             "Say.play(\"https://example.com/question-3.mp3\"). Upload it, then give its link "
+                             "(a signed link works).")
+        if len(self.url) > MAX_PLAY_URL:
+            raise ReplyError(f"Say.play(url): the address has {len(self.url):,} characters, {MAX_PLAY_URL:,} at most.")
+        if self.after is not None:
+            _text(self.after, "Say.play(…, after=…)", MAX_SAY,
+                  empty="leave after out, or write the sentence the voice says after the file.")
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"url": self.url}
+        if self.after:
+            wire["apres"] = self.after
+        return wire
+
+
+class _ClassOrInstance:
+    """``Say.play(url)`` (a turn made only of the file) and ``Say("…").play(url)`` (the sentence, then the file)."""
+
+    def __init__(self, function: Callable[..., Any]) -> None:
+        self._function = function
+        self.__doc__ = function.__doc__
+
+    def __get__(self, obj: Any, cls: Any = None) -> Callable[..., Any]:
+        target = obj if obj is not None else cls
+        return lambda *args, **kwargs: self._function(target, *args, **kwargs)
+
+
+@dataclass(frozen=True)
 class Say:
     """What the voice says to the caller, in one turn of a call. Each call returns a new ``Say``.
 
@@ -2210,17 +2263,30 @@ class Say:
     model that says what you return: it may rephrase a word.
     """
 
-    #: What the voice says.
-    sentence: str
+    #: What the voice says. Empty only when the turn plays files (``Say.play(url)``).
+    sentence: str = ""
     #: ``None`` (the call goes on), ``"hangup"`` or ``"handoff"``. Set by ``.hangup()`` and ``.handoff()``.
     end: Optional[str] = None
     #: The WhatsApp messages sent to the caller with this turn. Added by ``.text(…)``, ``.link(…)``,
     #: ``.image(…)``, ``.document(…)``, ``.audio(…)`` and ``.video(…)``.
     messages: Tuple[Any, ...] = ()
+    #: The audio files played as they are, after the sentence. Added by ``.play(…)``.
+    plays: Tuple[Play, ...] = ()
 
     def __post_init__(self) -> None:
-        _text(self.sentence, "What a Say says", MAX_SAY,
-              empty="a call is never silent. Write the sentence the voice says, e.g. Say(\"Je vous écoute.\").")
+        plays = tuple(self.plays)
+        object.__setattr__(self, "plays", plays)
+        if any(not isinstance(play, Play) for play in plays):
+            raise ReplyError("A Say plays files with .play(url): Say(\"Question 3.\").play(\"https://…/q3.mp3\").")
+        if len(plays) > MAX_PLAYS:
+            raise ReplyError(f"A Say plays {MAX_PLAYS} files at most; this is the {len(plays)}th. Join them into one "
+                             "file, or play the next ones in the next turn.")
+        if plays and isinstance(self.sentence, str) and not self.sentence.strip():
+            object.__setattr__(self, "sentence", "")
+        else:
+            _text(self.sentence, "What a Say says", MAX_SAY,
+                  empty="a call is never silent. Write the sentence the voice says, e.g. Say(\"Je vous écoute.\"), "
+                        "or play a file: Say.play(\"https://…/question.mp3\").")
         if self.end not in (None, _HANGUP, _HANDOFF):
             raise ReplyError("End a call with Say(\"…\").hangup() or Say(\"…\").handoff().")
         messages = tuple(self.messages)
@@ -2242,7 +2308,26 @@ class Say:
 
     def _send(self, message: Any) -> "Say":
         self._open("the messages (.text(…), .link(…), .image(…)…)")
-        return Say(self.sentence, None, self.messages + (message,))
+        return Say(self.sentence, None, self.messages + (message,), self.plays)
+
+    @_ClassOrInstance
+    def play(self_or_cls: Any, url: str, after: Optional[str] = None) -> "Say":
+        """Play an audio file AS IT IS in the call, without the voice model: no AI is spent for it.
+
+            Say.play("https://…/q3.mp3")                       # only the file: no AI at all for this turn
+            Say("Question 3.").play("https://…/q3.mp3")        # the voice says the sentence, then the file
+            Say.play(url, after="Tapez 1, 2, 3 ou 4.")         # the file, then a sentence said by the voice
+
+        ``https://`` only, mp3, wav, flac or ogg; ``MAX_PLAY_SECONDS`` seconds at most (cut beyond),
+        ``MAX_PLAY_BYTES`` bytes at most (not played beyond: the call goes on). ``MAX_PLAYS`` files per Say, in
+        order. A key of the keypad stops the file that plays. A ``.hangup()`` after it hangs up once the files
+        have played. Unlike ``.audio(…)``, nothing is sent on WhatsApp.
+        """
+        say = self_or_cls if isinstance(self_or_cls, Say) else None
+        if say is None:
+            return Say("", None, (), (Play(url, after),))
+        say._open("the files to play (.play(…))")
+        return Say(say.sentence, None, say.messages, say.plays + (Play(url, after),))
 
     def text(self, text: str) -> "Say":
         """Send this WhatsApp message to the caller during the call (3 messages at most, links and files included)."""
@@ -2271,7 +2356,7 @@ class Say:
     def hangup(self) -> "Say":
         """The voice says the sentence, then hangs up. Ends the call: nothing follows."""
         self._open("the other calls")
-        return Say(self.sentence, _HANGUP, self.messages)
+        return Say(self.sentence, _HANGUP, self.messages, self.plays)
 
     def handoff(self) -> "Say":
         """The voice says the sentence, the call ends, and your team is told, as for a written hand-off.
@@ -2283,7 +2368,7 @@ class Say:
         the same person is still answered: only written messages wait for your team.
         """
         self._open("the other calls")
-        return Say(self.sentence, _HANDOFF, self.messages)
+        return Say(self.sentence, _HANDOFF, self.messages, self.plays)
 
     @staticmethod
     def of(value: Any) -> "Say":
@@ -2332,6 +2417,8 @@ class Say:
             wire["fin"] = _ENDS[self.end]
         if self.messages:
             wire["actions"] = _wire_actions(self.messages)
+        if self.plays:
+            wire["jouer"] = [play.to_wire() for play in self.plays]
         return wire
 
 
@@ -4647,7 +4734,9 @@ class Bot:
             if say.end is not None or say.messages:
                 raise ReplyError("The greeting of a call is one sentence: no .hangup(), .handoff(), .text(…) or "
                                  ".link(…) in @bot.on_call_start. They belong to @bot.on_call_speech.")
-            if not MIN_GREETING <= len(say.sentence.strip()) or len(say.sentence) > MAX_GREETING:
+            if say.plays and not say.sentence:
+                pass                      # a greeting made only of files: Say.play(url)
+            elif not MIN_GREETING <= len(say.sentence.strip()) or len(say.sentence) > MAX_GREETING:
                 raise ReplyError(f"The greeting of a call has {MIN_GREETING} to {MAX_GREETING} characters; this one "
                                  f"has {len(say.sentence.strip()):,}. Say who answers and that you listen.")
         wire, state = self._closed(self._with_later(say.to_wire(), context), context)

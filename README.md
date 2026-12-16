@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.16.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.17.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -611,7 +611,7 @@ handle = bot.handle
 
 | Object | What it is for |
 |---|---|
-| `Say("…")` | What the voice says in one turn. `.text(…)` and `.link(text, button=…, url=…)` send WhatsApp messages to the caller during the call (3 at most, 2 links). `.hangup()` says the sentence then hangs up; `.handoff()` says it, ends the call and tells your team. Nothing follows them. A handler may return a plain `str` |
+| `Say("…")` | What the voice says in one turn. `Say.play(url)` plays a recording as it is, with no AI (`Say("…").play(url)`: the sentence first). `.text(…)` and `.link(text, button=…, url=…)` send WhatsApp messages to the caller during the call (3 at most, 2 links). `.hangup()` says the sentence then hangs up; `.handoff()` says it, ends the call and tells your team. Nothing follows them. A handler may return a plain `str` |
 | `CallStart` | `.id` (the call), `.sender`, `.country`, `.language` |
 | `CallTurn` | `.text` (what the caller said), `.turn` (from 1), `.elapsed` (seconds since the start), `.id`, `.sender`, `.country`, `.language` |
 | `CallKeys` | `.keys` (the keys typed, `0-9` and `*`, in order, 32 at most, without the `#` that ended the entry: a `#` alone gives `""`), `.end` (`KeysEnd.TERMINATOR`: the caller typed `#`; `KeysEnd.TIMEOUT`: 3 seconds without a key; `KeysEnd.MAX`: 32 keys), `.digits` (the digits only), `.turn` (counted with the turns of speech), `.elapsed`, `.id`, `.sender`, `.country`, `.language` |
@@ -635,8 +635,12 @@ assert after.reply.texts == ("Merci pour votre appel (95 s).",)                 
 
 What is true today, said plainly:
 
-- **The voice is a model that says what you return.** It may rephrase a word. There is no
-  word-for-word mode.
+- **The voice is a model that says what you return.** It may rephrase a word. For an exact
+  recording, play a file: `Say.play("https://…/q3.mp3")` plays it AS IT IS, without the model, and
+  a turn made only of files spends no AI. `Say("Question 3.").play(url, after="Tapez 1 à 4.")`: the
+  sentence, the file, then `after`. `https://` only, mp3, wav, flac or ogg, 3 files per `Say`,
+  180 s each at most (cut beyond), 10 MB (not played beyond); a key of the keypad stops the file.
+  `.audio(…)` is different: it sends the file on WhatsApp.
 - **No transfer to a phone.** `.handoff()` says the sentence, ends the call and tells your team, as
   a written hand-over does (the e-mail to `team`, then the bot silent in writing for this person:
   see "The hand-off"). Say in the sentence that someone calls or writes back.

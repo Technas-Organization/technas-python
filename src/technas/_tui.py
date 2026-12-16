@@ -576,7 +576,14 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
     if kind in ("call.start", "call.speech", "call.keys"):
         if not isinstance(response.get("dire"), str):
             return raw
-        lines.extend(says(style, VOICE, response["dire"]))
+        if response["dire"]:
+            lines.extend(says(style, VOICE, response["dire"]))
+        for play in response.get("jouer") or []:
+            if isinstance(play, dict):
+                lines.append(under + style.yellow("plays ") + str(play.get("url", ""))[:60]
+                             + ("…" if len(str(play.get("url", ""))) > 60 else ""))
+                if play.get("apres"):
+                    lines.extend(says(style, VOICE, str(play["apres"])))
         if isinstance(response.get("actions"), list) and not messages(response["actions"]):
             return raw
         if response.get("fin") == "raccrocher":

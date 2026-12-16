@@ -250,4 +250,4 @@ def test_the_docs_tell_0_16_0(name):
                  "technas settings unset", "technas settings list", "settings={\"images\": \"couleur\"}",
                  "--setting images=couleur", f"@v{technas.__version__}"):
         assert said in text, f"{name}: {said}"
-    assert technas.__version__ == "0.16.0"
+    assert technas.__version__ == "0.17.0"
