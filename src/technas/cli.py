@@ -52,6 +52,8 @@ from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIV
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _STATE_FILE = "state.json"
+#: What the bot keeps of each person between runs on this machine (``ctx.profile``), per sender.
+_PROFILE_FILE = "profile.json"
 
 
 class _Usage(Exception):
@@ -459,6 +461,38 @@ def _memory(root: Path) -> Dict[str, Any]:
     return kept if isinstance(kept, dict) else {}
 
 
+def _profiles(root: Path) -> Dict[str, Any]:
+    try:
+        kept = json.loads((root / CACHE_DIR / _PROFILE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def _keep_profile(root: Path, sender: str, profile: Optional[Mapping[str, Any]]) -> None:
+    kept = _profiles(root)
+    if profile:
+        kept[sender] = dict(profile)
+    else:
+        kept.pop(sender, None)
+    folder = root / CACHE_DIR
+    folder.mkdir(exist_ok=True)
+    (folder / _PROFILE_FILE).write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _test_profile(args: argparse.Namespace) -> Optional[Dict[str, Any]]:
+    written = getattr(args, "profile", None)
+    if written is None:
+        return None
+    try:
+        given = json.loads(written)
+    except ValueError:
+        given = None
+    if not isinstance(given, dict):
+        raise _Usage("--profile is a JSON object, e.g. --profile '{\"level\": \"B1\"}' ('{}' starts over)")
+    return given
+
+
 def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> None:
     kept = _memory(root)
     if state:
@@ -613,13 +647,25 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
             _remember(root, sender, event["state"])        # --state replaces the memory kept
         else:
             event["state"] = _memory(root).get(sender) or {}
-    run = run_local(root, event, secrets=secrets, settings=settings)
+    # What the bot keeps of this person: given with --profile (and kept), else the one of the last run.
+    profile = _test_profile(args)
+    if sender and event.get("type") != WEB_EVENT:
+        if profile is not None:
+            _keep_profile(root, sender, profile)
+        else:
+            profile = _profiles(root).get(sender) or {}
+    run = run_local(root, event, secrets=secrets, settings=settings, profile=profile)
     more = []
     if conversation and run.ok and isinstance(run.response, dict) and "etat" in run.response:
         kept = run.response["etat"]
         _remember(root, sender, kept)
         more.append(out.style.dim(f"memory kept in {root / CACHE_DIR / _STATE_FILE} for the next run (start over: --state '{{}}')"
                                   if kept else "memory of the conversation: forgotten"))
+    if sender and run.ok and isinstance(run.response, dict) and "profil" in run.response:
+        kept = run.response["profil"]
+        _keep_profile(root, sender, kept)
+        more.append(out.style.dim(f"profile kept in {root / CACHE_DIR / _PROFILE_FILE} for the next run (start over: "
+                                  "--profile '{}')" if kept else "profile of the person: forgotten"))
     if not run.ok:
         more.append(f"{out.style.bold('fix:')} read the last line above, correct the code, run the same command again.")
     if run.calls == "ia":
@@ -1210,6 +1256,10 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("settings set <name> <setting> <value>", "change a setting of the bot (ctx.settings), without deploying"),
         ("settings unset <name> <setting>", "give a setting back its default"),
         ("settings list <name>", "the settings of the bot: type, choices, default, value now"),
+        ("profile get <name> <number>", "what a bot keeps of one person (ctx.profile)"),
+        ("profile delete <name> <number>", "forget what a bot keeps of one person"),
+        ("profile export <number>", "what each bot of the app keeps of one person"),
+        ("profile erase <number>", "forget one person in every bot of the app"),
         ("rollback <name> [version]", "put an earlier version back in service (default: the previous one)"),
         ("remove <name>", "delete a bot, its versions and its secrets"))),
     ("Watch", f"at Technas, with {SECRET_ENVS[0]}", (
@@ -1369,6 +1419,26 @@ def _settings(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     said = f" = {json.dumps(now.value, ensure_ascii=False)}" if now is not None else ""
     out.say(f"{args.setting} {verb} on {args.name}{said}. The next event of the bot carries it, no deploy needed.",
             {"settings": _settings_wire(found)})
+    return 0
+
+
+def _profile(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    if args.action == "get":
+        found = functions.profiles.get(args.name, args.number)
+        out.say(json.dumps(found, ensure_ascii=False, indent=2) if found else f"{args.name} keeps nothing of this person",
+                {"profile": found})
+    elif args.action == "delete":
+        gone = functions.profiles.delete(args.name, args.number)
+        out.say(f"{args.name}: profile of this person deleted" if gone else f"{args.name} kept nothing of this person",
+                {"deleted": gone})
+    elif args.action == "export":
+        found = functions.profiles.export(args.name)
+        out.say(json.dumps(found, ensure_ascii=False, indent=2) if found else "no bot keeps anything of this person",
+                {"profiles": found})
+    else:
+        gone = functions.profiles.erase(args.name)
+        out.say(f"forgotten in {len(gone)} bot(s): {', '.join(gone)}" if gone else "no bot kept anything of this person",
+                {"deleted": gone})
     return 0
 
 
@@ -1641,6 +1711,10 @@ def _parser() -> argparse.ArgumentParser:
              "--message is then its caption. The bot reads the file itself: nothing is sent")
     run.add_argument("--secret", metavar="KEY=VALUE", action="append",
                      help="a secret for this run only (repeat it). A test value: the real one goes through `technas secrets set`")
+    run.add_argument("--profile", metavar="JSON", default=None,
+                     help="what the bot keeps of this person (ctx.profile), as JSON, e.g. --profile '{\"level\": \"B1\"}'. "
+                          "Without it, the profile of the last run is reused (kept in .technas/profile.json, per sender); "
+                          "--profile '{}' starts over")
     run.add_argument("--setting", metavar="NAME=VALUE", action="append",
                      help="a setting for this run only (repeat it), e.g. --setting images=couleur. Without it, the "
                           "defaults of the bot. In service: technas settings set")
@@ -1716,6 +1790,23 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument("setting", help="the name of the setting, e.g. images")
         if action == "set":
             sub.add_argument("value", nargs="?", help="the value: a text, a number, true or false")
+
+    profile = commands.add_parser("profile", help="what a bot keeps of one person (ctx.profile), by phone number",
+                                  description="what a bot keeps of one person (ctx.profile), by phone number. Never a list "
+                                              "of everyone", parents=[common])
+    actions = profile.add_subparsers(dest="action", metavar="get|delete|export|erase", parser_class=_Parser)
+    for action, help_, examples in (
+            ("get", "what one bot keeps of this person", ["technas profile get my_bot +22890000000"]),
+            ("delete", "forget what one bot keeps of this person", ["technas profile delete my_bot +22890000000"]),
+            ("export", "what EACH bot of the app keeps of this person (the answer to « what do you keep of me »)",
+             ["technas profile export +22890000000", "technas profile export +22890000000 --json"]),
+            ("erase", "forget this person in every bot of the app", ["technas profile erase +22890000000"])):
+        sub = add(actions, action, help_, examples)
+        if action in ("get", "delete"):
+            sub.add_argument("name", help="the name of the bot")
+            sub.add_argument("number", help="the phone number of the person, with its country code")
+        else:
+            sub.add_argument("name", metavar="number", help="the phone number of the person, with its country code")
 
     logs = add(commands, "logs", "the last runs of a bot: outcome, duration, what ctx.log wrote",
                ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"])
@@ -1837,7 +1928,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         if [a for a in arguments if a not in ("--json", "--no-color")] in (["--help"], ["-h"]):
             return _help(out)
         args = parser.parse_args(arguments)
-        if args.command is None or (args.command in ("secrets", "settings") and args.action is None):
+        if args.command is None or (args.command in ("secrets", "settings", "profile") and args.action is None):
             raise _Usage("a command is missing. Try: technas --help (or: technas guide)")
         if args.command in _LOCAL:
             return _LOCAL[args.command](args, out)
@@ -1851,13 +1942,15 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
                 return _secrets(args, out, client, stdin or sys.stdin, ask)
             if args.command == "settings":
                 return _settings(args, out, client)
+            if args.command == "profile":
+                return _profile(args, out, client)
             return _REMOTE[args.command](args, out, client)
         finally:
             if functions is None:
                 client.close()
     except _Usage as usage:
         command = next((a for a in arguments if not a.startswith("-")), None)
-        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "mcp": 0} else None
+        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "profile": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         if not arguments:
             # `technas` alone: the help follows, where the error went.

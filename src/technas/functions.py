@@ -1550,11 +1550,12 @@ def local_settings(manifest: Mapping[str, Any], given: Optional[Mapping[str, Any
 
 
 def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any], *,
-              secrets: Optional[Mapping[str, str]] = None, settings: Optional[Mapping[str, Any]] = None) -> Invocation:
+              secrets: Optional[Mapping[str, str]] = None, settings: Optional[Mapping[str, Any]] = None,
+              profile: Optional[Mapping[str, Any]] = None) -> Invocation:
     """Play one event on THIS machine, in a process of the bot's runtime: no key, no deploy, no network of ours.
 
     The event is completed as the server does (language and time zone of the bot, the time it is, an
-    empty memory unless ``state`` is given). The code runs with the packages of your own
+    empty memory unless ``state`` is given, an empty profile unless ``profile`` is given). The code runs with the packages of your own
     environment. A code that crashes does not raise: read ``ok``, ``outcome`` and ``logs``.
     No call is placed and no model is called: a call or AI event only runs YOUR handler.
     """
@@ -1587,6 +1588,11 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     played = dict(event)
     # As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
     played["settings"] = local_settings(manifest, settings)
+    if played["type"] != WEB_EVENT:
+        # As Technas sends it with every event that has a person: what the bot keeps of them (``ctx.profile``).
+        if profile is not None and not isinstance(profile, Mapping):
+            raise FunctionsError("invalid_request", "profile is an object, e.g. {\"level\": \"B1\"}")
+        played["profile"] = json.loads(json.dumps(dict(profile or {})))
     if played["type"] != "connector.tool":
         for key, value in _EVENT_DEFAULTS[played["type"]] + (
                 ("country", None), ("language", manifest.get("langue")), ("timezone", manifest.get("fuseau") or "UTC"),
@@ -1727,6 +1733,45 @@ class _Settings:
         return self.put(name, {setting: None})
 
 
+_PROFILE_NUMBER = re.compile(r"^\+?[0-9]{6,15}$")
+
+
+def _profile_number(number: Any) -> str:
+    written = re.sub(r"[\s().-]", "", str(number or ""))
+    if not _PROFILE_NUMBER.match(written):
+        raise FunctionsError("invalid_request", "number is a phone number with its country code, e.g. +22890000000")
+    return written.lstrip("+")
+
+
+class _Profiles:
+    """What your bots keep of ONE person (``ctx.profile``), by phone number. Never a list of everyone: a person asks
+    what you keep of them (``export``), or to forget it (``erase``)."""
+
+    def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
+        self._send = send
+
+    def get(self, name: str, number: str) -> Dict[str, Any]:
+        """What the bot ``name`` keeps of this person: ``{}`` when it keeps nothing."""
+        return self._send(_Call("GET", _path(name, f"/profiles/{_profile_number(number)}"),
+                                lambda raw: dict(raw.get("profile") or {})))
+
+    def delete(self, name: str, number: str) -> bool:
+        """Forget what the bot ``name`` keeps of this person. True when there was something."""
+        return self._send(_Call("DELETE", _path(name, f"/profiles/{_profile_number(number)}"),
+                                lambda raw: bool(raw.get("deleted"))))
+
+    def export(self, number: str) -> Dict[str, Dict[str, Any]]:
+        """What EACH bot of the app keeps of this person, ``{bot: profile}``: the answer to « what do you keep of me »."""
+        return self._send(_Call("GET", f"/v1/profiles/{_profile_number(number)}",
+                                lambda raw: {str(k): dict(v) for k, v in (raw.get("profiles") or {}).items()
+                                             if isinstance(v, Mapping)}))
+
+    def erase(self, number: str) -> List[str]:
+        """Forget this person in every bot of the app. Returns the bots that kept something."""
+        return self._send(_Call("DELETE", f"/v1/profiles/{_profile_number(number)}",
+                                lambda raw: [str(x) for x in raw.get("deleted") or []]))
+
+
 class Functions:
     """Your hosted functions. Created by ``Technas().functions``, or on its own with the same options."""
 
@@ -1742,6 +1787,7 @@ class Functions:
         self._owns_http = http_client is None
         self.secrets = _Secrets(self._send)
         self.settings = _Settings(self._send)
+        self.profiles = _Profiles(self._send)
 
     def __repr__(self) -> str:
         return f"Functions(base_url={self._base_url!r})"

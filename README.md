@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.17.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.18.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -988,6 +988,47 @@ technas settings unset anglais images         # back to the default
 Try it with no network: `bot.test_message("…", settings={"images": "couleur"})` (every `bot.test_…`
 takes `settings=`; an unknown setting or a value not allowed raises `SettingError`). In the terminal:
 `technas run . --message "…" --setting images=couleur` (also on `technas chat`).
+
+### What the bot keeps of a person: `ctx.profile`
+
+`ctx.state` is the memory of a conversation, forgotten a day after the last message. `ctx.profile` is what
+must stay: the level of a student, their language, their reminder choice. One dict per person and per bot,
+with no end date, that the code changes in place.
+
+```python
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    language = ctx.profile.get("language", "fr")          # what the bot kept of THIS person
+    if message.text == "B1":
+        ctx.profile["level"] = "B1"                       # kept as soon as the handler returns
+    if message.text == "forget me":
+        ctx.profile.clear()                               # erased
+    return Reply.text(f"Level {ctx.profile.get('level', 'to test')}, in {language}.")
+```
+
+- **Kept only when it changed**, when the handler returns. 4,096 bytes of JSON at most: beyond,
+  `ProfileError` gives the size and the limit. Every event with a person carries it (messages, choices,
+  files, tools, calls, AI steps, reminders, callbacks, statuses); a web request has none.
+- **Not for sensitive data**: no health, no password, no card number. A level, a language, a choice;
+  the rest in your own database.
+- **What the person may ask**: what you keep of them, and to be forgotten. By number, never a list of
+  everyone:
+
+```bash
+technas profile get anglais +22890000000      # what this bot keeps of this person
+technas profile delete anglais +22890000000   # forget it in this bot
+technas profile export +22890000000           # what EACH bot of the app keeps of them
+technas profile erase +22890000000            # forget them everywhere
+```
+
+- From code: `t.functions.profiles.get(name, number)`, `.delete(name, number)`, `.export(number)`
+  (`{bot: profile}`), `.erase(number)` (the bots that kept something). In the Console: the same search by
+  number. The profile also goes with the bot (`technas remove`).
+
+Try it with no network: `turn = bot.test_message("B1", profile={"language": "en"})`, then `turn.profile`
+(every `bot.test_…` takes `profile=` and its result has `.profile`). In the terminal: `technas run .
+--message "B1" --profile '{"language": "en"}'`; the profile is kept in `.technas/profile.json` for the next
+run (`--profile '{}'` starts over).
 
 ### Keep the caller on the line
 

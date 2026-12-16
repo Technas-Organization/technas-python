@@ -91,14 +91,14 @@ __all__ = [
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
     "Timezone", "Language",
     "Setting", "Settings",
-    "BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError", "SettingError",
+    "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "MissingSecret", "MediaError", "SettingError",
     "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
     "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_BUTTONS", "MAX_CHOICE_TEXT",
     "MAX_CHOICE_TITLE", "MAX_LIST_ROW",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
-    "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
+    "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MAX_PROFILE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_PLAYS", "MAX_PLAY_SECONDS",
     "MAX_PLAY_BYTES", "MAX_PLAY_URL", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
     "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS", "Calls", "MAX_CALL_TOOLS", "MAX_CALL_TOOL_CALLS",
@@ -148,6 +148,8 @@ MAX_HOSTS = 20
 MAX_RESPONSE_BYTES = 64 * 1024
 #: Bytes of the memory of one conversation, as JSON. It is kept one day after the last message.
 MAX_STATE_BYTES = 4096
+#: ``ctx.profile``: what the bot keeps of one person, with no end date, in bytes of compact JSON.
+MAX_PROFILE_BYTES = 4096
 #: Whole hours from universal time that ``Timezone.offset`` takes.
 MIN_OFFSET, MAX_OFFSET = -12, 14
 
@@ -300,6 +302,10 @@ class ToolError(BotError):
 
 class StateError(BotError):
     """``ctx.state`` cannot be kept: not JSON, or more than 4,096 bytes."""
+
+
+class ProfileError(BotError):
+    """``ctx.profile`` cannot be kept: not a dict of JSON, or more than 4,096 bytes."""
 
 
 class MissingSecret(BotError):
@@ -1402,7 +1408,7 @@ class Context:
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_settings")
+                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1422,6 +1428,10 @@ class Context:
                                          and window > 0 else None)
         given = event.get("settings")
         self._settings = Settings(given if isinstance(given, Mapping) else None)
+        person = event.get("profile")
+        # What Technas keeps of this person for this bot (None: no person, e.g. a web request).
+        self._profile: Optional[Dict[str, Any]] = json.loads(json.dumps(person)) if isinstance(person, dict) else None
+        self._profile_before = _profile_json(self._profile)
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -1444,7 +1454,8 @@ class Context:
               state: Optional[Mapping[str, Any]] = None, timezone: Optional[str] = None,
               now: Optional[float] = None, sdk: bool = False, technas: Any = None,
               reply_window_until: Optional[float] = None,
-              settings: Optional[Mapping[str, Any]] = None) -> "Context":
+              settings: Optional[Mapping[str, Any]] = None,
+              profile: Optional[Mapping[str, Any]] = None) -> "Context":
         """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
         (the 24 hours are over)."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
@@ -1457,6 +1468,7 @@ class Context:
             event["reply_window_until"] = reply_window_until
         if settings is not None:
             event["settings"] = dict(settings)
+        event["profile"] = json.loads(json.dumps(dict(profile or {})))
         return cls(raw, event, sdk=sdk, technas=technas)
 
     @property
@@ -1682,6 +1694,48 @@ class Context:
         return self._settings
 
     @property
+    def profile(self) -> Dict[str, Any]:
+        """What the bot keeps of THIS person, from one message to the next, with no end date: a dict you change
+        in place. ``ctx.profile["level"] = "B1"``, ``ctx.profile.get("language", "fr")``, ``ctx.profile.clear()``.
+
+        One per person and per bot, 4,096 bytes of JSON at most (``ProfileError`` beyond). Kept when your handler
+        returns, only if it changed. ``ctx.state`` is the memory of a conversation and is forgotten after a day;
+        the profile stays until your code clears it, the owner deletes it (``technas profile delete``) or the bot
+        is removed. Not for sensitive data: no health, no password, no card number. Empty, and not kept, when the
+        event has no person (a web request)."""
+        if self._profile is None:
+            self._profile = {}
+        return self._profile
+
+    @profile.setter
+    def profile(self, value: Dict[str, Any]) -> None:
+        if not isinstance(value, dict):
+            raise ProfileError(f"ctx.profile is a dict, not {_kind(value)}: e.g. ctx.profile[\"level\"] = \"B1\".")
+        if self._profile is None:
+            self._profile = {}
+        self._profile.clear()
+        self._profile.update(value)
+
+    def _with_profile(self, wire: Dict[str, Any]) -> Dict[str, Any]:
+        """The answer with ``profil`` in it when the handler changed the profile: a dict, or ``None`` to erase it."""
+        if self._profile_before is None:        # no person: nothing to keep
+            return wire
+        if not isinstance(self._profile, dict):
+            raise ProfileError(f"ctx.profile is a dict, not {_kind(self._profile)}: change it in place.")
+        try:
+            encoded = json.dumps(self._profile, ensure_ascii=False, separators=(",", ":"))
+        except (TypeError, ValueError) as error:
+            raise ProfileError(f"ctx.profile must be JSON (str, int, float, bool, None, list, dict): {error}. "
+                               "Store a text or a number, not an object.") from None
+        size = len(encoded.encode("utf-8"))
+        if size > MAX_PROFILE_BYTES:
+            raise ProfileError(f"ctx.profile weighs {size:,} bytes as JSON, {MAX_PROFILE_BYTES:,} at most: keep short "
+                               "values (a level, a language, a choice), and the rest in your own database.")
+        if encoded != self._profile_before:
+            wire["profil"] = json.loads(encoded) if self._profile else None
+        return wire
+
+    @property
     def reply_window_until(self) -> Optional[datetime]:
         """Until when the bot may still write to this person, as an aware ``datetime`` (the time zone of
         ``ctx.now()``), or ``None`` when that time is over.
@@ -1718,6 +1772,19 @@ class Context:
 
     def __repr__(self) -> str:  # never the secrets
         return f"Context(function={self.function!r}, version={self.version!r}, secrets=<{len(self._secrets)} hidden>)"
+
+
+def _profiled(result: Any, context: "Context") -> Any:
+    """A test result with ``.profile``: the profile of the person after the handler."""
+    object.__setattr__(result, "profile", dict(context.profile))
+    return result
+
+
+def _profile_json(profile: Any) -> Optional[str]:
+    """The profile as it arrived, in compact JSON: what tells a change apart. ``None``: no profile at all."""
+    if not isinstance(profile, dict):
+        return None
+    return json.dumps(profile, ensure_ascii=False, separators=(",", ":"))
 
 
 def _zone(name: str) -> tzinfo:
@@ -2631,6 +2698,8 @@ class Turn:
     cancelled: Tuple[str, ...] = ()
     #: True when the handler cancelled everything that waits for this person (``ctx.cancel()``).
     cancelled_all: bool = False
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2659,6 +2728,8 @@ class DueTurn:
     cancelled: Tuple[str, ...] = ()
     #: True when the handler cancelled everything that waits for this person (``ctx.cancel()``).
     cancelled_all: bool = False
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2687,6 +2758,8 @@ class CallbackTurn:
     cancelled: Tuple[str, ...] = ()
     #: True when the handler cancelled everything that waits for this person (``ctx.cancel()``).
     cancelled_all: bool = False
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2699,6 +2772,8 @@ class StatusTurn:
     logs: Tuple[str, ...] = ()
     #: The exact answer sent to Technas: ``{}``, or ``{"etat": …}``. Nothing is ever sent to the person.
     wire: Dict[str, Any] = field(default_factory=dict)
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2722,6 +2797,8 @@ class Spoken:
     cancelled: Tuple[str, ...] = ()
     #: True when the handler cancelled everything that waits for this person (``ctx.cancel()``).
     cancelled_all: bool = False
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2736,6 +2813,8 @@ class AfterCall:
     logs: Tuple[str, ...] = ()
     #: The exact answer sent to Technas.
     wire: Dict[str, Any] = field(default_factory=dict)
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2753,6 +2832,8 @@ class Hooked:
     logs: Tuple[str, ...] = ()
     #: The exact answer sent to Technas.
     wire: Dict[str, Any] = field(default_factory=dict)
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -2767,6 +2848,8 @@ class Guarded:
     logs: Tuple[str, ...] = ()
     #: The exact answer sent to Technas.
     wire: Dict[str, Any] = field(default_factory=dict)
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
 
 
 # ── Tools: the signature of the function IS the declaration ──────────────────────────────────
@@ -4578,8 +4661,8 @@ class Bot:
         if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):     # whatsapp.message, and the next channels
             return self._answer(Message.from_event(event), context).wire
         if kind == _EVENT_TOOL:
-            return _weigh(self._call(event.get("outil"), event.get("arguments") or {}, context, strict=False).to_wire(),
-                          ToolError)
+            return _weigh(context._with_profile(
+                self._call(event.get("outil"), event.get("arguments") or {}, context, strict=False).to_wire()), ToolError)
         if kind == _CALL_START:
             return self._speak(kind, CallStart.from_event(event), context).wire
         if kind == _CALL_SPEECH:
@@ -4621,8 +4704,9 @@ class Bot:
         send, state = context._state_to_wire()
         if send:
             wire["etat"] = state
-        return Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later),
-                    tuple(context._callbacks), tuple(context._cancelled), context._cancelled_all)
+        wire = context._with_profile(wire)
+        return _profiled(Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later),
+                    tuple(context._callbacks), tuple(context._cancelled), context._cancelled_all), context)
 
     def _later_refused(self) -> Optional[str]:
         """Why ``ctx.later`` cannot work in a handler of messages of this bot, or ``None``."""
@@ -4680,9 +4764,9 @@ class Bot:
         value = _settle(function(due, context) if takes_context else function(due))
         reply, say, wire = _come_back(value, due.on_call, "@bot.on_due", "due")
         wire, state = self._closed(self._with_later(wire, context), context)
-        return DueTurn(reply, (reply is not None or say is not None) and due.can_reply, state, context.lines, wire,
+        return _profiled(DueTurn(reply, (reply is not None or say is not None) and due.can_reply, state, context.lines, wire,
                        tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
-                       context._cancelled_all)
+                       context._cancelled_all), context)
 
     def _status(self, status: Status, context: Context) -> StatusTurn:
         if self._on_status is None:
@@ -4693,7 +4777,7 @@ class Bot:
             raise ReplyError(f"@bot.on_status returned a {_kind(value)}: a status sends nothing to the person. Return "
                              "None, and keep what you learn in ctx.state (the next message reads it).")
         wire, state = self._closed({}, context)
-        return StatusTurn(state, context.lines, wire)
+        return _profiled(StatusTurn(state, context.lines, wire), context)
 
     def _returned(self, result: CallbackResult, context: Context) -> CallbackTurn:
         if self._on_callback is None:
@@ -4703,9 +4787,9 @@ class Bot:
         value = _settle(function(result, context) if takes_context else function(result))
         reply, say, wire = _come_back(value, result.on_call, "@bot.on_callback", "result")
         wire, state = self._closed(self._with_later(wire, context), context)
-        return CallbackTurn(reply, (reply is not None or say is not None) and result.can_reply, state, context.lines, wire,
+        return _profiled(CallbackTurn(reply, (reply is not None or say is not None) and result.can_reply, state, context.lines, wire,
                             tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
-                            context._cancelled_all)
+                            context._cancelled_all), context)
 
     def _play(self, event: str, subject: Any, context: Context) -> Any:
         handler = self._hooks.get(event)
@@ -4724,7 +4808,7 @@ class Bot:
         send, state = context._state_to_wire()
         if send:
             wire["etat"] = state
-        return _weigh(wire, ReplyError), state or {}
+        return _weigh(context._with_profile(wire), ReplyError), state or {}
 
     def _speak(self, event: str, subject: Any, context: Context) -> Spoken:
         # A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.
@@ -4740,8 +4824,8 @@ class Bot:
                 raise ReplyError(f"The greeting of a call has {MIN_GREETING} to {MAX_GREETING} characters; this one "
                                  f"has {len(say.sentence.strip()):,}. Say who answers and that you listen.")
         wire, state = self._closed(self._with_later(say.to_wire(), context), context)
-        return Spoken(say, state, context.lines, wire, tuple(context._later), tuple(context._callbacks),
-                      tuple(context._cancelled), context._cancelled_all)
+        return _profiled(Spoken(say, state, context.lines, wire, tuple(context._later), tuple(context._callbacks),
+                      tuple(context._cancelled), context._cancelled_all), context)
 
     def _after_call(self, call: CallEnd, context: Context) -> AfterCall:
         value = self._play(_CALL_END, call, context)
@@ -4759,7 +4843,7 @@ class Bot:
                                  f"links and files together); this reply has {len(reply.actions)}.")
             wire = reply.to_wire()
         wire, state = self._closed(wire, context)
-        return AfterCall(reply, state, context.lines, wire)
+        return _profiled(AfterCall(reply, state, context.lines, wire), context)
 
     def _hooked(self, event: str, subject: Any, context: Context) -> Hooked:
         value = self._play(event, subject, context)
@@ -4768,12 +4852,12 @@ class Bot:
             raise ReplyError(f"No .choices(…) in what @bot.{_HOOKS[event][0]} returns: texts, links, files and a hand-off "
                              "only. Ask the question in a text and read the answer typed.")
         wire, state = self._closed({"passer": True} if reply is None else reply.to_wire(), context)
-        return Hooked(reply, reply is None, state, context.lines, wire)
+        return _profiled(Hooked(reply, reply is None, state, context.lines, wire), context)
 
     def _guarded(self, call: ToolCall, context: Context) -> Guarded:
         decision = ToolCall.decided(self._play(_AI_TOOL, call, context), call)
         wire, state = self._closed(decision.to_wire(), context)
-        return Guarded(decision, state, context.lines, wire)
+        return _profiled(Guarded(decision, state, context.lines, wire), context)
 
     def _call(self, name: Any, arguments: Any, context: Context, *, strict: bool) -> ToolResult:
         tool = self._tools.get(name) if isinstance(name, str) else None
@@ -4787,7 +4871,7 @@ class Bot:
     def test_message(self, text: str = "", *, choice: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
                      sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                     technas: Any = None, settings: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
+                     technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
                      reply_to: Union[Message, Quoted, str, None] = None,
                      location: Union[Location, Tuple[float, float], None] = None,
                      channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
@@ -4804,7 +4888,7 @@ class Bot:
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
         """
         return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
-                            self._local(state, secrets, now, technas, settings=settings))
+                            self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
@@ -4822,7 +4906,7 @@ class Bot:
                    mime: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
                    sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                    secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                   technas: Any = None, settings: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
+                   technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
                    reply_to: Union[Message, Quoted, str, None] = None,
                    channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
         """Play a message that carries a file of this machine, here. Returns a ``Turn``, as ``test_message``.
@@ -4845,13 +4929,13 @@ class Bot:
         if media is not None and media.size > MAX_MEDIA_BYTES:
             media, refused = None, MediaRefused.TOO_LARGE
         return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
-                            self._local(state, secrets, now, technas, settings=settings))
+                            self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
                  blocked: Union[Blocked, str, None] = None, late: Union[timedelta, int] = 0,
                  state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
                  country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
-                 secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                 secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                  task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai",
                  key: Union[str, Enum, None] = None, retry: int = 0) -> DueTurn:
         """Play a reminder asked with ``ctx.later``, here, without waiting. Returns a ``DueTurn``.
@@ -4894,14 +4978,14 @@ class Bot:
                       origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                       language=self._language, channel=where, call_id=call if where is Channel.CALL else None, key=named,
                       retry=retry)
-        return self._due(subject, self._local(state, secrets, now, technas, settings=settings,
+        return self._due(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile,
                                               window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_callback(self, body: Any = None, *, data: Any = None, expired: bool = False, attempt: int = 1,
                       can_reply: bool = True, blocked: Union[Blocked, str, None] = None,
                       state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", name: str = "Test",
                       country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
-                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                       task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai",
                       key: Union[str, Enum, None] = None, retry: int = 0) -> CallbackTurn:
         """Play a return address called by your server (or expired), here, without a server. Returns a ``CallbackTurn``.
@@ -4951,7 +5035,7 @@ class Bot:
                                  origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                                  language=self._language, channel=where, call_id=call if where is Channel.CALL else None,
                                  key=named, retry=retry)
-        return self._returned(subject, self._local(state, secrets, now, technas, settings=settings,
+        return self._returned(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile,
                                                    window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_status(self, kind: Union[StatusKind, str] = StatusKind.READ, *, key: Union[str, Enum, None] = None,
@@ -4959,7 +5043,7 @@ class Bot:
                     message_id: str = "wamid.test", error_code: Optional[int] = None, error_title: Optional[str] = None,
                     state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
                     country: Optional[str] = None, secrets: Optional[Mapping[str, str]] = None,
-                    now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> StatusTurn:
+                    now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> StatusTurn:
         """Play a status of a tracked message, here: what ``@bot.on_status`` receives. Returns a ``StatusTurn``.
 
             asked = bot.test_message("go", now=MONDAY_NOON)                       # .track("q1") in the reply
@@ -4992,10 +5076,10 @@ class Bot:
         subject = Status(kind=kind, key=_key(key, "test_status(key=…)"), message_id=message_id, at=when(at),
                          sent_at=when(sent_at), error_code=error_code, error_title=error_title, sender=sender,
                          country=country, language=self._language)
-        return self._status(subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._status(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
-                  secrets: Optional[Mapping[str, str]] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, **named: Any) -> ToolResult:
+                  secrets: Optional[Mapping[str, str]] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, **named: Any) -> ToolResult:
         """Call one tool as the AI would, here: ``bot.test_tool("etat_commande", numero="42")``.
 
         A wrong or missing argument raises ``ToolError``. For a parameter named ``secrets`` or
@@ -5003,34 +5087,34 @@ class Bot:
         """
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=self._timezone,
                                 sdk=self._sdk, technas=technas,
-                                settings=_setting_values(self._settings, settings, strict=True))
+                                settings=_setting_values(self._settings, settings, strict=True), profile=profile)
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
 
     def _local(self, state: Optional[Mapping[str, Any]], secrets: Optional[Mapping[str, str]], now: Optional[float],
-               technas: Any, window: bool = True, settings: Optional[Mapping[str, Any]] = None) -> Context:
+               technas: Any, window: bool = True, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Context:
         """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over."""
         moment = now if now is not None else time.time()
         return Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
                              timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
                              reply_window_until=moment + _WINDOW_SECONDS if window else None,
-                             settings=_setting_values(self._settings, settings, strict=True))
+                             settings=_setting_values(self._settings, settings, strict=True), profile=profile)
 
     def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
-                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Spoken:
+                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Spoken:
         """Play the start of a call, here: ``bot.test_call_start().say.sentence`` is the greeting.
 
         Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``. No call is placed, nothing is heard.
         """
         subject = CallStart(id=call, sender=sender, country=country, language=self._language)
-        return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_speech(self, text: str, *, turn: int = 1, elapsed: int = 0, sender: str = "22890000000",
                          state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Spoken:
+                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Spoken:
         """Play one thing the caller says, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_speech("au revoir")
@@ -5039,12 +5123,12 @@ class Bot:
         """
         subject = CallTurn(text=text, id=call, turn=turn, elapsed=elapsed, sender=sender, country=country,
                            language=self._language)
-        return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_keys(self, keys: str, *, end: Union[KeysEnd, str] = KeysEnd.TERMINATOR, turn: int = 1, elapsed: int = 0,
                        sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                        country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
-                       now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Spoken:
+                       now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Spoken:
         """Play keys the caller types on the keypad, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_keys("1234")                         # typed 1234, then #
@@ -5063,12 +5147,12 @@ class Bot:
             raise BotError(f"end={end!r}: an entry ends with KeysEnd.TERMINATOR (#), KeysEnd.TIMEOUT or KeysEnd.MAX.")
         subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
                            country=country, language=self._language)
-        return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",
                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> AfterCall:
+                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> AfterCall:
         """Play the end of a call, here. Returns an ``AfterCall``: ``.reply`` (or ``None``), ``.state``, ``.logs``.
 
             after = bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?"), ("bot", "Bonjour.")])
@@ -5090,12 +5174,12 @@ class Bot:
                 raise BotError(f"In a transcript, who is \"caller\" or \"bot\" (got {line.who!r}).")
             lines.append(line)
         subject = CallEnd(id=call, reason=reason, duration=duration, turns=turns, transcript=tuple(lines), sender=sender)
-        return self._after_call(subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._after_call(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_before_reply(self, text: str, *, state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
                           name: str = "Test", country: Optional[str] = None,
                           secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                          technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Hooked:
+                          technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Hooked:
         """Play a message that is about to reach the Technas AI, here. Returns a ``Hooked``.
 
             assert bot.test_before_reply("horaires").reply.texts == ("Ouvert de 8 h à 18 h.",)
@@ -5104,11 +5188,11 @@ class Bot:
         No model is called.
         """
         message = Message(text=text, sender=sender, name=name, country=country, language=self._language)
-        return self._hooked(_AI_BEFORE, message, self._local(state, secrets, now, technas, settings=settings))
+        return self._hooked(_AI_BEFORE, message, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_tool_call(self, tool: str, arguments: Optional[Mapping[str, Any]] = None, /, *, question: str = "",
                        state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
-                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                        **named: Any) -> Guarded:
         """Play a tool call the Technas AI is about to make, here: ``bot.test_tool_call("rembourser", montant=150)``.
 
@@ -5120,12 +5204,12 @@ class Bot:
         if not isinstance(tool, str) or not tool.strip():
             raise BotError("Name the tool the AI calls: bot.test_tool_call(\"rembourser\", montant=150).")
         subject = ToolCall(tool=tool, arguments={**dict(arguments or {}), **named}, text=question, sender=sender)
-        return self._guarded(subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._guarded(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_after_reply(self, reply: str, *, question: str = "", tools: Iterable[str] = (),
                          state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Hooked:
+                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Hooked:
         """Play an answer the Technas AI is about to send, here. Returns a ``Hooked``.
 
             hooked = bot.test_after_reply("Votre commande part demain.", question="Où est ma commande ?")
@@ -5136,12 +5220,12 @@ class Bot:
         if isinstance(tools, str):
             raise BotError(f"tools is a list of tool names: write tools=[\"{tools}\"].")
         subject = AiReply(text=reply, question=question, tools=tuple(tools), sender=sender)
-        return self._hooked(_AI_AFTER, subject, self._local(state, secrets, now, technas, settings=settings))
+        return self._hooked(_AI_AFTER, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_unknown(self, text: str, *, reason: str = "unknown", state: Optional[Mapping[str, Any]] = None,
                      sender: str = "22890000000", name: str = "Test", country: Optional[str] = None,
                      secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                     technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> Hooked:
+                     technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Hooked:
         """Play a message the Technas AI does not answer, here. Returns a ``Hooked``.
 
             hooked = bot.test_unknown("Vous livrez sur Mars ?", reason="unknown")
@@ -5152,4 +5236,4 @@ class Bot:
         if reason not in UNKNOWN_REASONS:
             raise BotError(f"reason={reason!r}: the AI does not answer for one of {', '.join(UNKNOWN_REASONS)}.")
         message = Message(text=text, sender=sender, name=name, country=country, language=self._language, reason=reason)
-        return self._hooked(_AI_UNKNOWN, message, self._local(state, secrets, now, technas, settings=settings))
+        return self._hooked(_AI_UNKNOWN, message, self._local(state, secrets, now, technas, settings=settings, profile=profile))

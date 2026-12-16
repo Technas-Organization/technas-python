@@ -24,7 +24,7 @@ _CLASSES = ("Bot", "Team", "Message", "Media", "Location", "Quoted", "Context", 
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings")
-_EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError", "SettingError")
+_EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "MissingSecret", "MediaError", "SettingError")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
 
@@ -536,6 +536,10 @@ WIRE = {
     "settings": "EVERY event carries settings: {\"images\": \"couleur\"}, each setting the manifest declares in reglages "
                 "with the value set now (technas settings set, the Console), else its default. A value the version in "
                 "service no longer allows gives the default. Read-only for the code: ctx.settings.",
+    "profile": "EVERY event with a person carries profile: what this bot keeps of THIS person, {} when nothing, null "
+               "without a person (web). The answer may carry profil: an object replaces it (only the keys this run "
+               "changed are applied), null or {} erases it, absent leaves it. 4096 bytes of JSON at most, no end date. "
+               "The code uses ctx.profile, a dict changed in place: the SDK sends profil only when it changed.",
     "events": [
         {"event": {"type": "whatsapp.message", "channel": "whatsapp", "id": "wamid.…", "text": "42", "choice": None,
                    "media": {"kind": "image | audio | video | document | sticker", "mime": "image/jpeg", "size": 123456,
@@ -648,7 +652,7 @@ WIRE = {
                   "reply_window_until (also in whatsapp.message, task.due and task.callback): until when a free message "
                   "may still go, in seconds since 1970, null once closed."},
     ],
-    "ctx": ["secrets", "settings", "log(...)", "deadline", "function", "version"],
+    "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }
 
 
@@ -958,6 +962,10 @@ def limits() -> List[Dict[str, Any]]:
          "text": f"Settings: {b.MAX_SETTINGS} per bot, {b.MAX_SETTING_CHOICES} choices each, a text value of "
                  f"{b.MAX_SETTING_TEXT} characters at most; a name is lowercase letters, digits and underscores. Changed "
                  "with technas settings set, no deploy: the next event carries it."},
+        {"name": "profile", "value": b.MAX_PROFILE_BYTES, "unit": "bytes per person and bot",
+         "text": f"ctx.profile: {b.MAX_PROFILE_BYTES} bytes of JSON per person and per bot, with no end date "
+                 "(ProfileError beyond). Not for sensitive data. technas profile export|erase <number> answers the "
+                 "person who asks what you keep of them, or to be forgotten."},
         {"name": "secrets", "value": 20, "unit": "per bot",
          "text": "Secrets: 20 per bot, 4 KB each; a name is capital letters, digits and underscores."},
         {"name": "calls", "value": {"at_once": 2, "per_minute": 60, "per_day": 2000}, "unit": "per account",

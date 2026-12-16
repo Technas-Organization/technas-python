@@ -78,7 +78,7 @@ def test_init_creates_a_folder_that_deploy_accepts(tmp_path):
     # 0.6.1: the files as a tree, then the commands to run next.
     assert out.splitlines()[2:6] == [f"{root}/", "├─ technas.json", "├─ bot.py", "└─ .gitignore"]
     assert "technas deploy" in out and "technas run" in out
-    assert len(pack(root)) < 74_000          # technas/bot.py alone: the time zones of 0.6.1, the calls of 0.7.0, the team of 0.9.0, the reminders, callbacks and keys of 0.13.0, the statuses of 0.15.0, the played files of 0.17.0
+    assert len(pack(root)) < 74_000          # technas/bot.py alone: the time zones of 0.6.1, the calls of 0.7.0, the team of 0.9.0, the reminders, callbacks and keys of 0.13.0, the statuses of 0.15.0, the played files of 0.17.0, the profile of 0.18.0
 
 
 def test_init_for_node_writes_the_object_model_and_says_what_is_missing_to_load_it(tmp_path):

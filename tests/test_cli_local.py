@@ -310,6 +310,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
     assert data["version"] == technas.__version__
     assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback",
                                                      "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list",
+                                                     "profile get", "profile delete", "profile export", "profile erase",
                                                      "logs", "invoke", "handoffs", "handback",
                                                      "remove", "upgrade", "mcp"]
     deploy = next(c for c in data["commands"] if c["name"] == "deploy")
@@ -327,7 +328,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
     assert {"on_message", "on_choice", "tool", "manifest", "handle", "test_message", "test_tool", "sdk"} <= set(members["Bot"])
     assert {"secret", "state", "now", "timezone", "log", "remaining", "technas"} <= set(members["Context"])
     assert {"text", "link", "choices", "handoff"} <= set(members["Reply"])
-    assert [e["name"] for e in data["exceptions"]] == ["BotError", "ReplyError", "ToolError", "StateError", "MissingSecret", "MediaError", "SettingError"]
+    assert [e["name"] for e in data["exceptions"]] == ["BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "MissingSecret", "MediaError", "SettingError"]
     assert (data["server"]["python"], data["server"]["node"], data["server"]["memory_mb"]) == ("3.13", "22", 128)
     assert "same quotas, same credits" in data["server"]["sdk"]
     assert data["mcp"]["config"] == {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
