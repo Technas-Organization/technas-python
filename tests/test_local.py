@@ -446,7 +446,7 @@ def test_with_sdk_true_the_whole_package_and_what_it_needs_go_in_the_archive(tmp
 
 def test_without_sdk_true_the_archive_stays_light(tmp_path):
     root = _folder(tmp_path)
-    assert len(pack(root)) < 76_000 and not (root / ".technas").exists()        # pip did not run (0.19.0: the cards)
+    assert len(pack(root)) < 77_000 and not (root / ".technas").exists()        # pip did not run (0.19.0: the cards, 0.20.0: the call without line)
 
 
 def test_deploy_stores_the_key_as_a_secret_of_the_bot_and_never_shows_it(tmp_path):
