@@ -27,6 +27,8 @@ t.functions.deploy("./suivi_commande")           # your own code behind the bot,
 answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
 said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text to speech
+
+who = t.identity.status(person="wa:22890123456")      # the name read on the identity document, checked once
 ```
 
 ## Pick your package
@@ -85,6 +87,7 @@ Put it in `TECHNAS_SECRET`.
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
+| `t.identity` | `start`, `status` (is this name the one on the person's identity document: a link for a document photo and a live selfie, once per person; the answer is the name as written on the document and since when, never an image or a document number; test keys only for now, `live_not_open` otherwise) |
 | `Model` / `Voice` | The names of the models and of the voices, as constants |
 | `technas.pay` | `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod`: an amount with its currency, and who pays |
 

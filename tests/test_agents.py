@@ -35,8 +35,8 @@ def _appels_du_sdk():
     return [a for p in PRODUITS for a in _appels(getattr(t, p), f"t.{p}") if not a.startswith("t.pay.client.")]
 
 
-def test_la_garde_voit_les_six_produits_et_leurs_appels():
-    assert PRODUITS == ["accounts", "functions", "llm", "pay", "speech", "whatsapp"]
+def test_la_garde_voit_les_sept_produits_et_leurs_appels():
+    assert PRODUITS == ["accounts", "functions", "identity", "llm", "pay", "speech", "whatsapp"]
     appels = _appels_du_sdk()
     assert {"t.whatsapp.flows.put", "t.functions.deploy", "t.functions.secrets.put", "t.llm.chat", "t.speech.synthesize", "t.pay.payments.create",
             "t.accounts.users.resolve"} <= set(appels) and len(appels) > 30

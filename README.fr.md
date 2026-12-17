@@ -28,6 +28,8 @@ t.functions.deploy("./suivi_commande")           # votre propre code derrière l
 reponse = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
 entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # de la voix au texte
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # du texte à la voix
+
+qui = t.identity.status(person="wa:22890123456")      # le nom lu sur la pièce d'identité, vérifié une fois
 ```
 
 ## Choisir son paquet
@@ -87,6 +89,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method` : une petite API JSON hébergée par Technas ([plus bas](#une-api-json-hébergée-pour-vous-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
+| `t.identity` | `start`, `status` (ce nom est-il celui de la pièce d'identité de la personne : un lien pour une photo de la pièce et un selfie en direct, une fois par personne ; la réponse est le nom écrit sur la pièce et la date, jamais une image ni un numéro de pièce ; clés de test seulement pour l'instant, sinon `live_not_open`) |
 | `Model` / `Voice` | Les noms des modèles et des voix, en constantes |
 | `technas.pay` | `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod` : un montant avec sa devise, et qui paie |
 
