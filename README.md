@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.19.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.20.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1029,6 +1029,43 @@ Try it with no network: `turn = bot.test_message("B1", profile={"language": "en"
 (every `bot.test_…` takes `profile=` and its result has `.profile`). In the terminal: `technas run .
 --message "B1" --profile '{"language": "en"}'`; the profile is kept in `.technas/profile.json` for the next
 run (`--profile '{}'` starts over).
+
+### The documents of a bot: `ctx.db`
+
+`ctx.profile` holds a few short values per person. For a list that grows (every test of a student, every answer,
+every order), the bot keeps documents in its own database, kept by Technas:
+
+```python
+from technas.bot import Bot, Context, Message, Reply
+from technas.db import Desc, Gte, Push, Set, Where
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    sessions = ctx.db.collection("sessions")
+    sessions.insert({"student": message.sender, "kind": "test", "score": 15}, ttl_days=7)   # gone after 7 days
+    mine = sessions.find(Where(student=message.sender), sort=Desc("created_at"), limit=20)
+    good = sessions.count(Where(student=message.sender, score=Gte(10)))
+    sessions.update(Where(id=mine[0].id), Set(reviewed=True), Push(notes="revu"))
+    return Reply.text(f"{len(mine)} sessions, {good} passed.")
+```
+
+- **Objects, not operators**: `Where(field=value)`, `Gt`, `Gte`, `Lt`, `Lte`, `Ne`, `In`, `NotIn`, `Exists`, `Or(…)`;
+  `level__name="B1"` names a field inside a field; `Where(id=doc.id)` one document; `sort=Asc(…)` or `Desc(…)`
+  (`"created_at"`: the order they were kept); `limit` (100 at most), `skip`; `Set`, `Unset`, `Inc`, `Push`.
+  `find`, `first`, `get`, `count`, `update`, `delete` (`Where()`: all of them), `drop`; `ctx.db.collections()`.
+- **Synchronous**: each call is one quick round trip to Technas, no `await`.
+- **A document** is a dict or a dataclass of yours (`doc.to(Session)` gives it back), 32 KB of JSON at most;
+  `id` is the one key you cannot use. `ttl_days` gives it a lifetime; without it, it stays until deleted.
+- **Limits**: 20 collections per bot, 10,000 documents per collection, and the quota of the account (bytes kept and
+  operations of the day). A mistake raises `QueryError` before any call; `DocumentTooLarge`, `LimitReached`,
+  `QuotaExceeded`, `DatabaseUnavailable` say what happened.
+- **Walled**: the bot never sees the address nor the password of the database, and no other bot can read its
+  documents. Every document written during the turn of a person is tied to them: `ctx.db.forget_person()` deletes
+  everything they left in the bot, in one call. Removing the bot removes its documents.
+
+Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in memory with the same rules
+(`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
+deployed before 0.20.0 must be deployed again to use `ctx.db`.
 
 ### Keep the caller on the line
 
