@@ -2466,6 +2466,10 @@ class Say:
     messages: Tuple[Any, ...] = ()
     #: The audio files played as they are, after the sentence. Added by ``.play(…)``.
     plays: Tuple[Play, ...] = ()
+    #: True for ``Say.silence()``: the voice says nothing this turn (the caller is answering aloud).
+    silent: bool = False
+    #: True after ``.without_voice_line()`` in ``@bot.on_call_start``: the whole call runs without the voice model.
+    no_voice_line: bool = False
 
     def __post_init__(self) -> None:
         plays = tuple(self.plays)
@@ -2475,7 +2479,11 @@ class Say:
         if len(plays) > MAX_PLAYS:
             raise ReplyError(f"A Say plays {MAX_PLAYS} files at most; this is the {len(plays)}th. Join them into one "
                              "file, or play the next ones in the next turn.")
-        if plays and isinstance(self.sentence, str) and not self.sentence.strip():
+        if self.silent:
+            if self.sentence or plays or self.end is not None:
+                raise ReplyError("Say.silence() says nothing: no sentence, no file and no .hangup() with it. To say "
+                                 "something, return Say(\"…\") instead.")
+        elif plays and isinstance(self.sentence, str) and not self.sentence.strip():
             object.__setattr__(self, "sentence", "")
         else:
             _text(self.sentence, "What a Say says", MAX_SAY,
@@ -2502,7 +2510,7 @@ class Say:
 
     def _send(self, message: Any) -> "Say":
         self._open("the messages (.text(…), .link(…), .image(…)…)")
-        return Say(self.sentence, None, self.messages + (message,), self.plays)
+        return Say(self.sentence, None, self.messages + (message,), self.plays, self.silent, self.no_voice_line)
 
     @_ClassOrInstance
     def play(self_or_cls: Any, url: str, after: Optional[str] = None) -> "Say":
@@ -2521,7 +2529,9 @@ class Say:
         if say is None:
             return Say("", None, (), (Play(url, after),))
         say._open("the files to play (.play(…))")
-        return Say(say.sentence, None, say.messages, say.plays + (Play(url, after),))
+        if say.silent:
+            raise ReplyError("Say.silence() plays nothing: to play a file, return Say.play(url) instead.")
+        return Say(say.sentence, None, say.messages, say.plays + (Play(url, after),), False, say.no_voice_line)
 
     def text(self, text: str) -> "Say":
         """Send this WhatsApp message to the caller during the call (3 messages at most, links and files included)."""
@@ -2547,10 +2557,38 @@ class Say:
         """Send a video to the caller, on WhatsApp, during the call."""
         return self._send(Attachment(MediaKind.VIDEO, url, caption))
 
+    @classmethod
+    def silence(cls) -> "Say":
+        """Say nothing this turn: the caller is answering aloud, and the voice lets them speak.
+
+            @bot.on_call_speech
+            def answer(turn, ctx):
+                ctx.state["answer"] = ctx.state.get("answer", "") + " " + turn.text
+                return Say.silence()                  # keep listening; # on the keypad ends the answer
+
+        Nothing is said and no AI is spent for this turn. ``.text(…)`` and the other WhatsApp messages may
+        follow it; ``.hangup()`` may not (say goodbye with a sentence).
+        """
+        return Say("", None, (), (), True)
+
+    def without_voice_line(self) -> "Say":
+        """In ``@bot.on_call_start`` only: run this whole call WITHOUT the voice model (no realtime line).
+
+            @bot.on_call_start
+            def greet(call, ctx):
+                return Say("Bonjour, examen blanc d'anglais.").without_voice_line()
+
+        Then every sentence of the bot is read by speech synthesis (the same words, never rephrased), what the
+        caller says reaches ``@bot.on_call_speech`` through transcription only, and the keypad works as before.
+        No AI leads the call and the model never answers on its own: nothing is said unless your code returns
+        it. Choose it for a test on the keypad, with files (``Say.play``) and answers spoken aloud.
+        """
+        return Say(self.sentence, self.end, self.messages, self.plays, self.silent, True)
+
     def hangup(self) -> "Say":
         """The voice says the sentence, then hangs up. Ends the call: nothing follows."""
         self._open("the other calls")
-        return Say(self.sentence, _HANGUP, self.messages, self.plays)
+        return Say(self.sentence, _HANGUP, self.messages, self.plays, False, self.no_voice_line)
 
     def handoff(self) -> "Say":
         """The voice says the sentence, the call ends, and your team is told, as for a written hand-off.
@@ -2562,7 +2600,7 @@ class Say:
         the same person is still answered: only written messages wait for your team.
         """
         self._open("the other calls")
-        return Say(self.sentence, _HANDOFF, self.messages, self.plays)
+        return Say(self.sentence, _HANDOFF, self.messages, self.plays, False, self.no_voice_line)
 
     @staticmethod
     def of(value: Any) -> "Say":
@@ -2607,6 +2645,10 @@ class Say:
     def to_wire(self) -> Dict[str, Any]:
         """The answer in the format Technas reads: ``{"dire": …, "fin": …, "actions": […]}``."""
         wire: Dict[str, Any] = {"dire": self.sentence}
+        if self.silent:
+            wire["silence"] = True
+        if self.no_voice_line:
+            wire["sans_ligne"] = True
         if self.end is not None:
             wire["fin"] = _ENDS[self.end]
         if self.messages:
@@ -4941,6 +4983,12 @@ class Bot:
         # A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.
         self._may_come_back(context)
         say = Say.of(self._play(event, subject, context))
+        if say.no_voice_line and event != _CALL_START:
+            raise ReplyError(".without_voice_line() is chosen when the call starts, in @bot.on_call_start: the "
+                             "whole call then runs without the voice model. It cannot change during the call.")
+        if event == _CALL_START and say.silent:
+            raise ReplyError("A call starts with a greeting, not Say.silence(): say who answers, e.g. "
+                             "Say(\"Bonjour, examen blanc.\").without_voice_line().")
         if event == _CALL_START:
             if say.end is not None or say.messages:
                 raise ReplyError("The greeting of a call is one sentence: no .hangup(), .handoff(), .text(…) or "
