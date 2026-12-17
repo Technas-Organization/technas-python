@@ -10,9 +10,10 @@
     t.functions.deploy("./my_bot")                  # your own code behind the bot, hosted by Technas
     answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
     heard = t.speech.transcribe(open("note.ogg", "rb"))  # speech-to-text, text-to-speech, voice-to-voice
+    who = t.identity.status(person="wa:22890000000")    # is this name the one on the identity document?
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
-adds this entry point, plus ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` (no thin package yet). A product
+adds this entry point, plus ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech`` and ``t.identity`` (no thin package yet). A product
 module is imported the first time you touch it: using ``t.accounts`` only never loads the payment
 code. If you want one product and nothing else,
 install its thin package instead.
@@ -28,6 +29,7 @@ from .names import Model, Voice
 
 if TYPE_CHECKING:
     from .functions import Functions
+    from .identity import Identity
     from .llm import Llm
     from .pay import Pay
     from .speech import Speech
@@ -39,7 +41,7 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech`` and ``t.identity`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
                  http_client: Any = None) -> None:
@@ -58,6 +60,7 @@ class Technas:
         self._functions: Any = None
         self._llm: Any = None
         self._speech: Any = None
+        self._identity: Any = None
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -121,8 +124,18 @@ class Technas:
             self._speech = Speech(self._resolved_secret(), **self._options)
         return self._speech
 
+    @property
+    def identity(self) -> "Identity":
+        """Identity: ``start()`` and ``status()``, the name read on a person's identity document, checked once."""
+        if self._identity is None:
+            from .identity import Identity  # imported here: loads neither payments nor accounts
+
+            self._identity = Identity(self._resolved_secret(), **self._options)
+        return self._identity
+
     def close(self) -> None:
-        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech):
+        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech,
+                        self._identity):
             if product is not None:
                 product.close()
 
