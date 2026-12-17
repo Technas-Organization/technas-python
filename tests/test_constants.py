@@ -58,7 +58,7 @@ def test_the_list_is_written_in_the_file_that_travels_alone():
     # Not one import outside the standard library: the file is copied alone into the archive.
     imported = {line.split()[1].split(".")[0] for line in source.splitlines() if line.startswith(("import ", "from "))}
     assert imported <= {"__future__", "asyncio", "functools", "inspect", "json", "re", "time", "types", "typing", "dataclasses",
-                        "datetime", "enum", "sys"}
+                        "datetime", "enum", "sys", "unicodedata"}
 
 
 def test_the_default_of_a_bot_is_a_constant_and_none_follows_the_number():

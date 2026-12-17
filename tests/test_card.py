@@ -69,3 +69,51 @@ def test_a_bot_returns_a_card():
     assert turn.reply.cards[0].model == "kente-royal-vertical"
     assert turn.wire["actions"][1]["type"] == "carte"
     assert technas.__version__ == "0.21.0"
+
+
+# 0.21.0: family="resultat", with its own overline, footer and note; never « certifié », « diplôme », « TOEIC ».
+RESULT = dict(family="resultat", name="Akossiwa KPODAR", big="5/6", language="Anglais",
+              detail="Quiz de grammaire du jour")
+
+
+def test_a_result_card_goes_out_with_its_overline_footer_and_note():
+    from technas.bot import CARD_FAMILIES
+    assert "resultat" in CARD_FAMILIES and "resultat" in technas.bot.CARD_FAMILIES
+    wire = Reply.card("blanc-carre", **RESULT, overline="SÉANCE DU JOUR", footer="résultat d'entraînement",
+                      note="Questions de niveau A2 à B1").to_wire()["actions"][0]
+    assert (wire["famille"], wire["surtitre"], wire["mention"], wire["note"]) == (
+        "resultat", "SÉANCE DU JOUR", "résultat d'entraînement", "Questions de niveau A2 à B1")
+
+
+def test_the_footer_none_empty_or_a_text():
+    bare = Reply.card("blanc-carre", **RESULT).to_wire()["actions"][0]
+    assert not {"surtitre", "mention", "note"} & set(bare)          # None: « RÉSULTAT » and « niveau estimé »
+    assert Reply.card("blanc-carre", **RESULT, footer="").to_wire()["actions"][0]["mention"] == ""   # the date alone
+    assert Reply.card("blanc-carre", **RESULT, footer="x" * 40).cards[0].footer == "x" * 40
+
+
+@pytest.mark.parametrize("change", [
+    {"overline": ""}, {"overline": "x" * 31}, {"overline": 3}, {"footer": "x" * 41}, {"footer": 0},
+    {"note": ""}, {"note": "x" * 61}, {"note": ["a"]},
+])
+def test_a_wrong_result_field_raises(change):
+    with pytest.raises(ReplyError):
+        Reply.card("blanc-carre", **RESULT, **change)
+
+
+@pytest.mark.parametrize("family", [f for f in technas.bot.CARD_FAMILIES if f != "resultat"])
+@pytest.mark.parametrize("change", [{"overline": "MON QUIZ"}, {"footer": ""}, {"footer": "quiz"}, {"note": "En 4 min"}])
+def test_overline_footer_and_note_are_for_a_result_only(family, change):
+    # The guard: a level card can never lose « niveau estimé ».
+    with pytest.raises(ReplyError, match="resultat"):
+        Reply.card("kente-vertical", **{**KW, "family": family}, **change)
+
+
+@pytest.mark.parametrize("field", ["name", "big", "language", "detail", "caption", "overline", "footer", "note",
+                                   "figures"])
+@pytest.mark.parametrize("word", ["Certifié", "CERTIFICAT", "diplôme", "DIPLOMÉ", "toeic", "Score TOEIC"])
+def test_a_forbidden_word_raises_in_every_text_of_a_card(field, word):
+    fields = {**RESULT, field: [(word[:20], "1")] if field == "figures" else word}
+    with pytest.raises(ReplyError, match="TOEIC"):
+        Reply.card("blanc-vertical", **fields)
+    assert Reply.card("blanc-vertical", **{**RESULT, "note": "Questions de niveau A2 à B1"}).cards
