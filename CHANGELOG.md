@@ -1,5 +1,20 @@
 # Journal des versions
 
+## 0.23.0
+
+- Page publique d'une carte partagée : `ctx.preuves.publier(carte, consentement=True) -> str` rend tout de suite
+  l'adresse `https://bot.technas.fr/r/<jeton>` (jeton de 128 bits préparé par Technas dans l'événement, réclamé
+  par la réponse : aucun appel réseau). `consentement` est obligatoire et doit valoir exactement `True`, sinon
+  `ProofError` et rien n'est publié. Familles `niveau` et `resultat` seulement, deux pages au plus par réponse ; le
+  prénom seul voyage (premier mot du nom), jamais la légende.
+- `ctx.preuves.retirer(jeton)` (le jeton ou l'adresse entière) : `True` si la page de cette personne est retirée ou
+  l'était déjà, `False` pour un jeton inconnu ou la page d'une autre personne.
+- `ctx.preuves` est ABSENT là où Technas ne l'offre pas (compte non ouvert, pages éteintes, autre événement qu'un
+  message écrit) : `getattr(ctx, "preuves", None)`. Essais : `bot.test_message(…, proofs=True)`,
+  `Context.local(proofs=True)` ; ce qui est publié se lit dans `turn.wire["preuves"]`.
+- Sur le fil : `proofs: {"offers": [{"token", "url"}], "mine": [jetons]}` dans l'événement ; `preuves: [{"jeton",
+  "carte", "consentement": true}]` et `preuves_retirees: [jetons]` dans la réponse.
+
 ## 0.22.0
 
 - Cartes à partager : la famille `resultat` (un quiz, une séance). Elle seule prend `overline` (30 signes, à la

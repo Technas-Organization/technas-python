@@ -88,14 +88,14 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
 
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "CARD_STYLES", "CARD_PREMIUM_STYLES",
+    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
     "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
     "Timezone", "Language",
     "Setting", "Settings",
-    "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "MissingSecret", "MediaError", "SettingError",
+    "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "ProofError", "MissingSecret", "MediaError", "SettingError",
     "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
     "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL",
@@ -312,6 +312,10 @@ class StateError(BotError):
 
 class ProfileError(BotError):
     """``ctx.profile`` cannot be kept: not a dict of JSON, or more than 4,096 bytes."""
+
+
+class ProofError(BotError):
+    """``ctx.preuves.publier`` refused: no explicit consent, a card that has no public page, or no token left."""
 
 
 class MissingSecret(BotError):
@@ -1409,12 +1413,111 @@ _CANCEL_ELSEWHERE = ("ctx.cancel(…) is called in an answer to a written messag
                      "@bot.on_callback: not in a tool, at the end of a call or in a step into the Technas AI.")
 
 
+#: The card families that have a public page: an estimated level, and a result (a quiz, a session).
+PROOF_FAMILIES = ("niveau", "resultat")
+#: Where the public pages of a run on this machine point: nothing listens there.
+LOCAL_PROOF_URL = "https://example.com/technas/r/"
+_PROOF_TOKEN = re.compile(r"^[A-Za-z0-9_-]{22}$")
+
+
+def _local_proofs(mine: Iterable[str] = ()) -> Dict[str, Any]:
+    """Two page tokens as Technas prepares them, for a run on this machine: on example.com, never served."""
+    import secrets as _random      # here: the file imports the same few modules at the top, wherever it runs
+
+    tokens = [_random.token_urlsafe(16) for _ in range(2)]
+    return {"offers": [{"token": t, "url": LOCAL_PROOF_URL + t} for t in tokens], "mine": list(mine)}
+
+
+class Proofs:
+    """``ctx.preuves``: a public page for a share card, ``https://bot.technas.fr/r/<token>``, with the person's
+    EXPLICIT consent. Present only where Technas offers it (account opened to cards, pages switched on, a written
+    message); elsewhere ``ctx`` has no ``preuves``, so test it first::
+
+        preuves = getattr(ctx, "preuves", None)
+        if preuves is not None and message.choice == "publier":       # she said yes, just now, to THIS question
+            url = preuves.publier(card, consentement=True)
+            return Reply.text(f"Ta page : {url}")
+
+    The page shows the card and nothing more: the FIRST NAME only (Technas keeps the first word of ``name``, on
+    the page and on its image), never its caption. It is not indexed by search engines (``noindex``), it lives a
+    limited time (decided by Technas), and the person can take it down at any time: ``preuves.retirer(token)``.
+    """
+
+    __slots__ = ("_offers", "_mine", "_published", "_withdrawn")
+
+    def __init__(self, given: Mapping[str, Any]) -> None:
+        offers = given.get("offers") if isinstance(given.get("offers"), list) else []
+        self._offers: List[Dict[str, str]] = [
+            {"token": o["token"], "url": o["url"]} for o in offers
+            if isinstance(o, Mapping) and isinstance(o.get("token"), str) and isinstance(o.get("url"), str)]
+        mine = given.get("mine") if isinstance(given.get("mine"), list) else []
+        self._mine: List[str] = [t for t in mine if isinstance(t, str)]
+        self._published: List[Dict[str, Any]] = []
+        self._withdrawn: List[str] = []
+
+    def publier(self, carte: "Card", consentement: Any = None) -> str:
+        """Publish ``carte`` as a public page and return its address, at once (no network call).
+
+        ``consentement`` is mandatory and must be exactly ``True``: the person said yes, explicitly, to a question
+        that told her the page is public. Anything else raises ``ProofError`` and nothing is published. ``carte``:
+        a ``Card`` of family ``"niveau"`` or ``"resultat"``. Two pages at most per answer. The page exists once
+        your answer is sent: if the answer is refused, the address leads nowhere (404).
+        """
+        if consentement is not True:
+            raise ProofError("ctx.preuves.publier(carte, consentement=True): a public page needs the explicit yes of "
+                             "the person, asked just before (she sees what will be public). Nothing was published.")
+        if not isinstance(carte, Card):
+            raise ProofError(f"ctx.preuves.publier(carte, …): carte is a Card (Reply.card's fields), not "
+                             f"{_kind(carte)}.")
+        if carte.family not in PROOF_FAMILIES:
+            raise ProofError(f"A public page is for a card of family {' or '.join(PROOF_FAMILIES)}, not "
+                             f"{carte.family!r}.")
+        if len(self._published) >= len(self._offers):
+            raise ProofError(f"ctx.preuves.publier(…) publishes {len(self._offers)} pages at most in one answer.")
+        offer = self._offers[len(self._published)]
+        wire = carte.to_wire()
+        wire["nom"] = carte.name.split()[0]                # the first name only: nothing more travels
+        wire.pop("legende", None)                          # the caption is not on the card, not on the page
+        self._published.append({"jeton": offer["token"], "carte": wire, "consentement": True})
+        self._mine.append(offer["token"])
+        return offer["url"]
+
+    def retirer(self, jeton: str) -> bool:
+        """Take one of the person's pages down: ``True`` when it is withdrawn (or was already); ``False`` for an
+        unknown token, or a page of someone else (a person takes down only her own pages). ``jeton``: the token,
+        or the whole address. Done once your answer is sent."""
+        if not isinstance(jeton, str):
+            return False
+        token = jeton.rstrip("/").rsplit("/", 1)[-1]
+        if not _PROOF_TOKEN.fullmatch(token) or token not in self._mine:
+            return False
+        published = [p for p in self._published if p["jeton"] == token]
+        if published:                                       # published in this very answer: it never goes out
+            self._published.remove(published[0])
+            self._mine.remove(token)
+        elif token not in self._withdrawn:
+            self._withdrawn.append(token)
+        return True
+
+    @property
+    def mine(self) -> Tuple[str, ...]:
+        """The tokens of the person's pages for this bot's account (still up, or withdrawn but not expired)."""
+        return tuple(self._mine)
+
+    def _to_wire(self, wire: Dict[str, Any]) -> Dict[str, Any]:
+        if self._published:
+            wire["preuves"] = [dict(p) for p in self._published]
+        if self._withdrawn:
+            wire["preuves_retirees"] = list(self._withdrawn)
+        return wire
+
+
 class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before", "_db")
+                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before", "_db", "_proofs")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1456,6 +1559,18 @@ class Context:
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
         #: The database of the bot (``ctx.db``), opened on first use.
         self._db: Any = None
+        given_proofs = event.get("proofs")
+        #: Public pages of cards (``ctx.preuves``): only when Technas offers them in this event.
+        self._proofs: Optional[Proofs] = Proofs(given_proofs) if isinstance(given_proofs, Mapping) else None
+
+    @property
+    def preuves(self) -> Proofs:
+        """Public pages of share cards (``Proofs``). ABSENT where Technas does not offer them: read it with
+        ``getattr(ctx, "preuves", None)``."""
+        if self._proofs is None:
+            raise AttributeError("ctx.preuves is offered only in an answer to a written message, on an account where "
+                                 "Technas opened public card pages: read it with getattr(ctx, \"preuves\", None).")
+        return self._proofs
 
     @classmethod
     def local(cls, function: str = "local", *, secrets: Optional[Mapping[str, str]] = None, timeout: float = 3.0,
@@ -1463,9 +1578,12 @@ class Context:
               now: Optional[float] = None, sdk: bool = False, technas: Any = None,
               reply_window_until: Optional[float] = None,
               settings: Optional[Mapping[str, Any]] = None,
-              profile: Optional[Mapping[str, Any]] = None, db: Any = None) -> "Context":
+              profile: Optional[Mapping[str, Any]] = None, db: Any = None,
+              proofs: Union[bool, Iterable[str]] = False) -> "Context":
         """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
-        (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``)."""
+        (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``).
+        ``proofs``: ``True`` (or the tokens of the person's pages) offers ``ctx.preuves``, on example.com;
+        ``False``: no ``ctx.preuves``, as where Technas does not offer it."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
                                     deadline=time.time() + timeout, log=lambda *parts: None)
         # Two return addresses on example.com, as Technas prepares them: ctx.callback works in a test.
@@ -1477,6 +1595,8 @@ class Context:
         if settings is not None:
             event["settings"] = dict(settings)
         event["profile"] = json.loads(json.dumps(dict(profile or {})))
+        if proofs is not False:
+            event["proofs"] = _local_proofs(() if proofs is True else list(proofs))
         context = cls(raw, event, sdk=sdk, technas=technas)
         if db is None:
             from .db import MemoryDatabase
@@ -4946,6 +5066,8 @@ class Bot:
         if send:
             wire["etat"] = state
         wire = context._with_profile(wire)
+        if context._proofs is not None:
+            wire = context._proofs._to_wire(wire)
         return _profiled(Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later),
                     tuple(context._callbacks), tuple(context._cancelled), context._cancelled_all), context)
 
@@ -5121,7 +5243,8 @@ class Bot:
                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
                      reply_to: Union[Message, Quoted, str, None] = None,
                      location: Union[Location, Tuple[float, float], None] = None,
-                     channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
+                     channel: Union[Channel, str] = Channel.WHATSAPP,
+                     proofs: Union[bool, Iterable[str]] = False) -> Turn:
         """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
@@ -5133,10 +5256,14 @@ class Bot:
         ``technas``: a stand-in for ``ctx.technas``, so that a test calls no real service. ``id``: the id
         of the message played, the one ``Reply.text("…").quote(message)`` quotes (read it back in
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
+        ``proofs``: ``True`` (or the tokens of the person's pages) offers ``ctx.preuves``, as on an account where
+        Technas opened public card pages; what was published is in ``turn.wire["preuves"]``.
         """
+        context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender)
+        if proofs is not False:
+            context._proofs = Proofs(_local_proofs(() if proofs is True else list(proofs)))
         return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
-                            self._local(state, secrets, now, technas, settings=settings, profile=profile,
-                                        person=sender))
+                            context)
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
