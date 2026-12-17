@@ -143,7 +143,7 @@ def test_check_shows_each_step_then_the_table_and_what_to_run_next(tmp_path):
     assert (code, err, seen) == (0, "", [])
     assert lines[0].startswith(f"✓ Read the bot · {NAME} · python (bot.py) · ") and lines[0].endswith(" ms")
     assert lines[1] == "✓ Install the packages · none to install"
-    assert lines[2].startswith("✓ Pack · █░░░░░░░ ") and " KB of 10.0 MB · 5 files · " in lines[2] and lines[2].endswith(" ms")
+    assert lines[2].startswith("✓ Pack · █░░░░░░░ ") and " KB of 10.0 MB · 6 files · " in lines[2] and lines[2].endswith(" ms")
     assert lines[3:5] == ["", f"✓ {NAME} is ready to deploy. Nothing was sent."]
     assert [line.split()[0] for line in lines[5:15]] == ["runtime", "events", "tools", "timeout", "network", "clock", "fallback", "team", "sdk", "archive"]
     assert "  runtime   python (bot.py)" in lines and lines[-1] == f"Next: technas deploy {root}"

@@ -721,8 +721,8 @@ def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 names = [f"{node.module}.{alias.name}" for alias in node.names] if node.module == "technas" else [node.module]
             for name in names:
-                if (name == "technas" or name in ("technas.bot", "technas.web")
-                        or name.startswith(("technas.bot.", "technas.web."))):
+                if (name == "technas" or name in ("technas.bot", "technas.web", "technas.db")
+                        or name.startswith(("technas.bot.", "technas.web.", "technas.db."))):
                     uses_bot = True      # technas.web travels with technas.bot, which it imports
                 elif name.startswith("technas."):
                     others.append(f"{relative} imports {name}")
@@ -1096,6 +1096,7 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
             # The one light module, standard library only.
             contents["technas/__init__.py"] = b""
             contents["technas/bot.py"] = (here / "bot.py").read_bytes()
+            contents["technas/db.py"] = (here / "db.py").read_bytes()      # ctx.db, standard library only
             if _uses_web_module(root):
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
     return contents, packages

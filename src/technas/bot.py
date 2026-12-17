@@ -82,6 +82,9 @@ from enum import Enum
 from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
                     cast)
 
+if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is used
+    from .db import Database, MemoryDatabase
+
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "CARD_STYLES", "CARD_PREMIUM_STYLES",
@@ -1408,7 +1411,7 @@ class Context:
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before")
+                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before", "_db")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1448,6 +1451,8 @@ class Context:
         self._cancelled: List[str] = []
         self._cancelled_all = False
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
+        #: The database of the bot (``ctx.db``), opened on first use.
+        self._db: Any = None
 
     @classmethod
     def local(cls, function: str = "local", *, secrets: Optional[Mapping[str, str]] = None, timeout: float = 3.0,
@@ -1455,9 +1460,9 @@ class Context:
               now: Optional[float] = None, sdk: bool = False, technas: Any = None,
               reply_window_until: Optional[float] = None,
               settings: Optional[Mapping[str, Any]] = None,
-              profile: Optional[Mapping[str, Any]] = None) -> "Context":
+              profile: Optional[Mapping[str, Any]] = None, db: Any = None) -> "Context":
         """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
-        (the 24 hours are over)."""
+        (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``)."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
                                     deadline=time.time() + timeout, log=lambda *parts: None)
         # Two return addresses on example.com, as Technas prepares them: ctx.callback works in a test.
@@ -1469,7 +1474,12 @@ class Context:
         if settings is not None:
             event["settings"] = dict(settings)
         event["profile"] = json.loads(json.dumps(dict(profile or {})))
-        return cls(raw, event, sdk=sdk, technas=technas)
+        context = cls(raw, event, sdk=sdk, technas=technas)
+        if db is None:
+            from .db import MemoryDatabase
+            db = MemoryDatabase()
+        context._db = db
+        return context
 
     @property
     def function(self) -> str:
@@ -1692,6 +1702,18 @@ class Context:
         nobody set it. Changed with ``technas settings set <bot> <name> <value>``, without deploying: the next
         event carries the new value. Read-only."""
         return self._settings
+
+    @property
+    def db(self) -> "Database":
+        """The documents of the bot, kept by Technas: ``ctx.db.collection("sessions").insert({…}, ttl_days=7)``,
+        ``.find(Where(student=message.sender), sort=Desc("created_at"))``, ``.count(…)``, ``.update(…)``,
+        ``.delete(…)`` (see ``technas.db``). For lists that grow (a history of sessions, answers, orders): the
+        profile stays for a few short values. The bot never sees the database itself; another bot cannot read
+        these documents. Each call is synchronous: no ``await``. In your tests: ``bot.test_db``."""
+        if self._db is None:
+            from .db import _from_context
+            self._db = _from_context(getattr(self._raw, "documents", None))
+        return self._db
 
     @property
     def profile(self) -> Dict[str, Any]:
@@ -4993,7 +5015,8 @@ class Bot:
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
         """
         return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
-                            self._local(state, secrets, now, technas, settings=settings, profile=profile))
+                            self._local(state, secrets, now, technas, settings=settings, profile=profile,
+                                        person=sender))
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
@@ -5034,7 +5057,8 @@ class Bot:
         if media is not None and media.size > MAX_MEDIA_BYTES:
             media, refused = None, MediaRefused.TOO_LARGE
         return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
-                            self._local(state, secrets, now, technas, settings=settings, profile=profile))
+                            self._local(state, secrets, now, technas, settings=settings, profile=profile,
+                                        person=sender))
 
     def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
                  blocked: Union[Blocked, str, None] = None, late: Union[timedelta, int] = 0,
@@ -5192,19 +5216,32 @@ class Bot:
         """
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=self._timezone,
                                 sdk=self._sdk, technas=technas,
-                                settings=_setting_values(self._settings, settings, strict=True), profile=profile)
+                                settings=_setting_values(self._settings, settings, strict=True), profile=profile,
+                                db=self.test_db._for("22890000000"))
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
 
     def _local(self, state: Optional[Mapping[str, Any]], secrets: Optional[Mapping[str, str]], now: Optional[float],
-               technas: Any, window: bool = True, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Context:
+               technas: Any, window: bool = True, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
+               person: str = "22890000000") -> Context:
         """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over."""
         moment = now if now is not None else time.time()
         return Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
                              timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
                              reply_window_until=moment + _WINDOW_SECONDS if window else None,
-                             settings=_setting_values(self._settings, settings, strict=True), profile=profile)
+                             settings=_setting_values(self._settings, settings, strict=True), profile=profile,
+                             db=self.test_db._for(str(person)))
+
+    @property
+    def test_db(self) -> "MemoryDatabase":
+        """The database the turns you play here share (``ctx.db``), in memory: read what a turn wrote with
+        ``bot.test_db.collection("sessions").find()``, empty it with ``bot.test_db.clear()``."""
+        found = self.__dict__.get("_test_db")
+        if found is None:
+            from .db import MemoryDatabase
+            found = self.__dict__["_test_db"] = MemoryDatabase()
+        return found
 
     def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,

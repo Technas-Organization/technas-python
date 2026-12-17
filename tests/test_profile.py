@@ -214,4 +214,4 @@ def test_the_docs_tell_0_18_0(name):
     for said in ("ctx.profile", "ProfileError", "profile={", "technas profile", "t.functions.profiles", "4 096",
                  f"@v{technas.__version__}"):
         assert said in text or said.replace("4 096", "4,096") in text, f"{name}: {said}"
-    assert technas.__version__ == "0.19.0"
+    assert technas.__version__ == "0.20.0"
