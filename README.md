@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.23.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.24.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1066,6 +1066,42 @@ def answer(message: Message, ctx: Context) -> Reply:
 Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in memory with the same rules
 (`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
 deployed before 0.20.0 must be deployed again to use `ctx.db`.
+
+### A file the bot makes: `ctx.media.put`
+
+A bot sends a file by an `https://` address only, and a synthesized audio is bytes. `ctx.media.put` keeps the
+file for a few days and gives its link:
+
+```python
+from technas import Speech
+from technas.bot import Bot, Context, Message, Reply
+from technas.files import FileType
+
+bot = Bot("listening")
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    audio = Speech().synthesize("Listen: the present perfect.")
+    link = ctx.media.put(audio.audio, content_type=FileType.MP3, ttl_days=3)
+    ctx.log("kept", link.size, "bytes for", link.credits_charged, "credits")     # never log the link itself
+    return Reply.audio(link)
+
+handle = bot.handle
+```
+
+- The link **is** the address (a `str`): give it to `Reply.audio(…)`, `Reply.image(…)`, `Say(…).audio(…)`. It
+  also says `link.expires_at`, `link.size`, `link.content_type` and `link.credits_charged`.
+- **Bounded**: 5 MB a file; `FileType.MP3`, `OGG`, `PNG` or `JPEG`, checked on the content itself; 1 to 7 days
+  (3 by default), after which the file and its link are gone; a quota of files per bot and per day.
+- **Charged** in the AI credits of the account, as `llm` and the voice. Without credits: `NoCreditsForFile`, and
+  nothing is kept.
+- Errors: `FileTooLarge`, `UnsupportedFileType`, `FileQuotaExceeded`, `NoCreditsForFile`, `FilesUnavailable`,
+  `FilesNotAvailable`. Each call is synchronous: no `await`.
+- The link opens the file without a key: never write it in a log.
+
+In your tests nothing leaves the machine: `bot.test_files.stored` lists what the turns kept, and
+`bot.test_files.data_of(link)` gives the bytes. A bot deployed before 0.24.0 must be deployed again to use
+`ctx.media`.
 
 ### Keep the caller on the line
 
