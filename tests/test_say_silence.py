@@ -1,4 +1,4 @@
-"""Say.silence() et Say(…).without_voice_line() (0.20.0) : le test au pavé et à voix haute, sans modèle de voix."""
+"""Say.silence() et Say(…).without_voice_line() (0.21.0) : le test au pavé et à voix haute, sans modèle de voix."""
 import pytest
 
 from technas.bot import Bot, ReplyError, Say
