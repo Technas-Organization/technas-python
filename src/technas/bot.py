@@ -1947,11 +1947,13 @@ class Attachment:
         return wire
 
 
-#: The card styles Technas draws (``Reply.card``), the simple ones first. The last eight are the premium
-#: ones (« ÉDITION RARE » on the card): which person may have them is your bot's choice.
-CARD_STYLES = ("kente", "bogolan", "indigo", "wax", "savane", "nuit", "emeraude", "terracotta", "billet", "sport",
+#: The card styles Technas draws (``Reply.card``), the free ones first: six plain ones (« Sobre », a background
+#: drawn by Technas), then the patterned ones. The last eight are the premium ones (« ÉDITION RARE » on the card):
+#: which person may have them is your bot's choice.
+CARD_STYLES = ("blanc", "noir", "bleu-nuit", "sable", "gris-perle", "ligne",
+               "kente", "bogolan", "indigo", "wax", "savane", "nuit", "emeraude", "terracotta", "billet", "sport",
                "sahel", "lagune", "or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore")
-CARD_PREMIUM_STYLES = CARD_STYLES[12:]
+CARD_PREMIUM_STYLES = CARD_STYLES[-8:]
 CARD_FORMATS = ("vertical", "carre")
 CARD_FAMILIES = ("niveau", "serie", "progression", "examen", "theme")
 MAX_CARD_NAME, MAX_CARD_BIG, MAX_CARD_LANGUAGE, MAX_CARD_DETAIL = 120, 24, 30, 60

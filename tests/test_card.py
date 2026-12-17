@@ -30,7 +30,7 @@ def test_a_card_alone_starts_a_reply_and_says_enough():
 
 
 def test_the_twelve_models():
-    assert len(card_models()) == 40 and "kente-royal-carre" in card_models() and "or-vertical" in card_models()
+    assert len(card_models()) == 52 and "bleu-nuit-carre" in card_models() and "blanc-vertical" in card_models() and "kente-royal-carre" in card_models() and "or-vertical" in card_models()
     assert CARD_PREMIUM_STYLES == ("or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore")
 
 
