@@ -84,7 +84,7 @@ from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapp
 
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models",
+    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "CARD_STYLES", "CARD_PREMIUM_STYLES",
     "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -1947,8 +1947,11 @@ class Attachment:
         return wire
 
 
-#: The card models Technas draws (``Reply.card``): direction-format, ``-premium`` for the richer dressing.
-CARD_DIRECTIONS = ("tissu", "carte", "edito")
+#: The card styles Technas draws (``Reply.card``), the simple ones first. The last eight are the premium
+#: ones (« ÉDITION RARE » on the card): which person may have them is your bot's choice.
+CARD_STYLES = ("kente", "bogolan", "indigo", "wax", "savane", "nuit", "emeraude", "terracotta", "billet", "sport",
+               "sahel", "lagune", "or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore")
+CARD_PREMIUM_STYLES = CARD_STYLES[12:]
 CARD_FORMATS = ("vertical", "carre")
 CARD_FAMILIES = ("niveau", "serie", "progression", "examen", "theme")
 MAX_CARD_NAME, MAX_CARD_BIG, MAX_CARD_LANGUAGE, MAX_CARD_DETAIL = 120, 24, 30, 60
@@ -1956,8 +1959,8 @@ MAX_CARD_FIGURES, MAX_CARD_LABEL, MAX_CARD_VALUE = 3, 20, 12
 
 
 def card_models() -> Tuple[str, ...]:
-    """Every model ``Reply.card`` takes: ``"tissu-vertical"``, ``"carte-carre-premium"``…"""
-    return tuple(f"{d}-{f}{p}" for d in CARD_DIRECTIONS for f in CARD_FORMATS for p in ("", "-premium"))
+    """Every model ``Reply.card`` takes, style then format: ``"kente-vertical"``, ``"kente-royal-carre"``…"""
+    return tuple(f"{s}-{f}" for s in CARD_STYLES for f in CARD_FORMATS)
 
 
 @dataclass(frozen=True)
@@ -1967,8 +1970,8 @@ class Card:
     long name are Technas's. The card is drawn after your code answered: it costs nothing of your timeout.
     Opened account by account: elsewhere it is not sent, and your journal says so."""
 
-    #: ``"tissu-vertical"`` (1080×1920, a WhatsApp status) or ``"tissu-carre"`` (1080×1080), directions
-    #: tissu, carte, edito, and ``-premium`` at the end for the richer dressing (``card_models()``).
+    #: ``"kente-vertical"`` (1080×1920, a WhatsApp status) or ``"kente-carre"`` (1080×1080): a style of
+    #: ``CARD_STYLES``, then the format (``card_models()``).
     model: str
     #: ``"niveau"``, ``"serie"``, ``"progression"``, ``"examen"`` or ``"theme"``: the background and the title.
     family: str
@@ -1989,7 +1992,8 @@ class Card:
 
     def __post_init__(self) -> None:
         if self.model not in card_models():
-            raise ReplyError(f"Unknown card model {self.model!r}: one of {', '.join(card_models())}.")
+            raise ReplyError(f"Unknown card model {self.model!r}: a style ({', '.join(CARD_STYLES)}), then "
+                             f"-vertical or -carre, e.g. \"kente-vertical\".")
         if self.family not in CARD_FAMILIES:
             raise ReplyError(f"Unknown card family {self.family!r}: one of {', '.join(CARD_FAMILIES)}.")
         _text(self.name, "The name on a card", MAX_CARD_NAME, empty="write the name the person confirmed.")
@@ -2190,7 +2194,7 @@ class Reply:
                   caption: Optional[str] = None) -> "Reply":
         """Send a share card Technas draws from your words: a level, a streak, a progress.
 
-        ``Reply.card("tissu-vertical", family="niveau", name="Akossiwa KPODAR", big="B2", language="Anglais",
+        ``Reply.card("kente-vertical", family="niveau", name="Akossiwa KPODAR", big="B2", language="Anglais",
         figures=[("Écoute", "78 %")], caption="Ton niveau estimé")``. Counts as a file (3 at most in a reply).
         The name is the one the person CONFIRMED: never guess it. Opened account by account.
         """
