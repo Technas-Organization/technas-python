@@ -84,7 +84,7 @@ from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapp
 
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment",
+    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models",
     "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -1947,6 +1947,82 @@ class Attachment:
         return wire
 
 
+#: The card models Technas draws (``Reply.card``): direction-format, ``-premium`` for the richer dressing.
+CARD_DIRECTIONS = ("tissu", "carte", "edito")
+CARD_FORMATS = ("vertical", "carre")
+CARD_FAMILIES = ("niveau", "serie", "progression", "examen", "theme")
+MAX_CARD_NAME, MAX_CARD_BIG, MAX_CARD_LANGUAGE, MAX_CARD_DETAIL = 120, 24, 30, 60
+MAX_CARD_FIGURES, MAX_CARD_LABEL, MAX_CARD_VALUE = 3, 20, 12
+
+
+def card_models() -> Tuple[str, ...]:
+    """Every model ``Reply.card`` takes: ``"tissu-vertical"``, ``"carte-carre-premium"``…"""
+    return tuple(f"{d}-{f}{p}" for d in CARD_DIRECTIONS for f in CARD_FORMATS for p in ("", "-premium"))
+
+
+@dataclass(frozen=True)
+class Card:
+    """An image Technas draws for the bot and sends: a share card (a level, a streak, a progress). Built by
+    ``Reply.card(…)``. The bot gives the words; the background, the fonts, the contrast and the shortening of a
+    long name are Technas's. The card is drawn after your code answered: it costs nothing of your timeout.
+    Opened account by account: elsewhere it is not sent, and your journal says so."""
+
+    #: ``"tissu-vertical"`` (1080×1920, a WhatsApp status) or ``"tissu-carre"`` (1080×1080), directions
+    #: tissu, carte, edito, and ``-premium`` at the end for the richer dressing (``card_models()``).
+    model: str
+    #: ``"niveau"``, ``"serie"``, ``"progression"``, ``"examen"`` or ``"theme"``: the background and the title.
+    family: str
+    #: The name written on the card, as the person gave it: ``"Akossiwa Mawuénam KPODAR"``.
+    name: str
+    #: The big text: ``"B2"``, ``"30"``, ``"A2 → B1"``.
+    big: str
+    #: ``"Anglais"``.
+    language: str
+    #: One line under the big text, or ``None``.
+    detail: Optional[str] = None
+    #: Up to 3 pairs ``("Écoute", "78 %")``.
+    figures: Tuple[Tuple[str, str], ...] = ()
+    #: The date written on the card; ``None``: the day it is drawn.
+    on: Optional[date] = None
+    #: The sentence under the image, or ``None``.
+    caption: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.model not in card_models():
+            raise ReplyError(f"Unknown card model {self.model!r}: one of {', '.join(card_models())}.")
+        if self.family not in CARD_FAMILIES:
+            raise ReplyError(f"Unknown card family {self.family!r}: one of {', '.join(CARD_FAMILIES)}.")
+        _text(self.name, "The name on a card", MAX_CARD_NAME, empty="write the name the person confirmed.")
+        _text(self.big, "The big text of a card", MAX_CARD_BIG, empty="write the level, e.g. \"B2\".")
+        _text(self.language, "The language of a card", MAX_CARD_LANGUAGE, empty="write it, e.g. \"Anglais\".")
+        if self.detail is not None:
+            _text(self.detail, "The detail of a card", MAX_CARD_DETAIL, empty="leave it out.")
+        figures = tuple(tuple(pair) for pair in self.figures)
+        if len(figures) > MAX_CARD_FIGURES or any(len(pair) != 2 for pair in figures):
+            raise ReplyError(f"A card has {MAX_CARD_FIGURES} figures at most, each a pair (\"Écoute\", \"78 %\").")
+        for label, value in figures:
+            _text(label, "The label of a figure", MAX_CARD_LABEL, empty="write it, e.g. \"Écoute\".")
+            _text(value, "The value of a figure", MAX_CARD_VALUE, empty="write it, e.g. \"78 %\".")
+        object.__setattr__(self, "figures", figures)
+        if self.on is not None and not isinstance(self.on, date):
+            raise ReplyError(f"The date of a card is a datetime.date, not {_kind(self.on)}.")
+        if self.caption is not None:
+            _text(self.caption, "The caption of a card", MAX_CAPTION, empty="leave it out.")
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"type": "carte", "modele": self.model, "famille": self.family, "nom": self.name,
+                                "grand": self.big, "langue": self.language}
+        if self.detail is not None:
+            wire["detail"] = self.detail
+        if self.figures:
+            wire["chiffres"] = [list(pair) for pair in self.figures]
+        if self.on is not None:
+            wire["date"] = self.on.isoformat()
+        if self.caption is not None:
+            wire["legende"] = self.caption
+        return wire
+
+
 _A = {MediaKind.IMAGE: "an image", MediaKind.DOCUMENT: "a document", MediaKind.AUDIO: "an audio",
       MediaKind.VIDEO: "a video"}
 
@@ -1966,7 +2042,7 @@ def _quote_id(value: Any) -> Optional[str]:
     return value
 
 
-_Action = Union[_Text, Link, _Handoff, _Ask, Attachment]
+_Action = Union[_Text, Link, _Handoff, _Ask, Attachment, Card]
 
 
 class _TextCall(typing.Protocol):
@@ -1987,6 +2063,12 @@ class _DocumentCall(typing.Protocol):
 
 class _AudioCall(typing.Protocol):
     def __call__(self, url: str) -> "Reply": ...
+
+
+class _CardCall(typing.Protocol):
+    def __call__(self, model: str, *, family: str, name: str, big: str, language: str,
+                 detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
+                 caption: Optional[str] = None) -> "Reply": ...
 
 
 class _QuoteCall(typing.Protocol):
@@ -2028,9 +2110,9 @@ class Reply:
     def __post_init__(self) -> None:
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
-        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment)) for action in actions):
+        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card)) for action in actions):
             raise ReplyError("Build a reply with Reply.text(…), .link(…), .image(…), .document(…), .audio(…), "
-                             ".video(…), .choices(…) and .handoff(…).")
+                             ".video(…), .card(…), .choices(…) and .handoff(…).")
         if self.quoted is not None:
             object.__setattr__(self, "quoted", _quote_id(self.quoted))
         if self.tracked is not None:
@@ -2047,8 +2129,8 @@ class Reply:
         if sum(1 for action in actions if isinstance(action, Link)) > MAX_LINKS:
             raise ReplyError(f"A reply has {MAX_LINKS} links at most; this is the {MAX_LINKS + 1}rd. "
                              "Keep the two that matter, or write the address in a text.")
-        if sum(1 for action in actions if isinstance(action, Attachment)) > MAX_ATTACHMENTS:
-            raise ReplyError(f"A reply has {MAX_ATTACHMENTS} files at most (images, documents, audios and videos "
+        if sum(1 for action in actions if isinstance(action, (Attachment, Card))) > MAX_ATTACHMENTS:
+            raise ReplyError(f"A reply has {MAX_ATTACHMENTS} files at most (images, documents, audios, videos and cards "
                              f"together); this is the {MAX_ATTACHMENTS + 1}th. Send the others in the next reply, or "
                              "give their address in a text.")
 
@@ -2103,6 +2185,17 @@ class Reply:
         """Send a video, by its address (``https://``). ``caption``: the sentence under it."""
         return self._then(Attachment(MediaKind.VIDEO, url, caption))
 
+    def _add_card(self, model: str, *, family: str, name: str, big: str, language: str,
+                  detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
+                  caption: Optional[str] = None) -> "Reply":
+        """Send a share card Technas draws from your words: a level, a streak, a progress.
+
+        ``Reply.card("tissu-vertical", family="niveau", name="Akossiwa KPODAR", big="B2", language="Anglais",
+        figures=[("Écoute", "78 %")], caption="Ton niveau estimé")``. Counts as a file (3 at most in a reply).
+        The name is the one the person CONFIRMED: never guess it. Opened account by account.
+        """
+        return self._then(Card(model, family, name, big, language, detail, tuple(figures), on, caption))
+
     def _add_quote(self, message: Union["Message", Quoted, str]) -> "Reply":
         """Answer ONE message in particular: the first message of this reply is shown as an answer to it.
 
@@ -2121,6 +2214,7 @@ class Reply:
     document = _Starts[_DocumentCall](_add_document)
     audio = _Starts[_AudioCall](_add_audio)
     video = _Starts[_CaptionedCall](_add_video)
+    card = _Starts[_CardCall](_add_card)
     quote = _Starts[_QuoteCall](_add_quote)
 
     def track(self, key: Union[str, Enum]) -> "Reply":
@@ -2160,7 +2254,7 @@ class Reply:
     @property
     def texts(self) -> Tuple[str, ...]:
         """Every sentence the person reads, in order (texts, question, hand-off sentence)."""
-        return tuple(action.text for action in self.actions if not isinstance(action, (Link, Attachment)))
+        return tuple(action.text for action in self.actions if not isinstance(action, (Link, Attachment, Card)))
 
     @property
     def links(self) -> Tuple[Link, ...]:
@@ -2170,6 +2264,11 @@ class Reply:
     def attachments(self) -> Tuple[Attachment, ...]:
         """The files sent, in order: each has ``.kind``, ``.url``, ``.caption`` and ``.name``."""
         return tuple(action for action in self.actions if isinstance(action, Attachment))
+
+    @property
+    def cards(self) -> Tuple[Card, ...]:
+        """The cards Technas draws and sends, in order (``Reply.card``)."""
+        return tuple(action for action in self.actions if isinstance(action, Card))
 
     @property
     def offered(self) -> Tuple[Choice, ...]:
