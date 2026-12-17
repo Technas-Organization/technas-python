@@ -1408,7 +1408,8 @@ class Context:
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before")
+                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before",
+                 "_person", "_records")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1432,6 +1433,9 @@ class Context:
         # What Technas keeps of this person for this bot (None: no person, e.g. a web request).
         self._profile: Optional[Dict[str, Any]] = json.loads(json.dumps(person)) if isinstance(person, dict) else None
         self._profile_before = _profile_json(self._profile)
+        #: The person of this event (``None``: no person), and where ``ctx.records`` keeps (``None``: Technas).
+        self._person: Optional[str] = str(event["from"]) if event.get("from") else None
+        self._records: Any = None
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -1495,6 +1499,18 @@ class Context:
         if not value:
             raise MissingSecret(name, self.function or "<name>")
         return value
+
+    @property
+    def records(self) -> Any:
+        """The history this bot keeps of the person who writes (``technas.records``): ``add``, ``list``, ``get``,
+        ``keep``, ``delete``, ``clear``. Kept by Technas for a long time, unlike ``ctx.profile`` (4 KB) and
+        ``ctx.state`` (one day). Needs ``Bot(…, sdk=True)``, like ``ctx.technas``; in ``test_message`` it is in memory.
+        No person (a web request): ``BotError``."""
+        from .records import Records, _LiveRecords
+        if not self._person:
+            raise BotError("ctx.records is about one person: this event has none (a web request?).")
+        store = self._records if self._records is not None else _LiveRecords(self.technas.functions)
+        return Records(store, self.function, self._person)
 
     @property
     def technas(self) -> Any:
@@ -1774,9 +1790,21 @@ class Context:
         return f"Context(function={self.function!r}, version={self.version!r}, secrets=<{len(self._secrets)} hidden>)"
 
 
+def _with_records(context: "Context", sender: str, records: Any, now: Optional[float]) -> "Context":
+    """A test context where ``ctx.records`` keeps in memory, for this person, on the clock of the test."""
+    from .records import MemoryRecords
+    store = records if records is not None else MemoryRecords()
+    if isinstance(store, MemoryRecords):
+        store.clock = (lambda: float(now)) if now is not None else time.time
+    context._person, context._records = str(sender), store
+    return context
+
+
 def _profiled(result: Any, context: "Context") -> Any:
     """A test result with ``.profile``: the profile of the person after the handler."""
     object.__setattr__(result, "profile", dict(context.profile))
+    if isinstance(result, Turn):
+        object.__setattr__(result, "records", context._records)
     return result
 
 
@@ -2805,6 +2833,8 @@ class Turn:
     cancelled_all: bool = False
     #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
     profile: Dict[str, Any] = field(default_factory=dict)
+    #: The records of this test (``ctx.records``, in memory): give them to the next ``test_message(records=…)``.
+    records: Any = None
 
 
 @dataclass(frozen=True)
@@ -4979,7 +5009,7 @@ class Bot:
                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, id: Optional[str] = TEST_MESSAGE_ID,
                      reply_to: Union[Message, Quoted, str, None] = None,
                      location: Union[Location, Tuple[float, float], None] = None,
-                     channel: Union[Channel, str] = Channel.WHATSAPP) -> Turn:
+                     channel: Union[Channel, str] = Channel.WHATSAPP, records: Any = None) -> Turn:
         """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
@@ -4991,9 +5021,12 @@ class Bot:
         ``technas``: a stand-in for ``ctx.technas``, so that a test calls no real service. ``id``: the id
         of the message played, the one ``Reply.text("…").quote(message)`` quotes (read it back in
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
+        ``records``: where ``ctx.records`` keeps, in memory (``turn.records`` of the turn before, or a new
+        ``MemoryRecords()``); its clock follows ``now``.
         """
         return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
-                            self._local(state, secrets, now, technas, settings=settings, profile=profile))
+                            _with_records(self._local(state, secrets, now, technas, settings=settings, profile=profile),
+                                          sender, records, now))
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,

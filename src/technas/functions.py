@@ -1772,6 +1772,48 @@ class _Profiles:
                                 lambda raw: [str(x) for x in raw.get("deleted") or []]))
 
 
+class _RecordsApi:
+    """The history a bot keeps of ONE person (``ctx.records``), by phone number. Never a list of everyone.
+    Raw dicts here; ``ctx.records`` gives ``Record`` objects."""
+
+    def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
+        self._send = send
+
+    @staticmethod
+    def _p(name: str, number: str, suffix: str = "") -> str:
+        return _path(name, f"/records/{_profile_number(number)}{suffix}")
+
+    def add(self, name: str, number: str, body: Mapping[str, Any]) -> Dict[str, Any]:
+        return self._send(_Call("POST", self._p(name, number), lambda raw: dict(raw.get("record") or {}), body=dict(body)))
+
+    def list(self, name: str, number: str, *, type: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        from urllib.parse import urlencode
+        query = urlencode({k: v for k, v in (("type", type), ("limit", int(limit))) if v is not None})
+        return self._send(_Call("GET", self._p(name, number, f"?{query}"),
+                                lambda raw: [dict(x) for x in raw.get("records") or [] if isinstance(x, Mapping)]))
+
+    def get(self, name: str, number: str, id: str) -> Optional[Dict[str, Any]]:
+        if not re.fullmatch(r"[a-f0-9]{24}", str(id or "")):
+            return None
+        try:
+            return self._send(_Call("GET", self._p(name, number, f"/{id}"), lambda raw: dict(raw.get("record") or {})))
+        except FunctionsError as e:
+            if e.code == "not_found":
+                return None
+            raise
+
+    def keep(self, name: str, number: str, ttl: Optional[int] = None) -> int:
+        return self._send(_Call("PATCH", self._p(name, number), lambda raw: int(raw.get("changed") or 0), body={"ttl": ttl}))
+
+    def delete(self, name: str, number: str, id: str) -> bool:
+        if not re.fullmatch(r"[a-f0-9]{24}", str(id or "")):
+            return False
+        return self._send(_Call("DELETE", self._p(name, number, f"/{id}"), lambda raw: bool(raw.get("deleted"))))
+
+    def clear(self, name: str, number: str) -> int:
+        return self._send(_Call("DELETE", self._p(name, number), lambda raw: int(raw.get("deleted") or 0)))
+
+
 class Functions:
     """Your hosted functions. Created by ``Technas().functions``, or on its own with the same options."""
 
@@ -1788,6 +1830,7 @@ class Functions:
         self.secrets = _Secrets(self._send)
         self.settings = _Settings(self._send)
         self.profiles = _Profiles(self._send)
+        self.records = _RecordsApi(self._send)
 
     def __repr__(self) -> str:
         return f"Functions(base_url={self._base_url!r})"
