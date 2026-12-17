@@ -549,6 +549,10 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
                 lines.extend(says(style, BOT, action.get("texte") or ""))
             elif what == "media":
                 lines.extend(_file(style, action, under))
+            elif what == "carte":     # drawn by Technas once the code answered: here, what it will say
+                lines.extend(says(style, BOT, action.get("legende") or "")
+                             + [under + style.dim(f"card {action.get('modele')} · {action.get('famille')} · "
+                                                  f"{action.get('grand')} · {action.get('nom')}")])
             elif what == "lien":
                 links([action])
             elif what == "choix":
