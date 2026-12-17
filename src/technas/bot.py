@@ -76,6 +76,7 @@ import sys
 import time
 import types
 import typing
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone as _utc_holder, tzinfo
 from enum import Enum
@@ -1979,9 +1980,18 @@ CARD_STYLES = ("blanc", "noir", "bleu-nuit", "sable", "gris-perle", "ligne",
                "sahel", "lagune", "or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore")
 CARD_PREMIUM_STYLES = CARD_STYLES[-8:]
 CARD_FORMATS = ("vertical", "carre")
-CARD_FAMILIES = ("niveau", "serie", "progression", "examen", "theme")
+#: ``"resultat"`` (0.22.0): a result (a quiz, a session) with its own ``overline``, ``footer`` and ``note``.
+CARD_FAMILIES = ("niveau", "serie", "progression", "examen", "theme", "resultat")
 MAX_CARD_NAME, MAX_CARD_BIG, MAX_CARD_LANGUAGE, MAX_CARD_DETAIL = 120, 24, 30, 60
 MAX_CARD_FIGURES, MAX_CARD_LABEL, MAX_CARD_VALUE = 3, 20, 12
+MAX_CARD_OVERLINE, MAX_CARD_FOOTER, MAX_CARD_NOTE = 30, 40, 60
+#: Never on a card, whatever the case or the accents: a card is an estimate, not a certificate.
+CARD_FORBIDDEN_WORDS = ("certifi", "diplome", "toeic")
+
+
+def _forbidden_word(text: str) -> Optional[str]:
+    flat = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+    return next((w for w in CARD_FORBIDDEN_WORDS if w in flat), None)
 
 
 def card_models() -> Tuple[str, ...]:
@@ -1999,7 +2009,7 @@ class Card:
     #: ``"kente-vertical"`` (1080×1920, a WhatsApp status) or ``"kente-carre"`` (1080×1080): a style of
     #: ``CARD_STYLES``, then the format (``card_models()``).
     model: str
-    #: ``"niveau"``, ``"serie"``, ``"progression"``, ``"examen"`` or ``"theme"``: the background and the title.
+    #: ``"niveau"``, ``"serie"``, ``"progression"``, ``"examen"``, ``"theme"`` or ``"resultat"``: the title.
     family: str
     #: The name written on the card, as the person gave it: ``"Akossiwa Mawuénam KPODAR"``.
     name: str
@@ -2015,6 +2025,14 @@ class Card:
     on: Optional[date] = None
     #: The sentence under the image, or ``None``.
     caption: Optional[str] = None
+    #: ``"resultat"`` only: the title above the big text (``"SÉANCE DU JOUR"``), 30 characters; ``None``: « RÉSULTAT ».
+    overline: Optional[str] = None
+    #: ``"resultat"`` only: the foot of the card. ``None``: « niveau estimé »; ``""``: the date alone; else this
+    #: text, 40 characters.
+    footer: Optional[str] = None
+    #: ``"resultat"`` only: one short line (``"Questions de niveau A2 à B1"``), 60 characters. Never dropped: when
+    #: room runs short, the language joins it (« Anglais · questions de niveau A2 à B1 »).
+    note: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.model not in card_models():
@@ -2038,6 +2056,27 @@ class Card:
             raise ReplyError(f"The date of a card is a datetime.date, not {_kind(self.on)}.")
         if self.caption is not None:
             _text(self.caption, "The caption of a card", MAX_CAPTION, empty="leave it out.")
+        given = [f for f in ("overline", "footer", "note") if getattr(self, f) is not None]
+        if given and self.family != "resultat":
+            raise ReplyError(f"{', '.join(given)}: for a family=\"resultat\" card only. A {self.family!r} card keeps "
+                             "its title and « niveau estimé »: leave them out.")
+        if self.overline is not None:
+            _text(self.overline, "The overline of a card", MAX_CARD_OVERLINE,
+                  empty="leave it out (the card says « RÉSULTAT »).")
+        if self.footer is not None:
+            if not isinstance(self.footer, str):
+                raise ReplyError(f"The footer of a card is a str, not {_kind(self.footer)}.")
+            if len(self.footer) > MAX_CARD_FOOTER:
+                raise ReplyError(f"The footer of a card has {len(self.footer):,} characters, {MAX_CARD_FOOTER} at "
+                                 "most: shorten it.")
+        if self.note is not None:
+            _text(self.note, "The note of a card", MAX_CARD_NOTE, empty="leave it out.")
+        for text in (self.name, self.big, self.language, self.detail, self.caption, self.overline, self.footer,
+                     self.note, *(t for pair in figures for t in pair)):
+            word = _forbidden_word(text) if text else None
+            if word:
+                raise ReplyError(f"A card never says « certifié », « diplôme » or « TOEIC » (found {text!r}): it is "
+                                 "an estimate. Write « niveau estimé », or « résultat ».")
 
     def to_wire(self) -> Dict[str, Any]:
         wire: Dict[str, Any] = {"type": "carte", "modele": self.model, "famille": self.family, "nom": self.name,
@@ -2050,6 +2089,12 @@ class Card:
             wire["date"] = self.on.isoformat()
         if self.caption is not None:
             wire["legende"] = self.caption
+        if self.overline is not None:
+            wire["surtitre"] = self.overline
+        if self.footer is not None:
+            wire["mention"] = self.footer
+        if self.note is not None:
+            wire["note"] = self.note
         return wire
 
 
@@ -2098,7 +2143,8 @@ class _AudioCall(typing.Protocol):
 class _CardCall(typing.Protocol):
     def __call__(self, model: str, *, family: str, name: str, big: str, language: str,
                  detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
-                 caption: Optional[str] = None) -> "Reply": ...
+                 caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
+                 note: Optional[str] = None) -> "Reply": ...
 
 
 class _QuoteCall(typing.Protocol):
@@ -2217,14 +2263,21 @@ class Reply:
 
     def _add_card(self, model: str, *, family: str, name: str, big: str, language: str,
                   detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
-                  caption: Optional[str] = None) -> "Reply":
+                  caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
+                  note: Optional[str] = None) -> "Reply":
         """Send a share card Technas draws from your words: a level, a streak, a progress.
 
         ``Reply.card("kente-vertical", family="niveau", name="Akossiwa KPODAR", big="B2", language="Anglais",
         figures=[("Écoute", "78 %")], caption="Ton niveau estimé")``. Counts as a file (3 at most in a reply).
         The name is the one the person CONFIRMED: never guess it. Opened account by account.
+
+        ``family="resultat"`` (a quiz, a session) also takes ``overline="SÉANCE DU JOUR"`` (30 characters),
+        ``footer`` (``None``: « niveau estimé »; ``""``: the date alone; else 40 characters) and
+        ``note="Questions de niveau A2 à B1"`` (60 characters); any other family refuses them. No text of a card
+        says « certifié », « diplôme » or « TOEIC ».
         """
-        return self._then(Card(model, family, name, big, language, detail, tuple(figures), on, caption))
+        return self._then(Card(model, family, name, big, language, detail, tuple(figures), on, caption, overline,
+                               footer, note))
 
     def _add_quote(self, message: Union["Message", Quoted, str]) -> "Reply":
         """Answer ONE message in particular: the first message of this reply is shown as an answer to it.
