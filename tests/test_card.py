@@ -68,10 +68,10 @@ def test_a_bot_returns_a_card():
     turn = bot.test_message("carte")
     assert turn.reply.cards[0].model == "kente-royal-vertical"
     assert turn.wire["actions"][1]["type"] == "carte"
-    assert technas.__version__ == "0.21.0"
+    assert technas.__version__ == "0.22.0"
 
 
-# 0.21.0: family="resultat", with its own overline, footer and note; never « certifié », « diplôme », « TOEIC ».
+# 0.22.0: family="resultat", with its own overline, footer and note; never « certifié », « diplôme », « TOEIC ».
 RESULT = dict(family="resultat", name="Akossiwa KPODAR", big="5/6", language="Anglais",
               detail="Quiz de grammaire du jour")
 

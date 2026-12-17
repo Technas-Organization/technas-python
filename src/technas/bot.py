@@ -1980,7 +1980,7 @@ CARD_STYLES = ("blanc", "noir", "bleu-nuit", "sable", "gris-perle", "ligne",
                "sahel", "lagune", "or", "argent", "holo", "neon", "medaille", "trophee", "kente-royal", "aurore")
 CARD_PREMIUM_STYLES = CARD_STYLES[-8:]
 CARD_FORMATS = ("vertical", "carre")
-#: ``"resultat"`` (0.21.0): a result (a quiz, a session) with its own ``overline``, ``footer`` and ``note``.
+#: ``"resultat"`` (0.22.0): a result (a quiz, a session) with its own ``overline``, ``footer`` and ``note``.
 CARD_FAMILIES = ("niveau", "serie", "progression", "examen", "theme", "resultat")
 MAX_CARD_NAME, MAX_CARD_BIG, MAX_CARD_LANGUAGE, MAX_CARD_DETAIL = 120, 24, 30, 60
 MAX_CARD_FIGURES, MAX_CARD_LABEL, MAX_CARD_VALUE = 3, 20, 12

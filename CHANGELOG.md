@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.21.0 (non publiée)
+## 0.22.0
 
 - Cartes à partager : la famille `resultat` (un quiz, une séance). Elle seule prend `overline` (30 signes, à la
   place de « RÉSULTAT »), `footer` (`None` : « niveau estimé » ; `""` : la date seule ; sinon 40 signes) et `note`
@@ -8,6 +8,10 @@
 - Aucun texte d'une carte, légende comprise, ne dit « certifié », « diplôme » ni « TOEIC » (sans casse ni accents).
 - Sur le fil, l'action `carte` porte `surtitre`, `mention` et `note`.
 
-## 0.20.0 (non publiée)
+## 0.21.0
 
-Réservée aux PR #4 et #5 (`Say.silence()`, `Say(…).without_voice_line()`), d'une autre session.
+- L'appel sans modèle de voix : `Say.silence()`, `Say.silence(wait=…)` (1 à 900 s, sans ligne) et `Say(…).without_voice_line()`.
+
+## 0.20.0
+
+- `ctx.db` : les documents d'un bot, tenus par Technas.
