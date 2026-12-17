@@ -85,6 +85,7 @@ from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapp
 
 if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is used
     from .db import Database, MemoryDatabase
+    from .files import Files, MemoryFiles
 
 __all__ = [
     "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
@@ -1517,7 +1518,7 @@ class Context:
 
     __slots__ = ("_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before", "_db", "_proofs")
+                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1559,6 +1560,7 @@ class Context:
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
         #: The database of the bot (``ctx.db``), opened on first use.
         self._db: Any = None
+        self._files: Any = None
         given_proofs = event.get("proofs")
         #: Public pages of cards (``ctx.preuves``): only when Technas offers them in this event.
         self._proofs: Optional[Proofs] = Proofs(given_proofs) if isinstance(given_proofs, Mapping) else None
@@ -1579,9 +1581,10 @@ class Context:
               reply_window_until: Optional[float] = None,
               settings: Optional[Mapping[str, Any]] = None,
               profile: Optional[Mapping[str, Any]] = None, db: Any = None,
-              proofs: Union[bool, Iterable[str]] = False) -> "Context":
+              proofs: Union[bool, Iterable[str]] = False, files: Any = None) -> "Context":
         """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
         (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``).
+        ``files``: what ``ctx.media`` gives (default: a new ``MemoryFiles``).
         ``proofs``: ``True`` (or the tokens of the person's pages) offers ``ctx.preuves``, on example.com;
         ``False``: no ``ctx.preuves``, as where Technas does not offer it."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
@@ -1602,6 +1605,10 @@ class Context:
             from .db import MemoryDatabase
             db = MemoryDatabase()
         context._db = db
+        if files is None:
+            from .files import MemoryFiles
+            files = MemoryFiles()
+        context._files = files
         return context
 
     @property
@@ -1837,6 +1844,18 @@ class Context:
             from .db import _from_context
             self._db = _from_context(getattr(self._raw, "documents", None))
         return self._db
+
+    @property
+    def media(self) -> "Files":
+        """The files the bot makes, kept by Technas: ``link = ctx.media.put(audio.audio,
+        content_type=FileType.MP3, ttl_days=3)``, then ``Reply.audio(link)`` (see ``technas.files``). For a file
+        the bot built itself (a synthesized audio, a drawn image): a bot sends a file by an https address only.
+        5 MB at most, MP3, OGG, PNG or JPEG, 1 to 7 days, charged in AI credits (``link.credits_charged``).
+        Synchronous: no ``await``. In your tests: ``bot.test_files``."""
+        if self._files is None:
+            from .files import _from_context
+            self._files = _from_context(getattr(self._raw, "fichiers", None))
+        return self._files
 
     @property
     def profile(self) -> Dict[str, Any]:
@@ -5464,7 +5483,7 @@ class Bot:
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=self._timezone,
                                 sdk=self._sdk, technas=technas,
                                 settings=_setting_values(self._settings, settings, strict=True), profile=profile,
-                                db=self.test_db._for("22890000000"))
+                                db=self.test_db._for("22890000000"), files=self.test_files)
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
@@ -5478,7 +5497,17 @@ class Bot:
                              timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
                              reply_window_until=moment + _WINDOW_SECONDS if window else None,
                              settings=_setting_values(self._settings, settings, strict=True), profile=profile,
-                             db=self.test_db._for(str(person)))
+                             db=self.test_db._for(str(person)), files=self.test_files)
+
+    @property
+    def test_files(self) -> "MemoryFiles":
+        """What the turns you play here keep with ``ctx.media.put`` (in memory): ``bot.test_files.stored`` lists
+        the links, ``bot.test_files.data_of(link)`` gives the bytes, ``bot.test_files.clear()`` empties it."""
+        found = self.__dict__.get("_test_files")
+        if found is None:
+            from .files import MemoryFiles
+            found = self.__dict__["_test_files"] = MemoryFiles()
+        return found
 
     @property
     def test_db(self) -> "MemoryDatabase":

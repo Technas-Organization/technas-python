@@ -64,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.23.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.24.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1089,6 +1089,43 @@ def repondre(message: Message, ctx: Context) -> Reply:
 Essai sans réseau : tous les `bot.test_…` partagent `bot.test_db`, une base en mémoire aux mêmes règles
 (`bot.test_db.collection("seances").count()`, `bot.test_db.clear()`, `bot.test_db.now` avance son horloge). Un bot
 déployé avant 0.20.0 se redéploie pour se servir de `ctx.db`.
+
+### Un fichier que le bot fabrique : `ctx.media.put`
+
+Un bot n'envoie un fichier que par une adresse `https://`, et un audio synthétisé n'est que des octets.
+`ctx.media.put` garde le fichier quelques jours et rend son lien :
+
+```python
+from technas import Speech
+from technas.bot import Bot, Context, Message, Reply
+from technas.files import FileType
+
+bot = Bot("ecoute")
+
+@bot.on_message
+def repondre(message: Message, ctx: Context) -> Reply:
+    audio = Speech().synthesize("Écoute bien : le passé composé.")
+    lien = ctx.media.put(audio.audio, content_type=FileType.MP3, ttl_days=3)
+    ctx.log("gardé", lien.size, "octets pour", lien.credits_charged, "crédits")    # jamais le lien lui-même
+    return Reply.audio(lien)
+
+handle = bot.handle
+```
+
+- Le lien **est** l'adresse (un `str`) : il se donne à `Reply.audio(…)`, `Reply.image(…)`, `Say(…).audio(…)`.
+  Il dit aussi `lien.expires_at`, `lien.size`, `lien.content_type` et `lien.credits_charged`.
+- **Borné** : 5 Mo par fichier ; `FileType.MP3`, `OGG`, `PNG` ou `JPEG`, vérifié sur le contenu lui-même ;
+  1 à 7 jours (3 par défaut), après quoi le fichier et son lien disparaissent ; un quota de fichiers par bot et
+  par jour.
+- **Payé** en crédits d'IA du compte, comme `llm` et la voix. Sans crédits : `NoCreditsForFile`, et rien n'est
+  gardé.
+- Erreurs : `FileTooLarge`, `UnsupportedFileType`, `FileQuotaExceeded`, `NoCreditsForFile`, `FilesUnavailable`,
+  `FilesNotAvailable`. Chaque appel est synchrone : pas de `await`.
+- Le lien ouvre le fichier sans clé : ne l'écrivez jamais dans un journal.
+
+Dans vos essais rien ne sort de la machine : `bot.test_files.stored` liste ce que les tours ont gardé, et
+`bot.test_files.data_of(lien)` rend les octets. Un bot déployé avant 0.24.0 se redéploie pour se servir de
+`ctx.media`.
 
 ### Garder la personne en ligne
 
