@@ -161,6 +161,8 @@ MIN_GREETING, MAX_GREETING = 3, 400
 MAX_CALL_MESSAGES = 3
 #: Audio files one ``Say`` plays as they are (``Say.play``).
 MAX_PLAYS = 3
+#: ``Say.silence(wait=…)``: the longest wait, in seconds, for an answer written in WhatsApp during a call.
+MAX_WAIT = 900
 #: Seconds of one played file: Technas cuts it there.
 MAX_PLAY_SECONDS = 180
 #: Bytes of one played file: a bigger one is not played (the call goes on).
@@ -2448,6 +2450,8 @@ class Say:
     silent: bool = False
     #: True after ``.without_voice_line()`` in ``@bot.on_call_start``: the whole call runs without the voice model.
     no_voice_line: bool = False
+    #: ``Say.silence(wait=…)``: seconds the call waits for a written answer before the usual silence rule.
+    wait: Optional[int] = None
 
     def __post_init__(self) -> None:
         plays = tuple(self.plays)
@@ -2457,6 +2461,10 @@ class Say:
         if len(plays) > MAX_PLAYS:
             raise ReplyError(f"A Say plays {MAX_PLAYS} files at most; this is the {len(plays)}th. Join them into one "
                              "file, or play the next ones in the next turn.")
+        if self.wait is not None and (not self.silent or isinstance(self.wait, bool) or not isinstance(self.wait, int)
+                                      or not 1 <= self.wait <= MAX_WAIT):
+            raise ReplyError(f"Say.silence(wait=…) waits a whole number of seconds, from 1 to {MAX_WAIT}, "
+                             "e.g. Say.silence(wait=600).")
         if self.silent:
             if self.sentence or plays or self.end is not None:
                 raise ReplyError("Say.silence() says nothing: no sentence, no file and no .hangup() with it. To say "
@@ -2488,7 +2496,8 @@ class Say:
 
     def _send(self, message: Any) -> "Say":
         self._open("the messages (.text(…), .link(…), .image(…)…)")
-        return Say(self.sentence, None, self.messages + (message,), self.plays, self.silent, self.no_voice_line)
+        return Say(self.sentence, None, self.messages + (message,), self.plays, self.silent, self.no_voice_line,
+                   self.wait)
 
     @_ClassOrInstance
     def play(self_or_cls: Any, url: str, after: Optional[str] = None) -> "Say":
@@ -2536,7 +2545,7 @@ class Say:
         return self._send(Attachment(MediaKind.VIDEO, url, caption))
 
     @classmethod
-    def silence(cls) -> "Say":
+    def silence(cls, wait: Optional[int] = None) -> "Say":
         """Say nothing this turn: the caller is answering aloud, and the voice lets them speak.
 
             @bot.on_call_speech
@@ -2546,8 +2555,16 @@ class Say:
 
         Nothing is said and no AI is spent for this turn. ``.text(…)`` and the other WhatsApp messages may
         follow it; ``.hangup()`` may not (say goodbye with a sentence).
+
+        ``wait`` (seconds, 1 to ``MAX_WAIT``): in a call ``.without_voice_line()``, the call does not hang up for
+        silence before then, because the caller is WRITING the answer in WhatsApp (an essay, a dictation):
+
+            return Say.silence(wait=600).text("Écris ta réponse ici, puis envoie-la.")
+
+        Each message the caller sends restarts the usual silence rule; the next turn you return ends the wait.
+        With the voice line, ``wait`` changes nothing.
         """
-        return Say("", None, (), (), True)
+        return Say("", None, (), (), True, False, wait)
 
     def without_voice_line(self) -> "Say":
         """In ``@bot.on_call_start`` only: run this whole call WITHOUT the voice model (no realtime line).
@@ -2627,6 +2644,8 @@ class Say:
             wire["silence"] = True
         if self.no_voice_line:
             wire["sans_ligne"] = True
+        if self.wait is not None:
+            wire["attente_s"] = self.wait
         if self.end is not None:
             wire["fin"] = _ENDS[self.end]
         if self.messages:

@@ -64,3 +64,20 @@ def test_silence_au_decroche_est_refuse():
     bot.on_call_speech(lambda turn, ctx: Say("Oui."))
     with pytest.raises(ReplyError, match="greeting"):
         bot.test_call_start()
+
+
+def test_silence_avec_attente_porte_attente_s_et_la_garde_avec_un_message():
+    s = Say.silence(wait=600).text("Écris ta réponse ici.")
+    assert s.wait == 600 and s.to_wire()["attente_s"] == 600 and s.to_wire()["silence"] is True
+    assert "attente_s" not in Say.silence().to_wire()
+
+
+@pytest.mark.parametrize("attente", [0, 901, True, 12.5, "600"])
+def test_l_attente_est_un_entier_borne(attente):
+    with pytest.raises(ReplyError):
+        Say.silence(wait=attente)
+
+
+def test_l_attente_n_existe_que_sur_un_silence():
+    with pytest.raises(ReplyError):
+        Say("Oui.", wait=600)
