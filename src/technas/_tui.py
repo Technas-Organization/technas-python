@@ -22,7 +22,7 @@ Everything is written by hand on the standard library: ANSI sequences, and the k
 #   a hand-off      handed over to a person of your team      (yellow) then, for run and invoke, dim:
 #                   handed to your team · in production the bot then stays silent for this person for 2 hours, or
 #                   until: technas handback +22890000000        and, yellow, when the bot declares no team:
-#                   no team declared: nobody is told
+#                   no team declared: the account owner is told by e-mail
 #   choices         [ Title ]  [ Title ]                under the question; the one picked: [▸Title ]
 #   memory          memory · step=…, order=42           or: memory · forgotten
 #   a step          ✓ Label · detail · 212 ms           out of a terminal: written only when the command worked

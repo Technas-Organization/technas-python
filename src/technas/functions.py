@@ -394,7 +394,8 @@ class Handoffs(Sequence[Handoff]):
     people: Tuple[Handoff, ...] = ()
     #: Seconds the bot stays silent for a person after a hand-off, unless your team gives them back sooner.
     pause: int = 0
-    #: True when the account declares the address of a team (``Bot(…, team=Team(email="…"))``). False: nobody is told.
+    #: True when someone is told at a hand-off: the address of a team (``Bot(…, team=Team(email="…"))``), or else
+    #: the owner of the account. False: nobody can be told, and the bot does not hand over (it does not go silent).
     team: bool = False
 
     def __len__(self) -> int:
@@ -601,10 +602,17 @@ def _manifest_defects(manifest: Any) -> List[str]:
     if "equipe" in manifest:
         team = manifest["equipe"]
         email = team.get("email") if isinstance(team, dict) else None
-        if (not isinstance(team, dict) or set(team) != {"email"} or not isinstance(email, str)
-                or len(email) > MAX_TEAM_EMAIL or not _EMAIL_RE.fullmatch(email)):
-            defects.append(f"`equipe` is {{\"email\": \"team@example.com\"}}: the one address told at each hand-off, "
-                           f"{MAX_TEAM_EMAIL} characters at most (Bot(…, team=Team(email=\"…\")))")
+        number = team.get("whatsapp") if isinstance(team, dict) else None
+        if (not isinstance(team, dict) or not team or not set(team) <= {"email", "whatsapp", "avis"}
+                or ("email" not in team and "whatsapp" not in team)
+                or ("email" in team and (not isinstance(email, str) or len(email) > MAX_TEAM_EMAIL
+                                         or not _EMAIL_RE.fullmatch(email)))
+                or ("whatsapp" in team and (not isinstance(number, str) or not re.fullmatch(r"[0-9]{8,15}", number)))
+                or ("avis" in team and team["avis"] not in ("les_deux", "le_premier"))):
+            defects.append(f"`equipe` is {{\"email\"?: \"team@example.com\", \"whatsapp\"?: \"22890000000\", "
+                           f"\"avis\"?: \"les_deux\" | \"le_premier\"}}, with an e-mail or a number at least: one "
+                           f"address of {MAX_TEAM_EMAIL} characters at most, a number of 8 to 15 digits without + "
+                           f"(Bot(…, team=Team(email=\"…\", whatsapp=\"…\")))")
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
                                                 or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", manifest["fuseau"])):
         defects.append("`fuseau` is an IANA time zone, e.g. \"Africa/Lome\" or \"Europe/Paris\"")
@@ -1921,8 +1929,8 @@ class Functions:
         the bot stays silent for that person for ``handoffs().pause`` seconds, or until ``hand_back``.
         Each ``Handoff`` says who (``number``), when (``at``), what handed over (``by``, a ``HandoffBy``),
         what the person wrote (``said``, then ``since``), and whether the bot is still silent
-        (``waiting``, ``silent_for``). ``handoffs().team`` is False when no address is declared: nobody
-        is told (``Bot(…, team=Team(email="…"))``).
+        (``waiting``, ``silent_for``). ``handoffs().team`` is True when someone is told: the address of
+        ``Bot(…, team=Team(email="…"))``, or else the owner of the account. False: nobody can be told.
         """
         return self._handoffs()[0]
 

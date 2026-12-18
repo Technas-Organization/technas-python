@@ -507,7 +507,10 @@ def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> No
 #: How long the bot then stays silent, said by run and invoke, which do not ask Technas. Everywhere else the
 #: length comes from the API (`pause_s`).
 HANDOFF_PAUSE = "2 hours"
-NO_TEAM = "no team declared: nobody is told"
+NO_TEAM = "no team declared: the account owner is told by e-mail"
+#: The row team of check and deploy for a bot without team.
+TEAM_NONE = ("none declared: the account owner is told by e-mail at each hand-off; "
+             "declare Team(email=…) for the box your team reads")
 
 
 def _after_handoff(style: _tui.Style, event: Mapping[str, Any], team: Optional[bool]) -> List[str]:
@@ -1100,8 +1103,15 @@ def _team_row(style: _tui.Style, manifest: Mapping[str, Any]) -> Tuple[str, str]
     """The row of check and deploy that says who is told at a hand-off."""
     team = manifest.get("equipe")
     email = team.get("email") if isinstance(team, Mapping) else None
-    return ("team", f"{email} (told by e-mail at each hand-off)" if email
-            else style.yellow("none: nobody is told when the bot hands over"))
+    number = team.get("whatsapp") if isinstance(team, Mapping) else None
+    if not email and not number:
+        return ("team", style.yellow(TEAM_NONE))
+    if not number:
+        return ("team", f"{email} (told by e-mail at each hand-off)")
+    told = f"+{number} (WhatsApp when its 24 h window is open)"
+    if not email:
+        return ("team", told)
+    return ("team", f"{email} · {told}, {'first' if team.get('avis') == 'le_premier' else 'both'}")
 
 
 def _by_ai(manifest: Mapping[str, Any]) -> bool:
@@ -1540,7 +1550,8 @@ def _handoffs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     found, raw = functions._handoffs()
     lines = [_handoff_block(style, handoff) for handoff in found] or ["No one is with your team."]
     if not found.team:
-        lines.append(style.yellow("No team address on this account: nobody is told. Add team=Team(email=\"…\") to your bot."))
+        lines.append(style.yellow("Nobody can be told on this account, so the bot does not hand over. "
+                                  "Add team=Team(email=\"…\") to your bot."))
     if found.waiting:
         lines.append(style.dim(f"Hand a conversation back: technas handback +{found.waiting[0].number}"))
     out.say("\n".join(lines), raw)

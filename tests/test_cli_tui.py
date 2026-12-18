@@ -213,7 +213,7 @@ def test_deploy_shows_its_steps_a_table_and_ends_with_a_sentence_that_changes(tm
     assert " KB · " in lines[3] and lines[3].endswith(" ms") and lines[4] == "✓ Put in service · v3"
     assert lines[5:7] == ["", f"✓ Deployed {NAME} · v3 · python"]
     assert lines[7:10] == ["  events    whatsapp.message, connector.tool", "  tools     etat_commande", "  timeout   3 s"]
-    assert lines[10] == "  team      none: nobody is told when the bot hands over"
+    assert lines[10] == "  team      none declared: the account owner is told by e-mail at each hand-off; declare Team(email=…) for the box your team reads"
     assert lines[11:] == [f'Try it: technas invoke {NAME} --message "42"', "Shipped. The bot says thanks, in under three seconds."]
     monkeypatch.setenv("TECHNAS_PLAIN", "1")
     code, out, _, _ = _run(["deploy", str(root)])

@@ -135,7 +135,10 @@ bot = Bot(
     # calls=Calls.AI,
     # team: who is told when the bot hands a conversation over: an e-mail with the person's number and
     # what they wrote. Write the address your team reads here (one address: a shared mailbox reaches
-    # several people). Without team, nobody is told.
+    # several people). Without team, the owner of the account is told, at the address they sign in
+    # to the Technas Console with: keep this line for the mailbox your team reads. Add
+    # whatsapp="+228…" to tell the team on WhatsApp too (when its 24 h window is open), and
+    # notify=Notify.FIRST (import Notify) for WhatsApp first, else the e-mail.
     team=Team(email="equipe@example.com"),
 )
 
@@ -1485,8 +1488,10 @@ export const bot = new Bot("__NAME__", {
   fallback: "Un conseiller vous répond dans un instant.",
 
   // team: who is told when the bot hands a conversation over: an e-mail with the person's number and
-  // what they wrote. Put the address of your team here. Without this line nobody is told, and
-  // `technas check` says so. See who is with your team:   technas handoffs
+  // what they wrote. Put the address your team reads here. Without this line the owner of the
+  // account is told instead, and `technas check` says so. See who is with your team:   technas handoffs
+  // Add whatsapp: "+228…" to tell the team on WhatsApp too (when its 24 h window is open), and
+  // notify: Notify.First (import Notify) for WhatsApp first, else the e-mail.
   team: new Team({ email: "equipe@example.com" }),
 
   // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (8 at most): import Calls, and remove bot.onCallSpeech

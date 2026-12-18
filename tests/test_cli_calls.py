@@ -233,7 +233,7 @@ def test_run_draws_the_four_steps_into_the_ai(tmp_path):
         "Test › Vous livrez sur Mars ?", "AI › does not know (unknown)", "Bot › Un conseiller vous écrit (unknown).",
         "      handed over to a person of your team",
         "      handed to your team · in production the bot then stays silent for this person for 2 hours, or until: technas handback +22890000000",
-        "      no team declared: nobody is told", "ok · local"]
+        "      no team declared: the account owner is told by e-mail", "ok · local"]
     assert _shown(root, "--unknown", "x", "--reason", "off") == [
         "Test › x", "AI › does not know (off)", "      the Technas handover is sent", "ok · local"]
     # An answer of the AI that leaves untouched, from the complete model.
@@ -607,7 +607,7 @@ def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     data = json.loads(_run(["guide", "--json"])[1])
     assert data["version"] == technas.__version__ == "0.25.1"
     names = [c["name"] for c in data["classes"]]
-    assert names[15:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
+    assert names[16:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn",
                           "Callback", "CallbackResult", "CallbackTurn", "Setting", "Settings"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
