@@ -64,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.27.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.28.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1699,6 +1699,28 @@ except LimitReached as e:
 - `e.value`, `e.period` (`Period.MINUTE`, `DAY`, `MONTH`…), `e.retry_after` (secondes ou `None`).
 - `LimitReached` est aussi l'erreur de son produit (`TechnasPayError`, `WhatsAppError`,
   `FunctionsError`, `AIError`) : le code qui les attrape déjà continue de marcher.
+
+### Vos propres limites par personne : `PerUser`
+
+Pour facturer vos clients au message, posez une limite à chaque personne qui écrit à votre bot hébergé. Au-delà,
+le message va à `@bot.on_limit` (un `PersonLimitReached` : `value`, `period`, `count`, `resets_at`, `first`,
+`message`), qui peut répondre par un bouton d'achat ; `ctx.limits.grant(personne, messages=100)` la lève pour une
+personne, `ctx.limits.usage(Period.DAY)` lit ce qui est consommé et ce qui reste (un `Usage`).
+
+```python
+from technas.bot import Bot, Choice, PerUser, Period, Reply
+
+bot = Bot("coach")
+bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
+
+@bot.on_limit
+def a_la_limite(hit, ctx):
+    if hit.first:
+        return Reply.choices(f"Tu as utilisé tes {hit.value} messages.", Choice("pack", "Acheter 50 messages"))
+```
+
+Chaque limite est aussi un réglage (`messages_per_day`, `messages_per_month`) : `technas settings set` la change
+sans redéployer. Un refus s'écrit `limit.reached` dans `technas logs`.
 
 ## Tests
 

@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.27.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.28.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1673,6 +1673,28 @@ except LimitReached as e:
 - `e.value`, `e.period` (`Period.MINUTE`, `DAY`, `MONTH`…), `e.retry_after` (seconds or `None`).
 - `LimitReached` is also the error of its product (`TechnasPayError`, `WhatsAppError`,
   `FunctionsError`, `AIError`): code that already catches those keeps working.
+
+### Your own limits per person: `PerUser`
+
+To bill your clients by the message, put a limit on each person who writes to your hosted bot. Past it,
+the message goes to `@bot.on_limit` (a `PersonLimitReached`: `value`, `period`, `count`, `resets_at`,
+`first`, `message`), which can answer with a button to buy more; `ctx.limits.grant(person, messages=100)`
+lifts it for one person, `ctx.limits.usage(Period.DAY)` reads what is used and left (a `Usage`).
+
+```python
+from technas.bot import Bot, Choice, PerUser, Period, Reply
+
+bot = Bot("coach")
+bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
+
+@bot.on_limit
+def at_the_limit(hit, ctx):
+    if hit.first:
+        return Reply.choices(f"You used your {hit.value} messages.", Choice("pack", "Buy 50 messages"))
+```
+
+Each limit is also a setting (`messages_per_day`, `messages_per_month`): `technas settings set` changes it
+without deploying. A refusal is written `limit.reached` in `technas logs`.
 
 ## Tests
 

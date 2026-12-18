@@ -62,7 +62,7 @@ __all__ = [
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
-    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "STATUSES", "WEB_EVENT",
+    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -98,7 +98,10 @@ CALLBACK_EVENT = "task.callback"
 STATUS_EVENT = "whatsapp.status"
 #: The statuses Meta sends. ``read`` never comes when the person turned read receipts off: never wait for it.
 STATUSES = ("sent", "delivered", "read", "failed")
-EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT)
+#: A person went past a limit of ``bot.limits(PerUser(…))``: what a bot with ``@bot.on_limit`` receives.
+LIMIT_EVENT = "limit.reached"
+EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
+                                                                             LIMIT_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -488,8 +491,28 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages")
+               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
+
+
+def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """``limites``: the limits per person of ``bot.limits(PerUser(…))``, one per period."""
+    events = manifest.get("evenements") or []
+    if "limites" not in manifest:
+        return ["`evenements` lists \"limit.reached\" without `limites`: declare them with "
+                "bot.limits(PerUser(messages=50, per=Period.DAY))"] if isinstance(events, list) and LIMIT_EVENT in events else []
+    given = manifest["limites"]
+    good = isinstance(given, list) and 1 <= len(given) <= 2 and all(
+        isinstance(x, Mapping) and set(x) <= {"messages", "periode", "reglage"}
+        and isinstance(x.get("messages"), int) and not isinstance(x.get("messages"), bool) and 1 <= x["messages"] <= 1_000_000
+        and x.get("periode") in ("jour", "mois") and isinstance(x.get("reglage", ""), str) for x in given)
+    if not good or len({x["periode"] for x in given}) != len(given):
+        return ["`limites` is a list of {\"messages\": 1 to 1000000, \"periode\": \"jour\" | \"mois\", \"reglage\"?: \"…\"}, "
+                "one per period: bot.limits(PerUser(messages=50, per=Period.DAY))"]
+    if not isinstance(events, list) or "whatsapp.message" not in events:
+        return ["`limites` without \"whatsapp.message\" in `evenements`: a limit counts the messages of a conversation. "
+                "Add @bot.on_message above a function"]
+    return []
 
 
 def _manifest_defects(manifest: Any) -> List[str]:
@@ -536,6 +559,9 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif CALLBACK_EVENT in events and "whatsapp.message" not in events:
             defects.append("`evenements` lists \"task.callback\" without \"whatsapp.message\": a return address follows a "
                            "conversation, asked with ctx.callback(…) in @bot.on_message. Add @bot.on_message above a function")
+        elif LIMIT_EVENT in events and "whatsapp.message" not in events:
+            defects.append("`evenements` lists \"limit.reached\" without \"whatsapp.message\": a limit counts the messages "
+                           "of a conversation. Add @bot.on_message above a function")
         elif STATUS_EVENT in events and "whatsapp.message" not in events:
             defects.append("`evenements` lists \"whatsapp.status\" without \"whatsapp.message\": a status follows a "
                            "message your bot sent with .track(key) in @bot.on_message. Add @bot.on_message above a function")
@@ -546,6 +572,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif not by_ai and not wrong_calls and "call.speech" not in events and ("call.start" in events or "call.end" in events):
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
+    defects += _limits_defects(manifest)
     if "statuts" in manifest:
         statuses = manifest["statuts"]
         if STATUS_EVENT not in (manifest.get("evenements") or []):
@@ -1120,6 +1147,7 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
             contents["technas/bot.py"] = (here / "bot.py").read_bytes()
             contents["technas/db.py"] = (here / "db.py").read_bytes()      # ctx.db, standard library only
             contents["technas/files.py"] = (here / "files.py").read_bytes()  # ctx.media, standard library only
+            contents["technas/limits.py"] = (here / "limits.py").read_bytes()  # PerUser, standard library only
             if _uses_web_module(root):
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
     return contents, packages
@@ -1506,7 +1534,7 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", LIMIT_EVENT: "@bot.on_limit", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
@@ -1516,6 +1544,8 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "call.keys": (("call", "essai"), ("keys", ""), ("end", "terminator"), ("turn", 1), ("elapsed", 0)),
     "call.end": (("call", "essai"), ("reason", "hangup"), ("duration", 0), ("turns", 0), ("transcript", [])),
     "ai.before_reply": (("text", ""),),
+    LIMIT_EVENT: (("choice", None), ("limit", {"messages": 3, "period": "day"}), ("count", 3), ("resets_at", 0),
+                  ("first", True)),
     "ai.tool_call": (("arguments", {}), ("text", "")),
     "ai.after_reply": (("text", ""), ("reply", ""), ("tools", [])),
     "ai.unknown": (("text", ""), ("reason", "unknown")),

@@ -200,7 +200,7 @@ def test_a_bare_handle_runs_locally_too(tmp_path):
 def test_pack_embeds_the_one_module_and_the_archive_really_runs_without_the_sdk(tmp_path):
     root = _folder(tmp_path)
     archive = pack(root)
-    assert sorted(_names(archive)) == ["bot.py", "technas.json", "technas/__init__.py", "technas/bot.py", "technas/db.py", "technas/files.py"]
+    assert sorted(_names(archive)) == ["bot.py", "technas.json", "technas/__init__.py", "technas/bot.py", "technas/db.py", "technas/files.py", "technas/limits.py"]
     assert _read(archive, "technas/bot.py") == Path(technas.__file__).with_name("bot.py").read_bytes()
     assert _read(archive, "technas/__init__.py") == b""
     assert pack(root) == archive                                      # the same folder, the same bytes
@@ -220,7 +220,7 @@ def test_the_folder_cannot_have_its_own_technas(tmp_path):
 def test_what_stays_on_the_machine_stays_out_of_the_archive(tmp_path):
     root = _folder(tmp_path, **{".technas/state.json": "{}", ".technas/deps/x/y.py": "", ".pytest_cache/v": "", ".env": "A=1",
                                 "test_bot.py": "import bot\n"})
-    assert sorted(_names(pack(root))) == ["bot.py", "technas.json", "technas/__init__.py", "technas/bot.py", "technas/db.py", "technas/files.py", "test_bot.py"]
+    assert sorted(_names(pack(root))) == ["bot.py", "technas.json", "technas/__init__.py", "technas/bot.py", "technas/db.py", "technas/files.py", "technas/limits.py", "test_bot.py"]
 
 
 # ── requirements.txt: the packages go in the archive ─────────────────────────────────────────
@@ -446,7 +446,7 @@ def test_with_sdk_true_the_whole_package_and_what_it_needs_go_in_the_archive(tmp
 
 def test_without_sdk_true_the_archive_stays_light(tmp_path):
     root = _folder(tmp_path)
-    assert len(pack(root)) < 100_000 and not (root / ".technas").exists()        # pip did not run (0.19.0: the cards, 0.20.0: ctx.db, 0.22.0: the result cards, 0.23.0: the public pages)
+    assert len(pack(root)) < 110_000 and not (root / ".technas").exists()        # pip did not run (0.19.0: the cards, 0.20.0: ctx.db, 0.22.0: the result cards, 0.23.0: the public pages, 0.28.0: technas/limits.py)
 
 
 def test_deploy_stores_the_key_as_a_secret_of_the_bot_and_never_shows_it(tmp_path):

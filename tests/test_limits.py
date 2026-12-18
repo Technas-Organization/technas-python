@@ -87,6 +87,8 @@ def test_each_limit_of_the_console_is_a_constant():
              "handoff_notices_per_hour", "ai_tokens_per_day", "ai_credits", "function_calls_per_day",
              "function_calls_per_minute", "function_concurrent_calls", "pending_reminders", "web_requests_per_day",
              "web_requests_per_minute", "web_requests_per_visitor_minute", "api_requests_per_minute",
-             "sandbox_requests_per_minute", "sandbox_requests_per_day", "collect_cap_individual"}
+             "sandbox_requests_per_minute", "sandbox_requests_per_day", "collect_cap_individual",
+             "account_messages_per_day", "account_messages_per_month", "bot_messages_per_user_day",
+             "bot_messages_per_user_month"}
     assert {limit.value for limit in Limit} == codes
     assert str(Limit.AI_CREDITS) == "ai_credits"

@@ -23,7 +23,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Mapping, Optional, Union
 
-__all__ = ["Limit", "Period", "LimitReached"]
+__all__ = ["Limit", "Period", "LimitReached", "PerUser"]
 
 
 class Limit(str, Enum):
@@ -53,6 +53,12 @@ class Limit(str, Enum):
     SANDBOX_REQUESTS_PER_DAY = "sandbox_requests_per_day"
     # Technas Pay
     COLLECT_CAP_INDIVIDUAL = "collect_cap_individual"
+    # The envelope of the account: the messages served by its hosted bots
+    ACCOUNT_MESSAGES_PER_DAY = "account_messages_per_day"
+    ACCOUNT_MESSAGES_PER_MONTH = "account_messages_per_month"
+    # The limits YOU put on each person who writes to your bot (``bot.limits(PerUser(…))``)
+    BOT_MESSAGES_PER_USER_DAY = "bot_messages_per_user_day"
+    BOT_MESSAGES_PER_USER_MONTH = "bot_messages_per_user_month"
 
     def __str__(self) -> str:
         return self.value
@@ -117,3 +123,41 @@ def fill(error: LimitReached, data: Any, retry_after: Any = None) -> LimitReache
     error.period = _constant(Period, data.get("period"))
     error.retry_after = _whole(retry_after) if _whole(retry_after) is not None else _whole(data.get("retry_after"))
     return error
+
+
+#: The name of the setting each ``PerUser`` limit declares, by period: ``technas settings set`` changes it.
+_SETTING_OF = {Period.DAY: "messages_per_day", Period.MONTH: "messages_per_month"}
+MAX_MESSAGES_PER_USER = 1_000_000
+
+
+class PerUser:
+    """A limit YOU put on each person who writes to your bot: ``messages`` per ``Period.DAY`` or ``Period.MONTH``.
+
+        bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
+
+    The day and the month are those of the conversation (the time zone of the bot). Past a limit, the message
+    does not reach ``@bot.on_message``: ``@bot.on_limit`` receives it (a ``PersonLimitReached``), or, without
+    it, the person gets a short default sentence once per period. Each limit is also a setting of the bot
+    (``messages_per_day``, ``messages_per_month``, or ``setting=``): change it with ``technas settings set``,
+    without deploying. ``ctx.limits.grant(…)`` lifts it for one person. The anti-abuse cap of Technas (500
+    messages a day per person) stays above it.
+    """
+
+    __slots__ = ("messages", "per", "setting")
+
+    def __init__(self, *, messages: int, per: Period = Period.DAY, setting: Optional[str] = None) -> None:
+        if isinstance(messages, bool) or not isinstance(messages, int) or not 1 <= messages <= MAX_MESSAGES_PER_USER:
+            raise ValueError(f"PerUser(messages=…) is a whole number from 1 to {MAX_MESSAGES_PER_USER:,} "
+                             f"(got {messages!r}).")
+        if per not in (Period.DAY, Period.MONTH):
+            raise ValueError(f"PerUser(per=…) is Period.DAY or Period.MONTH (got {per!r}).")
+        self.messages = messages
+        self.per = Period(per)
+        self.setting = setting or _SETTING_OF[self.per]
+
+    def __repr__(self) -> str:
+        return f"PerUser(messages={self.messages}, per=Period.{self.per.name})"
+
+    def to_wire(self) -> dict:
+        return {"messages": self.messages, "periode": "jour" if self.per is Period.DAY else "mois",
+                "reglage": self.setting}
