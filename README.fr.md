@@ -1720,7 +1720,8 @@ def a_la_limite(hit, ctx):
 ```
 
 Chaque limite est aussi un réglage (`messages_per_day`, `messages_per_month`) : `technas settings set` la change
-sans redéployer. Un refus s'écrit `limit.reached` dans `technas logs`.
+sans redéployer. Sans `bot.limits`, Technas pose quand même 100 messages par jour et 1 500 par mois à chaque
+personne ; une limite du jour est bornée à 500 : vous l'ajustez, vous ne la supprimez pas. Un refus s'écrit `limit.reached` dans `technas logs`.
 
 ## Tests
 

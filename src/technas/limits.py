@@ -140,8 +140,9 @@ class PerUser:
     does not reach ``@bot.on_message``: ``@bot.on_limit`` receives it (a ``PersonLimitReached``), or, without
     it, the person gets a short default sentence once per period. Each limit is also a setting of the bot
     (``messages_per_day``, ``messages_per_month``, or ``setting=``): change it with ``technas settings set``,
-    without deploying. ``ctx.limits.grant(…)`` lifts it for one person. The anti-abuse cap of Technas (500
-    messages a day per person) stays above it.
+    without deploying. ``ctx.limits.grant(…)`` lifts it for one person. Without ``bot.limits``, Technas still
+    puts 100 messages a day and 1,500 a month on each person, and a daily limit is held to 500 at most: you adjust
+    it, you never remove it. The anti-abuse cap of Technas (500 messages a day per person) stays above it.
     """
 
     __slots__ = ("messages", "per", "setting")
