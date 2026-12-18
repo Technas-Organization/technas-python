@@ -49,9 +49,12 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
+
 import httpx
 
 from ._version import __version__
+from . import limits as _limits
+from .limits import LimitReached
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
@@ -452,12 +455,20 @@ class FunctionsError(Exception):
         return f"FunctionsError(code={self.code!r}, status={self.status})"
 
 
+class FunctionsLimitReached(FunctionsError, LimitReached):
+    """A limit reached (``technas.limits``): ``limit``, ``value``, ``period``, ``retry_after``."""
+
+
 def _result(status: int, text: str, parse_json: Callable[[], Any]) -> Any:
     try:
         data = parse_json() if text else None
     except ValueError:
         data = None
     if status >= 400:
+        if _limits.is_limit(status, data):
+            code = str(data.get("code") or "rate_limited") if isinstance(data, dict) else "rate_limited"
+            message = str(data.get("message", "")) if isinstance(data, dict) else f"HTTP {status}"
+            raise _limits.fill(FunctionsLimitReached(code, message, status), data)
         if isinstance(data, dict) and "code" in data:
             errors = data.get("errors") if isinstance(data.get("errors"), list) else None
             defects = [str(d) for d in data["defects"]] if isinstance(data.get("defects"), list) else None

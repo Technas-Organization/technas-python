@@ -31,7 +31,10 @@ from typing import Any, Dict, Optional, Union
 
 from technas_pay import TechnasPay, TechnasPayError
 
-__all__ = ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod"]
+from . import limits as _limits
+from .limits import LimitReached
+
+__all__ = ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod", "PayLimitReached"]
 
 
 # ── Constants instead of strings: the editor completes them, and a typo never reaches the server ─────
@@ -424,6 +427,36 @@ def _amount_and_currency(amount: Any, options: Dict[str, Any], whole: bool, what
     return amount.to_wire()
 
 
+class PayLimitReached(TechnasPayError, LimitReached):
+    """A limit reached (``technas.limits``) on a payment call: ``limit``, ``value``, ``period``,
+    ``retry_after``. Also a ``TechnasPayError``: code that catches it keeps working."""
+
+
+class _Limits:
+    """The thin client, whose 429 becomes ``PayLimitReached`` (the other errors pass unchanged)."""
+
+    def __init__(self, client: TechnasPay) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self._client, name)
+        if not callable(attribute):
+            return attribute
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return attribute(*args, **kwargs)
+            except TechnasPayError as exc:
+                if isinstance(exc, LimitReached) or not _limits.is_limit(exc.status, {"code": exc.code}):
+                    raise
+                details = getattr(exc, "details", None)
+                body = {name: getattr(details, name, None) for name in ("limit_code", "limit", "period", "retry_after")}
+                error = PayLimitReached(exc.code, exc.message, exc.status, getattr(exc, "errors", None), details)
+                raise _limits.fill(error, body) from exc
+
+        return call
+
+
 class _Payments:
     def __init__(self, client: TechnasPay) -> None:
         self._c = client
@@ -507,9 +540,10 @@ class Pay:
     def __init__(self, secret: Optional[str] = None, **options: Any) -> None:
         #: The thin ``technas-pay`` client, for everything not grouped here.
         self.client = TechnasPay(secret, **options)
-        self.payments = _Payments(self.client)
-        self.refunds = _Refunds(self.client)
-        self.balance = _Balance(self.client)
+        limited = _Limits(self.client)
+        self.payments = _Payments(limited)  # type: ignore[arg-type]
+        self.refunds = _Refunds(limited)  # type: ignore[arg-type]
+        self.balance = _Balance(limited)  # type: ignore[arg-type]
         self.webhooks = _Webhooks(self.client)
 
     @property
