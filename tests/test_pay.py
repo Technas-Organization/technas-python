@@ -81,7 +81,7 @@ def test_the_thin_client_agrees_on_the_cfa_franc_zone():
 
     assert {c.value: c.currency.value for c in Country if c.currency} == CURRENCY_BY_COUNTRY
     assert (PaymentMethod.MOBILE_MONEY, PaymentMethod.CARD) == ("mobile_money", "card")
-    assert module.__all__ == ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod"]
+    assert module.__all__ == ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod", "PayLimitReached"]
 
 
 # ── Money ────────────────────────────────────────────────────────────────────────────────────

@@ -1647,6 +1647,33 @@ with t.speech.realtime() as session:
 A tool that already speaks OpenAI Realtime (LiveKit, Pipecat…) connects with
 `t.speech.realtime_endpoint()`: give it `base_url` and `api_key`. Server side only.
 
+## A limit reached: `LimitReached`
+
+Every limit that can stop a bot or a call is in the Console (Developers › Limits): its value, today's
+usage, what happens when it is reached. When a call hits one, the SDK raises `LimitReached`, whatever
+the product, with the limit as a constant. The owner and the team of the account are told too, once a
+day per limit (Console › Messages, and by e-mail).
+
+```python
+import time
+from technas import Limit, LimitReached, Period
+
+try:
+    t.pay.payments.create(amount=Money(5000, Currency.XOF), reference="order-42", customer=customer,
+                          return_url="https://example.com/thanks")
+except LimitReached as e:
+    if e.limit is Limit.SANDBOX_REQUESTS_PER_DAY:
+        ...                                    # a test key is done for today: use a live key
+    elif e.period is Period.MINUTE:
+        time.sleep(e.retry_after or 60)        # seconds, when Technas says it
+```
+
+- `e.limit`: a `Limit` (`API_REQUESTS_PER_MINUTE`, `SANDBOX_REQUESTS_PER_DAY`, `AI_TOKENS_PER_DAY`…),
+  the code as a text when this version does not know it yet, `None` when the server named none.
+- `e.value`, `e.period` (`Period.MINUTE`, `DAY`, `MONTH`…), `e.retry_after` (seconds or `None`).
+- `LimitReached` is also the error of its product (`TechnasPayError`, `WhatsAppError`,
+  `FunctionsError`, `AIError`): code that already catches those keeps working.
+
 ## Tests
 
 ```bash

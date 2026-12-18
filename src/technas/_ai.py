@@ -7,9 +7,12 @@ import os
 import re
 from typing import Any, Dict, Iterator, List, Mapping, Optional
 
+
 import httpx
 
 from ._version import __version__
+from . import limits as _limits
+from .limits import LimitReached
 
 DEFAULT_BASE_URL = "https://pay-api.technas.fr"
 SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
@@ -39,6 +42,10 @@ class AIError(Exception):
 
     def __repr__(self) -> str:
         return f"AIError(code={self.code!r}, status={self.status})"
+
+
+class AILimitReached(AIError, LimitReached):
+    """A limit reached (``technas.limits``): ``limit``, ``value``, ``period``, ``retry_after``."""
 
 
 def refuse(field: str, message: str) -> AIError:
@@ -83,6 +90,10 @@ class Transport:
         except ValueError:
             data = None
         status = response.status_code
+        if _limits.is_limit(status, data):
+            code = str(data.get("code") or "rate_limited") if isinstance(data, dict) else "rate_limited"
+            message = str(data.get("message", "")) if isinstance(data, dict) else f"HTTP {status}"
+            return _limits.fill(AILimitReached(code, message, status), data, response.headers.get("retry-after"))
         if isinstance(data, dict) and "code" in data:
             errors = data.get("errors") if isinstance(data.get("errors"), list) else None
             return AIError(str(data["code"]), str(data.get("message", "")), status, errors)

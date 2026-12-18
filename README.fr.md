@@ -1673,6 +1673,33 @@ Le voix à voix (appels en direct) parle les événements OpenAI Realtime, tels 
 déjà OpenAI Realtime (LiveKit, Pipecat…) se branche avec `t.speech.realtime_endpoint()`
 (`base_url` et `api_key`). Côté serveur seulement.
 
+## Une limite atteinte : `LimitReached`
+
+Chaque limite qui peut couper un bot ou un appel est dans la Console (Développeurs › Limites) : sa
+valeur, l'usage du jour, ce qui se passe quand elle est atteinte. Quand un appel en atteint une, le SDK
+lève `LimitReached`, quel que soit le produit, avec la limite en constante. Le titulaire et l'équipe du
+compte sont prévenus aussi, une fois par jour et par limite (Console › Messages, et par e-mail).
+
+```python
+import time
+from technas import Limit, LimitReached, Period
+
+try:
+    t.pay.payments.create(amount=Money(5000, Currency.XOF), reference="commande-42", customer=client,
+                          return_url="https://example.com/merci")
+except LimitReached as e:
+    if e.limit is Limit.SANDBOX_REQUESTS_PER_DAY:
+        ...                                    # la clé de test a fini sa journée : prenez une clé live
+    elif e.period is Period.MINUTE:
+        time.sleep(e.retry_after or 60)        # en secondes, quand Technas le dit
+```
+
+- `e.limit` : une `Limit` (`API_REQUESTS_PER_MINUTE`, `SANDBOX_REQUESTS_PER_DAY`, `AI_TOKENS_PER_DAY`…),
+  le code en texte quand cette version ne la connaît pas encore, `None` quand le serveur n'en nomme aucune.
+- `e.value`, `e.period` (`Period.MINUTE`, `DAY`, `MONTH`…), `e.retry_after` (secondes ou `None`).
+- `LimitReached` est aussi l'erreur de son produit (`TechnasPayError`, `WhatsAppError`,
+  `FunctionsError`, `AIError`) : le code qui les attrape déjà continue de marcher.
+
 ## Tests
 
 ```bash
