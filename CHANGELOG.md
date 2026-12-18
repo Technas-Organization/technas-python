@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.29.0
+
+- Tâches planifiées : `@bot.on_schedule(Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME))` au-dessus d'une
+  fonction qui reçoit un `ScheduledRun` (`.name`, `.scheduled`, `.late`, `.retry`, `.id`). Plannings :
+  `Schedule.daily`, `.weekly(Weekday.MONDAY, …)`, `.monthly`, `.hourly`, `.cron("0 8 * * 1-5")`. Technas joue chaque
+  exécution une fois, la rejoue deux fois après un échec, et l'écrit dans `technas logs`.
+- `ctx.send(numero, reply)` dans une tâche planifiée : ne part que vers une personne dont la fenêtre de 24 h de
+  WhatsApp est ouverte avec ce compte (50 personnes par exécution). `Limit.SCHEDULED_SENDS_PER_RUN`.
+- `bot.test_schedule(…)`, `technas invoke <bot> --schedule <tâche>`.
+
 ## 0.28.0
 
 - Vos limites de messages par personne, pour refacturer vos clients : `bot.limits(PerUser(messages=50, per=Period.DAY),

@@ -219,6 +219,25 @@ WRITING = {
              "'{\"job\": \"a1\"}' (--channel call: the person still on the call); bot.test_due(…, channel=Channel.CALL) "
              "gives .say (what the voice says) and .reply (what leaves by message); in technas chat a reminder plays "
              "after its delay, /due plays it now.",
+    "schedule": "A task that runs on a schedule, with nobody behind it (a report, cleaning ctx.db, a message to the "
+                "people who wrote today): @bot.on_schedule(Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME)) "
+                "above def morning(run: ScheduledRun, ctx: Context) -> None. Other schedules: Schedule.weekly("
+                "Weekday.MONDAY, at=time(9)), Schedule.monthly(1, at=time(7)), Schedule.hourly(minute=30), "
+                "Schedule.cron(\"0 8 * * 1-5\", timezone=…) (five fields, numbers only, 0 or 7 = Sunday). No timezone: "
+                "the one of the bot, else UTC. ScheduledRun: .name, .scheduled (aware, in the task's time zone), .late, "
+                ".retry (0, then 1 and 2 when Technas plays it again after a failure), .id (the same for the tries of one "
+                "run: do the work once). The handler returns None; ctx.db, ctx.settings and secrets work, ctx.state does "
+                "not (nobody). ctx.send(number, Reply…) writes to someone: WhatsApp forbids a free message outside the "
+                "24 hours after the person's last message, so Technas sends it ONLY to a person who wrote to this "
+                "account less than 24 hours ago, from the number they wrote to; the others receive nothing (that needs a "
+                "template approved by Meta, which hosted bots do not send yet) and technas logs counts them. Technas "
+                "plays each run ONCE whatever the number of its servers, does not catch up a run missed by more than an "
+                "hour, and writes each run in technas logs (schedule.run: when it was due, how late, how many messages "
+                f"left). Limits: {_bot.MAX_SCHEDULES} tasks per bot, 15 minutes between two runs of a task at least, "
+                f"{_bot.MAX_SENDS_PER_RUN} people per run (Limit.SCHEDULED_SENDS_PER_RUN: past it nothing more leaves "
+                "and the account is told). A run is a call of the bot, counted and charged like any other. Something "
+                "to do after a message of one person? ctx.later. Try it: bot.test_schedule(\"morning\") gives .sends, "
+                ".logs, .wire; technas invoke my_bot --schedule morning plays it in production now.",
     "callback": "A long job at a server that knows how to call back when it is done: job = ctx.callback(expires="
                 "timedelta(hours=1), data={\"job\": job_id}) in @bot.on_message (or @bot.on_media, @bot.on_choice, "
                 "@bot.on_due, @bot.on_callback) gives a Callback: job.url, to hand to that server in the body of a "
@@ -946,6 +965,15 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "later_per_account", "value": b.MAX_LATER_PER_ACCOUNT, "unit": "waiting",
          "text": "Reminders waiting at the same time for the whole account, by default: adjustable by Technas for "
                  "your account."},
+        {"name": "schedules", "value": b.MAX_SCHEDULES, "unit": "per bot",
+         "text": f"@bot.on_schedule: {b.MAX_SCHEDULES} scheduled tasks per bot at most."},
+        {"name": "schedule_gap", "value": int(b.MIN_SCHEDULE_GAP.total_seconds() // 60), "unit": "minutes",
+         "text": "Two runs of one scheduled task are 15 minutes apart at least."},
+        {"name": "schedule_sends", "value": b.MAX_SENDS_PER_RUN, "unit": "per run",
+         "text": f"ctx.send in a scheduled task: {b.MAX_SENDS_PER_RUN} people per run, one message each, only those "
+                 "whose 24 hours of WhatsApp are open."},
+        {"name": "schedule_late", "value": int(b.MAX_SCHEDULE_LATE.total_seconds() // 60), "unit": "minutes",
+         "text": "A run missed by more than this (Technas stopped) is not caught up: the next one plays."},
         {"name": "callback_expires", "value": [b.MIN_CALLBACK, b.MAX_CALLBACK], "unit": "seconds",
          "text": f"ctx.callback(expires=…): {b.MIN_CALLBACK} seconds to 24 hours, whole seconds."},
         {"name": "callback_data", "value": b.MAX_CALLBACK_DATA, "unit": "bytes",
