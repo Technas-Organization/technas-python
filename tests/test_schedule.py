@@ -154,3 +154,52 @@ def test_la_prochaine_heure_est_celle_du_hub():
 def test_retry_et_retard():
     tour = _bot().test_schedule(retry=2, late=timedelta(minutes=3))
     assert tour.run.retry == 2 and tour.run.late == timedelta(minutes=3)
+
+
+_DOSSIER = '''from datetime import time
+from technas.bot import Bot, Schedule, Timezone
+
+bot = Bot("matin", timezone=Timezone.AFRICA_LOME)
+
+
+@bot.on_schedule(Schedule.daily(at=time(8)))
+def bonjour(run, ctx):
+    ctx.log(f"{run.name} {run.scheduled:%H:%M} retente {run.retry}")
+
+
+handle = bot.handle
+'''
+
+
+def _dossier(tmp_path):
+    (tmp_path / "technas.json").write_text('{"runtime": "python", "entree": "bot.py"}', encoding="utf-8")
+    (tmp_path / "bot.py").write_text(_DOSSIER, encoding="utf-8")
+    return tmp_path
+
+
+def test_check_et_run_connaissent_les_taches(tmp_path):
+    """0.29.1 : `technas check`, `run` et `deploy` refusaient un bot à tâche planifiée (manifeste lu sans elles)."""
+    from technas.functions import FunctionsError, check, run_local
+
+    root = _dossier(tmp_path)
+    assert check(root, cache=False).manifest["planifiees"] == [{"nom": "bonjour", "cron": "0 8 * * *", "fuseau": "Africa/Lome"}]
+    joue = run_local(root, {"type": "schedule.run", "schedule": "bonjour", "scheduled": 1797321600})
+    assert joue.response == {} and "bonjour 08:00 retente 0" in joue.logs
+    with pytest.raises(FunctionsError, match="no scheduled task 'soir'"):
+        run_local(root, {"type": "schedule.run", "schedule": "soir"})
+
+
+@pytest.mark.parametrize("planifiees, evenements, mot", [
+    ([{"nom": "t", "cron": "*/5 * * * *", "fuseau": "UTC"}], ["schedule.run"], "15 minutes"),
+    ([{"nom": "t", "cron": "0 8 * *", "fuseau": "UTC"}], ["schedule.run"], "five fields"),
+    ([{"nom": "T", "cron": "0 8 * * *"}], ["schedule.run"], "lowercase"),
+    ([{"nom": "t", "cron": "0 8 * * *"}], ["whatsapp.message"], "without \"schedule.run\""),
+    (None, ["schedule.run"], "without `planifiees`"),
+])
+def test_le_manifeste_ecrit_a_la_main_est_lu_comme_le_hub(planifiees, evenements, mot):
+    from technas.functions import _manifest_defects
+
+    manifeste = {"nom": "matin", "runtime": "python", "entree": "bot.py", "evenements": evenements}
+    if planifiees is not None:
+        manifeste["planifiees"] = planifiees
+    assert any(mot in d for d in _manifest_defects(manifeste)), _manifest_defects(manifeste)
