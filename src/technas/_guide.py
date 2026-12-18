@@ -733,6 +733,17 @@ WIRE = {
                   "person: {\"de\": \"<number>\", \"messages\": 1 to 1000000} or {\"de\", \"illimite\": true|false} "
                   "or {\"de\", \"retirer\": true}. whatsapp.message carries usage: {day|month: {used, limit, "
                   "remaining, resets_at}}."},
+        {"event": {"type": "schedule.run", "schedule": "morning", "run": "morning-1797321600", "scheduled": 1797321600,
+                   "cron": "0 8 * * *", "late": 2, "retry": 0, "timezone": "Africa/Lome", "language": "fr",
+                   "now": 1797321602},
+         "answer": {"envois": [{"a": "22890000001", "actions": [{"type": "texte", "texte": "Good morning Awa."}]}]},
+         "rules": "Only for a function whose manifest lists planifiees (1 to 5 tasks {nom, cron, fuseau}, 15 minutes "
+                  "apart at least) and schedule.run. Nobody wrote: no text, no state, no profile. The answer is {} "
+                  "(nothing to send) or {\"envois\": [{\"a\": \"<number>\", \"actions\": […]}]}: 50 people at most, "
+                  "each once, the actions of whatsapp.message without humain. A send goes only to a person whose 24 "
+                  "hours of WhatsApp are open with this account; the others are counted in technas logs, never sent. "
+                  "run is the same for the tries of one run (retry 0, then 1 and 2 after a failure); a run more than "
+                  "1 hour late is skipped, not caught up."},
     ],
     "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }

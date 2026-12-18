@@ -548,7 +548,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
     assert _play(root, "--after-reply", "Bonjour !")["response"] == {"passer": True}
     assert _play(root, "--unknown", "Vous livrez sur Mars ?")["response"]["actions"][-1]["type"] == "humain"
     manifest = json.loads(_run(["check", str(root), "--json"])[1])["manifest"]
-    assert manifest["evenements"] == [e for e in module.EVENTS if e != module.LIMIT_EVENT] and manifest["consignes"].startswith("Vouvoie toujours.")
+    assert manifest["evenements"] == [e for e in module.EVENTS if e not in (module.LIMIT_EVENT, module.SCHEDULE_EVENT)] and manifest["consignes"].startswith("Vouvoie toujours.")
 
 
 # ── The guide, the help, the MCP server ──────────────────────────────────────────────────────
