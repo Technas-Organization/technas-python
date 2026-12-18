@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.25.1
+
+- Choix tapé : « 2 » tapé seul (ou « style 2 », « le 2 ») vaut le SEUL titre qui s'ouvre par ce numéro exact
+  (« 2 · Sobre noir », « 2) … », « 2 - … », « 2. … ») ; « 1 » ne vaut ni « 10 » ni « 12 », deux titres au même numéro
+  ou une option de paiement ne valent rien. Chaque titre se lit seul : une liste peut finir par une option sans numéro.
+  Le nom sans son numéro vaut aussi (« sobre noir »). Même règle que le hub.
+
 ## 0.25.0
 
 - Un choix TAPÉ vaut le clic, comme sur WhatsApp : la personne écrit « changer langue » sous le bouton « Changer de

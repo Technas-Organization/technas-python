@@ -43,8 +43,13 @@ _SMALL_WORDS = frozenset(
 _NEGATIONS = frozenset("ne n pas non jamais aucun aucune not no dont never nicht kein keine".split())
 _PAYMENT = re.compile(r"\b(?:pay(?!s\b)|paie|achat|achet|buy|purchase|checkout|commande|recharg|abonn|subscri|"
                       r"credit|pack|paquet|caisse|tarif|prix|kauf|zahl|bezahl)")
-_MARK = re.compile(r"^\s*(?:(\d{1,2})(?:️?⃣|\s*[.):\-])|([A-Za-z])\s*[.):\-])\s*")
-_MARK_TYPED = re.compile(r"^(?:(?:option|choix|numero|num|no|n|le|la|reponse|answer|nummer)\s+)?(\d{1,2}|[a-z])$")
+#: « 2 · Sobre noir », « 2) … », « 2 - … », « 3️⃣ … »: a NUMBERED title, read on its own (a list may end with an
+#: option without a number, « Autres styles »).
+_NUMBER = re.compile(r"^\s*(\d{1,2})(?:\ufe0f?\u20e3|\s*[.):·•\-–—])\s*")
+#: « A) went »: a LETTERED list, only when all its titles are, in order (otherwise « A » is a word).
+_LETTER = re.compile(r"^\s*([A-Za-z])\s*[.):\-–—]\s*")
+_MARK_TYPED = re.compile(
+    r"^(?:(?:option|choix|numero|num|no|n|le|la|style|reponse|answer|nummer)\s+)?(\d{1,2}|[a-z])$")
 
 
 def normalize(text: str) -> str:
@@ -82,16 +87,18 @@ def _payment(option: Option) -> bool:
     return bool(_PAYMENT.search(normalize(option.id)) or _PAYMENT.search(normalize(option.title)))
 
 
-def _marks(options: Sequence[Option]) -> Optional[List[str]]:
+def _number(option: Option) -> Optional[int]:
+    m = _NUMBER.match(option.title)
+    return int(m.group(1)) if m else None
+
+
+def _letters(options: Sequence[Option]) -> Optional[List[str]]:
     seen = []
     for o in options:
-        m = _MARK.match(o.title)
+        m = _LETTER.match(o.title)
         if not m:
             return None
-        seen.append((m.group(1) or m.group(2) or "").lower())
-    if all(v.isdigit() for v in seen):
-        first = int(seen[0])
-        return seen if first in (0, 1) and [int(v) for v in seen] == list(range(first, first + len(seen))) else None
+        seen.append(m.group(1).lower())
     return seen if seen == [chr(ord("a") + i) for i in range(len(seen))] else None
 
 
@@ -100,10 +107,12 @@ def match(text: str, options: Sequence[Option], *, quoted: bool = False) -> Opti
     words = tuple(normalize(text).split())
     if not words or not options or len(words) > MAX_WORDS:
         return None
-    marks = _marks(options)
+    letters = _letters(options)
     cards = []
     for o in options:
-        title = _MARK.sub("", o.title, count=1) if marks is not None else o.title
+        title = _NUMBER.sub("", o.title, count=1)          # « sobre noir » is « 2 · Sobre noir »
+        if letters is not None:
+            title = _LETTER.sub("", title, count=1)
         t = tuple(normalize(title).split())
         if t:
             cards.append((o, t, _payment(o)))
@@ -117,10 +126,18 @@ def match(text: str, options: Sequence[Option], *, quoted: bool = False) -> Opti
     if len(equal) > 1:
         return None
 
-    if marks is not None:
-        m = _MARK_TYPED.match(phrase)
-        if m and m.group(1) in marks:
-            picked = options[marks.index(m.group(1))]
+    # A number alone is the ONE title that opens with that exact number (« 1 » is neither « 10 » nor « 12 »); two
+    # titles with it, or a payment: nothing. A letter only in a lettered list.
+    m = _MARK_TYPED.match(phrase)
+    if m:
+        mark = m.group(1)
+        if mark.isdigit():
+            numbered = [o for o in options if _number(o) is not None]
+            if numbered:
+                carriers = [o for o in numbered if _number(o) == int(mark)]
+                return Matched(carriers[0], "mark") if len(carriers) == 1 and not _payment(carriers[0]) else None
+        elif letters is not None and mark in letters:
+            picked = options[letters.index(mark)]
             return None if _payment(picked) else Matched(picked, "mark")
 
     def denies(t) -> bool:
