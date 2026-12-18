@@ -504,6 +504,17 @@ Règles à tenir :
 - **Le silence arrive à la fin** : pas d'événement de silence pendant l'appel ; un long silence termine l'appel et `@bot.on_call_end` reçoit la raison `silence`.
 - **Quand le bot échoue** : `@bot.on_call_start` en panne → l'accueil par défaut de Technas, l'appel continue ; `@bot.on_call_speech` ou `@bot.on_call_keys` en panne → la voix dit le `fallback` du bot, l'appel continue ; deux pannes de suite → la voix dit le `fallback` et raccroche (raison `error`) ; `@bot.on_call_end` en panne → rien n'est envoyé.
 
+### Vos limites de messages par personne : `bot.limits`, `@bot.on_limit`, `ctx.limits`
+
+**L'utilisateur refacture ses messages à ses clients** (un forfait par jour ou par mois, un pack à acheter) **→ faites ceci**, jamais un compteur maison dans `ctx.state` ou `ctx.db`.
+
+- `bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))` (`from technas.bot import PerUser, Period`, une limite par période). Le jour et le mois sont ceux de la conversation (le fuseau du bot). Chaque limite est aussi un réglage (`messages_per_day`, `messages_per_month`, ou `PerUser(…, setting="…")`) : `technas settings set <nom> messages_per_day 100` la change **sans redéployer**.
+- Au-delà, le message **n'atteint pas** `@bot.on_message` : `@bot.on_limit` reçoit un `PersonLimitReached` (c'est un `technas.LimitReached` : `.limit` vaut `Limit.BOT_MESSAGES_PER_USER_DAY` ou `_MONTH`, `.value`, `.period` ; plus `.count`, `.resets_at` en `datetime`, `.first` vrai au premier refus de la période, `.message` ce que la personne a écrit, `.sender`) et rend un `Reply` (un texte, un lien Technas Pay par `Reply.text(…).link(…)`, des boutons par `Reply.choices(…)`) ou `None` pour se taire. Il est appelé à CHAQUE message refusé : se taire quand `hit.first` est faux, si on veut. Le bouton tapé arrive à `@bot.on_limit` (`hit.message.choice`). Sans `@bot.on_limit` : une phrase courte dans la langue du bot, une fois par période.
+- Lever la limite pour une personne, depuis tout gestionnaire de la conversation (pas un outil) : `ctx.limits.grant(message.sender, messages=100)` (consommés au-delà de la limite, un par message, gardés 400 jours), `ctx.limits.grant(person, unlimited=True)`, `ctx.limits.revoke(person)`. Typiquement dans `@bot.on_callback` quand Technas Pay confirme le paiement.
+- Ce que la personne a consommé, avec ce message : `ctx.limits.usage(Period.DAY)` rend un `Usage` (`.used`, `.limit`, `.remaining`, `.resets_at`) ou `None` (dans `@bot.on_message`). Pour prévenir au dernier message : `if u and u.remaining == 0`.
+- Technas pose une protection par personne même sans `bot.limits` (contre le pillage de votre enveloppe par un seul numéro), et borne la valeur que vous réglez : vous l'ajustez, vous ne la supprimez pas. Le plafond anti-abus de Technas (500 messages par jour et par personne) reste au-dessus et passe d'abord.
+- Chaque refus s'écrit dans `technas logs` : événement `limit.reached`, issue `ok` (réponse de `@bot.on_limit`), `mot_par_defaut` ou `silence`. Essai : `bot.test_limit("…", choice=, first=, settings=)` rend un `LimitTurn` (`.reply`, `.sent`, `.state`, `.granted`, `.wire`).
+
 ### Répondre tout de suite, revenir plus tard : `ctx.later`, `@bot.on_due`
 
 **L'utilisateur a un travail plus long qu'une réponse** (un bilan, une vérification chez un partenaire, un traitement chez lui) **→ faites ceci**, jamais `time.sleep` (une exécution a 30 secondes au plus). Si son serveur sait prévenir quand il a fini, préférez `ctx.callback` (section suivante).

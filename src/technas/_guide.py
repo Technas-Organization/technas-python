@@ -23,7 +23,7 @@ _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
-            "CallbackResult", "CallbackTurn", "Setting", "Settings")
+            "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn")
 _EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "MissingSecret", "MediaError", "SettingError")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
@@ -162,6 +162,25 @@ WRITING = {
                "t.functions.hand_back_all() give conversations back. On your machine, technas run says under a "
                "hand-off what happens next in production, and technas chat plays it: the bot is silent until "
                "/handback.",
+    "limits": "Your own limits, to bill your clients by the message: bot.limits(PerUser(messages=50, per=Period.DAY), "
+              "PerUser(messages=1000, per=Period.MONTH)) (from technas.bot import PerUser, Period; one per period). The day "
+              "and the month are those of the conversation (the time zone of the bot). Past a limit, the message does not "
+              "reach @bot.on_message: @bot.on_limit receives a PersonLimitReached (a technas.LimitReached: .limit is "
+              "Limit.BOT_MESSAGES_PER_USER_DAY or _MONTH, .value, .period; plus .count, .resets_at, an aware datetime, "
+              ".first, True for the first refusal of the period, .message, what the person wrote, and .sender) and returns "
+              "a Reply (texts, Reply.text(…).link(…, url=<your Technas Pay link>), Reply.choices(…)) or None to send "
+              "nothing. It is called at EACH message past the limit: stay quiet when hit.first is False if you like. "
+              "Without @bot.on_limit, the person gets a short sentence in the language of the bot, once per period. "
+              "Each limit is a setting (messages_per_day, messages_per_month, or PerUser(…, setting=\"…\")): technas "
+              "settings set <bot> messages_per_day 100 changes it without deploying. Lift it for one person from any "
+              "handler of the conversation: ctx.limits.grant(message.sender, messages=100) (used past the limit, one per "
+              "message, kept 400 days), ctx.limits.grant(person, unlimited=True), ctx.limits.revoke(person); not in a "
+              "tool. Read what the person used, this message included: ctx.limits.usage(Period.DAY) gives a Usage (.used, .limit, "
+              ".remaining, .resets_at) or None. Technas also puts a default limit per person when you declare none, and "
+              "caps the value you set: you adjust it, you cannot remove it. The anti-abuse cap of Technas (500 messages a day per person) stays above and comes first. Each "
+              "refusal is written in technas logs (event limit.reached; outcome ok when @bot.on_limit answered, "
+              "mot_par_defaut or silence without it). Test: bot.test_limit(\"…\", choice=, first=, settings=) returns a "
+              "LimitTurn (.reply, .sent, .state, .granted, .wire).",
     "later": "A long job: answer now, come back later. In @bot.on_message (or @bot.on_media, @bot.on_choice), "
              "ctx.later(after=timedelta(minutes=5), data={\"job\": job_id}) asks Technas to call @bot.on_due back after "
              f"that delay ({_bot.MIN_LATER} seconds to 24 hours; after=30 is 30 seconds), with that data "
@@ -549,6 +568,13 @@ WIRE = {
                  "consignes": "…", "medias": True, "equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"},
                  "reglages": [{"nom": "images", "type": "texte | nombre | booleen", "choix": ["noir_et_blanc", "couleur"],
                                "defaut": "noir_et_blanc", "description": "…"}]},
+    "limits": "The manifest may declare limites: [{\"messages\": 50, \"periode\": \"jour | mois\", \"reglage\": "
+              "\"messages_per_day\"}] (one per period; reglage names a setting of type nombre whose value replaces "
+              "messages). Past a limit Technas sends {\"type\": \"limit.reached\", …the whatsapp.message fields, "
+              "\"limit\": {\"messages\": 50, \"period\": \"day | month\"}, \"count\": 50, \"resets_at\": <epoch>, "
+              "\"first\": true} to a bot that lists limit.reached in evenements; it answers like task.due (actions, "
+              "possibly empty). Any answer of a conversation may carry accorder: [{\"de\": \"<number>\", \"messages\": 100} "
+              "| {\"de\": …, \"illimite\": true | false} | {\"de\": …, \"retirer\": true}] (20 at most).",
     "settings": "EVERY event carries settings: {\"images\": \"couleur\"}, each setting the manifest declares in reglages "
                 "with the value set now (technas settings set, the Console), else its default. A value the version in "
                 "service no longer allows gives the default. Read-only for the code: ctx.settings.",

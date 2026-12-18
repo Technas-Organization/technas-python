@@ -1,5 +1,20 @@
 # Journal des versions
 
+## 0.28.0
+
+- Vos limites de messages par personne, pour refacturer vos clients : `bot.limits(PerUser(messages=50, per=Period.DAY),
+  PerUser(messages=1000, per=Period.MONTH))`. Chaque limite est un réglage (`messages_per_day`, `messages_per_month`),
+  changé par `technas settings set` sans redéployer.
+- `@bot.on_limit` reçoit un `PersonLimitReached` (un `technas.LimitReached` : `limit`, `value`, `period`, plus `count`,
+  `resets_at`, `first`, `message`, `sender`) et rend un `Reply` (lien Technas Pay, boutons) ou `None`. Sans lui, une
+  phrase par défaut traduite, une fois par période.
+- `ctx.limits.grant(person, messages=…)`, `grant(person, unlimited=True)`, `revoke(person)` : lever la limite pour une
+  personne. `ctx.limits.usage(Period.DAY)` rend un `Usage` (`used`, `limit`, `remaining`, `resets_at`).
+  `bot.test_limit(…)` rend un `LimitTurn`.
+- `Limit.ACCOUNT_MESSAGES_PER_DAY` / `_PER_MONTH` (l'enveloppe du compte, Console › Limites) et
+  `Limit.BOT_MESSAGES_PER_USER_DAY` / `_MONTH`.
+- `technas.limits` voyage avec le module léger du bot (`technas/limits.py` dans l'archive).
+
 ## 0.27.0
 
 - Une limite atteinte est une erreur typée, quel que soit le produit : `technas.LimitReached`, avec `limit` (une
