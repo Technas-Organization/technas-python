@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.28.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.29.0"`.
 
 ```python
 # technas_client.py
@@ -524,6 +524,27 @@ Règles à tenir :
 - Clé et annulation : `ctx.later(…, key="bilan")` (un texte de 1 à 64 signes parmi `A-Z a-z 0-9 _ . : -`, ou un membre de votre `Enum`) nomme le rappel ; un nouveau sous la même clé **remplace** celui qui attend pour cette personne ; `ctx.cancel("bilan")` l'annule, `ctx.cancel()` annule tout ce qui attend pour cette personne (rappels et retours, ce bot seulement, 20 clés par réponse au plus) ; le test le montre dans `turn.cancelled` et `turn.cancelled_all`.
 - À dire tel quel : quand le code échoue au moment du rappel (erreur, délai, réponse refusée), Technas le **rejoue 2 fois au plus**, après 30 s puis 2 min (`due.retry` vaut 1 puis 2), seulement si rien n'est parti : jamais deux fois le même message ; après 3 pannes, le rappel est perdu. Le code doit pouvoir refaire son travail sans dommage. **Rien ne part** quand les 24 heures de WhatsApp sont passées ou que l'équipe a la conversation (`due.can_reply` vaut `False`), mais `ctx.state` est gardé : y ranger le résultat et le donner au prochain message ; 3 rappels en attente par personne, 20 par compte (réglable par Technas pour votre compte) ; une chaîne (un rappel qui en demande un autre) vit 24 h et 100 rappels au plus depuis le message d'origine, avec un délai minimal qui grandit : 5 s jusqu'au 10e, 30 s jusqu'au 30e, 60 s ensuite (un délai plus court est repoussé). Pour abandonner, comptez le temps (gardez l'heure de départ dans `data`).
 - Essais : `bot.test_message("bilan").later`, `bot.test_due({"job": "a1"}, attempt=2, key="bilan", retry=1, can_reply=False)` (rend `.reply`, `.sent`, `.state`, `.later`) ; `technas run <dossier> --due '{"job": "a1"}' [--attempt 2] [--key bilan]` (même option sur `technas invoke`) ; dans `technas chat`, le rappel se joue après son délai, `/due` le joue tout de suite. Le modèle de `technas init --more` montre un long travail, et son annulation quand la personne écrit « annuler ».
+
+### Tous les jours à 8 h, chaque lundi : `@bot.on_schedule`
+
+**Le bot doit faire quelque chose à heure fixe, sans que personne n'écrive** (un relevé, le ménage de `ctx.db`, un message aux inscrits) **→ faites ceci**. Une suite à un message d'UNE personne : `ctx.later`.
+
+```python
+from datetime import time
+from technas.bot import Bot, Context, Reply, Schedule, ScheduledRun, Timezone, Weekday
+
+@bot.on_schedule(Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME))
+def morning(run: ScheduledRun, ctx: Context) -> None:
+    for student in ctx.db.collection("students").find():
+        ctx.send(student["number"], Reply.text("Le mot du jour : …"))
+```
+
+- Plannings : `Schedule.daily(at=time(8))`, `Schedule.weekly(Weekday.MONDAY, at=time(9))`, `Schedule.monthly(1, at=time(7))` (1 à 28), `Schedule.hourly(minute=30)`, `Schedule.cron("0 8 * * 1-5", timezone=…)` (cinq champs, nombres seulement, 0 ou 7 = dimanche). Sans `timezone` : celui du bot (`Bot(timezone=…)`), sinon UTC. `schedule.next_runs(count=3)` donne les prochaines heures. `name=` nomme la tâche (le nom de la fonction par défaut, 1 à 32 signes `a-z 0-9 _`).
+- La fonction reçoit un `ScheduledRun` (`.name`, `.scheduled` : `datetime` dans le fuseau de la tâche, `.late`, `.retry`, `.id`, le même pour les essais d'une exécution) et rend `None`. `ctx.db`, `ctx.settings`, `ctx.secrets` marchent ; `ctx.state` non (personne derrière) : gardez ce qu'il faut dans `ctx.db`.
+- 🔴 **Écrire depuis une tâche : seulement dans la fenêtre de 24 h.** `ctx.send(numero, Reply…)` (chiffres avec l'indicatif, un message par personne et par exécution, jamais `Reply.handoff`) ne part QUE vers une personne qui a écrit à ce compte il y a moins de 24 h, depuis le numéro où elle a écrit. Au-delà, WhatsApp exige un **modèle approuvé par Meta**, que les bots hébergés n'envoient pas encore : rien ne part, et `technas logs` les compte (sans leurs numéros). À dire tel quel à l'utilisateur.
+- À dire tel quel : Technas joue chaque exécution **une seule fois**, quel que soit le nombre de ses serveurs ; une exécution en échec est **rejouée 2 fois** (30 s puis 2 min, `run.retry`), puis perdue ; une exécution manquée de plus d'une heure (Technas arrêté) n'est pas rattrapée. Chaque exécution s'écrit dans `technas logs` (`schedule.run` : l'heure prévue, le retard, les messages partis et ceux hors fenêtre). Une exécution est un appel du bot : comptée et facturée comme les autres.
+- Limites : 5 tâches par bot, 15 minutes au moins entre deux exécutions d'une tâche (sinon le décorateur lève à l'import), 50 personnes par exécution (`ctx.send` lève au-delà ; côté Technas, `Limit.SCHEDULED_SENDS_PER_RUN` : rien de plus ne part et le compte est prévenu).
+- Essais : `bot.test_schedule("morning")` (rend `.sends`, `.logs`, `.wire` ; `at=`, `retry=`, `late=`) ; en production, `technas invoke <bot> --schedule morning` joue la tâche tout de suite sans déplacer la prochaine.
 
 ### Un serveur qui prévient quand il a fini : `ctx.callback`, `@bot.on_callback`
 

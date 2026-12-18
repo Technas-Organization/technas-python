@@ -79,9 +79,9 @@ import types
 import typing
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone as _utc_holder, tzinfo
-from enum import Enum
-from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
+from datetime import date, datetime, time as _dt_time, timedelta, timezone as _utc_holder, tzinfo
+from enum import Enum, IntEnum
+from typing import (Any, Callable, Dict, FrozenSet, Generic, Iterable, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
                     cast)
 
 try:  # technas/limits.py travels with technas/bot.py (standard library only)
@@ -112,6 +112,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
     from .files import Files, MemoryFiles
 
 __all__ = [
+    "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
     "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
@@ -303,6 +304,11 @@ _EVENT_LIMIT = "limit.reached"
 #: Grants in one answer (``ctx.limits.grant`` / ``revoke``).
 MAX_GRANTS = 20
 _PERSON_RE = re.compile(r"\+?[0-9]{6,20}")
+#: A scheduled task is due (``@bot.on_schedule``).
+_EVENT_SCHEDULE = "schedule.run"
+_SCHEDULE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+_SEND_ELSEWHERE = ("ctx.send(to, reply) writes to people from a scheduled task (@bot.on_schedule), where nobody "
+                   "wrote first. Elsewhere, return the Reply: it goes to the person who wrote.")
 #: How long WhatsApp lets a bot write after the last message of the person, less the margin Technas keeps.
 _WINDOW_SECONDS = 24 * 3600 - 15 * 60
 #: event → (the decorator that receives it, how its handler is written)
@@ -1703,7 +1709,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1743,6 +1749,9 @@ class Context:
         self._cancelled: List[str] = []
         self._cancelled_all = False
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
+        #: What ``ctx.send`` asked (a scheduled task only).
+        self._sends: List[Send] = []
+        self._send_refused: Optional[str] = _SEND_ELSEWHERE
         #: The database of the bot (``ctx.db``), opened on first use.
         self._db: Any = None
         self._files: Any = None
@@ -1848,6 +1857,41 @@ class Context:
                                "deploy with the `technas` command, which packs it for Bot(…, sdk=True).") from None
             self._technas = Technas(secret, timeout=max(0.1, self.remaining()))
         return self._technas
+
+    def send(self, to: str, reply: Union[Reply, str]) -> Send:
+        """Write to ``to`` (the number, digits only, with the country code) from a scheduled task. Returns the ``Send``.
+
+            @bot.on_schedule(Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME))
+            def morning(run: ScheduledRun, ctx: Context) -> None:
+                for student in ctx.db.collection("students").find():
+                    ctx.send(student["number"], Reply.text("Le mot du jour : …"))
+
+        🔴 WhatsApp forbids a free message outside the 24 hours after the person's last message: Technas sends it
+        only to a person who wrote to this account less than 24 hours ago, from the number they wrote to. The
+        others receive nothing (a message outside the 24 hours needs a template approved by Meta: hosted bots do
+        not send them yet), and ``technas logs`` counts them, without their numbers. A hand-off is refused: there
+        is nobody to hand over. ``MAX_SENDS_PER_RUN`` people per run, one message each; a mistake raises HERE.
+        """
+        if self._send_refused:
+            raise BotError(self._send_refused)
+        number = str(to or "")
+        if not re.fullmatch(r"[0-9]{6,15}", number):
+            raise BotError(f"ctx.send(to=…) is the number, digits only with the country code (6 to 15 digits): "
+                           f"\"22890000000\" (got {to!r}). message.sender gives it in this form.")
+        written = Reply.of(reply)
+        actions = written.to_wire()["actions"]
+        if any(action.get("type") == "humain" for action in actions):
+            raise ReplyError("ctx.send(…) cannot hand over (Reply.handoff): there is nobody to hand over in a "
+                             "scheduled task. Write a text.")
+        if any(asked.to == number for asked in self._sends):
+            raise BotError(f"ctx.send({number!r}, …) is asked twice in one run: one message per person, put the "
+                           "texts in one Reply (Reply.text(…).text(…)).")
+        if len(self._sends) >= MAX_SENDS_PER_RUN:
+            raise BotError(f"ctx.send(…) writes to {MAX_SENDS_PER_RUN} people at most in one run: send the rest in the "
+                           "next run (keep where you stopped in ctx.db), or declare a second schedule.")
+        made = Send(number, written)
+        self._sends.append(made)
+        return made
 
     def later(self, after: Union[timedelta, int, float], data: Any = None, key: Union[str, Enum, None] = None) -> Later:
         """Ask Technas to call this bot back after ``after``, in ``@bot.on_due``, with ``data``. Returns the ``Later``.
@@ -2153,6 +2197,288 @@ def _zone(name: str) -> tzinfo:
         if fixed:       # a fixed distance needs no data. The sign of the standard is the other way round.
             return _utc_holder(timedelta(hours=int(fixed.group(2)) * (1 if fixed.group(1) == "-" else -1)))
         return _utc_holder.utc   # UTC rather than a crash
+
+
+# ── Scheduled tasks: @bot.on_schedule ─────────────────────────────────────────────────────
+
+#: Tasks a bot declares, at most.
+MAX_SCHEDULES = 5
+#: Two runs of one task are 15 minutes apart at least.
+MIN_SCHEDULE_GAP = timedelta(minutes=15)
+#: People ``ctx.send`` writes to, in one run.
+MAX_SENDS_PER_RUN = 50
+#: A run missed by more than this (Technas was stopped) is not caught up: the next one plays.
+MAX_SCHEDULE_LATE = timedelta(hours=1)
+#: Characters of the name of a task: a-z, 0-9 and _, starting with a letter.
+MAX_SCHEDULE_NAME = 32
+
+_BOUNDS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+_FIELDS = ("minute", "hour", "day of month", "month", "day of week")
+_YEARS = 8      # "February 29" comes once in four years
+
+
+class ScheduleError(BotError):
+    """A schedule that cannot run: the sentence says what to write instead."""
+
+
+class Weekday(IntEnum):
+    """A day of the week, as cron counts it: ``Schedule.weekly(Weekday.MONDAY, at=time(9))``."""
+
+    SUNDAY = 0
+    MONDAY = 1
+    TUESDAY = 2
+    WEDNESDAY = 3
+    THURSDAY = 4
+    FRIDAY = 5
+    SATURDAY = 6
+
+
+def _field(text: str, rank: int) -> Tuple[FrozenSet[int], bool]:
+    low, high = _BOUNDS[rank]
+    values = set()
+    if not text:
+        raise ScheduleError(f"cron: the {_FIELDS[rank]} is empty")
+    for part in text.split(","):
+        step = 1
+        if "/" in part:
+            part, _, raw = part.partition("/")
+            if not raw.isdigit() or int(raw) < 1:
+                raise ScheduleError(f"cron: the step after / in the {_FIELDS[rank]} is a whole number, 1 or more")
+            step = int(raw)
+        if part == "*":
+            start, end = low, high
+        elif "-" in part:
+            a, _, b = part.partition("-")
+            if not (a.isdigit() and b.isdigit()):
+                raise ScheduleError(f"cron: {part!r} in the {_FIELDS[rank]} is not a range of numbers")
+            start, end = int(a), int(b)
+        elif part.isdigit():
+            start = int(part)
+            end = high if step > 1 else start
+        else:
+            raise ScheduleError(f"cron: {part!r} in the {_FIELDS[rank]} is not a number, a range or *; names "
+                                "(MON, JAN) are not read: write numbers, or use Weekday")
+        if not (low <= start <= high and low <= end <= high and start <= end):
+            raise ScheduleError(f"cron: the {_FIELDS[rank]} goes from {low} to {high}")
+        values.update(range(start, end + 1, step))
+    if rank == 4 and 7 in values:
+        values.discard(7)
+        values.add(0)
+    return frozenset(values), text != "*"
+
+
+@dataclass(frozen=True)
+class _Cron:
+    text: str
+    minutes: FrozenSet[int]
+    hours: FrozenSet[int]
+    days: FrozenSet[int]
+    months: FrozenSet[int]
+    weekdays: FrozenSet[int]
+    days_set: bool
+    weekdays_set: bool
+
+    @staticmethod
+    def read(text: object) -> "_Cron":
+        if not isinstance(text, str) or len(text) > 100 or len(text.split()) != 5:
+            raise ScheduleError("cron: five fields separated by spaces, \"minute hour day month weekday\" "
+                                "(\"0 8 * * *\": every day at 8:00)")
+        read = [_field(part, rank) for rank, part in enumerate(text.split())]
+        return _Cron(" ".join(text.split()), read[0][0], read[1][0], read[2][0], read[3][0], read[4][0],
+                     read[2][1], read[4][1])
+
+    def _day_fits(self, day: date) -> bool:
+        if day.month not in self.months:
+            return False
+        of_month, of_week = day.day in self.days, (day.weekday() + 1) % 7 in self.weekdays
+        return (of_month or of_week) if self.days_set and self.weekdays_set else (of_month and of_week)
+
+    def after(self, moment: datetime, zone: tzinfo) -> Optional[datetime]:
+        local = moment.astimezone(zone).replace(second=0, microsecond=0, tzinfo=None) + timedelta(minutes=1)
+        hours, minutes, day = sorted(self.hours), sorted(self.minutes), local.date()
+        for _ in range(366 * _YEARS):
+            if self._day_fits(day):
+                for h in hours:
+                    for m in minutes:
+                        naive = datetime(day.year, day.month, day.day, h, m)
+                        if naive < local:
+                            continue
+                        aware = naive.replace(tzinfo=zone)
+                        # A time the clock skips (summer time starts): it does not exist, it is skipped.
+                        if datetime.fromtimestamp(aware.timestamp(), zone).replace(tzinfo=None) != naive:
+                            continue
+                        if aware.timestamp() > moment.timestamp():
+                            return aware
+            day += timedelta(days=1)
+        return None
+
+
+def _schedule_zone(name: object) -> tzinfo:
+    """The zone of an IANA name. A machine without time zone data (the hosted function, sometimes) reads UTC:
+    Technas, which has them, computes the real times; a mistake is told on your machine, where they are."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}", name):
+        raise ScheduleError(f"timezone={name!r} is not an IANA time zone: use Timezone.AFRICA_LOME, "
+                            "Timezone.EUROPE_PARIS…")
+    try:
+        from zoneinfo import ZoneInfo        # here: this file imports nothing more at the top
+        return ZoneInfo(name)
+    except Exception:
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo("Europe/Paris")
+        except Exception:
+            return _utc_holder.utc            # no data on this machine at all
+        raise ScheduleError(f"timezone={name!r} is not an IANA time zone: use Timezone.AFRICA_LOME, "
+                            "Timezone.EUROPE_PARIS…") from None
+
+
+def _clock(at: object, where: str) -> _dt_time:
+    if not isinstance(at, _dt_time) or at.second or at.microsecond or at.tzinfo is not None:
+        raise ScheduleError(f"{where}(at=…) is a datetime.time on the minute, without a time zone: at=time(8) or "
+                            "time(8, 30); the time zone goes in timezone=…")
+    return at
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """When a task runs: a cron expression read in a time zone. Build it with the methods below.
+
+        Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME)       # every day at 8:00, Lomé time
+        Schedule.weekly(Weekday.MONDAY, at=time(9))                    # every Monday at 9:00
+        Schedule.monthly(1, at=time(7))                                # the 1st of each month at 7:00
+        Schedule.hourly(minute=30)                                     # every hour at :30
+        Schedule.cron("0 8 * * 1-5", timezone="Africa/Lome")           # weekdays at 8:00
+
+    ``timezone``: absent, the one of the bot (``Bot(timezone=…)``), else UTC. Two runs of one task are
+    ``MIN_SCHEDULE_GAP`` apart at least.
+    """
+
+    #: Five fields: minute, hour, day of the month, month, day of the week (0 or 7 = Sunday).
+    expression: str
+    #: An IANA time zone, or ``None`` for the one of the bot.
+    timezone: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        read = _Cron.read(self.expression)
+        object.__setattr__(self, "expression", read.text)
+        if self.timezone is not None:
+            object.__setattr__(self, "timezone", str(self.timezone))
+            _schedule_zone(self.timezone)
+
+    @staticmethod
+    def cron(expression: str, timezone: Optional[str] = None) -> "Schedule":
+        """Any cron expression of five fields, numbers only: ``Schedule.cron("0 8 * * 1")``."""
+        return Schedule(expression, timezone)
+
+    @staticmethod
+    def daily(at: _dt_time, timezone: Optional[str] = None) -> "Schedule":
+        """Every day at ``at``."""
+        at = _clock(at, "Schedule.daily")
+        return Schedule(f"{at.minute} {at.hour} * * *", timezone)
+
+    @staticmethod
+    def weekly(day: Union[Weekday, int], at: _dt_time, timezone: Optional[str] = None) -> "Schedule":
+        """Every week, on ``day`` (a ``Weekday``), at ``at``."""
+        if isinstance(day, bool) or not isinstance(day, int) or not 0 <= int(day) <= 6:
+            raise ScheduleError(f"Schedule.weekly(day=…) is a Weekday: Weekday.MONDAY (got {day!r}).")
+        at = _clock(at, "Schedule.weekly")
+        return Schedule(f"{at.minute} {at.hour} * * {int(day)}", timezone)
+
+    @staticmethod
+    def monthly(day: int, at: _dt_time, timezone: Optional[str] = None) -> "Schedule":
+        """Every month, on ``day`` (1 to 28: every month has it), at ``at``."""
+        if isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= 28:
+            raise ScheduleError(f"Schedule.monthly(day=…) is 1 to 28, a day every month has (got {day!r}); for the "
+                                "29th to the 31st, write Schedule.cron(…).")
+        at = _clock(at, "Schedule.monthly")
+        return Schedule(f"{at.minute} {at.hour} {day} * *", timezone)
+
+    @staticmethod
+    def hourly(minute: int = 0, timezone: Optional[str] = None) -> "Schedule":
+        """Every hour, at ``minute``."""
+        if isinstance(minute, bool) or not isinstance(minute, int) or not 0 <= minute <= 59:
+            raise ScheduleError(f"Schedule.hourly(minute=…) is 0 to 59 (got {minute!r}).")
+        return Schedule(f"{minute} * * * *", timezone)
+
+    def next_runs(self, after: Optional[datetime] = None, count: int = 3,
+                  timezone: Optional[str] = None) -> List[datetime]:
+        """The next ``count`` runs after ``after`` (now by default), as aware datetimes in the time zone of the
+        schedule (``timezone``: the one to use when the schedule has none, as the bot gives it)."""
+        zone = _schedule_zone(self.timezone or timezone or "UTC")
+        moment = after or datetime.now(zone)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=zone)
+        read, found = _Cron.read(self.expression), []
+        while len(found) < count:
+            nxt = read.after(found[-1] if found else moment, zone)
+            if nxt is None:
+                break
+            found.append(nxt)
+        return found
+
+    def _check(self, name: str, timezone: Optional[str]) -> None:
+        """Raise when this schedule cannot run: never, or more often than MIN_SCHEDULE_GAP."""
+        start = datetime(2027, 1, 1, tzinfo=_schedule_zone(self.timezone or timezone or "UTC"))
+        runs = self.next_runs(start, 100, timezone)
+        if not runs:
+            raise ScheduleError(f"The schedule {name!r} ({self.expression}) never comes: that date does not exist.")
+        gaps = [b - a for a, b in zip(runs, runs[1:])]
+        if gaps and min(gaps) < MIN_SCHEDULE_GAP:
+            raise ScheduleError(f"The schedule {name!r} ({self.expression}) runs more often than every "
+                                f"{int(MIN_SCHEDULE_GAP.total_seconds() // 60)} minutes: a task runs every 15 minutes "
+                                "at most. Something to do right after a message? ctx.later(…).")
+
+    def to_wire(self, name: str, timezone: Optional[str]) -> dict:
+        return {"nom": name, "cron": self.expression, "fuseau": self.timezone or timezone or "UTC"}
+
+
+@dataclass(frozen=True)
+class ScheduledRun:
+    """One run of a scheduled task: what ``@bot.on_schedule`` receives.
+
+        run.name           # the task: "morning"
+        run.scheduled      # the time it was due, an aware datetime in the time zone of the task
+        run.late           # how late it is played (a timedelta)
+        run.retry          # 0; 1, then 2 when Technas plays it again after your code failed
+        run.id             # the same for the tries of one run: "morning-1797310800" (keep it to do things once)
+
+    There is nobody behind a run: no ``ctx.state``, no ``ctx.profile``. ``ctx.db`` works, and ``ctx.send(number,
+    reply)`` writes to people whose 24 hours of WhatsApp are open with this account.
+    """
+
+    #: The name of the task (the function's name, or ``name=`` of ``@bot.on_schedule``).
+    name: str
+    #: The time this run was due, aware, in the time zone of the task.
+    scheduled: datetime
+    #: Same for the tries of one run: write the work so that doing it again does no harm.
+    id: str = ""
+    #: The cron expression of the task.
+    expression: str = ""
+    #: 0 the first time; 1, then 2: Technas plays it again because your code failed the time before. After 3
+    #: failures the run is lost (``technas logs`` says so).
+    retry: int = 0
+    #: How late it is played, after the moment it was due.
+    late: timedelta = timedelta(0)
+    #: The IANA time zone of the task.
+    timezone: str = "UTC"
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "ScheduledRun":
+        zone_name = str(event.get("timezone") or "UTC")
+        try:
+            zone = _schedule_zone(zone_name)
+        except ScheduleError:
+            zone, zone_name = _utc_holder.utc, "UTC"
+        due = event.get("scheduled")
+        due = float(due) if isinstance(due, (int, float)) and not isinstance(due, bool) else 0.0
+        late = event.get("late")
+        retry = event.get("retry")
+        return ScheduledRun(name=str(event.get("schedule") or ""), scheduled=datetime.fromtimestamp(due, zone),
+                            id=str(event.get("run") or ""), expression=str(event.get("cron") or ""),
+                            retry=retry if isinstance(retry, int) and not isinstance(retry, bool) else 0,
+                            late=timedelta(seconds=late if isinstance(late, (int, float)) and not isinstance(late, bool)
+                                           else 0),
+                            timezone=zone_name)
 
 
 # ── What the bot answers ─────────────────────────────────────────────────────────────────────
@@ -3354,6 +3680,38 @@ class CallbackTurn:
     cancelled_all: bool = False
     #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
     profile: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Send:
+    """A message a scheduled task writes to someone: ``ctx.send("22890000000", Reply.text("…"))`` makes it.
+
+    It leaves only if the 24 hours of WhatsApp of that person with this account are open (they wrote less than
+    24 hours ago): WhatsApp forbids a free message outside them. Otherwise nothing leaves, and ``technas logs``
+    counts it.
+    """
+
+    #: The number, digits only, with the country code: ``"22890000000"``.
+    to: str
+    #: What is written: texts, links, files, choices, cards. Never a hand-off (``Reply.handoff``).
+    reply: Reply
+
+    def to_wire(self) -> Dict[str, Any]:
+        return {"a": self.to, "actions": self.reply.to_wire()["actions"]}
+
+
+@dataclass(frozen=True)
+class ScheduleTurn:
+    """What ``bot.test_schedule`` returns: one run of a scheduled task, played as Technas would play it."""
+
+    #: The run the handler received.
+    run: ScheduledRun
+    #: The messages it asked to send (``ctx.send``), in order. Technas sends those whose 24 hours are open.
+    sends: Tuple[Send, ...] = ()
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas: ``{}``, or ``{"envois": […]}``.
+    wire: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -4855,6 +5213,7 @@ class Bot:
         self._on_status: Optional[Tuple[_Handler, bool]] = None
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
         self._limits: Tuple[PerUser, ...] = ()
+        self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
         self._tools: Dict[str, Tool] = {}
         self._hooks: Dict[str, Tuple[_Handler, bool]] = {}
@@ -5129,6 +5488,49 @@ class Bot:
         self._on_due = self._handler(function, "@bot.on_due (without parentheses)", "due: Due, ctx: Context) -> Optional[Reply]")
         return function
 
+    def on_schedule(self, schedule: Schedule, *, name: Optional[str] = None) -> Callable[[F], F]:
+        """Decorator: run this function on a schedule, with nobody behind it (a report, cleaning ``ctx.db``, a
+        message to the people who wrote today).
+
+            @bot.on_schedule(Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME))
+            def morning(run: ScheduledRun, ctx: Context) -> None:
+                old = ctx.db.collection("sessions").delete(Where(day=Lt(run.scheduled.date().isoformat())))
+                ctx.log(f"{old} sessions removed")
+
+        The function receives a ``ScheduledRun`` (``.name``, ``.scheduled``, ``.late``, ``.retry``, ``.id``) and,
+        optionally, the ``Context``; it returns ``None``. ``ctx.db``, ``ctx.settings``, ``ctx.secrets`` work; there is
+        no ``ctx.state`` (nobody). ``ctx.send(number, reply)`` writes to people whose 24 hours of WhatsApp are open.
+        Technas plays each run once, plays it again twice after a failure (``run.retry``), does not catch up a run
+        missed by more than an hour, and writes each one in ``technas logs``. ``name``: the function's name by
+        default (1 to 32 of a-z 0-9 _). ``MAX_SCHEDULES`` tasks per bot, each 15 minutes apart at least.
+        """
+        if not isinstance(schedule, Schedule):
+            raise BotError("@bot.on_schedule(…) takes a Schedule: @bot.on_schedule(Schedule.daily(at=time(8))).")
+
+        def declare(function: F) -> F:
+            own = name if name is not None else getattr(function, "__name__", "")
+            if not isinstance(own, str) or not _SCHEDULE_NAME.match(own):
+                raise BotError(f"The name of a scheduled task is 1 to {MAX_SCHEDULE_NAME} of a-z, 0-9 and _, starting "
+                               f"with a letter (got {own!r}): @bot.on_schedule(…, name=\"morning\").")
+            if own in self._schedules:
+                raise BotError(f"Two scheduled tasks are named {own!r}: give one name=\"…\".")
+            if len(self._schedules) >= MAX_SCHEDULES:
+                raise BotError(f"A bot has {MAX_SCHEDULES} scheduled tasks at most: run two things in one task.")
+            try:
+                schedule._check(own, self._timezone)
+            except ScheduleError:
+                raise
+            handler, takes_context = self._handler(function, "@bot.on_schedule(Schedule…)",
+                                                   "run: ScheduledRun, ctx: Context) -> None")
+            self._schedules[own] = (schedule, handler, takes_context)
+            return function
+        return declare
+
+    @property
+    def schedules(self) -> Dict[str, Schedule]:
+        """The scheduled tasks of this bot, by name."""
+        return {name: entry[0] for name, entry in self._schedules.items()}
+
     def on_callback(self, function: F) -> F:
         """Decorator: a return address asked with ``ctx.callback(…)`` was called by your server, or expired.
 
@@ -5327,6 +5729,8 @@ class Bot:
                                "a return address follows a conversation, asked with ctx.callback(…) in "
                                "@bot.on_message. Add @bot.on_message above a function.")
             events.append(_EVENT_CALLBACK)
+        if self._schedules:
+            events.append(_EVENT_SCHEDULE)
         if self._on_status is not None:
             if not hears:
                 raise BotError(f"The bot {self._name!r} has @bot.on_status and nothing that answers a written message: "
@@ -5385,6 +5789,8 @@ class Bot:
             manifest["reglages"] = [setting.to_wire() for setting in self._settings.values()]
         if self._limits:
             manifest["limites"] = [limit.to_wire() for limit in self._limits]
+        if self._schedules:
+            manifest["planifiees"] = [entry[0].to_wire(name, self._timezone) for name, entry in self._schedules.items()]
         return manifest
 
     @property
@@ -5427,6 +5833,8 @@ class Bot:
             return self._returned(CallbackResult.from_event(event), context).wire
         if kind == _EVENT_STATUS:
             return self._status(Status.from_event(event), context).wire
+        if kind == _EVENT_SCHEDULE:
+            return self._scheduled(ScheduledRun.from_event(dict(event)), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
             return self._hooked(kind, Message.from_event(event), context).wire
         if kind == _AI_AFTER:
@@ -5434,7 +5842,7 @@ class Bot:
         if kind == _AI_TOOL:
             return self._guarded(ToolCall.from_event(event), context).wire
         raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
-                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}, {_EVENT_LIMIT}. Update the technas package if Technas "
+                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}, {_EVENT_LIMIT}, {_EVENT_SCHEDULE}. Update the technas package if Technas "
                        "added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:
@@ -5532,6 +5940,23 @@ class Bot:
         wire, state = self._closed(self._with_later(reply.to_wire() if reply is not None else {"actions": []}, context),
                                    context)
         return _profiled(LimitTurn(reply, reply is not None, state, context.lines, wire, context.limits.granted), context)
+
+    def _scheduled(self, run: ScheduledRun, context: Context) -> ScheduleTurn:
+        entry = self._schedules.get(run.name)
+        if entry is None:
+            raise BotError(f"The bot {self._name!r} received the scheduled task {run.name!r} and declares "
+                           f"{sorted(self._schedules) or 'none'}: deploy again (technas deploy) after renaming a task.")
+        _, function, takes_context = entry
+        context._send_refused = None
+        value = _settle(function(run, context) if takes_context else function(run))
+        if value is not None:
+            raise ReplyError(f"@bot.on_schedule returned a {_kind(value)}: nobody wrote, there is nobody to answer. "
+                             "Return None, and write to people with ctx.send(number, reply).")
+        if context.state:
+            raise BotError("ctx.state is the memory of one conversation, and a scheduled task has none: keep what "
+                           "you need in ctx.db (ctx.db.collection(…).insert(…)).")
+        wire: Dict[str, Any] = {"envois": [made.to_wire() for made in context._sends]} if context._sends else {}
+        return ScheduleTurn(run, tuple(context._sends), tuple(context.lines), _weigh(wire, ReplyError))
 
     def _status(self, status: Status, context: Context) -> StatusTurn:
         if self._on_status is None:
@@ -5722,6 +6147,44 @@ class Bot:
         return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
                             self._local(state, secrets, now, technas, settings=settings, profile=profile,
                                         person=sender))
+
+    def test_schedule(self, name: Optional[str] = None, *, at: Optional[datetime] = None, retry: int = 0,
+                      late: Union[timedelta, int] = 0, secrets: Optional[Mapping[str, str]] = None,
+                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None) -> ScheduleTurn:
+        """Play a run of a scheduled task, here, now. Returns a ``ScheduleTurn`` (``.sends``, ``.logs``, ``.wire``).
+
+            run = bot.test_schedule("morning")                  # the next run of the task "morning"
+            assert [s.to for s in run.sends] == ["22890000000"]
+            assert run.sends[0].reply.texts[0].startswith("Le mot du jour")
+
+        ``name``: the task (the only one when the bot has one). ``at``: the time it was due (an aware datetime;
+        default: its next run). ``retry``: 0, or 1 and 2 as Technas plays it again after a failure. ``ctx.db`` is
+        ``bot.test_db``, shared with the other turns you play here.
+        """
+        if not self._schedules:
+            raise BotError(f"The bot {self._name!r} has no @bot.on_schedule.")
+        if name is None:
+            if len(self._schedules) > 1:
+                raise BotError(f"test_schedule(name=…): the bot has {len(self._schedules)} tasks, "
+                               f"{sorted(self._schedules)}.")
+            name = next(iter(self._schedules))
+        if name not in self._schedules:
+            raise BotError(f"test_schedule({name!r}): the tasks are {sorted(self._schedules)}.")
+        _retry(retry, "test_schedule")
+        schedule = self._schedules[name][0]
+        wire = schedule.to_wire(name, self._timezone)
+        when = at if at is not None else schedule.next_runs(count=1, timezone=self._timezone)[0]
+        if when.tzinfo is None:
+            raise BotError("test_schedule(at=…) is an aware datetime: datetime(2027, 1, 4, 8, tzinfo=ZoneInfo(…)).")
+        late = late if isinstance(late, timedelta) else timedelta(seconds=late)
+        run = ScheduledRun.from_event({"schedule": name, "scheduled": when.timestamp(), "run": f"{name}-{int(when.timestamp())}",
+                                       "cron": wire["cron"], "retry": retry, "late": late.total_seconds(),
+                                       "timezone": wire["fuseau"]})
+        context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=wire["fuseau"],
+                                now=when.timestamp() + late.total_seconds(), sdk=self._sdk, technas=technas,
+                                settings=_setting_values(self._settings, settings, strict=True),
+                                db=self.test_db._for("schedule"), files=self.test_files)
+        return self._scheduled(run, context)
 
     def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
                  blocked: Union[Blocked, str, None] = None, late: Union[timedelta, int] = 0,

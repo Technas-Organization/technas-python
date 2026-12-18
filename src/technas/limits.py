@@ -43,6 +43,7 @@ class Limit(str, Enum):
     FUNCTION_CALLS_PER_MINUTE = "function_calls_per_minute"
     FUNCTION_CONCURRENT_CALLS = "function_concurrent_calls"
     PENDING_REMINDERS = "pending_reminders"
+    SCHEDULED_SENDS_PER_RUN = "scheduled_sends_per_run"
     # Web addresses of hosted bots
     WEB_REQUESTS_PER_DAY = "web_requests_per_day"
     WEB_REQUESTS_PER_MINUTE = "web_requests_per_minute"

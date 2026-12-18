@@ -279,14 +279,14 @@ _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --loca
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
-           "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1]; for a web app --get /path (or --post /path --data '{…}', "
+           "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1], --schedule morning; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
 _BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
-              "expired", "channel", "key", "status")
+              "expired", "channel", "key", "status", "schedule")
 
 
 def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, Any]]:
@@ -340,7 +340,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
         ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
         ("due", args.due is not None), ("callback", args.callback is not None),
-        ("status", getattr(args, "status", None) is not None)) if there]
+        ("status", getattr(args, "status", None) is not None),
+        ("schedule", getattr(args, "schedule", None) is not None)) if there]
     if len(given) != 1:
         raise _Usage(f"say what to play, {_PLAYED}" + (", or the event as JSON" if hasattr(args, "event") else ""))
     kind = given[0]
@@ -393,6 +394,13 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             raise _Usage(f"--call-keys: {error.message}") from None
     if kind == "call_end":
         return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
+    if kind == "schedule":
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", args.schedule):
+            raise _Usage("--schedule is the name of a scheduled task (@bot.on_schedule), e.g. --schedule morning")
+        moment = int(time.time())
+        # Technas completes it (time zone, cron) from the deployed bot; on this machine the bot reads what it has.
+        return {"type": "schedule.run", "schedule": args.schedule, "run": f"{args.schedule}-{moment}",
+                "scheduled": moment, "late": 0, "retry": 0, "now": moment}
     if kind == "due":
         try:
             data = json.loads(args.due)
@@ -1666,6 +1674,9 @@ def _parser() -> argparse.ArgumentParser:
                          help="with --call-keys: how the keys ended, terminator (the caller pressed #, default), "
                               "timeout (3 seconds without a key) or max (32 keys)")
         sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
+        sub.add_argument("--schedule", metavar="TASK", default=None,
+                         help="a scheduled task runs now (@bot.on_schedule): its name, e.g. --schedule morning. "
+                              "With invoke, the next run in production stays where it is")
         sub.add_argument("--due", metavar="DATA_JSON",
                          help="a reminder asked with ctx.later is due (@bot.on_due): its data as JSON, e.g. "
                               "--due '{\"job\": \"a1\"}' (null for none)")
