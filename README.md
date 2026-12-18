@@ -512,16 +512,37 @@ If the code crashes, takes too long or answers wrong, the person receives the `f
 a `humain` action of a flow, and the Technas AI when it does not know what to answer. Then, exactly:
 
 1. **The person receives the sentence** of the hand-off.
-2. **Your team is told by e-mail**, at the address the bot declares:
-   `Bot(…, team=Team(email="team@example.com"))`. The e-mail gives the first name and the number of
-   the person, what they wrote, a link to answer them on WhatsApp, and how to give the conversation
-   back. 30 e-mails an hour per account at most. **Without `team`, nobody is told**: the hand-offs
-   are still listed by `technas handoffs`.
+2. **Your team is told**, by e-mail and/or on WhatsApp, at the contacts the bot declares:
+   `Bot(…, team=Team(email="team@example.com", whatsapp="+22890000000"))`. The notice gives the
+   first name and the number of the person, what they wrote, a link to answer them on WhatsApp, and
+   how to give the conversation back. 30 e-mails an hour per account at most. **Without `team`, the
+   e-mail goes to the owner of the account**: the address they use to sign in to the Technas Console
+   (later, the chat of the Console too). Declare `team` anyway, with a mailbox your team reads: the
+   owner is not always the one who answers your customers. The hand-offs are also listed by
+   `technas handoffs`.
 3. **The bot stays silent for THIS person** (the others are not touched) for 2 hours, or until
    your team gives the conversation back. What the person writes meanwhile is kept (20 messages) and
    sent to your team by e-mail.
 4. **The bot answers again** when your team gives the conversation back
    (`technas handback +22890000001`), or by itself after the 2 hours.
+
+`Team` takes one contact or two, at least one: `email`, `whatsapp` (digits only, 8 to 15, a `+` in
+front if you like; checked when the object is built, `BotError` otherwise), and
+`notify=Notify.BOTH` (the default: both ways) or `notify=Notify.FIRST` (the first that works:
+WhatsApp first, else the e-mail).
+
+- **WhatsApp only goes out when its 24 h window is open** between the number of your team and the
+  line of the bot. Otherwise the notice goes by e-mail. Each day the bot sends the number of your
+  team a summary of the hand-offs and asks for an answer (one word is enough) to keep the window open.
+- **Your team answers where it is told.** It answers the e-mail of the notice, or quotes the notice
+  on WhatsApp: the bot sends the answer to the person ("Réponse de l'équipe : …") and takes the
+  conversation back. The wa.me link of the notice also lets your team write to the person from its
+  own number.
+
+When nobody can be told (no `team` and no owner to write to), there is no hand-off. The Technas AI
+does not say it passes the question on: it says it does not have the answer, and the person can ask
+something else. A `Reply.handoff` of your code still sends its sentence as it is, but the bot does
+not go silent.
 
 A failure is not a hand-off. When the code crashes or is too slow, the person receives the
 `fallback` and your team is told by the same e-mail (it says "a failure"), but the bot does not go
@@ -529,10 +550,12 @@ silent: the next message is played again. Voice calls are still answered during 
 written messages wait for your team.
 
 ```python
-from technas.bot import Bot, Team
+from technas.bot import Bot, Notify, Team
 
 bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.",
-          team=Team(email="team@example.com"))       # one address; a shared mailbox reaches several people
+          team=Team(email="team@example.com",        # one address; a shared mailbox reaches several people
+                    whatsapp="+22890000000",         # told on WhatsApp when its 24 h window is open
+                    notify=Notify.BOTH))             # or Notify.FIRST: WhatsApp first, else the e-mail
 ```
 
 ```text
@@ -546,8 +569,9 @@ $ technas handback +22890000001
 ✓ The bot answers +22890000001 again.
 ```
 
-`technas check` and `technas deploy` say who is told (the row `team`: the address, or
-`none: nobody is told when the bot hands over`). `technas run` and
+`technas check` and `technas deploy` say who is told (the row `team`: the address, or, in yellow,
+`none declared: the account owner is told by e-mail at each hand-off; declare Team(email=…) for the box your team reads`;
+with a number: `team@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`). `technas run` and
 `technas invoke` say, under a hand-off, what happens next in production, and `technas chat` plays
 it: after a hand-off the bot is silent, and `/handback` gives the conversation back to it. From code:
 
@@ -557,7 +581,7 @@ from technas.functions import HandoffBy
 
 t = Technas()
 handoffs = t.functions.handoffs()            # one Handoff per person, the most recent first
-handoffs.team                                # False: no address declared, nobody is told
+handoffs.team                                # True when someone is told: the team address, or else the account owner
 handoffs.pause                               # seconds the bot stays silent after a hand-off
 for handoff in handoffs:                     # .number, .at (a datetime), .by, .said, .silent_for, .waiting, .since
     if handoff.waiting and handoff.by == HandoffBy.BOT:      # HandoffBy.BOT, .AI, .CALL, .FAILURE

@@ -527,16 +527,37 @@ appel, une action `humain` d'un parcours, et notre IA quand elle ne sait pas ré
 exactement :
 
 1. **La personne reçoit la phrase** du passage de main.
-2. **Votre équipe est prévenue par e-mail**, à l'adresse que le bot déclare :
-   `Bot(…, team=Team(email="equipe@example.com"))`. Le message donne le prénom et le numéro de la
-   personne, ce qu'elle a écrit, un lien pour lui répondre sur WhatsApp, et comment rendre la main.
-   30 messages par heure et par compte au plus. **Sans `team`, personne n'est prévenu** : les
-   passages de main restent lisibles avec `technas handoffs`.
+2. **Votre équipe est prévenue**, par e-mail et/ou sur WhatsApp, aux contacts que le bot déclare :
+   `Bot(…, team=Team(email="equipe@example.com", whatsapp="+22890000000"))`. L'avis donne le prénom
+   et le numéro de la personne, ce qu'elle a écrit, un lien pour lui répondre sur WhatsApp, et
+   comment rendre la main. 30 e-mails par heure et par compte au plus. **Sans `team`, l'e-mail part
+   au titulaire du compte** : l'adresse avec laquelle il se connecte à la Technas Console (plus tard,
+   le chat de la Console aussi). Déclarez `team` quand
+   même, avec une boîte que votre équipe lit vraiment : le titulaire n'est pas toujours celui qui
+   répond à vos clients. Les passages de main restent aussi lisibles avec `technas handoffs`.
 3. **Le bot ne répond plus à CETTE personne** (les autres ne sont pas touchées) pendant 2 heures, ou
    jusqu'à ce que votre équipe rende la main. Ce qu'elle écrit entre-temps est gardé (20 messages)
    et transmis à votre équipe par e-mail.
 4. **Le bot répond de nouveau** quand votre équipe rend la main (`technas handback +22890000001`),
    ou de lui-même au bout des 2 heures.
+
+`Team` prend un contact ou deux, au moins un : `email`, `whatsapp` (des chiffres, 8 à 15, un `+`
+devant si vous voulez ; vérifié quand l'objet est construit, `BotError` sinon), et
+`notify=Notify.BOTH` (par défaut : les deux moyens) ou `notify=Notify.FIRST` (le premier qui
+marche : WhatsApp d'abord, sinon l'e-mail).
+
+- **WhatsApp ne part que si la fenêtre de 24 h est ouverte** entre le numéro de votre équipe et la
+  ligne du bot. Sinon l'avis part par e-mail. Chaque jour, le bot envoie au numéro de votre équipe
+  un récapitulatif des passages de main et lui demande de répondre (un mot suffit) pour garder la
+  fenêtre ouverte.
+- **Votre équipe répond là où elle est prévenue.** Elle répond à l'e-mail d'avis, ou cite l'avis
+  sur WhatsApp : le bot transmet la réponse à la personne (« Réponse de l'équipe : … ») et reprend
+  la main. Le lien wa.me de l'avis permet aussi d'écrire à la personne depuis son propre numéro.
+
+Quand personne ne peut être prévenu (ni `team`, ni titulaire à qui écrire), il n'y a pas de passage
+de main. L'IA de Technas ne dit pas qu'elle transmet : elle dit qu'elle n'a pas la réponse, et la
+personne peut poser une autre question. Un `Reply.handoff` de votre code envoie toujours sa phrase
+telle quelle, mais le bot ne se tait pas.
 
 Une panne n'est pas un passage de main. Quand le code plante ou traîne, la personne reçoit le
 `fallback` et votre équipe est prévenue par le même e-mail (il dit « a failure »), mais le bot ne
@@ -544,10 +565,12 @@ se tait pas : le message suivant est rejoué. Les appels vocaux restent décroch
 silence : seuls les messages écrits attendent votre équipe.
 
 ```python
-from technas.bot import Bot, Team
+from technas.bot import Bot, Notify, Team
 
 bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.",
-          team=Team(email="equipe@example.com"))     # une seule adresse ; une boîte partagée joint plusieurs personnes
+          team=Team(email="equipe@example.com",      # une seule adresse ; une boîte partagée joint plusieurs personnes
+                    whatsapp="+22890000000",         # prévenu sur WhatsApp quand sa fenêtre de 24 h est ouverte
+                    notify=Notify.BOTH))             # ou Notify.FIRST : WhatsApp d'abord, sinon l'e-mail
 ```
 
 ```text
@@ -561,8 +584,9 @@ $ technas handback +22890000001
 ✓ The bot answers +22890000001 again.
 ```
 
-`technas check` et `technas deploy` disent qui est prévenu (ligne `team` : l'adresse, ou
-`none: nobody is told when the bot hands over`). `technas run` et `technas invoke` disent, sous un
+`technas check` et `technas deploy` disent qui est prévenu (ligne `team` : l'adresse, ou, en jaune,
+`none declared: the account owner is told by e-mail at each hand-off; declare Team(email=…) for the box your team reads` ;
+avec un numéro : `equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`). `technas run` et `technas invoke` disent, sous un
 passage de main, ce qui se passe ensuite en production, et `technas chat` le joue : après un passage
 de main le bot se tait, et `/handback` lui rend la conversation. Depuis le code :
 
@@ -572,7 +596,7 @@ from technas.functions import HandoffBy
 
 t = Technas()
 handoffs = t.functions.handoffs()            # un Handoff par personne, le plus récent d'abord
-handoffs.team                                # False : aucune adresse déclarée, personne n'est prévenu
+handoffs.team                                # True quand quelqu'un est prévenu : l'adresse de l'équipe, sinon le titulaire du compte
 handoffs.pause                               # secondes de silence du bot après un passage de main
 for handoff in handoffs:                     # .number, .at (un datetime), .by, .said, .silent_for, .waiting, .since
     if handoff.waiting and handoff.by == HandoffBy.BOT:      # HandoffBy.BOT, .AI, .CALL, .FAILURE

@@ -88,7 +88,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
     from .files import Files, MemoryFiles
 
 __all__ = [
-    "Bot", "Team", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
+    "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
     "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
@@ -2368,8 +2368,9 @@ class Reply:
 
         What happens then: (1) the person receives the sentence; (2) your team is told by e-mail, at the
         address of ``Bot(…, team=Team(email="…"))``: the first name, the number, what the person wrote, a
-        link to answer on WhatsApp and how to give the conversation back (without ``team``, nobody is
-        told); (3) the bot stays silent for THIS person, and only this one, for 2 hours: what the person
+        link to answer on WhatsApp and how to give the conversation back (without ``team``, the owner of
+        the account is told; when nobody can be told, the sentence is sent but the bot does not go
+        silent); (3) the bot stays silent for THIS person, and only this one, for 2 hours: what the person
         writes meanwhile is kept (20 messages) and sent to your team by e-mail; (4) the bot answers again
         when your team gives the conversation back (``technas handback <number>``), or by itself after
         the 2 hours. ``technas handoffs`` lists who is with your team. Voice calls are still answered
@@ -2826,7 +2827,7 @@ class Say:
 
         The call is NOT transferred to a phone: say in the sentence that someone calls or writes back.
         As after ``Reply.handoff``: your team is told by e-mail at the address of
-        ``Bot(…, team=Team(email="…"))`` (without ``team``, nobody is told), and the bot stays silent in
+        ``Bot(…, team=Team(email="…"))`` (without ``team``, the owner of the account is told), and the bot stays silent in
         writing for this person for 2 hours, or until ``technas handback <number>``. A new call of
         the same person is still answered: only written messages wait for your team.
         """
@@ -4302,35 +4303,86 @@ TEST_MESSAGE_ID = "essai"
 _EMAIL_RE = re.compile(r"[^@\s,;<>\"()]+@[^@\s,;<>\"()]+\.[^@\s,;<>\"().]+")
 
 
+class Notify(_Constant):
+    """How a team with two contacts is told at a hand-off: ``Team(email="…", whatsapp="+228…", notify=Notify.FIRST)``."""
+
+    #: By both: a WhatsApp message (when its 24 h window is open) and an e-mail. The default.
+    BOTH = "les_deux"
+    #: By the first that works: WhatsApp first (when its 24 h window is open), else the e-mail.
+    FIRST = "le_premier"
+
+
+#: A WhatsApp number: digits only, 8 to 15, a ``+`` in front if you like.
+_WHATSAPP_RE = re.compile(r"\+?[0-9]{8,15}")
+
+
 @dataclass(frozen=True)
 class Team:
-    """The people who take over when the bot hands a conversation over: ``Bot(…, team=Team(email="…"))``.
+    """The people who take over when the bot hands a conversation over:
+    ``Bot(…, team=Team(email="…", whatsapp="+228…"))``. One contact is enough; at least one is needed.
 
-    ``email``: the address that is told at each hand-off, by an e-mail with the first name and the
-    number of the person, what they wrote, a link to answer on WhatsApp and how to give the
-    conversation back to the bot. One address, 254 characters at most: a shared mailbox reaches several
-    people. Without a team, nobody is told when the bot hands over.
+    ``email``: the address told at each hand-off, by an e-mail with the first name and the number of the
+    person, what they wrote, a link to answer on WhatsApp and how to give the conversation back to the
+    bot. One address, 254 characters at most: a shared mailbox reaches several people.
+    ``whatsapp``: the number of your team, digits only (8 to 15, a ``+`` in front if you like). WhatsApp
+    only goes out when the 24 h window is open between this number and the line of the bot; else the
+    notice goes by e-mail. Each day the bot sends this number a summary of the hand-offs and asks for an
+    answer (one word is enough) to keep the window open.
+    ``notify``: ``Notify.BOTH`` (the default: both ways) or ``Notify.FIRST`` (the first that works:
+    WhatsApp first, else the e-mail).
+    Your team answers the e-mail of the notice, or quotes the notice on WhatsApp: the bot sends the
+    answer to the person ("Réponse de l'équipe : …") and takes the conversation back. The wa.me link
+    also lets your team write to the person from its own number.
+    Without a team, the e-mail goes to the owner of the account (the address they sign in to the
+    Technas Console with), who is not always the one who answers your customers. When nobody can be
+    told, there is no hand-off: the sentence is sent, but the bot does not go silent.
     """
 
-    #: The address that receives an e-mail at each hand-off.
-    email: str
+    #: The address that receives an e-mail at each hand-off, or None.
+    email: Optional[str] = None
+    #: The WhatsApp number of the team, digits only (no ``+``), or None.
+    whatsapp: Optional[str] = None
+    #: Both ways, or the first that works.
+    notify: Notify = Notify.BOTH
 
     def __post_init__(self) -> None:
         example = "Team(email=\"team@example.com\")"
-        if not isinstance(self.email, str):
-            raise BotError(f"The e-mail of a team is a text (got a {_kind(self.email)}): write {example}.")
-        email = self.email.strip()
-        if not email:
-            raise BotError(f"The e-mail of a team is empty: write the address your team reads, e.g. {example}.")
-        if len(email) > MAX_TEAM_EMAIL:
-            raise BotError(f"The e-mail of a team has {len(email)} characters, {MAX_TEAM_EMAIL} at most.")
-        if not _EMAIL_RE.fullmatch(email):
-            raise BotError(f"The e-mail of a team is ONE address, and {email!r} is not one: write the address "
-                           f"your team reads, e.g. {example}. For several people, give a shared mailbox.")
-        object.__setattr__(self, "email", email)
+        if self.email is None and self.whatsapp is None:
+            raise BotError("A team needs a contact: Team(email=\"team@example.com\"), "
+                           "Team(whatsapp=\"+22890000000\"), or both.")
+        if self.email is not None:
+            if not isinstance(self.email, str):
+                raise BotError(f"The e-mail of a team is a text (got a {_kind(self.email)}): write {example}.")
+            email = self.email.strip()
+            if not email:
+                raise BotError(f"The e-mail of a team is empty: write the address your team reads, e.g. {example}.")
+            if len(email) > MAX_TEAM_EMAIL:
+                raise BotError(f"The e-mail of a team has {len(email)} characters, {MAX_TEAM_EMAIL} at most.")
+            if not _EMAIL_RE.fullmatch(email):
+                raise BotError(f"The e-mail of a team is ONE address, and {email!r} is not one: write the address "
+                               f"your team reads, e.g. {example}. For several people, give a shared mailbox.")
+            object.__setattr__(self, "email", email)
+        if self.whatsapp is not None:
+            if not isinstance(self.whatsapp, str):
+                raise BotError(f"The WhatsApp number of a team is a text (got a {_kind(self.whatsapp)}): "
+                               "write Team(whatsapp=\"+22890000000\").")
+            number = self.whatsapp.strip()
+            if not _WHATSAPP_RE.fullmatch(number):
+                raise BotError(f"The WhatsApp number of a team is digits only, 8 to 15, a + in front if you like, "
+                               f"and {number!r} is not one: write Team(whatsapp=\"+22890000000\").")
+            object.__setattr__(self, "whatsapp", number.lstrip("+"))
+        if not isinstance(self.notify, Notify):
+            raise BotError(f"notify is a Notify (got {self.notify!r}): write notify=Notify.BOTH or notify=Notify.FIRST.")
 
     def to_wire(self) -> Dict[str, str]:
-        return {"email": self.email}
+        wire: Dict[str, str] = {}
+        if self.email is not None:
+            wire["email"] = self.email
+        if self.whatsapp is not None:
+            wire["whatsapp"] = self.whatsapp
+        if self.notify is not Notify.BOTH:
+            wire["avis"] = self.notify.value
+        return wire
 
 
 #: Settings of a bot, choices of a setting, characters of a text value, of a description (as Technas checks them).
@@ -4514,8 +4566,9 @@ class Bot:
     in ``message.media``. Not needed with ``@bot.on_media``, which asks for them by itself. Without
     either, Technas does not keep the files people send to this bot.
     ``team=Team(email="…")``: who is told, by e-mail, each time the bot hands a conversation over
-    (``Reply.handoff``, ``Say(…).handoff()``, or the Technas AI that does not know). Without it, nobody
-    is told: the hand-offs are still listed by ``technas handoffs``.
+    (``Reply.handoff``, ``Say(…).handoff()``, or the Technas AI that does not know). Without it, the owner
+    of the account is told (the address they sign in to the Technas Console with): declare it anyway, with a
+    mailbox your team reads. The hand-offs are also listed by ``technas handoffs``.
     ``calls=Calls.AI``: our AI answers the voice calls, with the tools and the instructions of this bot (the
     same 8 tools at most as in writing, at least one tool or instructions, no ``@bot.on_call_speech``; a
     ``@bot.on_call_keys`` stays possible). A call is paid from the AI credits of the account, as in writing.

@@ -19,7 +19,7 @@ from ._serve import DEFAULT_PORT as _PORT, HOST as _HOST
 from ._version import __version__
 
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
-_CLASSES = ("Bot", "Team", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
+_CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
@@ -129,10 +129,21 @@ WRITING = {
              "(None otherwise). message.location is the place a person shares (.latitude, .longitude).",
     "handoff": "Reply.handoff(\"…\") gives the conversation to your team (so do Say(\"…\").handoff() during a call, a "
                "humain action of a flow, and the Technas AI when it does not know). Then, exactly: (1) the person "
-               "receives the sentence; (2) your team is told by e-mail, at the address the bot declares with "
-               "Bot(…, team=Team(email=\"team@example.com\")): the first name and the number of the person, what they "
+               "receives the sentence; (2) your team is told by e-mail and/or on WhatsApp, at the contacts the bot "
+               "declares with Bot(…, team=Team(email=\"team@example.com\", whatsapp=\"+22890000000\", "
+               "notify=Notify.BOTH)) (one contact at least; whatsapp: digits only, 8 to 15, a + in front if you like; "
+               "Notify.BOTH, the default, both ways, or Notify.FIRST, the first that works: WhatsApp first, else the "
+               "e-mail). WhatsApp only goes out when the 24 h window is open between the number of the team and the "
+               "line of the bot, else the notice goes by e-mail; each day the bot sends that number a summary of the "
+               "hand-offs and asks for an answer (one word is enough) to keep the window open. Your team answers the "
+               "e-mail of the notice, or quotes the notice on WhatsApp: the bot sends the answer to the person "
+               "(\"Réponse de l'équipe : …\") and takes the conversation back; the wa.me link also lets the team write "
+               "from its own number. The notice gives the first name and the number of the person, what they "
                "wrote, a link to answer them on WhatsApp, how to give the conversation back (30 e-mails an hour per "
-               "account at most); without team, nobody is told, and technas check says so; (3) the bot stays silent for "
+               "account at most); without team, the e-mail goes to the owner of the account (the address they sign in to "
+               "the Technas Console with), and technas check says so: declare team anyway, with a mailbox your team reads; "
+               "when nobody can be told (no team, no owner to write to), there is no hand-off: the Technas AI says it does "
+               "not have the answer, and a Reply.handoff sends its sentence but the bot does not go silent; (3) the bot stays silent for "
                "THIS person, and only this one, for 2 hours, or until your team gives the conversation back: what the "
                "person writes meanwhile is kept (20 messages) and sent to your team by e-mail; (4) the bot answers "
                "again when your team gives the conversation back (technas handback <number>, or --all), or by itself "
@@ -142,7 +153,7 @@ WRITING = {
                "are still answered during the silence: only written messages wait. From code: "
                "t.functions.handoffs() gives one Handoff per person (.number, .at, .by among HandoffBy.BOT, AI, CALL, "
                "FAILURE, .said, .silent_for in seconds, .waiting, .since), with .pause (the length of the silence, in "
-               "seconds) and .team (whether an address is declared); t.functions.hand_back(number) and "
+               "seconds) and .team (whether someone is told: the team, or else the account owner); t.functions.hand_back(number) and "
                "t.functions.hand_back_all() give conversations back. On your machine, technas run says under a "
                "hand-off what happens next in production, and technas chat plays it: the bot is silent until "
                "/handback.",
@@ -232,10 +243,10 @@ WRITING = {
                 "into the AI: AI › name(key=value) then ✓ allowed, ✗ denied · reason or ! replaced · key=value, and "
                 "`left to the Technas AI`, `sent as it is` or `the Technas handover is sent` when the bot lets Technas "
                 "do; under a hand-off, `handed to your team · in production the bot then stays silent for this person "
-                "for 2 hours, or until: technas handback +<number>`, then `no team declared: nobody is told` for a bot "
+                "for 2 hours, or until: technas handback +<number>`, then `no team declared: the account owner is told by e-mail` for a bot "
                 "without team). technas check ends on a table, with the rows calls, ai, instructions (yes, never the text) "
-                "and media for a bot that has them, and the row team (the address told at each hand-off, or `none: "
-                "nobody is told when the bot hands over`). Colours are cut "
+                "and media for a bot that has them, and the row team (the address told at each hand-off, or `none declared: the account owner is told by e-mail "
+                "at each hand-off; declare Team(email=…) for the box your team reads`). Colours are cut "
                 "by --json (always), TECHNAS_PLAIN=1 (also nothing that moves and no closing joke), --no-color, NO_COLOR, "
                 "TERM=dumb, CI, and when the output is not a terminal; FORCE_COLOR=1 forces them. run and invoke take "
                 "--raw: the answer of the code alone, as JSON.",
@@ -530,7 +541,7 @@ WIRE = {
                  "statuts": ["delivered", "read", "failed"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
-                 "consignes": "…", "medias": True, "equipe": {"email": "team@example.com"},
+                 "consignes": "…", "medias": True, "equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"},
                  "reglages": [{"nom": "images", "type": "texte | nombre | booleen", "choix": ["noir_et_blanc", "couleur"],
                                "defaut": "noir_et_blanc", "description": "…"}]},
     "settings": "EVERY event carries settings: {\"images\": \"couleur\"}, each setting the manifest declares in reglages "
@@ -960,7 +971,7 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "fallback", "value": b.MAX_FALLBACK, "unit": "characters",
          "text": f"The fallback sentence: {b.MAX_FALLBACK} characters at most."},
         {"name": "team_email", "value": b.MAX_TEAM_EMAIL, "unit": "characters",
-         "text": f"Team(email=…): one address, {b.MAX_TEAM_EMAIL} characters at most. At most 30 e-mails an hour per "
+         "text": f"Team(email=…, whatsapp=…): one address, {b.MAX_TEAM_EMAIL} characters at most; one number, 8 to 15 digits. At most 30 e-mails an hour per "
                  "account tell the team; 20 messages are kept per person while the bot is silent."},
         {"name": "network", "value": b.MAX_HOSTS, "unit": "hosts",
          "text": f"Outbound network is open: name each host your code calls in Bot(network=[…]), {b.MAX_HOSTS} at most. "
