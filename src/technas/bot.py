@@ -773,6 +773,10 @@ class Message:
     #: Why the file the person sent is not in ``media``: ``MediaRefused.TOO_LARGE`` (more than 16 MB) or
     #: ``MediaRefused.UNAVAILABLE``. ``None`` when there was no file, or when it is there.
     media_refused: Union[MediaRefused, str, None] = None
+    #: What the person WROTE when Technas read it as a pick: they typed « changer langue » instead of tapping
+    #: « Changer de langue », and ``choice`` is that option, ``text`` its title, as for a tap. ``None`` for a tap and
+    #: for any other message. Never for a question asked with ``Reply.choices(…, free_text=True)``.
+    choice_typed: Optional[str] = None
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "Message":
@@ -786,7 +790,8 @@ class Message:
                        channel=_constant(channel, Channel) if channel else Channel.WHATSAPP,
                        media=Media.from_event(event.get("media")), reply_to=Quoted.from_event(event.get("reply_to")),
                        location=Location.from_event(event.get("location")),
-                       media_refused=_constant(refused, MediaRefused) if refused else None)
+                       media_refused=_constant(refused, MediaRefused) if refused else None,
+                       choice_typed=_optional(event, "choice_typed") if _optional(event, "choice") else None)
 
 
 def _optional(event: Mapping[str, Any], key: str) -> Optional[str]:
@@ -2033,6 +2038,7 @@ class _Handoff:
 class _Ask:
     text: str
     choices: Tuple[Choice, ...]
+    free_text: bool = False
 
     def __post_init__(self) -> None:
         _text(self.text, "The question above the choices", MAX_CHOICE_TEXT)
@@ -2053,7 +2059,8 @@ class _Ask:
             raise ReplyError(f"Two choices have the id {twice[0]!r}: give each button its own id.")
 
     def to_wire(self) -> Dict[str, Any]:
-        return {"type": "choix", "texte": self.text, "options": [choice.to_wire() for choice in self.choices]}
+        return {"type": "choix", "texte": self.text, "options": [choice.to_wire() for choice in self.choices],
+                **({"libre": True} if self.free_text else {})}
 
 
 #: The kinds of file a bot sends, and those that take a caption under them.
@@ -2264,7 +2271,7 @@ class _TextCall(typing.Protocol):
 
 
 class _ChoicesCall(typing.Protocol):
-    def __call__(self, text: str, *choices: Choice, **titles: str) -> "Reply": ...
+    def __call__(self, text: str, *choices: Choice, free_text: bool = False, **titles: str) -> "Reply": ...
 
 
 class _CaptionedCall(typing.Protocol):
@@ -2371,14 +2378,23 @@ class Reply:
         """
         return self._then(_Handoff(text))
 
-    def _add_choices(self, text: str, *choices: Choice, **titles: str) -> "Reply":
+    def _add_choices(self, text: str, *choices: Choice, free_text: bool = False, **titles: str) -> "Reply":
         """Ask a question with 1 to 3 buttons. Ends the reply.
 
         ``.choices("On vous livre ?", Choice("oui", "Oui"), Choice("non", "Non"))`` or, shorter,
         ``.choices("On vous livre ?", oui="Oui", non="Non")``. The pick arrives as ``message.choice``,
         or straight in the handler of ``@bot.on_choice("oui")``.
+
+        A person who TYPES the title instead of tapping it (« changer langue » for « Changer de langue ») is read
+        as a tap: same ``message.choice``, and what they wrote in ``message.choice_typed``. ``free_text=True``
+        turns that off for this question: the answer is written (a conversation, a dictation, a sentence to
+        correct) and the buttons are only a way out, so what is typed always arrives as it is.
         """
-        return self._then(_Ask(text, tuple(choices) + tuple(Choice(key, title) for key, title in titles.items())))
+        if not isinstance(free_text, bool):
+            raise ReplyError("free_text is True or False: True when the person answers this question in their own "
+                             "words (no typed text is read as one of the buttons).")
+        return self._then(_Ask(text, tuple(choices) + tuple(Choice(key, title) for key, title in titles.items()),
+                               free_text))
 
     def _add_image(self, url: str, *, caption: Optional[str] = None) -> "Reply":
         """Send an image, by its address (``https://``). ``caption``: the sentence under it, 1,000 characters at most.
@@ -2491,6 +2507,12 @@ class Reply:
     def cards(self) -> Tuple[Card, ...]:
         """The cards Technas draws and sends, in order (``Reply.card``)."""
         return tuple(action for action in self.actions if isinstance(action, Card))
+
+    @property
+    def free_text(self) -> bool:
+        """``True`` when the reply ends with a question asked with ``free_text=True``."""
+        last = self.actions[-1] if self.actions else None
+        return isinstance(last, _Ask) and last.free_text
 
     @property
     def offered(self) -> Tuple[Choice, ...]:
@@ -5263,7 +5285,7 @@ class Bot:
                      reply_to: Union[Message, Quoted, str, None] = None,
                      location: Union[Location, Tuple[float, float], None] = None,
                      channel: Union[Channel, str] = Channel.WHATSAPP,
-                     proofs: Union[bool, Iterable[str]] = False) -> Turn:
+                     proofs: Union[bool, Iterable[str]] = False, after: Optional[Turn] = None) -> Turn:
         """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
@@ -5277,16 +5299,29 @@ class Bot:
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
         ``proofs``: ``True`` (or the tokens of the person's pages) offers ``ctx.preuves``, as on an account where
         Technas opened public card pages; what was published is in ``turn.wire["preuves"]``.
+        ``after``: the turn this message answers. When it ended with buttons and ``text`` names one of them
+        (« changer langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp:
+        ``message.choice`` is set and ``message.choice_typed`` keeps what was written.
+
+            turn = bot.test_message("menu")
+            turn = bot.test_message("changer langue", state=turn.state, after=turn)
         """
+        typed = None
+        if choice is None and after is not None and text.strip() and after.reply.offered and not after.reply.free_text:
+            from ._typed_choice import Option, match
+
+            found = match(text, [Option(c.id, c.title) for c in after.reply.offered])
+            if found is not None:
+                choice, typed, text = found.option.id, text, found.option.title
         context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender)
         if proofs is not False:
             context._proofs = Proofs(_local_proofs(() if proofs is True else list(proofs)))
-        return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel),
-                            context)
+        return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel,
+                                         typed=typed), context)
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
-                refused: Optional[MediaRefused] = None) -> Message:
+                refused: Optional[MediaRefused] = None, typed: Optional[str] = None) -> Message:
         quoted = None if reply_to is None else _quote_id(reply_to)
         if reply_to is not None and quoted is None:
             raise BotError("reply_to is the id of the message the person answers to, e.g. reply_to=\"wamid.1\": "
@@ -5294,7 +5329,8 @@ class Bot:
         return Message(text=text, sender=sender, name=name, choice=_plain(choice), id=id, country=country,
                        language=self._language, channel=_constant(_plain(channel), Channel), media=media,
                        reply_to=Quoted(quoted) if quoted else None,
-                       location=None if location is None else Location.of(location), media_refused=refused)
+                       location=None if location is None else Location.of(location), media_refused=refused,
+                       choice_typed=typed)
 
     def test_media(self, path: Any, text: str = "", *, kind: Union[MediaKind, str, None] = None,
                    mime: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,

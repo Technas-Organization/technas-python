@@ -661,6 +661,13 @@ def offered(response: Any) -> List[Tuple[str, str]]:
     return [(str(o.get("id") or ""), str(o.get("titre") or "")) for o in last.get("options") or [] if isinstance(o, dict)]
 
 
+def free_text(response: Any) -> bool:
+    """The reply ends with a question asked with ``free_text=True``: nothing typed is read as one of its buttons."""
+    actions = response.get("actions") if isinstance(response, dict) else None
+    last = actions[-1] if isinstance(actions, list) and actions else None
+    return isinstance(last, dict) and last.get("type") == "choix" and last.get("libre") is True
+
+
 def journal(style: Style, logs: str, margin: str = "  ") -> List[str]:
     """What the code logged, dim and set back."""
     return [style.dim(margin + line) for line in logs.splitlines() if line]

@@ -1186,7 +1186,7 @@ def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
 
 def message_event(text: str = "", sender: str = "22890000000", name: str = "Test", *, choice: Optional[str] = None,
                   state: Optional[Mapping[str, Any]] = None, media: Any = None, reply_to: Optional[str] = None,
-                  location: Any = None) -> Dict[str, Any]:
+                  location: Any = None, choice_typed: Optional[str] = None) -> Dict[str, Any]:
     """A ``whatsapp.message`` event to give to ``invoke``, as your code receives it from a real person.
 
     ``choice``: the id of the button the person picked. ``state``: the memory of the conversation to
@@ -1194,11 +1194,14 @@ def message_event(text: str = "", sender: str = "22890000000", name: str = "Test
     ``media``: a file the person sends, ``text`` being its caption. For ``run_local``, the path of a
     file of this machine (``"photo.jpg"``): the bot reads the file itself. For ``invoke``, an
     ``https://`` address the hosted bot can read. ``reply_to``: the id of the message the person
-    answers to. ``location``: a ``(latitude, longitude)`` pair the person shares.
+    answers to. ``location``: a ``(latitude, longitude)`` pair the person shares. ``choice_typed``: with
+    ``choice``, what the person wrote when Technas read it as that pick (``text`` is then the title).
     """
     event: Dict[str, Any] = {"type": "whatsapp.message", "text": text, "from": sender, "name": name}
     if choice is not None:
         event["choice"] = choice
+        if choice_typed:
+            event["choice_typed"] = choice_typed
     if state is not None:
         event["state"] = dict(state)
     if media is not None:
