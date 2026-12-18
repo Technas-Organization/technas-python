@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -146,11 +146,31 @@ def test_a_team_is_an_email_a_whatsapp_number_or_both_and_notify_says_how():
     assert bot.manifest()["equipe"] == {"email": "equipe@example.com", "whatsapp": "22890000000", "avis": "le_premier"}
 
 
+def test_the_silence_of_a_team_is_a_timedelta_from_0_to_24_hours_to_the_minute():
+    assert Team(email="a@ex.co").silence is None and "silence_min" not in Team(email="a@ex.co").to_wire()
+    assert Team(email="a@ex.co", silence=timedelta(minutes=30)).to_wire() == {"email": "a@ex.co", "silence_min": 30}
+    assert Team(email="a@ex.co", silence=timedelta(hours=24)).to_wire()["silence_min"] == 1440
+    assert Team(whatsapp="22890000000", silence=timedelta(0)).to_wire() == {"whatsapp": "22890000000", "silence_min": 0}
+    for wrong in (30, 30.0, "30", "PT30M", True, None.__class__):
+        with pytest.raises(BotError, match="silence is a duration, a datetime.timedelta"):
+            Team(email="a@ex.co", silence=wrong)  # type: ignore[arg-type]
+    for wrong in (timedelta(hours=24, minutes=1), timedelta(minutes=-1)):
+        with pytest.raises(BotError, match="from 0 to 24 hours"):
+            Team(email="a@ex.co", silence=wrong)
+    for wrong in (timedelta(minutes=30, seconds=1), timedelta(seconds=90)):
+        with pytest.raises(BotError, match="to the minute"):
+            Team(email="a@ex.co", silence=wrong)
+
+
 @pytest.mark.parametrize("equipe, valid", [
     ({"email": "equipe@example.com"}, True), ({"whatsapp": "22890000000"}, True),
     ({"email": "a@ex.co", "whatsapp": "22890000000", "avis": "le_premier"}, True), ({"email": "a@ex.co", "avis": "les_deux"}, True),
     ({"avis": "le_premier"}, False), ({"whatsapp": "+22890000000"}, False), ({"whatsapp": "1234567"}, False),
     ({"whatsapp": 22890000000}, False), ({"email": "a@ex.co", "avis": "both"}, False), ({"email": "a@ex.co", "telephone": "228"}, False),
+    ({"email": "a@ex.co", "silence_min": 0}, True), ({"email": "a@ex.co", "silence_min": 1440}, True),
+    ({"email": "a@ex.co", "silence_min": 1441}, False), ({"email": "a@ex.co", "silence_min": -1}, False),
+    ({"email": "a@ex.co", "silence_min": 30.5}, False), ({"email": "a@ex.co", "silence_min": "30"}, False),
+    ({"email": "a@ex.co", "silence_min": True}, False),
 ])
 def test_the_manifest_takes_the_new_team_and_the_old_one(tmp_path, equipe, valid):
     root = tmp_path / "bot"
@@ -241,6 +261,22 @@ def test_check_and_deploy_say_the_whatsapp_number_its_24_hour_window_and_both_or
     assert "  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), first" in out.splitlines()
     assert json.loads(seen[0].content)["manifest"]["equipe"] == {"email": "equipe@example.com", "whatsapp": "22890000000",
                                                                  "avis": "le_premier"}
+    quiet = with_number('email="equipe@example.com", whatsapp="+22890000000", silence=timedelta(minutes=30)')
+    (quiet / "bot.py").write_text("from datetime import timedelta\n" + (quiet / "bot.py").read_text(encoding="utf-8"), encoding="utf-8")
+    code, out, _, seen = _run(["deploy", str(quiet)])
+    assert ("  team      equipe@example.com · +22890000000 (WhatsApp when its 24 h window is open), both, silent 30 min"
+            in out.splitlines()) and json.loads(seen[0].content)["manifest"]["equipe"]["silence_min"] == 30
+    never = with_number('email="equipe@example.com", silence=timedelta(0)')
+    (never / "bot.py").write_text("from datetime import timedelta\n" + (never / "bot.py").read_text(encoding="utf-8"), encoding="utf-8")
+    assert ("  team      equipe@example.com (told by e-mail at each hand-off), never silent"
+            in _run(["check", str(never)])[1].splitlines())
+    # run says the silence the folder declares, and chat plays it: never silent with timedelta(0).
+    lines = _run(["run", str(quiet), "--message", "conseiller"])[1].splitlines()
+    assert HINT.replace("for 2 hours", "for 30 minutes") in lines
+    lines = _run(["run", str(never), "--message", "conseiller"])[1].splitlines()
+    assert "      handed to your team · in production your team is told, and the bot never goes silent for this person" in lines
+    plain = _tui.strip(_run(["chat", str(never)], terminal=True, typed="conseiller\nAllô\n", keys=[])[1])
+    assert "Bot › Écrit : Allô" in plain and "the bot stays silent" not in plain
     alone = with_number('whatsapp="+22890000000"')
     assert "  team      +22890000000 (WhatsApp when its 24 h window is open)" in _run(["check", str(alone)])[1].splitlines()
     assert "\x1b[33m" not in _run(["check", str(first)], terminal=True)[1]
@@ -473,7 +509,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     assert "  handoffs " in alone and "  handback <number> | --all " in alone
     guide = _run(["guide"])[1]
     for said in ("technas handoffs", "technas handback [-h] [--json] [--no-color] [--all] [number]", "$ technas handback --all",
-                 "Team(email: Optional[str] = None, whatsapp: Optional[str] = None, notify: Notify = Notify.BOTH)", 'team=Team(email=\\"team@example.com\\", whatsapp='.replace("\\", ""), "stays silent for THIS person",
+                 "Team(email: Optional[str] = None, whatsapp: Optional[str] = None, notify: Notify = Notify.BOTH, silence: Optional[timedelta] = None)", 'team=Team(email=\\"team@example.com\\", whatsapp='.replace("\\", ""), "stays silent for THIS person",
                  "for 2 hours", "without team, the e-mail goes to the owner of the account", "Notify.FIRST", "24 h window", "A failure is not a hand-off", "Voice calls are still answered",
                  "t.functions.handoffs()", "HandoffBy.BOT", "/handback",
                  '"equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"}',
@@ -491,11 +527,13 @@ def test_the_help_and_the_guide_have_the_two_commands():
 
 def test_the_docstrings_say_exactly_what_a_hand_off_does():
     written, spoken = Reply._add_handoff.__doc__ or "", Say.handoff.__doc__ or ""
-    for said in ("the person receives the sentence", "told by e-mail", "without ``team``, the owner of the account is told", "for 2 hours",
+    for said in ("the person receives the sentence", "told by e-mail", "without ``team``, the owner of the account is told", "2 hours by default",
+                 "``timedelta(0)``: never silent", "Continuer ici",
                  "20 messages", "technas handback <number>", "technas handoffs", "Voice calls are still answered",
                  "A failure is not a hand-off", "does not go silent"):
         assert said in " ".join(written.split()), said
-    for said in ("told by e-mail", "without ``team``, the owner of the account is told", "for 2 hours", "technas handback <number>",
+    for said in ("told by e-mail", "without ``team``, the owner of the account is told", "2 hours by default", "technas handback <number>",
+                 "Continuer ici",
                  "is still answered"):
         assert said in " ".join(spoken.split()), said
 
@@ -505,7 +543,7 @@ def test_the_complete_models_declare_a_team_and_explain_the_hand_off(tmp_path):
     assert _run(["init", str(python), "--more"])[0] == 0 and _run(["init", str(node), "--more", "--runtime", "node"])[0] == 0
     source = (python / "bot.py").read_text(encoding="utf-8")
     for said in ("Say, Team, Timezone", "# team: who is told when the bot hands a conversation over: an e-mail with the person's number and",
-                 '    team=Team(email="equipe@example.com"),', "stays silent for THIS person for 2 hours",
+                 '    team=Team(email="equipe@example.com"),', "stays silent for THIS person for silence (2 hours by default",
                  "technas handback <number>", "technas handoffs"):
         assert said in source, said
     assert "assert bot.team is not None" in (python / "test_bot.py").read_text(encoding="utf-8")
@@ -514,7 +552,7 @@ def test_the_complete_models_declare_a_team_and_explain_the_hand_off(tmp_path):
     assert HINT in lines and "      no team declared: the account owner is told by e-mail" not in lines
     source = (node / "bot.mjs").read_text(encoding="utf-8")
     for said in ("Say, Team, Timezone", "// team: who is told when the bot hands a conversation over: an e-mail with the person's number and",
-                 '  team: new Team({ email: "equipe@example.com" }),', "answering THIS person for 2 hours",
+                 '  team: new Team({ email: "equipe@example.com" }),', "answering THIS person for silence (2 hours by default",
                  "technas handback <number>", "technas handoffs"):
         assert said in source, said
     assert json.loads((node / "package.json").read_text(encoding="utf-8"))["dependencies"] == {}            # as the node command writes it
@@ -532,7 +570,8 @@ def test_the_docs_say_what_a_hand_off_does(name):
                  "HandoffBy.BOT", f"@v{technas.__version__}"):
         assert said in text, f"{name}: {said}"
     english = name == "README.md"
-    for said in (("for 2 hours", "pendant 2 heures"), ("goes to the owner of the account", "titulaire du compte"),
+    for said in (("2 hours by default", "2 heures par défaut"), ("Continuer ici", "Continuer ici"),
+                 ("silence=timedelta(minutes=30)", "silence=timedelta(minutes=30)"), ("goes to the owner of the account", "titulaire du compte"),
                  ("A failure is not a hand-off", "panne"), ("Voice calls are still answered", "appels vocaux restent décrochés")):
         assert said[0 if english else 1] in text, f"{name}: {said}"
     assert "—" not in text and [word for word in ("AWS", "Lambda", "Amazon") if word in text] == []

@@ -603,14 +603,17 @@ def _manifest_defects(manifest: Any) -> List[str]:
         team = manifest["equipe"]
         email = team.get("email") if isinstance(team, dict) else None
         number = team.get("whatsapp") if isinstance(team, dict) else None
-        if (not isinstance(team, dict) or not team or not set(team) <= {"email", "whatsapp", "avis"}
+        silence = team.get("silence_min") if isinstance(team, dict) else None
+        if (not isinstance(team, dict) or not team or not set(team) <= {"email", "whatsapp", "avis", "silence_min"}
                 or ("email" not in team and "whatsapp" not in team)
                 or ("email" in team and (not isinstance(email, str) or len(email) > MAX_TEAM_EMAIL
                                          or not _EMAIL_RE.fullmatch(email)))
                 or ("whatsapp" in team and (not isinstance(number, str) or not re.fullmatch(r"[0-9]{8,15}", number)))
-                or ("avis" in team and team["avis"] not in ("les_deux", "le_premier"))):
+                or ("avis" in team and team["avis"] not in ("les_deux", "le_premier"))
+                or ("silence_min" in team and (not isinstance(silence, int) or isinstance(silence, bool)
+                                               or not 0 <= silence <= 1440))):
             defects.append(f"`equipe` is {{\"email\"?: \"team@example.com\", \"whatsapp\"?: \"22890000000\", "
-                           f"\"avis\"?: \"les_deux\" | \"le_premier\"}}, with an e-mail or a number at least: one "
+                           f"\"avis\"?: \"les_deux\" | \"le_premier\", \"silence_min\"?: 0 to 1440}}, with an e-mail or a number at least: one "
                            f"address of {MAX_TEAM_EMAIL} characters at most, a number of 8 to 15 digits without + "
                            f"(Bot(…, team=Team(email=\"…\", whatsapp=\"…\")))")
     if manifest.get("fuseau") is not None and (not isinstance(manifest["fuseau"], str)
