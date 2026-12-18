@@ -701,6 +701,19 @@ WIRE = {
                   "off: never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. "
                   "reply_window_until (also in whatsapp.message, task.due and task.callback): until when a free message "
                   "may still go, in seconds since 1970, null once closed."},
+        {"event": {"type": "limit.reached", "text": "one more question", "choice": None,
+                   "limit": {"messages": 3, "period": "day"}, "count": 3, "resets_at": 1797033600, "first": True,
+                   "name": "Awa", **_COMMON},
+         "answer": {"actions": [{"type": "choix", "texte": "You used your 3 messages today.",
+                                 "options": [{"id": "pack", "titre": "Buy 50 messages"}]}]},
+         "rules": "Only for a function whose manifest lists limites (one per period: jour, mois) and limit.reached "
+                  "(with whatsapp.message). A message past a limit does not reach whatsapp.message: this event "
+                  "replaces it, each time, with first true only for the first refusal of the period. Its answer is "
+                  "the one of whatsapp.message; {\"actions\": []} sends nothing. Without limit.reached, Technas sends a "
+                  "short sentence once per period. accorder in any answer of a conversation lifts the limits for one "
+                  "person: {\"de\": \"<number>\", \"messages\": 1 to 1000000} or {\"de\", \"illimite\": true|false} "
+                  "or {\"de\", \"retirer\": true}. whatsapp.message carries usage: {day|month: {used, limit, "
+                  "remaining, resets_at}}."},
     ],
     "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }
