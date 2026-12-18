@@ -143,7 +143,7 @@ def test_check_shows_each_step_then_the_table_and_what_to_run_next(tmp_path):
     assert (code, err, seen) == (0, "", [])
     assert lines[0].startswith(f"✓ Read the bot · {NAME} · python (bot.py) · ") and lines[0].endswith(" ms")
     assert lines[1] == "✓ Install the packages · none to install"
-    assert lines[2].startswith("✓ Pack · █░░░░░░░ ") and " KB of 10.0 MB · 7 files · " in lines[2] and lines[2].endswith(" ms")
+    assert lines[2].startswith("✓ Pack · █░░░░░░░ ") and " KB of 10.0 MB · 8 files · " in lines[2] and lines[2].endswith(" ms")
     assert lines[3:5] == ["", f"✓ {NAME} is ready to deploy. Nothing was sent."]
     assert [line.split()[0] for line in lines[5:15]] == ["runtime", "events", "tools", "timeout", "network", "clock", "fallback", "team", "sdk", "archive"]
     assert "  runtime   python (bot.py)" in lines and lines[-1] == f"Next: technas deploy {root}"
@@ -608,7 +608,7 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
         assert said in out, said
     assert 'timezone="' not in out and 'language="' not in out and "mon_bot_more" not in out
     data = json.loads(_run(["guide", "--json"])[1])
-    assert list(data["writing"]) == ["name", "timeout", "constants", "objects", "messages", "media", "quote", "handoff", "later", "callback", "channel", "files", "terminal"]
+    assert list(data["writing"]) == ["name", "timeout", "constants", "objects", "messages", "media", "quote", "handoff", "limits", "later", "callback", "channel", "files", "terminal"]
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

@@ -84,7 +84,28 @@ from enum import Enum
 from typing import (Any, Callable, Dict, Generic, Iterable, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
                     cast)
 
-from .limits import Limit, LimitReached, PerUser, Period  # standard library only: it travels with the bot
+try:  # technas/limits.py travels with technas/bot.py (standard library only)
+    from .limits import Limit, LimitReached, PerUser, Period
+except ImportError:  # bot.py copied alone in a folder: it still imports, bot.limits needs the package
+    class Period(str, Enum):  # type: ignore[no-redef]
+        MINUTE = "minute"
+        HOUR = "hour"
+        DAY = "day"
+        MONTH = "month"
+
+    class Limit(str, Enum):  # type: ignore[no-redef]
+        BOT_MESSAGES_PER_USER_DAY = "bot_messages_per_user_day"
+        BOT_MESSAGES_PER_USER_MONTH = "bot_messages_per_user_month"
+
+    class LimitReached(Exception):  # type: ignore[no-redef]
+        limit: Any = None
+        value: Optional[int] = None
+        period: Any = None
+        retry_after: Optional[int] = None
+
+    class PerUser:  # type: ignore[no-redef]
+        def __init__(self, **_: Any) -> None:
+            raise ImportError("PerUser needs technas/limits.py next to technas/bot.py: pip install technas.")
 
 if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is used
     from .db import Database, MemoryDatabase

@@ -1700,6 +1700,28 @@ except LimitReached as e:
 - `LimitReached` est aussi l'erreur de son produit (`TechnasPayError`, `WhatsAppError`,
   `FunctionsError`, `AIError`) : le code qui les attrape déjà continue de marcher.
 
+### Vos propres limites par personne : `PerUser`
+
+Pour facturer vos clients au message, posez une limite à chaque personne qui écrit à votre bot hébergé. Au-delà,
+le message va à `@bot.on_limit` (un `PersonLimitReached` : `value`, `period`, `count`, `resets_at`, `first`,
+`message`), qui peut répondre par un bouton d'achat ; `ctx.limits.grant(personne, messages=100)` la lève pour une
+personne, `ctx.limits.usage(Period.DAY)` lit ce qui est consommé et ce qui reste (un `Usage`).
+
+```python
+from technas.bot import Bot, Choice, PerUser, Period, Reply
+
+bot = Bot("coach")
+bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
+
+@bot.on_limit
+def a_la_limite(hit, ctx):
+    if hit.first:
+        return Reply.choices(f"Tu as utilisé tes {hit.value} messages.", Choice("pack", "Acheter 50 messages"))
+```
+
+Chaque limite est aussi un réglage (`messages_per_day`, `messages_per_month`) : `technas settings set` la change
+sans redéployer. Un refus s'écrit `limit.reached` dans `technas logs`.
+
 ## Tests
 
 ```bash
