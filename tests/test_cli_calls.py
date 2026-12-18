@@ -609,7 +609,8 @@ def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     names = [c["name"] for c in data["classes"]]
     assert names[16:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn",
-                          "Callback", "CallbackResult", "CallbackTurn", "Setting", "Settings"]
+                          "Callback", "CallbackResult", "CallbackTurn", "Setting", "Settings",
+                          "PerUser", "PersonLimitReached", "Limits", "LimitTurn"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
     assert {"on_call_start", "on_call_speech", "on_call_end", "before_reply", "on_tool_call", "after_reply", "on_unknown",
             "instructions", "test_call_start", "test_call_speech", "test_call_end", "test_before_reply", "test_tool_call",
