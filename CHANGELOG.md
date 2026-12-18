@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.25.0
+
+- Un choix TAPÉ vaut le clic, comme sur WhatsApp : la personne écrit « changer langue » sous le bouton « Changer de
+  langue » ; Technas le rapproche, sans IA, des derniers boutons ou de la dernière liste envoyés, et le bot reçoit le
+  clic (même `message.choice`, `message.text` = le titre) avec ce qui a été écrit dans `message.choice_typed`
+  (`None` pour un vrai clic et pour tout autre message). Jamais rapproché : un long texte, une négation, deux options
+  aussi proches, un choix de paiement ou d'achat sauf titre écrit exactement.
+- `Reply.choices(…, free_text=True)` : une question à réponse libre (conversation, dictée), rien de ce qui est écrit
+  n'est pris pour un de ses boutons ; `reply.free_text` le relit. Sur le fil : `"libre": true` sur l'action `choix`.
+- `technas chat` applique la même règle ; `bot.test_message(text, after=turn)` aussi ;
+  `message_event(…, choice_typed=…)` pour `invoke`. La règle et sa table de cas sont celles du hub, recopiées
+  (`technas/_typed_choice.py`, `tests/typed_choice_cases.json`).
+
 ## 0.23.0
 
 - Page publique d'une carte partagée : `ctx.preuves.publier(carte, consentement=True) -> str` rend tout de suite

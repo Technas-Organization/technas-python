@@ -39,7 +39,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO, Tuple
 
-from . import _guide, _serve, _templates, _tui, _update
+from . import _guide, _serve, _templates, _tui, _typed_choice, _update
 from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
@@ -776,6 +776,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     state: Dict[str, Any] = _memory(root).get(sender) or {}
     live = _tui.Live(style, out.show)
     pending: List[Tuple[str, str]] = []
+    free = False                                            # the question of `pending` is answered in words
     # The reminders asked with ctx.later, as Technas keeps them: (when it is due, its place in the chain, its data,
     # its key).
     reminders: List[Tuple[float, int, Any, Optional[str]]] = []
@@ -786,7 +787,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
 
     def play(event: Dict[str, Any], attempt: int = 0) -> None:
         """One run of the bot, shown as the person lives it. ``attempt``: the place of a reminder in its chain."""
-        nonlocal state, pending, turns, with_team
+        nonlocal state, pending, turns, with_team, free
         with live.step(f"{_tui.BOT} is writing", transient=True):
             run = run_local(root, event, secrets=secrets, settings=settings)
         turns += 1
@@ -835,7 +836,10 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                 else f"{style.sign('warning')} the person would receive the fallback: "
                      f"{manifest.get('repli') or 'the default sentence of Technas'}"))
         if run.ok and not (due and with_team):
-            pending = _tui.offered(run.response) or (pending if due else [])
+            asked_now = _tui.offered(run.response)
+            if asked_now or not due:
+                free = _tui.free_text(run.response)
+            pending = asked_now or (pending if due else [])
         elif not run.ok and not due:
             pending = []
         if run.ok and kept:
@@ -939,8 +943,17 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
             media: Optional[str] = None
             if choice is None and text.split(None, 1)[0] == _MEDIA:
                 media, text = _attached(text)
+            typed: Optional[str] = None
+            if choice is None and media is None and pending and not free:
+                # As on WhatsApp: the title of a button written instead of tapped is read as the tap (no AI).
+                found = _typed_choice.match(text, [_typed_choice.Option(i, t) for i, t in pending])
+                if found is not None:
+                    choice, typed, text = found.option.id, text, found.option.title
+                    out.show("\n".join(_tui.margin(style, [f"typed, read as the button [ {text} ] (as on WhatsApp)"]))
+                             + "\n")
             try:
-                event = message_event(text, sender, who, choice=choice, state=state, media=media or None)
+                event = message_event(text, sender, who, choice=choice, state=state, media=media or None,
+                                      choice_typed=typed)
                 if media is not None:
                     if not media:
                         raise FunctionsError("usage", f"{_MEDIA} is followed by the path of a file, then its caption if "

@@ -545,6 +545,7 @@ WIRE = {
                    "media": {"kind": "image | audio | video | document | sticker", "mime": "image/jpeg", "size": 123456,
                              "name": None, "url": "https://…", "expires": 1797000900},
                    "media_refused": "too_large | unavailable", "reply_to": {"id": "wamid.…"},
+                   "choice_typed": "changer langue",
                    "location": {"latitude": 6.13, "longitude": 1.22}, "from": "22890000000",
                    "name": "Awa", "country": "TG", "language": "fr", "timezone": "Africa/Lome", "now": 1797000000,
                    "state": {}},
@@ -552,7 +553,8 @@ WIRE = {
                                 {"type": "lien", "texte": "…", "bouton": "Ouvrir", "url": "https://…"},
                                 {"type": "media", "genre": "image | audio | video | document", "url": "https://…",
                                  "legende": "…", "nom": "facture.pdf"},
-                                {"type": "choix", "texte": "…", "options": [{"id": "oui", "titre": "Oui"}]},
+                                {"type": "choix", "texte": "…", "options": [{"id": "oui", "titre": "Oui"}],
+                                 "libre": False},
                                 {"type": "humain", "texte": "…"}],
                     "citer": "wamid.…", "etat": {"order": "42"}},
          "rules": "1 to 5 actions; 2 links and 3 media at most; choix and humain are last; etat: an object replaces "
@@ -562,7 +564,13 @@ WIRE = {
                   "url is a signed link that lives 15 minutes; media_refused is there only when a file was sent and "
                   "could not be handed over. In a media action: legende has 1,000 characters at most and not for "
                   "audio, nom is for document, url is https and has 2,000 characters at most. citer: the first message "
-                  "sent quotes this id (200 characters at most); accepted wherever actions are, except during a call."},
+                  "sent quotes this id (200 characters at most); accepted wherever actions are, except during a call. "
+                  "A choice WRITTEN instead of picked (the person writes « changer langue » under the button « Changer "
+                  "de langue ») arrives as the pick: choice is that id, text its title, and choice_typed what was "
+                  "written (absent for a pick and any other message). Matched without AI on the last buttons or list "
+                  "sent: whole title, its first words, a typo; never a long text, a negation, two options as close, "
+                  "nor a payment or purchase choice unless its title is written exactly. libre: true on a choix (Reply."
+                  "choices(…, free_text=True)) turns it off for that question: a conversation, a dictation."},
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},
