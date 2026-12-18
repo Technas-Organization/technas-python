@@ -1,5 +1,5 @@
 {
-  "_lisez_moi": "La table de cas du choix tapé, écrite à la main (18/12/2026). La MÊME table est recopiée telle quelle dans le SDK technas (tests/typed_choice_cases.json) : une règle, deux copies, mêmes réponses. `attendu` : l'identifiant de l'option reconnue, ou null (rien, ou ambigu). `cite` : la personne répond en citant le message des options.",
+  "_lisez_moi": "La table de cas du choix tapé, écrite à la main (18/12/2026 ; numéros seuls le même jour). La MÊME table est recopiée telle quelle dans le SDK technas (tests/typed_choice_cases.json) : une règle, deux copies, mêmes réponses. `attendu` : l'identifiant de l'option reconnue, ou null (rien, ou ambigu). `cite` : la personne répond en citant le message des options.",
   "listes": {
     "menu_dodokpo": [
       ["fn:revision", "Révision du jour"], ["fn:test", "Test de niveau"], ["fn:conversation", "Conversation"],
@@ -16,7 +16,12 @@
     "lettres_seules": [["q2_0", "A"], ["q2_1", "B"], ["q2_2", "C"], ["q2_3", "D"]],
     "pastilles": [["fn:rev", "1️⃣ Révision"], ["fn:dic", "2️⃣ Dictée"]],
     "proches": [["fn:vocale", "Note vocale"], ["fn:locale", "Note locale"]],
-    "pays": [["fn:pays", "Changer de pays"], ["fn:aide", "Aide"]]
+    "pays": [["fn:pays", "Changer de pays"], ["fn:aide", "Aide"]],
+    "galerie": [["fn:carte_d_blanc", "1 · Sobre blanc"], ["fn:carte_d_noir", "2 · Sobre noir"], ["fn:carte_d_nuit", "3 · Sobre bleu nuit"], ["fn:carte_d_sable", "4 · Sobre sable"], ["fn:carte_d_perle", "5 · Sobre gris perle"], ["fn:carte_d_ligne", "6 · Sobre ligne"], ["fn:carte_d_kente", "7 · Kente"], ["fn:carte_d_bogolan", "8 · Bogolan"], ["fn:carte_d_indigo", "9 · Indigo"], ["fn:carte_d_or", "10 · Or"], ["fn:carte_d_argent", "11 · Argent"], ["fn:carte_d_holo", "12 · Holographique"], ["fn:carte_autres", "Autres styles"]],
+    "separateurs": [["fn:a", "1 - Matin"], ["fn:b", "2) Midi"], ["fn:c", "3. Soir"], ["fn:d", "4 — Nuit"]],
+    "meme_numero": [["fn:x", "2 · Rouge"], ["fn:y", "2 · Bleu"], ["fn:z", "3 · Vert"]],
+    "numero_paiement": [["fn:style_1", "1 · Or"], ["fn:acheter", "2 · Acheter 50 crédits"], ["fn:menu", "Menu"]],
+    "nombres": [["fn:q10", "10"], ["fn:q20", "20"], ["fn:plus_tard", "Plus tard"]]
   },
   "cas": [
     {"liste": "menu_dodokpo", "texte": "changer de langue", "attendu": "fn:langue", "comment": "egal"},
@@ -100,6 +105,30 @@
     {"liste": "proches", "texte": "note ocale", "attendu": null, "comment": "aussi proche des deux : on ne devine pas"},
     {"liste": "pays", "texte": "changer de pays", "attendu": "fn:pays", "comment": "egal"},
     {"liste": "pays", "texte": "changer pays", "attendu": "fn:pays", "comment": "egal"},
-    {"liste": "pays", "texte": "changer de pay", "attendu": "fn:pays", "comment": "proche"}
+    {"liste": "pays", "texte": "changer de pay", "attendu": "fn:pays", "comment": "proche"},
+    {"liste": "galerie", "texte": "2", "attendu": "fn:carte_d_noir", "comment": "repere"},
+    {"liste": "galerie", "texte": "1", "attendu": "fn:carte_d_blanc", "comment": "repere"},
+    {"liste": "galerie", "texte": "10", "attendu": "fn:carte_d_or", "comment": "repere"},
+    {"liste": "galerie", "texte": "12", "attendu": "fn:carte_d_holo", "comment": "repere"},
+    {"liste": "galerie", "texte": "13", "attendu": null},
+    {"liste": "galerie", "texte": "0", "attendu": null},
+    {"liste": "galerie", "texte": "style 7", "attendu": "fn:carte_d_kente", "comment": "repere"},
+    {"liste": "galerie", "texte": "le 9", "attendu": "fn:carte_d_indigo", "comment": "repere"},
+    {"liste": "galerie", "texte": "sobre noir", "attendu": "fn:carte_d_noir", "comment": "egal"},
+    {"liste": "galerie", "texte": "Kente", "attendu": "fn:carte_d_kente", "comment": "egal"},
+    {"liste": "galerie", "texte": "autres styles", "attendu": "fn:carte_autres", "comment": "egal"},
+    {"liste": "galerie", "texte": "2 · Sobre noir", "attendu": "fn:carte_d_noir", "comment": "contenu"},
+    {"liste": "separateurs", "texte": "1", "attendu": "fn:a", "comment": "repere"},
+    {"liste": "separateurs", "texte": "2", "attendu": "fn:b", "comment": "repere"},
+    {"liste": "separateurs", "texte": "3", "attendu": "fn:c", "comment": "repere"},
+    {"liste": "separateurs", "texte": "4", "attendu": "fn:d", "comment": "repere"},
+    {"liste": "separateurs", "texte": "midi", "attendu": "fn:b", "comment": "egal"},
+    {"liste": "meme_numero", "texte": "2", "attendu": null},
+    {"liste": "meme_numero", "texte": "3", "attendu": "fn:z", "comment": "repere"},
+    {"liste": "numero_paiement", "texte": "2", "attendu": null},
+    {"liste": "numero_paiement", "texte": "1", "attendu": "fn:style_1", "comment": "repere"},
+    {"liste": "nombres", "texte": "10", "attendu": "fn:q10", "comment": "egal"},
+    {"liste": "nombres", "texte": "15", "attendu": null},
+    {"liste": "nombres", "texte": "1", "attendu": null}
   ]
 }
