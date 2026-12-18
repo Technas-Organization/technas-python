@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.29.1
+
+- `technas check`, `technas run` et `technas deploy` acceptent un bot à tâches planifiées : la lecture locale du
+  manifeste connaît `schedule.run` et `planifiees` (elle les refusait en 0.29.0). `technas run --schedule <tâche>`
+  joue une tâche ici.
+
 ## 0.29.0
 
 - Tâches planifiées : `@bot.on_schedule(Schedule.daily(at=time(8), timezone=Timezone.AFRICA_LOME))` au-dessus d'une

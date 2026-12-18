@@ -100,8 +100,10 @@ STATUS_EVENT = "whatsapp.status"
 STATUSES = ("sent", "delivered", "read", "failed")
 #: A person went past a limit of ``bot.limits(PerUser(…))``: what a bot with ``@bot.on_limit`` receives.
 LIMIT_EVENT = "limit.reached"
+#: A scheduled task is due (``@bot.on_schedule``): what a bot with ``planifiees`` receives.
+SCHEDULE_EVENT = "schedule.run"
 EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
-                                                                             LIMIT_EVENT)
+                                                                             LIMIT_EVENT, SCHEDULE_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -491,7 +493,8 @@ def _path(name: Any, suffix: str = "") -> str:
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
-               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites")
+               "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
+               "planifiees")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -513,6 +516,41 @@ def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
         return ["`limites` without \"whatsapp.message\" in `evenements`: a limit counts the messages of a conversation. "
                 "Add @bot.on_message above a function"]
     return []
+
+
+def _schedules_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """``planifiees``: the scheduled tasks of ``@bot.on_schedule``, read as Technas reads them."""
+    from .bot import _SCHEDULE_NAME, MAX_SCHEDULES, Schedule, ScheduleError
+
+    events = manifest.get("evenements") or []
+    events = events if isinstance(events, list) else []
+    if "planifiees" not in manifest:
+        return ([f"`evenements` lists \"{SCHEDULE_EVENT}\" without `planifiees`: declare a task with "
+                 "@bot.on_schedule(Schedule.daily(at=time(8)))"] if SCHEDULE_EVENT in events else [])
+    given, defects = manifest["planifiees"], []
+    if not isinstance(given, list) or not 1 <= len(given) <= MAX_SCHEDULES:
+        return [f"`planifiees` is a list of 1 to {MAX_SCHEDULES} tasks, each {{\"nom\", \"cron\", \"fuseau\"}}: "
+                "@bot.on_schedule(Schedule.daily(at=time(8)))"]
+    names = []
+    for i, task in enumerate(given):
+        if not isinstance(task, Mapping) or set(task) - {"nom", "cron", "fuseau"}:
+            defects.append(f"`planifiees[{i}]` is {{\"nom\", \"cron\", \"fuseau\"}}")
+            continue
+        name = task.get("nom")
+        names.append(name)
+        if not isinstance(name, str) or not _SCHEDULE_NAME.fullmatch(name):
+            defects.append(f"`planifiees[{i}].nom` is 1 to 32 lowercase letters, digits or underscores, a letter first")
+            continue
+        try:
+            Schedule.cron(task.get("cron"), task.get("fuseau") or manifest.get("fuseau"))._check(
+                str(name), manifest.get("fuseau"))
+        except ScheduleError as exc:
+            defects.append(f"`planifiees[{i}]`: {exc}")
+    if len(set(map(str, names))) != len(names):
+        defects.append("`planifiees`: two tasks have the same name")
+    if SCHEDULE_EVENT not in events:
+        defects.append(f"`planifiees` without \"{SCHEDULE_EVENT}\" in `evenements`: add @bot.on_schedule above a function")
+    return defects
 
 
 def _manifest_defects(manifest: Any) -> List[str]:
@@ -573,6 +611,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
     defects += _limits_defects(manifest)
+    defects += _schedules_defects(manifest)
     if "statuts" in manifest:
         statuses = manifest["statuts"]
         if STATUS_EVENT not in (manifest.get("evenements") or []):
@@ -1560,6 +1599,8 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     # As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
     STATUS_EVENT: (("channel", "whatsapp"), ("id", "wamid.essai"), ("key", None), ("status", "read"), ("at", 0),
                    ("sent_at", 0), ("error", None), ("name", "Test")),
+    # As Technas plays a task on time: the first try, not late (the time and the run id follow `now` below).
+    SCHEDULE_EVENT: (("schedule", None), ("run", None), ("scheduled", 0), ("cron", ""), ("late", 0), ("retry", 0)),
     WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
 }
 #: What every event of a conversation also carries. A web request has no conversation: the language and the clock only.
@@ -1645,7 +1686,7 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     played = dict(event)
     # As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
     played["settings"] = local_settings(manifest, settings)
-    if played["type"] != WEB_EVENT:
+    if played["type"] not in (WEB_EVENT, SCHEDULE_EVENT):
         # As Technas sends it with every event that has a person: what the bot keeps of them (``ctx.profile``).
         if profile is not None and not isinstance(profile, Mapping):
             raise FunctionsError("invalid_request", "profile is an object, e.g. {\"level\": \"B1\"}")
@@ -1654,8 +1695,19 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
         for key, value in _EVENT_DEFAULTS[played["type"]] + (
                 ("country", None), ("language", manifest.get("langue")), ("timezone", manifest.get("fuseau") or "UTC"),
                 ("now", int(time.time())), ("state", {})):
-            if played["type"] != WEB_EVENT or key not in _CONVERSATION_DEFAULTS:
+            if played["type"] not in (WEB_EVENT, SCHEDULE_EVENT) or key not in _CONVERSATION_DEFAULTS:
                 played.setdefault(key, value)
+    if played["type"] == SCHEDULE_EVENT:
+        # A run has nobody behind it: no conversation, no person. Its time is now unless the event says otherwise.
+        task = next((t for t in manifest.get("planifiees") or [] if t.get("nom") == played["schedule"]), None)
+        if task is None:
+            raise FunctionsError("invalid_request", "this bot has no scheduled task "
+                                 f"{played['schedule']!r}: its tasks are "
+                                 f"{[t.get('nom') for t in manifest.get('planifiees') or []] or 'none'}")
+        played["scheduled"] = played["scheduled"] or played["now"]
+        played["cron"] = played["cron"] or task.get("cron", "")
+        played["timezone"] = task.get("fuseau") or played["timezone"]
+        played["run"] = played["run"] or f"{played['schedule']}-{played['scheduled']}"
     if played["type"] == STATUS_EVENT:
         played["at"] = played["at"] or played["now"]
         played["sent_at"] = played["sent_at"] or played["at"]
