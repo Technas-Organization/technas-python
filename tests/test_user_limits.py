@@ -192,3 +192,14 @@ def test_ctx_limits_usage_reads_what_technas_counted():
     assert day.resets_at.timestamp() == 1_900_000_000
     bot.test_message("x")
     assert seen[1] == (None, None)
+
+
+def test_check_accepts_the_limits_and_says_how_to_write_them_wrong(tmp_path):
+    from technas.functions import _manifest_defects
+    good = _coach().manifest()
+    assert not [d for d in _manifest_defects(good) if "limit" in d]
+    assert any("one per period" in d for d in _manifest_defects({**good, "limites": [{"messages": 3, "periode": "jour"},
+                                                                                   {"messages": 4, "periode": "jour"}]}))
+    assert any("without `limites`" in d for d in _manifest_defects({k: v for k, v in good.items() if k != "limites"}))
+    assert any("limit.reached\" without \"whatsapp.message\"" in d
+               for d in _manifest_defects({**good, "evenements": ["limit.reached"]}))
