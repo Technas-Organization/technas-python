@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.27.0
+
+- Une limite atteinte est une erreur typée, quel que soit le produit : `technas.LimitReached`, avec `limit` (une
+  constante `technas.Limit`, les codes de la Console › Développeurs › Limites, comme `Limit.SANDBOX_REQUESTS_PER_DAY`),
+  `value`, `period` (`technas.Period`) et `retry_after` (secondes, lues dans `Retry-After` ou dans la réponse).
+- C'est aussi l'erreur de son produit : `PayLimitReached` est une `TechnasPayError`, `WhatsAppLimitReached` une
+  `WhatsAppError`, `FunctionsLimitReached` une `FunctionsError`, `AILimitReached` une `AIError` : le code qui les
+  attrape déjà continue de marcher.
+
 ## 0.26.0
 
 - `Team` prend deux contacts : `Team(email=…, whatsapp="+228…", notify=Notify.BOTH)`. Un seul suffit, au moins un est
