@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.26.0
+
+- `Team` prend deux contacts : `Team(email=…, whatsapp="+228…", notify=Notify.BOTH)`. Un seul suffit, au moins un est
+  requis ; le numéro est vérifié à la construction (chiffres, 8 à 15, `+` facultatif). `Notify.BOTH` (par défaut :
+  les deux moyens) ou `Notify.FIRST` (WhatsApp d'abord, sinon l'e-mail). WhatsApp ne part que si la fenêtre de 24 h
+  est ouverte entre le numéro de l'équipe et la ligne du bot.
+- `Team(…, silence=timedelta(minutes=30))` : la durée du silence du bot après un renvoi, un `datetime.timedelta` de 0
+  à 24 h à la minute près (2 h par défaut ; `timedelta(0)` : jamais de silence). Juste après un renvoi, la personne
+  reçoit un bouton « Continuer ici » qui rend la main au bot.
+- Manifeste `equipe` : `{"email"?, "whatsapp"?, "avis"?, "silence_min"?}` ; l'ancienne forme `{"email"}` reste valable.
+- Sans `team`, le titulaire du compte Console est prévenu par e-mail ; personne de joignable : pas de renvoi, le bot
+  ne se tait pas. La ligne `team` de `check` et `deploy` le dit, avec WhatsApp, `both`/`first` et le silence.
+
 ## 0.25.1
 
 - Choix tapé : « 2 » tapé seul (ou « style 2 », « le 2 ») vaut le SEUL titre qui s'ouvre par ce numéro exact
