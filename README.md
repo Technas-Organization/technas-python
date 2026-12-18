@@ -520,16 +520,23 @@ a `humain` action of a flow, and the Technas AI when it does not know what to an
    (later, the chat of the Console too). Declare `team` anyway, with a mailbox your team reads: the
    owner is not always the one who answers your customers. The hand-offs are also listed by
    `technas handoffs`.
-3. **The bot stays silent for THIS person** (the others are not touched) for 2 hours, or until
-   your team gives the conversation back. What the person writes meanwhile is kept (20 messages) and
-   sent to your team by e-mail.
+3. **The bot stays silent for THIS person** (the others are not touched) for `silence`
+   (2 hours by default; `timedelta(0)`: never silent), or until your team gives the conversation back. What the
+   person writes meanwhile is kept (20 messages) and sent to your team by e-mail.
+   Right after the hand-off the person receives a "Continuer ici" button, in their language (the
+   `langue` of their profile, else the `langue` of the bot): it gives the conversation back to the
+   bot at once, and your team stays told. 
 4. **The bot answers again** when your team gives the conversation back
-   (`technas handback +22890000001`), or by itself after the 2 hours.
+   (`technas handback +22890000001`), when the person picks "Continuer ici", or by itself after
+   `silence`.
 
 `Team` takes one contact or two, at least one: `email`, `whatsapp` (digits only, 8 to 15, a `+` in
 front if you like; checked when the object is built, `BotError` otherwise), and
 `notify=Notify.BOTH` (the default: both ways) or `notify=Notify.FIRST` (the first that works:
-WhatsApp first, else the e-mail).
+WhatsApp first, else the e-mail). `silence` sets how long the bot stays silent after a hand-off:
+a `datetime.timedelta` from 0 to 24 hours, to the minute (`silence=timedelta(minutes=30)`). A
+number or a text is refused (`BotError`), and so are extra seconds. Left out: the default of
+Technas, 2 hours. `timedelta(0)`: your team is told, but the bot is never silent for this person.
 
 - **WhatsApp only goes out when its 24 h window is open** between the number of your team and the
   line of the bot. Otherwise the notice goes by e-mail. Each day the bot sends the number of your
@@ -550,12 +557,15 @@ silent: the next message is played again. Voice calls are still answered during 
 written messages wait for your team.
 
 ```python
+from datetime import timedelta
+
 from technas.bot import Bot, Notify, Team
 
 bot = Bot("suivi_commande", fallback="Un conseiller vous répond dans un instant.",
           team=Team(email="team@example.com",        # one address; a shared mailbox reaches several people
                     whatsapp="+22890000000",         # told on WhatsApp when its 24 h window is open
-                    notify=Notify.BOTH))             # or Notify.FIRST: WhatsApp first, else the e-mail
+                    notify=Notify.BOTH,              # or Notify.FIRST: WhatsApp first, else the e-mail
+                    silence=timedelta(minutes=30)))  # silent 30 min after a hand-off (timedelta(0): never)
 ```
 
 ```text
@@ -571,7 +581,8 @@ $ technas handback +22890000001
 
 `technas check` and `technas deploy` say who is told (the row `team`: the address, or, in yellow,
 `none declared: the account owner is told by e-mail at each hand-off; declare Team(email=…) for the box your team reads`;
-with a number: `team@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`). `technas run` and
+with a number: `team@example.com · +22890000000 (WhatsApp when its 24 h window is open), both`; then
+`, silent 30 min` or `, never silent` when `silence` is declared). `technas run` and
 `technas invoke` say, under a hand-off, what happens next in production, and `technas chat` plays
 it: after a hand-off the bot is silent, and `/handback` gives the conversation back to it. From code:
 

@@ -38,8 +38,9 @@ document, a video; ``message.media.download()`` gives its bytes), sends some (``
 
 A hand-off (``Reply.handoff("…")``, ``Say("…").handoff()``) gives the conversation to your team: the
 person receives the sentence, your team is told by e-mail at the address the bot declares
-(``Bot(…, team=Team(email="…"))``), and the bot stays silent for this person for 2 hours, or until your
-team gives the conversation back (``technas handback <number>``).
+(``Bot(…, team=Team(email="…"))``), and the bot stays silent for this person for ``silence``
+(2 hours by default; ``timedelta(0)``: never silent), or until your team gives the conversation back
+(``technas handback <number>``).
 
 A bot may answer now and come back later: ``ctx.later(after=timedelta(minutes=5), data={"job": "a1"})`` in a
 handler of messages asks Technas to call ``@bot.on_due`` back after that delay, with that ``data`` (a ``Due``).
@@ -99,7 +100,7 @@ __all__ = [
     "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "ProofError", "MissingSecret", "MediaError", "SettingError",
     "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
-    "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL",
+    "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL", "MAX_SILENCE",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_BUTTONS", "MAX_CHOICE_TEXT",
     "MAX_CHOICE_TITLE", "MAX_LIST_ROW",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
@@ -244,6 +245,8 @@ MEDIA_LINK_MINUTES = 15
 MEDIA_KEPT_HOURS = 24
 #: Characters of the address of the team (``Team(email=…)``).
 MAX_TEAM_EMAIL = 254
+#: The longest silence of a bot after a hand-off (``Team(silence=timedelta(…))``): one day.
+MAX_SILENCE = timedelta(hours=24)
 # The name download() gives itself: the door of media.technas.fr turns away a client that gives none of its own.
 MEDIA_USER_AGENT = "technas-bot"
 #: Why a call ended (``CallEnd.reason``): the caller hung up, a long silence, the bot hung up
@@ -2370,10 +2373,12 @@ class Reply:
         address of ``Bot(…, team=Team(email="…"))``: the first name, the number, what the person wrote, a
         link to answer on WhatsApp and how to give the conversation back (without ``team``, the owner of
         the account is told; when nobody can be told, the sentence is sent but the bot does not go
-        silent); (3) the bot stays silent for THIS person, and only this one, for 2 hours: what the person
-        writes meanwhile is kept (20 messages) and sent to your team by e-mail; (4) the bot answers again
-        when your team gives the conversation back (``technas handback <number>``), or by itself after
-        the 2 hours. ``technas handoffs`` lists who is with your team. Voice calls are still answered
+        silent); (3) the bot stays silent for THIS person, and only this one, for ``silence`` (2 hours
+        by default; ``timedelta(0)``: never silent): what the person writes meanwhile is kept (20 messages) and sent to
+        your team by e-mail; right after the hand-off the person receives a "Continuer ici" button, in
+        their language, which gives the conversation back to the bot at once (your team stays told);
+        (4) the bot answers again when your team gives the conversation back (``technas handback
+        <number>``), or by itself after ``silence``. ``technas handoffs`` lists who is with your team. Voice calls are still answered
         during the silence. A failure is not a hand-off: when the code crashes or is too slow, the
         person receives the fallback and your team is told, but the bot does not go silent.
         """
@@ -2828,7 +2833,8 @@ class Say:
         The call is NOT transferred to a phone: say in the sentence that someone calls or writes back.
         As after ``Reply.handoff``: your team is told by e-mail at the address of
         ``Bot(…, team=Team(email="…"))`` (without ``team``, the owner of the account is told), and the bot stays silent in
-        writing for this person for 2 hours, or until ``technas handback <number>``. A new call of
+        writing for this person for ``silence`` (2 hours by default; ``timedelta(0)``: never silent), or until
+        ``technas handback <number>``, or until the person picks the "Continuer ici" button. A new call of
         the same person is still answered: only written messages wait for your team.
         """
         self._open("the other calls")
@@ -4330,6 +4336,12 @@ class Team:
     answer (one word is enough) to keep the window open.
     ``notify``: ``Notify.BOTH`` (the default: both ways) or ``Notify.FIRST`` (the first that works:
     WhatsApp first, else the e-mail).
+    ``silence``: how long the bot stays silent for the person after a hand-off, a ``datetime.timedelta``
+    from 0 to 24 hours, to the minute (``silence=timedelta(minutes=30)``). Left out: the default of
+    Technas (2 hours). ``timedelta(0)``: your team is told, but the bot never goes silent for this person.
+    Right after a hand-off the person receives a "Continuer ici" button (in their language: the ``langue``
+    of their profile, else the ``langue`` of the bot), which gives the conversation back to the bot at
+    once; your team stays told.
     Your team answers the e-mail of the notice, or quotes the notice on WhatsApp: the bot sends the
     answer to the person ("Réponse de l'équipe : …") and takes the conversation back. The wa.me link
     also lets your team write to the person from its own number.
@@ -4344,6 +4356,8 @@ class Team:
     whatsapp: Optional[str] = None
     #: Both ways, or the first that works.
     notify: Notify = Notify.BOTH
+    #: How long the bot stays silent after a hand-off (0 to 24 h, to the minute; 0: never), or None: the default.
+    silence: Optional[timedelta] = None
 
     def __post_init__(self) -> None:
         example = "Team(email=\"team@example.com\")"
@@ -4373,15 +4387,25 @@ class Team:
             object.__setattr__(self, "whatsapp", number.lstrip("+"))
         if not isinstance(self.notify, Notify):
             raise BotError(f"notify is a Notify (got {self.notify!r}): write notify=Notify.BOTH or notify=Notify.FIRST.")
+        if self.silence is not None:
+            if not isinstance(self.silence, timedelta):
+                raise BotError(f"silence is a duration, a datetime.timedelta (got a {_kind(self.silence)}): write "
+                               "silence=timedelta(minutes=30), or timedelta(0) for a bot that is never silent.")
+            if not timedelta(0) <= self.silence <= MAX_SILENCE:
+                raise BotError(f"silence is from 0 to 24 hours (got {self.silence}): e.g. silence=timedelta(minutes=30).")
+            if self.silence % timedelta(minutes=1):
+                raise BotError(f"silence is counted to the minute (got {self.silence}): e.g. silence=timedelta(minutes=30).")
 
-    def to_wire(self) -> Dict[str, str]:
-        wire: Dict[str, str] = {}
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {}
         if self.email is not None:
             wire["email"] = self.email
         if self.whatsapp is not None:
             wire["whatsapp"] = self.whatsapp
         if self.notify is not Notify.BOTH:
             wire["avis"] = self.notify.value
+        if self.silence is not None:
+            wire["silence_min"] = self.silence // timedelta(minutes=1)
         return wire
 
 

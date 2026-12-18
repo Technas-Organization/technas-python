@@ -507,23 +507,45 @@ def _remember(root: Path, sender: str, state: Optional[Mapping[str, Any]]) -> No
 #: How long the bot then stays silent, said by run and invoke, which do not ask Technas. Everywhere else the
 #: length comes from the API (`pause_s`).
 HANDOFF_PAUSE = "2 hours"
+#: Said under a hand-off for a bot whose team declares silence=timedelta(0).
+NEVER_SILENT = "in production your team is told, and the bot never goes silent for this person"
+
+
+def _silence(team: Any) -> Optional[int]:
+    """The minutes of silence the team of a manifest declares (``equipe.silence_min``), or None: the default."""
+    minutes = team.get("silence_min") if isinstance(team, Mapping) else None
+    return minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None
+
+
+def _pause_words(minutes: Optional[int]) -> str:
+    """How long the bot stays silent, in words: the default of Technas when the bot declares nothing."""
+    if minutes is None:
+        return HANDOFF_PAUSE
+    hours, rest = divmod(minutes, 60)
+    if not rest and hours:
+        return f"{hours} hour{'s' if hours > 1 else ''}"
+    return f"{minutes} minute{'s' if minutes > 1 else ''}"
 NO_TEAM = "no team declared: the account owner is told by e-mail"
 #: The row team of check and deploy for a bot without team.
 TEAM_NONE = ("none declared: the account owner is told by e-mail at each hand-off; "
              "declare Team(email=…) for the box your team reads")
 
 
-def _after_handoff(style: _tui.Style, event: Mapping[str, Any], team: Optional[bool]) -> List[str]:
-    """What follows a hand-off in production, under the line that says it. ``team``: whether the bot
-    declares one (None: not known here, nothing is said about it)."""
+def _after_handoff(style: _tui.Style, event: Mapping[str, Any], team: Any) -> List[str]:
+    """What follows a hand-off in production, under the line that says it. ``team``: the ``equipe`` of the
+    manifest, False when the bot declares none (None: not known here, nothing is said about it). The silence
+    said is the one the team declares (``silence_min``), else the default of Technas."""
     sender = str(event.get("from") or "").lstrip("+")
-    lines = [style.dim(style.state("handed to your team", "in production the bot then stays silent for this person for "
-                                   f"{HANDOFF_PAUSE}, or until: technas handback {'+' + sender if sender else '<number>'}"))]
+    minutes = _silence(team)
+    lines = [style.dim(style.state("handed to your team", NEVER_SILENT if minutes == 0 else
+                                   "in production the bot then stays silent for this person for "
+                                   f"{_pause_words(minutes)}, or until: technas handback "
+                                   f"{'+' + sender if sender else '<number>'}"))]
     return lines + ([style.yellow(NO_TEAM)] if team is False else [])
 
 
 def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run: Any, where: str,
-              more: Sequence[str] = (), team: Optional[Callable[[], Optional[bool]]] = None) -> int:
+              more: Sequence[str] = (), team: Optional[Callable[[], Any]] = None) -> int:
     """One run, as the person lives it: who spoke, what the bot answered, then the state and the logs.
     ``team``: asked only when the answer hands over, says whether the bot declares a team."""
     if getattr(args, "raw", False):
@@ -674,7 +696,7 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
     if run.calls == "ia":
         more.append(out.style.dim(_CALLS_HERE.format(directory=args.directory)))
     # Read only when the bot hands over: whether it declares who is told.
-    return _show_run(out, args, event, run, "local", more, lambda: bool(_functions.read_manifest(root).get("equipe")))
+    return _show_run(out, args, event, run, "local", more, lambda: _functions.read_manifest(root).get("equipe") or False)
 
 
 def _serve_forever(server: Any) -> None:
@@ -830,7 +852,7 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
                                          style.dim(_tui.duration(run.ms)) if run.ms is not None else "",
                                          style.yellow("with your team") if handed else ""))
         if handed:
-            with_team = True
+            with_team = _silence(manifest.get("equipe")) != 0    # 0: the team is told, the bot is never silent
             if not manifest.get("equipe"):
                 lines.append(rule + style.yellow(NO_TEAM))
         if not run.ok:
@@ -1106,12 +1128,14 @@ def _team_row(style: _tui.Style, manifest: Mapping[str, Any]) -> Tuple[str, str]
     number = team.get("whatsapp") if isinstance(team, Mapping) else None
     if not email and not number:
         return ("team", style.yellow(TEAM_NONE))
+    minutes = _silence(team)
+    silence = "" if minutes is None else ", never silent" if minutes == 0 else f", silent {minutes} min"
     if not number:
-        return ("team", f"{email} (told by e-mail at each hand-off)")
+        return ("team", f"{email} (told by e-mail at each hand-off){silence}")
     told = f"+{number} (WhatsApp when its 24 h window is open)"
     if not email:
-        return ("team", told)
-    return ("team", f"{email} · {told}, {'first' if team.get('avis') == 'le_premier' else 'both'}")
+        return ("team", told + silence)
+    return ("team", f"{email} · {told}, {'first' if team.get('avis') == 'le_premier' else 'both'}{silence}")
 
 
 def _by_ai(manifest: Mapping[str, Any]) -> bool:
