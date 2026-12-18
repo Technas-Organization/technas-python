@@ -522,7 +522,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     assert "handoff" in data["writing"] and data["wire"]["manifest"]["equipe"] == {"email": "team@example.com", "whatsapp": "22890000000",
                                                                                  "avis": "le_premier"}
     assert next(limit for limit in data["limits"] if limit["name"] == "team_email")["value"] == 254
-    assert "—" not in guide and technas.__version__ == "0.26.0"
+    assert "—" not in guide and technas.__version__ == "0.27.0"
 
 
 def test_the_docstrings_say_exactly_what_a_hand_off_does():
