@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.37.0
+
+- `bot.referral(Referral(reward="one free lesson", when=Milestone("test_done"), cap=PerMonth(5)))`
+  (`bot.parrainage(Parrainage(...))`, `Jalon`, `ParMois`, `@bot.on_recompense_de_parrainage`): each person has their
+  own link, `ctx.referral.link()` (the code rides in the pre-filled WhatsApp text, the friend types nothing). When the
+  friend reaches the milestone (`ctx.referral.reach(...)`), `@bot.on_referral_reward` runs once for each of them with a
+  `ReferralReward` (`role`, `capped`, `can_reply`) and its reply is their message. No self-referral, no loop between
+  two people; over the cap of the month only the friend is rewarded. Packed with the bot as `technas/referral.py`.
+
 ## 0.36.0
 
 - `Country.from_phone("+22890000000")` is `Country.TG` (`Pays.depuis_le_numero`), read with the table of the prices;

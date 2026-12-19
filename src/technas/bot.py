@@ -5824,6 +5824,14 @@ class Bot:
         """``bot.keypad`` in French: ``bot.clavier(Clavier(touches_max=1))``."""
         self.keypad(clavier)
 
+    def parrainage(self, programme: "Referral") -> "Referral":
+        """``bot.referral`` in French: ``bot.parrainage(Parrainage(reward="une leçon offerte", when=Jalon("test_fini")))``."""
+        return self.referral(programme)
+
+    def on_recompense_de_parrainage(self, function: F) -> F:
+        """``@bot.on_referral_reward`` in French."""
+        return self.on_referral_reward(function)
+
     def regrouper(self, regroupement: BurstGrouping) -> None:
         """``bot.group_bursts`` in French: ``bot.regrouper(Regroupement(attente_s=3))``."""
         self.group_bursts(regroupement)

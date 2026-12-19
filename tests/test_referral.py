@@ -90,3 +90,8 @@ def test_a_programme_needs_its_reward_handler():
 
 def test_french_names():
     assert Parrainage is Referral and Jalon is Milestone and ParMois is PerMonth
+    bot = Bot("niveau")
+    bot.parrainage(Parrainage(reward="une leçon offerte", when=Jalon("test_fini"), cap=ParMois(5)))
+    bot.on_recompense_de_parrainage(lambda recompense, ctx: Reply.text("ok"))
+    bot.on_message(lambda message, ctx: Reply.text("salut"))
+    assert bot.manifest()["parrainage"] == {"jalon": "test_fini", "plafond": {"par_mois": 5}}
