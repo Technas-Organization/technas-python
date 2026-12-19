@@ -51,3 +51,35 @@ def test_an_object_never_a_bare_number_and_once():
     bot.keypad(Keypad(max_keys=1))
     with pytest.raises(BotError):
         bot.keypad(Keypad(max_keys=2))
+
+
+KEYPAD_BOT = '''
+from technas.bot import Bot, CallKeys, CallTurn, Context, Keypad, Say
+
+bot = Bot("quiz_bot")
+bot.keypad(Keypad(max_keys=1))
+
+
+@bot.on_call_speech
+def speech(turn: CallTurn, ctx: Context) -> Say:
+    return Say("A, B, C ou D ?")
+
+
+@bot.on_call_keys
+def keys(entry: CallKeys, ctx: Context) -> Say:
+    return Say(f"Réponse {entry.keys}.")
+
+
+handle = bot.handle
+'''
+
+
+def test_check_and_deploy_accept_the_keypad(tmp_path):
+    """0.37.1: ``technas check`` (and so ``deploy``) refused the ``clavier`` key that 0.35.0 writes in the manifest."""
+    from technas.functions import check, read_manifest
+    root = tmp_path / "bot"
+    root.mkdir()
+    (root / "technas.json").write_text('{"runtime": "python", "entree": "bot.py"}', encoding="utf-8")
+    (root / "bot.py").write_text(KEYPAD_BOT, encoding="utf-8")
+    manifest = check(root).manifest
+    assert manifest["clavier"] == {"saisie_max": 1} and manifest == read_manifest(root)

@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.37.1
+
+- `technas check` and `technas deploy` accept the `clavier` key that `bot.keypad(Keypad(max_keys=1))` writes in the
+  manifest (0.35.0 wrote it, then refused it: a bot with a keypad could not be deployed).
+
 ## 0.37.0
 
 - `bot.referral(Referral(reward="one free lesson", when=Milestone("test_done"), cap=PerMonth(5)))`

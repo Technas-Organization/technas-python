@@ -425,7 +425,7 @@ def test_the_guide_says_which_currency_applies(capsys):
                  f"(technas {technas.__version__})"):
         assert said in " ".join(guide.split()), said
     assert "payment" in json.loads(_run(["guide", "--json"], capsys)[1])["server"]
-    assert "\u2014" not in guide and technas.__version__ == "0.37.0"
+    assert "\u2014" not in guide and technas.__version__ == "0.37.1"
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
