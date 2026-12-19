@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.37.2
+
+- `technas check` and `technas deploy` accept every key the `Bot` writes in the manifest: `pays` (0.33.0),
+  `mot_anti_abus` (0.33.0), `regroupement` (0.34.0) and `parrainage` (0.37.0) were written, then refused. A test now
+  ties the two lists together.
+
 ## 0.37.1
 
 - `technas check` and `technas deploy` accept the `clavier` key that `bot.keypad(Keypad(max_keys=1))` writes in the
