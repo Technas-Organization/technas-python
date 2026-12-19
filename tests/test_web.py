@@ -897,7 +897,7 @@ def test_check_says_routes_origins_and_limits_and_says_when_no_site_may_read(tmp
 def test_the_guide_tells_the_web_app_as_text_and_as_data():
     guide = _run(["guide"])[1]
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.34.0" and "—" not in guide
+    assert data["version"] == technas.__version__ == "0.35.0" and "—" not in guide
     web = data["web"]
     assert [cls["name"] for cls in web["classes"]] == ["App", "Route", "Request", "Json", "Served", "Origin", "Status", "Method"]
     assert web["manifest"]["web"]["origines"] == ["https://example.com"] and web["event"]["type"] == "web.request"
