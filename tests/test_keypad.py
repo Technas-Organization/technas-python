@@ -1,0 +1,53 @@
+"""0.35.0: ``bot.keypad(Keypad(max_keys=1))`` — a menu or a quiz answered with ONE key: the answer counts at once,
+without 3 seconds of silence after each key (Dodokpo's listening test by call, 19/12/2026)."""
+
+from __future__ import annotations
+
+import pytest
+
+from technas.bot import Bot, BotError, CallKeys, CallTurn, Clavier, Context, Keypad, Say
+
+
+def _bot() -> Bot:
+    bot = Bot("quiz_bot")
+
+    @bot.on_call_speech
+    def speech(turn: CallTurn, ctx: Context) -> Say:
+        return Say("A, B, C ou D ?")
+
+    @bot.on_call_keys
+    def keys(entry: CallKeys, ctx: Context) -> Say:
+        return Say(f"Réponse {entry.keys}.")
+
+    return bot
+
+
+def test_one_key_is_the_whole_entry_in_the_manifest():
+    bot = _bot()
+    bot.keypad(Keypad(max_keys=1))
+    assert bot.manifest()["clavier"] == {"saisie_max": 1}
+
+
+def test_in_french():
+    bot = _bot()
+    bot.clavier(Clavier(touches_max=4))
+    assert bot.manifest()["clavier"] == {"saisie_max": 4}
+
+
+def test_without_the_call_nothing_changes():
+    assert "clavier" not in _bot().manifest()
+
+
+@pytest.mark.parametrize("bad", [0, 33, True, 1.5, "1"])
+def test_a_number_of_keys_from_1_to_32(bad):
+    with pytest.raises(ValueError):
+        Keypad(max_keys=bad)
+
+
+def test_an_object_never_a_bare_number_and_once():
+    bot = _bot()
+    with pytest.raises(BotError):
+        bot.keypad(1)  # type: ignore[arg-type]
+    bot.keypad(Keypad(max_keys=1))
+    with pytest.raises(BotError):
+        bot.keypad(Keypad(max_keys=2))
