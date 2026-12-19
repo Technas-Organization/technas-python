@@ -203,3 +203,25 @@ def test_check_accepts_the_limits_and_says_how_to_write_them_wrong(tmp_path):
     assert any("without `limites`" in d for d in _manifest_defects({k: v for k, v in good.items() if k != "limites"}))
     assert any("limit.reached\" without \"whatsapp.message\"" in d
                for d in _manifest_defects({**good, "evenements": ["limit.reached"]}))
+
+
+def test_the_envelope_is_read_and_its_daily_cap_set():
+    import httpx
+    from technas.functions import Envelope, Functions
+    seen = []
+
+    def answer(request):
+        seen.append((request.method, request.url.path, request.content))
+        day = {"used": 9, "cap": 100 if request.method == "PUT" else 500, "remaining": 91, "set_by_you": request.method == "PUT",
+               "default_cap": 500}
+        return httpx.Response(200, json={"day": day, "month": {"used": 9, "cap": 5000, "remaining": 4991, "included": 5000,
+                                                               "from_packs": 0}, "packs": {"balance": 0, "size": 10000}})
+
+    functions = Functions("tps_test_pk_x.whsec_y", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    left = functions.envelope()
+    assert isinstance(left, Envelope) and (left.day.cap, left.month.remaining, left.included) == (500, 4991, 5000)
+    assert left.packs.size == 10000 and left.daily_set_by_you is False
+    assert functions.set_daily_cap(100).day.cap == 100 and seen[-1][:2] == ("PUT", "/v1/envelope")
+    assert seen[-1][2] == b'{"daily_cap":100}' or b'"daily_cap": 100' in seen[-1][2] or b'"daily_cap":100' in seen[-1][2]
+    with pytest.raises(ValueError):
+        functions.set_daily_cap(0)

@@ -58,7 +58,7 @@ from .limits import LimitReached
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
-    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage",
+    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "EnvelopePacks",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
@@ -391,6 +391,62 @@ class Handoff:
         return Handoff(number=str(raw.get("number") or ""), at=_moment(raw.get("at")), by=by,
                        said=str(raw.get("said") or ""), silent_for=_natural(raw.get("silent_s")),
                        since=[HandoffMessage.parse(x) for x in raw.get("since") or [] if isinstance(x, Mapping)])
+
+
+@dataclass(frozen=True)
+class EnvelopePeriod:
+    """The messages of the account for a day or a month: ``used``, ``cap``, ``remaining``."""
+
+    used: int = 0
+    cap: int = 0
+    remaining: int = 0
+
+    @staticmethod
+    def parse(raw: Any) -> "EnvelopePeriod":
+        raw = raw if isinstance(raw, Mapping) else {}
+        return EnvelopePeriod(*(_natural(raw.get(k)) for k in ("used", "cap", "remaining")))
+
+
+@dataclass(frozen=True)
+class EnvelopePacks:
+    """The packs bought: ``balance`` (messages not used yet, kept until used) and ``size`` (messages in a pack)."""
+
+    balance: int = 0
+    size: int = 0
+
+
+@dataclass(frozen=True)
+class Envelope:
+    """The messages the hosted bots of the account may still answer (``t.functions.envelope()``).
+
+    Each account includes 5,000 messages a month; past them, the balance of the packs bought. The account also has
+    a cap per day, a tenth of its month by default (``daily_default``), that you can set (``set_daily_cap``) so that
+    a hacked bot cannot empty everything in one night. When ``day.remaining`` or ``month.remaining`` is 0, the bots
+    are not called: each person gets a short sentence once, and you are told at 80 % and 100 % (e-mail, Console,
+    WhatsApp). The limits per person of ``bot.limits`` stay below.
+    """
+
+    day: EnvelopePeriod = EnvelopePeriod()
+    month: EnvelopePeriod = EnvelopePeriod()
+    #: Messages included each month.
+    included: int = 0
+    #: Messages of this month taken from the packs.
+    from_packs: int = 0
+    packs: EnvelopePacks = EnvelopePacks()
+    #: True when ``day.cap`` is the one you set; False: the default, a tenth of the month.
+    daily_set_by_you: bool = False
+    daily_default: int = 0
+
+    @staticmethod
+    def parse(raw: Any) -> "Envelope":
+        raw = raw if isinstance(raw, Mapping) else {}
+        day = raw.get("day") if isinstance(raw.get("day"), Mapping) else {}
+        month = raw.get("month") if isinstance(raw.get("month"), Mapping) else {}
+        packs = raw.get("packs") if isinstance(raw.get("packs"), Mapping) else {}
+        return Envelope(day=EnvelopePeriod.parse(day), month=EnvelopePeriod.parse(month),
+                        included=_natural(month.get("included")), from_packs=_natural(month.get("from_packs")),
+                        packs=EnvelopePacks(_natural(packs.get("balance")), _natural(packs.get("size"))),
+                        daily_set_by_you=day.get("set_by_you") is True, daily_default=_natural(day.get("default_cap")))
 
 
 @dataclass(frozen=True)
@@ -2029,6 +2085,22 @@ class Functions:
         ``Bot(…, team=Team(email="…"))``, or else the owner of the account. False: nobody can be told.
         """
         return self._handoffs()[0]
+
+    def envelope(self) -> Envelope:
+        """The messages your hosted bots may still answer, today and this month (an ``Envelope``)::
+
+            left = t.functions.envelope()
+            if left.month.remaining < 500:
+                ...                                  # buy a pack in the Console
+        """
+        return self._send(_Call("GET", "/v1/envelope", Envelope.parse))
+
+    def set_daily_cap(self, messages: Optional[int]) -> Envelope:
+        """The most messages your bots answer in one day: 1 to the cap of the month. ``None``: back to the default,
+        a tenth of the month. Returns the ``Envelope`` as it now is."""
+        if messages is not None and (isinstance(messages, bool) or not isinstance(messages, int) or messages < 1):
+            raise ValueError(f"set_daily_cap(messages) is a whole number from 1, or None (got {messages!r}).")
+        return self._send(_Call("PUT", "/v1/envelope", Envelope.parse, body={"daily_cap": messages}))
 
     def _handoffs(self) -> Tuple[Handoffs, Any]:
         """(the hand-offs, the answer of the API as it came: what ``technas handoffs --json`` prints)."""

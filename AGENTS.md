@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.29.1"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.30.0"`.
 
 ```python
 # technas_client.py
@@ -503,6 +503,12 @@ Règles à tenir :
 - **Pas de transfert d'appel vers un téléphone.** `.handoff()` dit la phrase, termine l'appel et prévient l'équipe comme un passage de main écrit (e-mail à `team`, puis bot muet à l'écrit pour cette personne : voir « Le passage de main ») : la phrase doit dire que quelqu'un rappelle ou écrit.
 - **Le silence arrive à la fin** : pas d'événement de silence pendant l'appel ; un long silence termine l'appel et `@bot.on_call_end` reçoit la raison `silence`.
 - **Quand le bot échoue** : `@bot.on_call_start` en panne → l'accueil par défaut de Technas, l'appel continue ; `@bot.on_call_speech` ou `@bot.on_call_keys` en panne → la voix dit le `fallback` du bot, l'appel continue ; deux pannes de suite → la voix dit le `fallback` et raccroche (raison `error`) ; `@bot.on_call_end` en panne → rien n'est envoyé.
+
+### L'enveloppe de messages du compte : `t.functions.envelope()`
+
+- Chaque compte a 5 000 messages par mois inclus, puis le solde des paquets de 10 000 achetés dans la Console. Plafond du jour : un dixième du mois par défaut, réglable par `t.functions.set_daily_cap(n)` (1 à l'enveloppe du mois ; `None` : le défaut).
+- `t.functions.envelope()` rend une `Envelope` : `.day` et `.month` (`used`, `cap`, `remaining`), `.included`, `.from_packs`, `.packs.balance`, `.daily_set_by_you`. Ne recomptez jamais les messages vous-même.
+- Enveloppe vide : les bots ne sont pas appelés, chaque personne reçoit une phrase courte une fois ; le compte est prévenu à 80 % et 100 % (e-mail, Console, WhatsApp) ; `technas logs` montre `limit.reached`, issue `enveloppe_du_compte`.
 
 ### Vos limites de messages par personne : `bot.limits`, `@bot.on_limit`, `ctx.limits`
 

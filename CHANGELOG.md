@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.30.0
+
+- L'enveloppe de messages du compte : 5 000 messages par mois inclus, puis le solde des paquets de 10 000 achetés
+  dans la Console ; un plafond du jour (un dixième du mois par défaut) pour qu'un bot piraté ne vide pas tout en une
+  nuit. `t.functions.envelope()` rend une `Envelope` (`.day`, `.month` : `used`, `cap`, `remaining` ; `.included`,
+  `.from_packs`, `.packs.balance`) ; `t.functions.set_daily_cap(n)` règle le plafond du jour (`None` : le défaut).
+  Enveloppe vide : les bots ne sont pas appelés, chaque personne reçoit une phrase courte une fois, avis à 80 % et
+  100 % (e-mail, Console, WhatsApp) ; `technas logs` l'écrit (`limit.reached`, issue `enveloppe_du_compte`).
+
 ## 0.29.1
 
 - `technas check`, `technas run` et `technas deploy` acceptent un bot à tâches planifiées : la lecture locale du
