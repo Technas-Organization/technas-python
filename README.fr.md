@@ -64,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.35.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.36.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1737,6 +1737,8 @@ Les objets : `Seuil`, `Threshold`, `RechargeAuto`, `AutoTopUp`, `TopUpMethod`, `
 Les objets : `Pays`, `Country`, `Autorises`, `Allowed`, `Interdits`, `Blocked`, `PrixMaxParMessage`, `MaxPricePerMessage`, `Regroupement`, `BurstGrouping`.
 
 **Rafales.** Une personne qui écrit en trois bulles, ou transfère cinq photos d'un coup, atteint `@bot.on_message` UNE fois : Technas attend 2,5 secondes de calme, puis vous remet `message.texts` (chaque texte, dans l'ordre ; `message.text` les joint par un retour à la ligne) et `message.medias` (chaque fichier ; `message.media` est le premier). Un message seul ne change pas (`texts` porte son texte). `bot.regrouper(Regroupement(attente_s=3))` règle l'attente, de 0 (chaque message tout de suite, comme avant) à 5 secondes ; en anglais `bot.group_bursts(BurstGrouping(wait_s=3))`. Un clic, une position, « stop » ou un mot de paiement n'attend jamais. Le plafond anti-abus n'arrête plus que les robots (plus de 30 messages en 10 secondes) ; un compte entreprise qui a besoin de plus le demande à Technas, qui le relève pour ce compte.
+
+**Pays.** `Pays.depuis_le_numero("+22890000000")` vaut `Pays.TG`, lu sur l'indicatif avec la même table que les prix ; `Pays.BR.nom_en(Language.FR)` vaut `"Brésil"` (français, anglais, allemand, espagnol, portugais, italien), `Pays.TG.fuseaux` vaut `(Timezone.AFRICA_LOME,)`, `Pays.TG.indicatif` vaut `"228"`. Dans un handler, `ctx.user.country` (ou `ctx.utilisateur.pays`) est le pays de la personne qui écrit (`ctx.user.phone` : son numéro ; `ctx.user` vaut `None` quand personne n'a écrit). Une personne d'un pays que `bot.pays(…)` refuse reçoit une excuse qui nomme son pays dans sa langue, une fois par jour (« Désolé, ce service n'est pas encore disponible dans ton pays (Brésil). ») ; la vôtre : `bot.pays(Autorises(Pays.TG), message_de_refus=MessageDePays("Nous ne livrons pas encore {pays}.", fois=1))`, aucune : `MessageDePays.silence()`. Chaque excuse est un message de service, au prix de ce pays. En anglais : `Country.from_phone(…)`, `.name_in(…)`, `.timezones`, `.calling_code`, `bot.countries(Allowed(Country.TG), refusal_message=CountryMessage("…{country}…"))`, `CountryMessage.silent()`.
 
 ## Tests
 

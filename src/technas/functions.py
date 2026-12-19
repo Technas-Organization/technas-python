@@ -613,13 +613,14 @@ def _number(number: Any) -> str:
 @dataclass(frozen=True)
 class CountryRules:
     """The countries a bot serves, as they are in force: ``allowed`` or ``blocked`` (``Country`` values, empty when
-    unset), ``max_price_eur`` (or ``None``), ``message`` (a ``LimitMessage`` or ``None``) and ``set_by_you`` (True when
+    unset), ``max_price_eur`` (or ``None``), ``message`` (a ``CountryMessage``, ``CountryMessage.silent()``, or ``None``
+    for the apology of Technas) and ``set_by_you`` (True when
     set by ``set_countries``, False when it comes from the code of the bot)."""
 
     allowed: Tuple["_limits.Country", ...] = ()
     blocked: Tuple["_limits.Country", ...] = ()
     max_price_eur: Optional[float] = None
-    message: Optional["_limits.LimitMessage"] = None
+    message: Optional["_limits.CountryMessage"] = None
     set_by_you: bool = False
 
     @staticmethod
@@ -633,7 +634,9 @@ class CountryRules:
         price = force.get("max_price_per_message_eur")
         return CountryRules(allowed=codes("allowed"), blocked=codes("blocked"),
                             max_price_eur=float(price) if isinstance(price, (int, float)) else None,
-                            message=_limits.LimitMessage(m["text"], times=int(m.get("times", 1))) if m and m.get("text") else None,
+                            message=(_limits.CountryMessage.silent() if m and m.get("silent") is True else
+                                     _limits.CountryMessage(m["text"], times=int(m.get("times", 1))) if m and m.get("text")
+                                     else None),
                             set_by_you=isinstance(raw.get("set"), Mapping))
 
 
@@ -2247,13 +2250,17 @@ class Functions:
         return self._send(_Call("GET", _path(name, "/countries"), CountryRules.parse))
 
     def set_countries(self, name: str, *rules: Union["_limits.Allowed", "_limits.Blocked", "_limits.MaxPricePerMessage"],
+                      refusal_message: Optional["_limits.CountryMessage"] = None,
                       message: Optional["_limits.LimitMessage"] = None) -> CountryRules:
         """The countries the bot ``name`` serves, without deploying::
 
             t.functions.set_countries("shop", Allowed(Country.TG, Country.BJ), MaxPricePerMessage(eur=0.01))
 
         No rule: back to what the code of the bot says (``bot.countries``). A message from a country refused never
-        reaches the bot, is logged (``pays.refuse``) and costs nothing."""
+        reaches the bot and is logged (``pays.refuse``); the person gets the apology of Technas, or
+        ``refusal_message=CountryMessage("…{country}…")``, or nothing with ``CountryMessage.silent()``."""
+        if refusal_message is not None:
+            message = refusal_message
         if not rules:
             if message is not None:
                 raise ValueError("set_countries(name, message=…) needs at least one rule.")
@@ -2262,7 +2269,8 @@ class Functions:
         body = {**({"allowed": wire["autorises"]} if "autorises" in wire else {}),
                 **({"blocked": wire["interdits"]} if "interdits" in wire else {}),
                 **({"max_price_per_message_eur": wire["prix_max_ueur"] / 1_000_000} if "prix_max_ueur" in wire else {}),
-                **({"message": {"text": wire["mot"]["texte"], "times": wire["mot"]["fois"]}} if "mot" in wire else {})}
+                **({"message": ({"silent": True} if wire["mot"].get("silence") else
+                                {"text": wire["mot"]["texte"], "times": wire["mot"]["fois"]})} if "mot" in wire else {})}
         return self._send(_Call("PUT", _path(name, "/countries"), CountryRules.parse, {"countries": body}))
 
     def set_daily_cap(self, messages: Optional[int]) -> Envelope:

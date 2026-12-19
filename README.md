@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.35.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.36.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1711,6 +1711,8 @@ The objects: `Threshold`, `Seuil`, `AutoTopUp`, `RechargeAuto`, `TopUpMethod`, `
 The objects: `Country`, `Pays`, `Allowed`, `Autorises`, `Blocked`, `Interdits`, `MaxPricePerMessage`, `PrixMaxParMessage`, `BurstGrouping`, `Regroupement`.
 
 **Bursts.** A person who writes in three bubbles, or forwards five photos at once, reaches `@bot.on_message` ONCE: Technas waits 2.5 seconds of calm, then hands you `message.texts` (every text, in order; `message.text` joins them with a new line) and `message.medias` (every file; `message.media` is the first). A message alone is unchanged (`texts` holds its one text). `bot.group_bursts(BurstGrouping(wait_s=3))` sets the wait, from 0 (each message at once, as before) to 5 seconds; in French `bot.regrouper(Regroupement(attente_s=3))`. A tap, a shared place, « stop » or a payment word never waits. The anti-abuse cap only stops robots (more than 30 messages in 10 seconds); a business account that needs more asks Technas, who raises it for that account.
+
+**Countries.** `Country.from_phone("+22890000000")` is `Country.TG`, read on the calling code with the same table as the prices; `Country.BR.name_in(Language.FR)` is `"Brésil"` (French, English, German, Spanish, Portuguese, Italian), `Country.TG.timezones` is `(Timezone.AFRICA_LOME,)`, `Country.TG.calling_code` is `"228"`. In a handler, `ctx.user.country` is the country of the person who wrote (`ctx.user.phone`: their number; `ctx.user` is `None` when nobody wrote). A person of a country that `bot.countries(…)` refuses gets an apology that names their country in their language, once a day (« Sorry, this service is not available in your country (Brazil) yet. »); write your own with `bot.countries(Allowed(Country.TG), refusal_message=CountryMessage("We only deliver in Togo, not in {country}.", times=1))`, or none with `CountryMessage.silent()`. Each apology is a service message, at the price of that country. In French: `Pays.depuis_le_numero(…)`, `.nom_en(Language.FR)`, `.fuseaux`, `.indicatif`, `bot.pays(Autorises(Pays.TG), message_de_refus=MessageDePays("Nous ne livrons pas encore {pays}."))`, `MessageDePays.silence()`.
 
 ## Tests
 

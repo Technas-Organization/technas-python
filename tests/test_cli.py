@@ -78,7 +78,7 @@ def test_init_creates_a_folder_that_deploy_accepts(tmp_path):
     # 0.6.1: the files as a tree, then the commands to run next.
     assert out.splitlines()[2:6] == [f"{root}/", "├─ technas.json", "├─ bot.py", "└─ .gitignore"]
     assert "technas deploy" in out and "technas run" in out
-    assert len(pack(root)) < 124_000         # 0.35.0: the keypad (Keypad) ; technas/bot.py, technas/db.py, technas/files.py (ctx.media of 0.24.0) and technas/limits.py (the limits per person of 0.28.0): the time zones of 0.6.1, the calls of 0.7.0, the team of 0.9.0, the reminders, callbacks and keys of 0.13.0, the statuses of 0.15.0, the played files of 0.17.0, the profile of 0.18.0, the cards of 0.19.0, ctx.db of 0.20.0, the result cards of 0.22.0, the public pages of 0.23.0, the scheduled tasks of 0.29.0
+    assert len(pack(root)) < 140_000         # 0.36.0: the countries (Country.from_phone) ; 0.35.0: the keypad (Keypad) ; technas/bot.py, technas/db.py, technas/files.py (ctx.media of 0.24.0) and technas/limits.py (the limits per person of 0.28.0): the time zones of 0.6.1, the calls of 0.7.0, the team of 0.9.0, the reminders, callbacks and keys of 0.13.0, the statuses of 0.15.0, the played files of 0.17.0, the profile of 0.18.0, the cards of 0.19.0, ctx.db of 0.20.0, the result cards of 0.22.0, the public pages of 0.23.0, the scheduled tasks of 0.29.0
 
 
 def test_init_for_node_writes_the_object_model_and_says_what_is_missing_to_load_it(tmp_path):
