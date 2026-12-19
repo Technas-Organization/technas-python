@@ -919,7 +919,7 @@ def test_the_guide_tells_the_web_app_as_text_and_as_data():
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
 def test_the_docs_tell_0_11_0(name):
     text = (ROOT / name).read_text(encoding="utf-8")
-    for said in ("@v0.34.0", "technas.web", "App(", "Json(", "Origin(", "Origin.ANY", "Origin.local(", "Status.NOT_FOUND",
+    for said in ("@v0.35.0", "technas.web", "App(", "Json(", "Origin(", "Origin.ANY", "Origin.local(", "Status.NOT_FOUND",
                  "Method.", "Request", "@app.get(", "@app.post(", "body=", "request.query_as(", "Json.error(", "handle = app.handle",
                  "app.test_get(", "technas init", "--web", "--port", "--get /api/tarifs", "--post /api/rendez-vous", "--data",
                  "web.request", "web_event(", "422", "16 K", "64 K", "example.com"):
