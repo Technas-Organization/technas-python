@@ -146,30 +146,22 @@ class ReferralLink:
         self._declared = declared
         self._reached: Optional[str] = None
 
-    def _ready(self, what: str) -> None:
-        if self._declared is None:
-            raise ReferralError(f"ctx.referral.{what} needs a programme: bot.referral(Referral(reward=…, "
-                                "when=Milestone(\"…\"), cap=PerMonth(5))).")
-
     @property
     def code(self) -> Optional[str]:
         """This person's code (``K7F2``), or None when Technas gave none (no person, e.g. a web request)."""
-        self._ready("code")
         code = self._given.get("code")
         return str(code) if code else None
 
     def link(self) -> Optional[str]:
         """This person's link to share (``https://wa.me/…?text=Dodokpo%20K7F2``), or None (no person)."""
-        self._ready("link()")
         link = self._given.get("link")
         return str(link) if link else None
 
     def reach(self, milestone: Union[Milestone, str]) -> None:
         """This person reached ``milestone`` in this turn. Only the declared one rewards; asking again does nothing
         (a milestone rewards once). Works in any turn of a conversation: a message, a call, a reminder."""
-        self._ready("reach(…)")
         name = milestone.name if isinstance(milestone, Milestone) else Milestone(str(milestone)).name
-        if name != self._declared.when.name:
+        if self._declared is not None and name != self._declared.when.name:
             raise ReferralError(f"ctx.referral.reach({name!r}): this bot's milestone is "
                                 f"{self._declared.when.name!r} (bot.referral(Referral(when=…))).")
         self._reached = name
