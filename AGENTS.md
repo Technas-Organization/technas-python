@@ -8,7 +8,7 @@ Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.30.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.31.0"`.
 
 ```python
 # technas_client.py
@@ -506,7 +506,7 @@ Règles à tenir :
 
 ### L'enveloppe de messages du compte : `t.functions.envelope()`
 
-- Chaque compte a 5 000 messages par mois inclus, puis le solde des paquets de 10 000 achetés dans la Console. Plafond du jour : un dixième du mois par défaut, réglable par `t.functions.set_daily_cap(n)` (1 à l'enveloppe du mois ; `None` : le défaut).
+- Chaque compte a 500 messages par mois inclus, puis le solde des paquets de 10 000 achetés (Console ou `t.functions.buy_pack(Zone.AFRICA, réf)`, payés en crédits). Un paquet vaut pour une `Zone` de destinataires, comme la grille de Meta : `AFRICA` (hors Nigeria) 66,03 €, `NIGERIA` 112,03 €, `EUROPE` 496,03 €, `OTHER` 128,03 €, `OWN_NUMBER` (votre propre numéro : vous payez Meta) 0,034 € ; prix lus dans `envelope().packs.price_eur`, jamais écrits en dur. Plafond du jour : un dixième du mois par défaut (50), réglable par `t.functions.set_daily_cap(n)` (1 à l'enveloppe du mois ; `None` : le défaut).
 - `t.functions.envelope()` rend une `Envelope` : `.day` et `.month` (`used`, `cap`, `remaining`), `.included`, `.from_packs`, `.packs.balance`, `.daily_set_by_you`. Ne recomptez jamais les messages vous-même.
 - Enveloppe vide : les bots ne sont pas appelés, chaque personne reçoit une phrase courte une fois ; le compte est prévenu à 80 % et 100 % (e-mail, Console, WhatsApp) ; `technas logs` montre `limit.reached`, issue `enveloppe_du_compte`.
 

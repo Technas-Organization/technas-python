@@ -178,7 +178,7 @@ def _dossier(tmp_path):
 
 
 def test_check_et_run_connaissent_les_taches(tmp_path):
-    """0.30.0 : `technas check`, `run` et `deploy` refusaient un bot à tâche planifiée (manifeste lu sans elles)."""
+    """0.31.0 : `technas check`, `run` et `deploy` refusaient un bot à tâche planifiée (manifeste lu sans elles)."""
     from technas.functions import FunctionsError, check, run_local
 
     root = _dossier(tmp_path)

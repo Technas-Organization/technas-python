@@ -58,7 +58,7 @@ from .limits import LimitReached
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
-    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "EnvelopePacks",
+    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "EnvelopePacks", "Zone",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
@@ -393,6 +393,11 @@ class Handoff:
                        since=[HandoffMessage.parse(x) for x in raw.get("since") or [] if isinstance(x, Mapping)])
 
 
+def _by_zone(raw: Any, read: Callable[[Any], Any]) -> Dict["Zone", Any]:
+    known = {z.value: z for z in Zone}
+    return {known[k]: read(v) for k, v in (raw.items() if isinstance(raw, Mapping) else ()) if k in known}
+
+
 @dataclass(frozen=True)
 class EnvelopePeriod:
     """The messages of the account for a day or a month: ``used``, ``cap``, ``remaining``."""
@@ -407,19 +412,34 @@ class EnvelopePeriod:
         return EnvelopePeriod(*(_natural(raw.get(k)) for k in ("used", "cap", "remaining")))
 
 
+class Zone(str, Enum):
+    """Where the person a bot answers lives, as Meta prices a WhatsApp message. A pack serves one zone."""
+
+    AFRICA = "africa"          # Africa except Nigeria
+    NIGERIA = "nigeria"
+    EUROPE = "europe"
+    OTHER = "other"
+    #: Your own WhatsApp number: you pay Meta yourself, the pack covers our servers only, for any destination.
+    OWN_NUMBER = "own_number"
+
+
 @dataclass(frozen=True)
 class EnvelopePacks:
-    """The packs bought: ``balance`` (messages not used yet, kept until used) and ``size`` (messages in a pack)."""
+    """The packs bought: ``balance`` (messages not used yet, kept until used), ``size`` (messages in a pack),
+    ``by_zone`` (the balance of each ``Zone``) and ``price_eur`` (the price of a pack for each ``Zone``, in euros)."""
 
     balance: int = 0
     size: int = 0
+    by_zone: Mapping[Zone, int] = field(default_factory=dict)
+    price_eur: Mapping[Zone, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class Envelope:
     """The messages the hosted bots of the account may still answer (``t.functions.envelope()``).
 
-    Each account includes 5,000 messages a month; past them, the balance of the packs bought. The account also has
+    Each account includes 500 messages a month; past them, a message is taken from the pack of the zone of the
+    person it answers (``Zone``; then from ``Zone.OWN_NUMBER``). The account also has
     a cap per day, a tenth of its month by default (``daily_default``), that you can set (``set_daily_cap``) so that
     a hacked bot cannot empty everything in one night. When ``day.remaining`` or ``month.remaining`` is 0, the bots
     are not called: each person gets a short sentence once, and you are told at 80 % and 100 % (e-mail, Console,
@@ -445,7 +465,10 @@ class Envelope:
         packs = raw.get("packs") if isinstance(raw.get("packs"), Mapping) else {}
         return Envelope(day=EnvelopePeriod.parse(day), month=EnvelopePeriod.parse(month),
                         included=_natural(month.get("included")), from_packs=_natural(month.get("from_packs")),
-                        packs=EnvelopePacks(_natural(packs.get("balance")), _natural(packs.get("size"))),
+                        packs=EnvelopePacks(_natural(packs.get("balance")), _natural(packs.get("size")),
+                                            _by_zone(packs.get("by_zone"), _natural),
+                                            _by_zone(packs.get("price_eur"), lambda v: float(v)
+                                                     if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0)),
                         daily_set_by_you=day.get("set_by_you") is True, daily_default=_natural(day.get("default_cap")))
 
 
@@ -2101,6 +2124,17 @@ class Functions:
         if messages is not None and (isinstance(messages, bool) or not isinstance(messages, int) or messages < 1):
             raise ValueError(f"set_daily_cap(messages) is a whole number from 1, or None (got {messages!r}).")
         return self._send(_Call("PUT", "/v1/envelope", Envelope.parse, body={"daily_cap": messages}))
+
+    def buy_pack(self, zone: Zone, reference: str) -> Envelope:
+        """Buy a pack of 10,000 messages for one ``Zone``, paid with the credits of the account (its price:
+        ``envelope().packs.price_eur[zone]``). ``reference``: yours, unique; the same reference never buys twice.
+        Not enough credits: ``TechnasPayError`` with code ``insufficient_credits``. Returns the ``Envelope``."""
+        if not isinstance(zone, Zone):
+            raise ValueError(f"buy_pack(zone) is a Zone, e.g. Zone.AFRICA (got {zone!r}).")
+        if not isinstance(reference, str) or not 1 <= len(reference) <= 200:
+            raise ValueError("buy_pack(reference) is a text of 1 to 200 characters, unique to this purchase.")
+        return self._send(_Call("POST", "/v1/envelope/packs", lambda raw: Envelope.parse((raw or {}).get("envelope")),
+                                body={"zone": zone.value, "reference": reference}))
 
     def _handoffs(self) -> Tuple[Handoffs, Any]:
         """(the hand-offs, the answer of the API as it came: what ``technas handoffs --json`` prints)."""
