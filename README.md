@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.29.1"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.30.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -81,7 +81,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `set_daily_cap` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
@@ -1404,6 +1404,7 @@ for log in t.functions.logs(fn.name, limit=20):          # Log: at, version, eve
 t.functions.rollback(fn.name)                            # or rollback(fn.name, 2)
 t.functions.list(); t.functions.get(fn.name); t.functions.remove(fn.name)
 t.functions.handoffs()                                   # who is with your team; hand_back(number), hand_back_all()
+t.functions.envelope()                                   # messages left today and this month (Envelope); set_daily_cap(n)
 ```
 
 Errors are `FunctionsError` (`from technas.functions import FunctionsError`): `invalid_function` (read `defects`; raised before any call
