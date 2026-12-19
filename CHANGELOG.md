@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.38.1
+
+- `PerUser(messages=…, per=…, adjustable=False)` (`ParPersonne(…, reglable=False)`): a limit of messages fixed in
+  the code, without a setting. It takes none of the 20 settings of the bot, so a bot that already declares 20 can
+  still declare its limits of the day and of the month.
+
 ## 0.38.0
 
 - Limits of calls, as for messages: `bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),

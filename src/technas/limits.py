@@ -210,7 +210,9 @@ class PerUser:
     Messages: past a limit, the message does not reach ``@bot.on_message``: ``@bot.on_limit`` receives it (a
     ``PersonLimitReached``), or, without it, the person gets a short default sentence once per period. Each limit
     is also a setting of the bot (``messages_per_day``, ``messages_per_month``, or ``setting=``): change it with
-    ``technas settings set``, without deploying. ``ctx.limits.grant(…)`` lifts it for one person. Without
+    ``technas settings set``, without deploying. ``PerUser(messages=500, per=Period.DAY, adjustable=False)`` fixes it
+    in the code instead: no setting, so it takes none of the 20 settings of the bot (``reglable=False`` in French).
+    ``ctx.limits.grant(…)`` lifts it for one person. Without
     ``bot.limits``, Technas still puts 100 messages a day and 1,500 a month on each person, and a daily limit is
     held to 500 at most: you adjust it, you never remove it. The anti-abuse cap of Technas (500 messages a day per
     person) stays above it.
@@ -221,13 +223,14 @@ class PerUser:
     cap applies. ``ParPersonne(appels=3, par=Periode.DAY)`` is the same object in French.
     """
 
-    __slots__ = ("messages", "calls", "call_minutes", "per", "setting")
+    __slots__ = ("messages", "calls", "call_minutes", "per", "setting", "adjustable")
 
     #: Whom the limit counts.
     scope = LimitScope.USER
 
     def __init__(self, *, messages: Optional[int] = None, calls: Optional[int] = None,
-                 call_minutes: Optional[int] = None, per: Period = Period.DAY, setting: Optional[str] = None) -> None:
+                 call_minutes: Optional[int] = None, per: Period = Period.DAY, setting: Optional[str] = None,
+                 adjustable: bool = True) -> None:
         if sum(v is not None for v in (messages, calls, call_minutes)) != 1:
             raise ValueError("PerUser(…) counts ONE thing: PerUser(messages=50, per=Period.DAY), PerUser(calls=3, "
                              "per=Period.DAY) or PerUser(call_minutes=60, per=Period.MONTH). Two measures are two "
@@ -243,7 +246,13 @@ class PerUser:
         self.messages = messages
         self.calls = calls
         self.call_minutes = call_minutes
-        self.setting = (setting or _SETTING_OF[self.per]) if messages is not None else None
+        if not isinstance(adjustable, bool):
+            raise ValueError(f"PerUser(adjustable=…) is True or False (got {adjustable!r}).")
+        if not adjustable and setting is not None:
+            raise ValueError("PerUser(adjustable=False) is a limit without a setting: remove setting=….")
+        #: False: the limit is fixed in the code and takes none of the 20 settings of the bot.
+        self.adjustable = adjustable and messages is not None
+        self.setting = (setting or _SETTING_OF[self.per]) if self.adjustable else None
 
     @property
     def for_calls(self) -> bool:
@@ -258,8 +267,8 @@ class PerUser:
     def to_wire(self) -> dict:
         if self.for_calls:
             return _call_wire(self.calls, self.call_minutes, self.per, LimitScope.USER)
-        return {"messages": self.messages, "periode": "jour" if self.per is Period.DAY else "mois",
-                "reglage": self.setting}
+        wire = {"messages": self.messages, "periode": "jour" if self.per is Period.DAY else "mois"}
+        return {**wire, "reglage": self.setting} if self.setting else wire
 
 
 class ParPersonne(PerUser):
@@ -269,8 +278,10 @@ class ParPersonne(PerUser):
     __slots__ = ()
 
     def __init__(self, *, messages: Optional[int] = None, appels: Optional[int] = None,
-                 minutes_d_appel: Optional[int] = None, par: Period = Period.DAY, reglage: Optional[str] = None) -> None:
-        super().__init__(messages=messages, calls=appels, call_minutes=minutes_d_appel, per=par, setting=reglage)
+                 minutes_d_appel: Optional[int] = None, par: Period = Period.DAY, reglage: Optional[str] = None,
+                 reglable: bool = True) -> None:
+        super().__init__(messages=messages, calls=appels, call_minutes=minutes_d_appel, per=par, setting=reglage,
+                         adjustable=reglable)
 
 
 class PerBot:
