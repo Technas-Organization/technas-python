@@ -87,6 +87,8 @@ from typing import (Any, Callable, Dict, FrozenSet, Generic, Iterable, Iterator,
 try:  # technas/limits.py travels with technas/bot.py (standard library only)
     from .limits import Limit, LimitReached, PerUser, Period
     from .limits import EnvelopeAlert, LimitMessage, MessageDeLimite, RechargeAuto, AutoTopUp, Seuil, Threshold, TopUpMethod
+    from .limits import (Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage,
+                         countries_to_wire)
 except ImportError:  # bot.py copied alone in a folder: it still imports, bot.limits needs the package
     class Period(str, Enum):  # type: ignore[no-redef]
         MINUTE = "minute"
@@ -124,6 +126,7 @@ __all__ = [
     "Setting", "Settings",
     "PerUser", "Period", "PersonLimitReached", "Limits", "LimitTurn", "Usage", "MAX_GRANTS",
     "Threshold", "Seuil", "AutoTopUp", "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
+    "Country", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
     "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "ProofError", "MissingSecret", "MediaError", "SettingError",
     "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
@@ -1599,6 +1602,16 @@ class PersonLimitReached(LimitReached):
         self.first = first
         self.message = message
         self.retry_after = max(0, int(resets_at.timestamp() - time.time()))
+        self.reprise: Optional[str] = None
+
+    def reprise_locale(self) -> str:
+        """When the person may write again, at THEIR time and in their language, ready to send:
+        « demain à partir de 1 h (heure de Paris) ». ``local_resume()`` in English."""
+        return self.reprise or self.resets_at.strftime("%Y-%m-%d %H:%M UTC")
+
+    def local_resume(self) -> str:
+        """``reprise_locale()`` in English: when the person may write again, at their time."""
+        return self.reprise_locale()
 
     @property
     def sender(self) -> str:
@@ -1617,10 +1630,13 @@ class PersonLimitReached(LimitReached):
         resets = event.get("resets_at")
         moment = float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) else time.time()
         count = event.get("count")
-        return PersonLimitReached(value=value if isinstance(value, int) and not isinstance(value, bool) else 0,
+        hit = PersonLimitReached(value=value if isinstance(value, int) and not isinstance(value, bool) else 0,
                                   period=period, count=count if isinstance(count, int) and not isinstance(count, bool) else 0,
                                   resets_at=datetime.fromtimestamp(moment, _utc_holder.utc),
                                   first=event.get("first") is not False, message=Message.from_event(event))
+        if isinstance(event.get("reprise"), str):
+            hit.reprise = event["reprise"]
+        return hit
 
 
 @dataclass(frozen=True)
@@ -5217,6 +5233,8 @@ class Bot:
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
         self._limits: Tuple[PerUser, ...] = ()
         self._limit_message: Optional[LimitMessage] = None
+        self._abuse_message: Optional[LimitMessage] = None
+        self._countries: Optional[dict] = None
         self._on_envelope: Optional[Tuple[_Handler, bool, Tuple[Threshold, ...]]] = None
         self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
@@ -5564,7 +5582,31 @@ class Bot:
                                           "result: CallbackResult, ctx: Context) -> Optional[Reply]")
         return function
 
-    def limits(self, *limits: PerUser, message: Optional[LimitMessage] = None) -> None:
+    def countries(self, *rules: Union[Allowed, Blocked, MaxPricePerMessage],
+                  message: Optional[LimitMessage] = None) -> None:
+        """The countries the bot serves, read on the calling code of the person (the table of the prices)::
+
+            bot.countries(Allowed(Country.TG, Country.BJ))
+            bot.countries(Blocked(Country.FR), MaxPricePerMessage(eur=0.01))
+
+        A message from a country refused never reaches ``@bot.on_message``: it is logged (``pays.refuse`` in
+        ``technas logs``) and costs nothing. Nobody answers, unless you give ``message=LimitMessage("…", times=1)``
+        (``times`` per day at most). ``t.functions.set_countries(name, …)`` changes it without deploying.
+        ``bot.pays(Autorises(Pays.TG))`` in French."""
+        if self._countries is not None:
+            raise BotError("bot.countries(…) is called once, with every rule.")
+        try:
+            self._countries = countries_to_wire(rules, message)
+        except ValueError as exc:
+            raise BotError(str(exc)) from None
+
+    def pays(self, *regles: Union[Allowed, Blocked, MaxPricePerMessage], message: Optional[LimitMessage] = None) -> None:
+        """``bot.countries`` in French: ``bot.pays(Autorises(Pays.TG, Pays.BJ))``."""
+        self.countries(*regles, message=message)
+
+    def limits(self, *limits: PerUser, message: Optional[LimitMessage] = None,
+               abuse_message: Optional[LimitMessage] = None,
+               message_anti_abus: Optional[LimitMessage] = None) -> None:
         """The limits YOU put on each person who writes to the bot, to bill your clients by the message::
 
             bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH),
@@ -5579,7 +5621,20 @@ class Bot:
         language of the bot, once per period. Each limit is a setting of the bot (``messages_per_day``,
         ``messages_per_month``): ``technas settings set NAME messages_per_day 100`` changes it without deploying.
         ``ctx.limits.grant(person, …)`` lifts it for one person. The anti-abuse cap of Technas stays above.
+
+        ``abuse_message`` (``message_anti_abus`` in French): YOUR text when a person reaches the anti-abuse cap of
+        Technas (500 messages a day), once a day, ``LimitMessage("…")`` with ``times=1``; the cap itself is not
+        yours to change. In every text, ``{reprise}`` becomes the time the conversation starts again, at the time and
+        in the language of the person (« demain à partir de 1 h (heure de Paris) »).
         """
+        abuse = abuse_message if abuse_message is not None else message_anti_abus
+        if abuse is not None:
+            if not isinstance(abuse, LimitMessage) or abuse.times != 1:
+                raise BotError("bot.limits(abuse_message=LimitMessage(\"…\")): a LimitMessage sent once a day "
+                               "(times=1), never a bare text.")
+            self._abuse_message = abuse
+            if not limits and message is None:
+                return
         if self._limits or self._limit_message is not None:
             raise BotError("bot.limits(…) is called once, with every limit: bot.limits(PerUser(…), PerUser(…)).")
         if message is not None and not isinstance(message, LimitMessage):
@@ -5835,6 +5890,10 @@ class Bot:
             manifest["limites"] = [limit.to_wire() for limit in self._limits]
         if self._limit_message is not None:
             manifest["mot_de_limite"] = self._limit_message.to_wire()
+        if self._abuse_message is not None:
+            manifest["mot_anti_abus"] = self._abuse_message.to_wire()
+        if self._countries is not None:
+            manifest["pays"] = self._countries
         if self._on_envelope is not None:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._schedules:

@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.32.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.33.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -81,7 +81,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
@@ -1703,6 +1703,12 @@ a daily limit is held to 500 at most: you adjust it, you never remove it. A refu
 20 messages a month are included; past them each message costs Meta's price for the country of the person × 2, debited in credits. `t.functions.message_price(country="TG")` and `message_prices()` read the prices. Thresholds are objects: `Threshold.percent(20)` or `Threshold.messages(100)` (`Seuil.pourcentage(20)` in French). `@bot.on_envelope(Threshold.percent(20))` runs once per threshold crossed each month and receives an `EnvelopeAlert`. `t.functions.set_auto_top_up(AutoTopUp(threshold=Threshold.percent(30), amount_eur=20, monthly_cap_eur=60, method=TopUpMethod.CARD))` (`RechargeAuto(seuil=…, montant=…, plafond_par_mois=…)`): the monthly cap is required, the card stays at Stripe, mobile money is never debited alone. The text sent at a limit without a function: `bot.limits(PerUser(messages=50, per=Period.DAY), message=LimitMessage("See you tomorrow.", times=1))` (`MessageDeLimite("…", fois=1)`).
 
 The objects: `Threshold`, `Seuil`, `AutoTopUp`, `RechargeAuto`, `TopUpMethod`, `LimitMessage`, `MessageDeLimite`, `EnvelopeAlert`.
+
+### Countries, anti-abuse text, local time of the reset
+
+`bot.countries(Allowed(Country.TG, Country.BJ))`, `Blocked(Country.FR)` or `MaxPricePerMessage(eur=0.01)`: a message from a country refused never reaches `@bot.on_message`, is logged (`pays.refuse`) and costs nothing; `message=LimitMessage("…", times=1)` answers it. `t.functions.set_countries("shop", Allowed(Country.TG))` and `t.functions.countries("shop")` (a `CountryRules`) change and read it without deploying. `bot.limits(abuse_message=LimitMessage("…"))`: your text at the anti-abuse cap of Technas, once a day. In every text, `{reprise}` becomes the time the conversation starts again, at the time of the person; `hit.reprise_locale()` (`hit.local_resume()`) gives it in `@bot.on_limit`. In French: `bot.pays(Autorises(Pays.TG))`, `Interdits`, `PrixMaxParMessage(euros=0.01)`, `message_anti_abus=`.
+
+The objects: `Country`, `Pays`, `Allowed`, `Autorises`, `Blocked`, `Interdits`, `MaxPricePerMessage`, `PrixMaxParMessage`.
 
 ## Tests
 

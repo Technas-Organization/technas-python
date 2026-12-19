@@ -24,7 +24,7 @@ import os
 from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
-from .limits import (AutoTopUp, EnvelopeAlert, Limit, LimitMessage, LimitReached, MessageDeLimite, PerUser, Period,
+from .limits import (AutoTopUp, EnvelopeAlert, Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage, Limit, LimitMessage, LimitReached, MessageDeLimite, PerUser, Period,
                      RechargeAuto, Seuil, Threshold, TopUpMethod)
 from .names import Model, Voice
 
@@ -36,7 +36,9 @@ if TYPE_CHECKING:
     from .whatsapp import WhatsApp
 
 __all__ = ["Technas", "Model", "Voice", "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
-           "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert", "__version__"]
+           "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
+           "Country", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
+           "__version__"]
 
 _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 

@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.33.0
+
+- `bot.countries(Allowed(...) | Blocked(...), MaxPricePerMessage(eur=...), message=LimitMessage(...))` (`bot.pays`, `Autorises`, `Interdits`, `PrixMaxParMessage`), `Country` / `Pays`; `t.functions.set_countries` and `t.functions.countries` (`CountryRules`).
+- `bot.limits(abuse_message=LimitMessage("..."))` (`message_anti_abus=`): your text at the anti-abuse cap, once a day.
+- `{reprise}` in a text: the local time the conversation starts again; `PersonLimitReached.reprise_locale()` / `local_resume()`.
+
 ## 0.32.0
 
 - L'enveloppe passe au prix PAR PAYS : 20 messages par mois inclus, plafond du jour 20 (réglable) ; au-delà, chaque

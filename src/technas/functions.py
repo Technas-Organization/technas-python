@@ -60,7 +60,7 @@ from .limits import LimitReached
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
-    "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent",
+    "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
@@ -609,6 +609,33 @@ def _number(number: Any) -> str:
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class CountryRules:
+    """The countries a bot serves, as they are in force: ``allowed`` or ``blocked`` (``Country`` values, empty when
+    unset), ``max_price_eur`` (or ``None``), ``message`` (a ``LimitMessage`` or ``None``) and ``set_by_you`` (True when
+    set by ``set_countries``, False when it comes from the code of the bot)."""
+
+    allowed: Tuple["_limits.Country", ...] = ()
+    blocked: Tuple["_limits.Country", ...] = ()
+    max_price_eur: Optional[float] = None
+    message: Optional["_limits.LimitMessage"] = None
+    set_by_you: bool = False
+
+    @staticmethod
+    def parse(raw: Any) -> "CountryRules":
+        raw = raw if isinstance(raw, Mapping) else {}
+        force = raw.get("in_force") if isinstance(raw.get("in_force"), Mapping) else {}
+
+        def codes(key: str) -> tuple:
+            return tuple(_limits.Country(c) for c in force.get(key) or () if c in _limits.Country.__members__)
+        m = force.get("message") if isinstance(force.get("message"), Mapping) else None
+        price = force.get("max_price_per_message_eur")
+        return CountryRules(allowed=codes("allowed"), blocked=codes("blocked"),
+                            max_price_eur=float(price) if isinstance(price, (int, float)) else None,
+                            message=_limits.LimitMessage(m["text"], times=int(m.get("times", 1))) if m and m.get("text") else None,
+                            set_by_you=isinstance(raw.get("set"), Mapping))
+
 
 class FunctionsError(Exception):
     """An error returned by Technas, or caught before any call (``status`` is then 0).
@@ -2214,6 +2241,29 @@ class Functions:
                 ...                                  # top up in the Console, or set_auto_top_up(…)
         """
         return self._send(_Call("GET", "/v1/envelope", Envelope.parse))
+
+    def countries(self, name: str) -> CountryRules:
+        """The countries the bot ``name`` serves, as they are in force (``CountryRules``)."""
+        return self._send(_Call("GET", _path(name, "/countries"), CountryRules.parse))
+
+    def set_countries(self, name: str, *rules: Union["_limits.Allowed", "_limits.Blocked", "_limits.MaxPricePerMessage"],
+                      message: Optional["_limits.LimitMessage"] = None) -> CountryRules:
+        """The countries the bot ``name`` serves, without deploying::
+
+            t.functions.set_countries("shop", Allowed(Country.TG, Country.BJ), MaxPricePerMessage(eur=0.01))
+
+        No rule: back to what the code of the bot says (``bot.countries``). A message from a country refused never
+        reaches the bot, is logged (``pays.refuse``) and costs nothing."""
+        if not rules:
+            if message is not None:
+                raise ValueError("set_countries(name, message=…) needs at least one rule.")
+            return self._send(_Call("PUT", _path(name, "/countries"), CountryRules.parse, {"countries": None}))
+        wire = _limits.countries_to_wire(rules, message)
+        body = {**({"allowed": wire["autorises"]} if "autorises" in wire else {}),
+                **({"blocked": wire["interdits"]} if "interdits" in wire else {}),
+                **({"max_price_per_message_eur": wire["prix_max_ueur"] / 1_000_000} if "prix_max_ueur" in wire else {}),
+                **({"message": {"text": wire["mot"]["texte"], "times": wire["mot"]["fois"]}} if "mot" in wire else {})}
+        return self._send(_Call("PUT", _path(name, "/countries"), CountryRules.parse, {"countries": body}))
 
     def set_daily_cap(self, messages: Optional[int]) -> Envelope:
         """The most messages your bots answer in one day (1 to 1,000,000). ``None``: back to the default, 20.
