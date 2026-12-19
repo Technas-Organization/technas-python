@@ -1838,7 +1838,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user", "_referral")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1886,9 +1886,20 @@ class Context:
         self._db: Any = None
         self._files: Any = None
         self._limits = Limits(event.get("usage"))
+        #: ``ctx.referral`` (the bot completes it with its programme in ``handle``); None: bot.py copied alone.
+        self._referral: Any = _referral_link(event.get("referral"), None)
         given_proofs = event.get("proofs")
         #: Public pages of cards (``ctx.preuves``): only when Technas offers them in this event.
         self._proofs: Optional[Proofs] = Proofs(given_proofs) if isinstance(given_proofs, Mapping) else None
+
+    @property
+    def referral(self) -> "ReferralLink":
+        """This person's referral link and code, and the milestone this turn reaches (``technas.referral``)::
+
+            ctx.referral.link()                 # "https://wa.me/…?text=Dodokpo%20K7F2", this person's own
+            ctx.referral.reach(TEST_DONE)       # the friend who came by a link is rewarded, and so is the referrer
+        """
+        return self._referral
 
     @property
     def preuves(self) -> Proofs:
@@ -2260,6 +2271,8 @@ class Context:
         """The answer with ``profil`` in it when the handler changed the profile: a dict, or ``None`` to erase it."""
         if self._limits._grants:
             wire["accorder"] = [dict(g) for g in self._limits._grants]
+        if self._referral is not None and self._referral.to_wire():
+            wire["jalon"] = self._referral.to_wire()          # a milestone reached in this turn (technas.referral)
         if self._profile_before is None:        # no person: nothing to keep
             return wire
         if not isinstance(self._profile, dict):
@@ -2314,6 +2327,16 @@ class Context:
 
     def __repr__(self) -> str:  # never the secrets
         return f"Context(function={self.function!r}, version={self.version!r}, secrets=<{len(self._secrets)} hidden>)"
+
+
+def _referral_link(given: Any, programme: Any) -> Any:
+    """``ctx.referral``: technas/referral.py travels with technas/bot.py (standard library only). None if it is not
+    there (bot.py copied alone in a folder)."""
+    try:
+        from .referral import ReferralLink
+    except ImportError:
+        return None
+    return ReferralLink(given, programme)
 
 
 def _profiled(result: Any, context: "Context") -> Any:
@@ -5350,6 +5373,8 @@ class Bot:
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._on_due: Optional[Tuple[_Handler, bool]] = None
+        self._referral_programme: Any = None
+        self._on_referral_reward: Optional[Tuple[_Handler, bool]] = None
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
         self._on_status: Optional[Tuple[_Handler, bool]] = None
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
@@ -5598,6 +5623,41 @@ class Bot:
             raise BotError(f"A bot has ONE @bot.on_media (already `{self._on_media[0].__name__}`): "
                            "branch inside it on message.media.kind.")
         self._on_media = self._handler(function, "@bot.on_media (without parentheses)")
+        return function
+
+    def referral(self, programme: "Referral") -> "Referral":
+        """Declare the referral programme of this bot (``technas.referral``). Returns it.
+
+            bot.referral(Referral(reward="one free lesson", when=Milestone("test_done"), cap=PerMonth(5)))
+
+        Each person then has their own link (``ctx.referral.link()``); ``ctx.referral.reach(milestone)`` rewards the
+        friend who came by a link and the person who shared it, each in ``@bot.on_referral_reward``. Once per bot."""
+        from .referral import Referral, ReferralError
+        if not isinstance(programme, Referral):
+            raise ReferralError("bot.referral(…) takes a Referral: bot.referral(Referral(reward=\"one free lesson\", "
+                                "when=Milestone(\"test_done\"), cap=PerMonth(5))).")
+        if self._referral_programme is not None:
+            raise ReferralError(f"The bot {self._name!r} already has a referral programme: one per bot.")
+        self._referral_programme = programme
+        return programme
+
+    def on_referral_reward(self, function: F) -> F:
+        """Decorator: a reward of the referral programme falls, for the person of this run. Answers like ``@bot.on_due``.
+
+            @bot.on_referral_reward
+            def rewarded(reward: ReferralReward, ctx: Context) -> Reply:
+                ctx.profile["lessons"] = ctx.profile.get("lessons", 0) + 1
+                if reward.role is ReferralRole.REFERRER:
+                    return Reply.text("Your friend finished the test: one free lesson for you!")
+                return Reply.text("Welcome gift: one free lesson!")
+
+        Called once for the friend and once for the referrer (not for the referrer over the cap of the month). Give
+        the reward even when ``reward.can_reply`` is False (outside WhatsApp's 24 hours): only the message waits."""
+        if self._on_referral_reward is not None:
+            raise BotError(f"A bot has ONE @bot.on_referral_reward (already `{self._on_referral_reward[0].__name__}`): "
+                           "branch inside it on reward.role.")
+        self._on_referral_reward = self._handler(function, "@bot.on_referral_reward (without parentheses)",
+                                                 "reward: ReferralReward, ctx: Context) -> Optional[Reply]")
         return function
 
     def on_due(self, function: F) -> F:
@@ -5986,6 +6046,13 @@ class Bot:
                                "reminder follows a conversation, asked with ctx.later(…) in @bot.on_message. Add "
                                "@bot.on_message above a function.")
             events.append(_EVENT_DUE)
+        if self._referral_programme is not None or self._on_referral_reward is not None:
+            if self._referral_programme is None or self._on_referral_reward is None or not hears:
+                raise BotError(f"The bot {self._name!r} needs the three of a referral programme: "
+                               "bot.referral(Referral(…)), @bot.on_referral_reward (it gives the reward) and "
+                               "@bot.on_message (the conversation where the milestone is reached).")
+            if _EVENT_DUE not in events:
+                events.append(_EVENT_DUE)          # a reward reaches the code like a reminder
         if self._on_callback is not None:
             if not hears:
                 raise BotError(f"The bot {self._name!r} has @bot.on_callback and nothing that answers a written message: "
@@ -6069,6 +6136,8 @@ class Bot:
             manifest["clavier"] = self._keypad.to_wire()
         if self._on_envelope is not None:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
+        if self._referral_programme is not None:
+            manifest["parrainage"] = dict(self._referral_programme.to_wire())
         if self._schedules:
             manifest["planifiees"] = [entry[0].to_wire(name, self._timezone) for name, entry in self._schedules.items()]
         return manifest
@@ -6088,6 +6157,7 @@ class Bot:
         # What Technas sends, completed by the defaults of this bot (a value it no longer allows gives the default).
         context._settings = Settings(_setting_values(
             self._settings, event.get("settings") if "settings" in event else dict(context.settings), strict=False))
+        context._referral = _referral_link(event.get("referral"), self._referral_programme)
         kind = event.get("type")
         if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):     # whatsapp.message, and the next channels
             return self._answer(Message.from_event(event), context).wire
@@ -6114,6 +6184,10 @@ class Bot:
             return self._speak(kind, CallKeys.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
+        if kind == _EVENT_DUE and event.get("referral_reward") is not None:
+            from .referral import ReferralReward
+            return self._rewarded(ReferralReward.from_event(event, getattr(self._referral_programme, "reward", None)),
+                                  Due.from_event(event), context).wire
         if kind == _EVENT_DUE:
             return self._due(Due.from_event(event), context).wire
         if kind == _EVENT_CALLBACK:
@@ -6202,6 +6276,18 @@ class Bot:
         if context._callbacks:
             wire["retours"] = [asked.to_wire() for asked in context._callbacks]
         return wire
+
+    def _rewarded(self, reward: Any, due: Due, context: Context) -> DueTurn:
+        if self._on_referral_reward is None:
+            raise BotError(f"The bot {self._name!r} received a referral reward and has no @bot.on_referral_reward: add one.")
+        function, takes_context = self._on_referral_reward
+        self._may_come_back(context)
+        value = _settle(function(reward, context) if takes_context else function(reward))
+        reply, say, wire = _come_back(value, False, "@bot.on_referral_reward", "reward")
+        wire, state = self._closed(self._with_later(wire, context), context)
+        return _profiled(DueTurn(reply, reply is not None and due.can_reply, state, context.lines, wire,
+                                 tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
+                                 context._cancelled_all), context)
 
     def _due(self, due: Due, context: Context) -> DueTurn:
         if self._on_due is None:

@@ -1393,6 +1393,7 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
             contents["technas/db.py"] = (here / "db.py").read_bytes()      # ctx.db, standard library only
             contents["technas/files.py"] = (here / "files.py").read_bytes()  # ctx.media, standard library only
             contents["technas/limits.py"] = (here / "limits.py").read_bytes()  # PerUser, standard library only
+            contents["technas/referral.py"] = (here / "referral.py").read_bytes()  # Referral, standard library only
             if _uses_web_module(root):
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
     return contents, packages
