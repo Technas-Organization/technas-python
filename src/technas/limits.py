@@ -23,7 +23,8 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Mapping, Optional, Union
 
-__all__ = ["Limit", "Period", "LimitReached", "PerUser"]
+__all__ = ["Limit", "Period", "LimitReached", "PerUser", "Threshold", "Seuil", "TopUpMethod", "AutoTopUp", "RechargeAuto",
+           "LimitMessage", "MessageDeLimite", "EnvelopeAlert"]
 
 
 class Limit(str, Enum):
@@ -163,3 +164,210 @@ class PerUser:
     def to_wire(self) -> dict:
         return {"messages": self.messages, "periode": "jour" if self.per is Period.DAY else "mois",
                 "reglage": self.setting}
+
+
+# ── The envelope of the account: thresholds, automatic top-up, the text at a limit ──────────────────────────────
+
+MAX_LIMIT_MESSAGE = 1000
+MAX_LIMIT_MESSAGE_TIMES = 5
+
+
+class Threshold:
+    """A point where the envelope of the account tells you: ``Threshold.percent(20)`` (20 % of the envelope left)
+    or ``Threshold.messages(100)`` (100 messages left). Never a dict, never a bare number::
+
+        @bot.on_envelope(Threshold.percent(20), Threshold.messages(100))
+        def low(alert: EnvelopeAlert, ctx: Context) -> None: ...
+
+    The envelope is the messages included this month plus what your credits still pay (at the price of the last
+    message sent); a percentage is of the envelope after the last top-up. Each threshold fires once a month, and
+    again after a top-up. ``Seuil.pourcentage(20)`` and ``Seuil.messages(100)`` are the same objects in French.
+    """
+
+    __slots__ = ("kind", "value")
+
+    def __init__(self, kind: str, value: int) -> None:
+        if kind == "percent":
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 99:
+                raise ValueError(f"Threshold.percent(n) takes a whole number from 1 to 99 (got {value!r}).")
+        elif kind == "messages":
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_MESSAGES_PER_USER:
+                raise ValueError(f"Threshold.messages(n) takes a whole number from 1 to 1,000,000 (got {value!r}).")
+        else:
+            raise ValueError("A Threshold is Threshold.percent(n) or Threshold.messages(n).")
+        self.kind = kind
+        self.value = value
+
+    @classmethod
+    def percent(cls, n: int) -> "Threshold":
+        return cls("percent", n)
+
+    @classmethod
+    def messages(cls, n: int) -> "Threshold":
+        return cls("messages", n)
+
+    pourcentage = percent
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Threshold) and (self.kind, self.value) == (other.kind, other.value)
+
+    def __hash__(self) -> int:
+        return hash((self.kind, self.value))
+
+    def __repr__(self) -> str:
+        return f"Threshold.{self.kind}({self.value})"
+
+    def to_wire(self) -> dict:
+        """As the hub reads it, in the manifest of a bot."""
+        return {"pourcentage": self.value} if self.kind == "percent" else {"messages": self.value}
+
+    def to_api(self) -> dict:
+        return {self.kind: self.value}
+
+    @staticmethod
+    def parse(raw: Any) -> Optional["Threshold"]:
+        raw = raw if isinstance(raw, Mapping) else {}
+        for kind in ("percent", "messages"):
+            v = raw.get(kind)
+            if isinstance(v, int) and not isinstance(v, bool):
+                try:
+                    return Threshold(kind, v)
+                except ValueError:
+                    return None
+        return None
+
+
+#: The same object, in French: ``Seuil.pourcentage(20)``, ``Seuil.messages(100)``.
+Seuil = Threshold
+
+
+class TopUpMethod(str, Enum):
+    """How the automatic top-up pays. ``CARD``: the card kept by Stripe (Technas Pay), charged by itself, a receipt
+    each time; no card number ever passes through Technas. ``MOBILE_MONEY``: never charged by itself; at the
+    threshold you get a top-up request to confirm."""
+
+    CARD = "card"
+    MOBILE_MONEY = "mobile_money"
+
+
+def _euros(name: str, v: Any, low: float, high: float) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
+        raise ValueError(f"{name} is an amount in euros from {low:g} to {high:,g} (got {v!r}).")
+    return round(float(v), 2)
+
+
+class AutoTopUp:
+    """The automatic top-up of the credits: at ``threshold``, ``amount_eur`` more, never past ``monthly_cap_eur``
+    in a month (required: there is no default amount)::
+
+        t.functions.set_auto_top_up(AutoTopUp(threshold=Threshold.percent(30), amount_eur=20, monthly_cap_eur=60))
+
+    ``RechargeAuto(seuil=Seuil.pourcentage(30), montant=20, plafond_par_mois=60)`` is the same object in French.
+    """
+
+    __slots__ = ("threshold", "amount_eur", "monthly_cap_eur", "method")
+
+    def __init__(self, *, threshold: Threshold, amount_eur: float, monthly_cap_eur: float,
+                 method: TopUpMethod = TopUpMethod.CARD) -> None:
+        if not isinstance(threshold, Threshold):
+            raise ValueError(f"AutoTopUp(threshold=…) is a Threshold, e.g. Threshold.percent(30) (got {threshold!r}).")
+        self.threshold = threshold
+        self.amount_eur = _euros("AutoTopUp(amount_eur=…)", amount_eur, 1, 1000)
+        self.monthly_cap_eur = _euros("AutoTopUp(monthly_cap_eur=…)", monthly_cap_eur, 1, 10000)
+        if self.monthly_cap_eur < self.amount_eur:
+            raise ValueError("AutoTopUp(monthly_cap_eur=…) is at least amount_eur: otherwise no top-up could happen.")
+        self.method = TopUpMethod(method)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, AutoTopUp) and self.to_api() == other.to_api()
+
+    def __repr__(self) -> str:
+        return (f"AutoTopUp(threshold={self.threshold!r}, amount_eur={self.amount_eur:g}, "
+                f"monthly_cap_eur={self.monthly_cap_eur:g}, method=TopUpMethod.{self.method.name})")
+
+    def to_api(self) -> dict:
+        return {"threshold": self.threshold.to_api(), "amount_eur": self.amount_eur,
+                "monthly_cap_eur": self.monthly_cap_eur, "method": self.method.value}
+
+    @staticmethod
+    def parse(raw: Any) -> Optional["AutoTopUp"]:
+        raw = raw if isinstance(raw, Mapping) else None
+        seuil = Threshold.parse(raw.get("threshold")) if raw else None
+        if seuil is None:
+            return None
+        try:
+            return AutoTopUp(threshold=seuil, amount_eur=raw.get("amount_eur"), monthly_cap_eur=raw.get("monthly_cap_eur"),
+                             method=TopUpMethod(raw.get("method", "card")))
+        except ValueError:
+            return None
+
+
+class RechargeAuto(AutoTopUp):
+    """``AutoTopUp`` in French: ``RechargeAuto(seuil=Seuil.pourcentage(30), montant=20, plafond_par_mois=60)``."""
+
+    __slots__ = ()
+
+    def __init__(self, *, seuil: Threshold, montant: float, plafond_par_mois: float,
+                 moyen: TopUpMethod = TopUpMethod.CARD) -> None:
+        super().__init__(threshold=seuil, amount_eur=montant, monthly_cap_eur=plafond_par_mois, method=moyen)
+
+
+class LimitMessage:
+    """What a person gets when they go past a limit, without writing a function::
+
+        bot.limits(PerUser(messages=50, per=Period.DAY), message=LimitMessage("See you tomorrow!", times=1))
+
+    ``times``: how many times this text is sent to one person in a period (1 to 5); after that, silence. A
+    ``@bot.on_limit`` you write comes first. This refusal does not count in the limit of the person, and the
+    anti-abuse cap of Technas stays above. ``MessageDeLimite("À demain !", fois=1)`` is the same object in French.
+    """
+
+    __slots__ = ("text", "times")
+
+    def __init__(self, text: str, times: int = 1) -> None:
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_LIMIT_MESSAGE:
+            raise ValueError(f"LimitMessage(text) is a text of 1 to {MAX_LIMIT_MESSAGE} characters.")
+        if isinstance(times, bool) or not isinstance(times, int) or not 1 <= times <= MAX_LIMIT_MESSAGE_TIMES:
+            raise ValueError(f"LimitMessage(times=…) is a whole number from 1 to {MAX_LIMIT_MESSAGE_TIMES} "
+                             f"(got {times!r}).")
+        self.text = text.strip()
+        self.times = times
+
+    def __repr__(self) -> str:
+        return f"LimitMessage({self.text!r}, times={self.times})"
+
+    def to_wire(self) -> dict:
+        return {"texte": self.text, "fois": self.times}
+
+
+class MessageDeLimite(LimitMessage):
+    """``LimitMessage`` in French: ``MessageDeLimite("À demain !", fois=1)``."""
+
+    __slots__ = ()
+
+    def __init__(self, texte: str, fois: int = 1) -> None:
+        super().__init__(texte, times=fois)
+
+
+class EnvelopeAlert:
+    """What ``@bot.on_envelope`` receives: ``threshold`` (the ``Threshold`` crossed), ``remaining`` (messages the
+    envelope still serves), ``total`` (the envelope after the last top-up) and ``credits`` (the balance)."""
+
+    __slots__ = ("threshold", "remaining", "total", "credits")
+
+    def __init__(self, *, threshold: Threshold, remaining: int, total: int, credits: Optional[float]) -> None:
+        self.threshold = threshold
+        self.remaining = remaining
+        self.total = total
+        self.credits = credits
+
+    def __repr__(self) -> str:
+        return f"EnvelopeAlert(threshold={self.threshold!r}, remaining={self.remaining}, total={self.total})"
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "EnvelopeAlert":
+        seuil = Threshold.parse(event.get("threshold")) or Threshold.percent(1)
+        credits = event.get("credits")
+        return EnvelopeAlert(threshold=seuil, remaining=int(event.get("remaining") or 0), total=int(event.get("total") or 0),
+                             credits=float(credits) if isinstance(credits, (int, float)) and not isinstance(credits, bool)
+                             else None)
