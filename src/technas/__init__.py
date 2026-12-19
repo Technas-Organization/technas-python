@@ -25,7 +25,9 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
 from .limits import (AutoTopUp, EnvelopeAlert, Allowed, Autorises, Blocked, Country, CountryMessage, MessageDePays, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage, Limit, LimitMessage, LimitReached, MessageDeLimite, PerUser, Period,
-                     RechargeAuto, Seuil, Threshold, TopUpMethod, BurstGrouping, Regroupement)
+                     RechargeAuto, Seuil, Threshold, TopUpMethod, BurstGrouping, Regroupement,
+                     AlerteDeLimite, DureeMaxDAppel, LimitAlert, LimitScope, MaxCallDuration, MaxPricePerMinute, ParBot,
+                     ParPersonne, PerBot, Periode, Portee, PrixMaxParMinute)
 from .names import Model, Voice
 
 if TYPE_CHECKING:
@@ -38,7 +40,9 @@ if TYPE_CHECKING:
 __all__ = ["Technas", "Model", "Voice", "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
            "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
            "Country", "CountryMessage", "MessageDePays", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
-           "BurstGrouping", "Regroupement", "__version__"]
+           "BurstGrouping", "Regroupement",
+           "PerBot", "ParBot", "ParPersonne", "Periode", "LimitScope", "Portee", "MaxCallDuration", "DureeMaxDAppel",
+           "LimitAlert", "AlerteDeLimite", "MaxPricePerMinute", "PrixMaxParMinute", "__version__"]
 
 _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 

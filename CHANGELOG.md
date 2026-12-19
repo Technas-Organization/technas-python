@@ -1,5 +1,25 @@
 # Journal des versions
 
+## 0.38.0
+
+- Limits of calls, as for messages: `bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),
+  PerBot(call_minutes=2000, per=Period.MONTH), MaxCallDuration(minutes=10), call_alerts=[LimitAlert.percent(80)],
+  call_message=LimitMessage("… {reprise}"))`. You lower the caps of Technas (`technas.limits.MAX_CALLS`), never raise them.
+  In French: `ParPersonne`, `ParBot`, `Periode`, `DureeMaxDAppel`, `AlerteDeLimite`, `bot.limites(…, alertes_d_appel=, message_d_appel=)`.
+- A text per language of the person at a limit: `LimitMessage.per_language({Language.FR: "…", Language.EN: "…"},
+  default=None, times=1)` (`MessageDeLimite.par_langue({Langue.FR: "…"}, defaut=None, fois=1)`), for `message=` and
+  `call_message=` only (`abuse_message=` and the message of a refused country refuse it). Keys: `Language.FR`, `EN`,
+  `DE`, `ES`, `PT`, `IT`. `LimitMessage("…")` is unchanged: it is said as written to everyone, only `{reprise}` is
+  translated. `message.text_for(Language.DE)` reads the text of a language; `Langue` is `Language` in French.
+- `@bot.on_limit` also receives a call refused: `hit.channel` (`Channel.CALL`), `hit.scope` (`LimitScope.USER` / `BOT`,
+  `Portee`), `hit.calls`, `hit.call_minutes`, `hit.messages`, `hit.call_id`. Nothing changes for messages.
+- `@bot.on_limit_near` (`@bot.on_limite_proche`) receives a `LimitNear` at each alert (`limit`, `percent`, `used`,
+  `remaining`, `resets_at`, `channel`, `scope`); it needs at least one alert.
+- `ctx.limits.grant(person, calls=…)`, `call_minutes=…`, `unlimited_calls=…`, `revoke_calls=True` (`ctx.limits.revoke_calls`).
+- `bot.countries(MaxPricePerMinute(eur=0.08))` (`PrixMaxParMinute(euros=…)`): the calls of a country whose minute costs more are refused.
+- Tests on your machine: `bot.test_call_limit(…)` and `bot.test_limit_near(…)`.
+- `technas check` and `technas deploy` accept the `limites_d_appel` key and the `limit.near` event.
+
 ## 0.37.2
 
 - `technas check` and `technas deploy` accept every key `manifest()` writes: `parrainage` (0.37.0), `mot_anti_abus`,
