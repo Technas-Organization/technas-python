@@ -375,19 +375,428 @@ class EnvelopeAlert:
 
 # ── The countries a bot serves (19/12/2026) ──────────────────────────────────
 
-_COUNTRY_CODES = (
-    "AE AF AL AM AO AR AT AU AZ BD BE BF BG BH BI BJ BO BR BW BY CA CG CH CI CL CM CN CO CR CZ DE DK DO DZ EC EG ER ES "
-    "ET FI FR GA GB GE GH GM GR GT GW HK HN HR HT HU ID IE IL IN IQ IT JM JO JP KE KH KW KZ LA LB LK LR LS LT LV LY MA "
-    "MD MG MK ML MN MR MW MX MY MZ NA NE NG NI NL NO NP NZ OM PA PE PG PH PK PL PR PT PY QA RO RS RU RW SA SD SE SG SI "
-    "SK SL SN SO SS SV SZ TD TG TH TJ TM TN TR TW TZ UA UG US UY UZ VE VN YE ZA ZM ZW").split()
+#: Each country of the table of the prices: its calling code, the prefixes that read it on a number (the longest
+#: wins: ``1`` is the United States, ``1416`` Canada), its name in French, English, German, Spanish, Portuguese
+#: and Italian, and its time zones (IANA). The hub reads the country of a person with the same table.
+_COUNTRY_DATA = {
+    "AE": ("971", "971", "Émirats arabes unis|United Arab Emirates|Vereinigte Arabische Emirate|Emiratos Árabes Unidos|Emirados Árabes Unidos|Emirati Arabi Uniti",
+           "Asia/Dubai"),
+    "AF": ("93", "93", "Afghanistan|Afghanistan|Afghanistan|Afganistán|Afeganistão|Afghanistan",
+           "Asia/Kabul"),
+    "AL": ("355", "355", "Albanie|Albania|Albanien|Albania|Albânia|Albania",
+           "Europe/Tirane"),
+    "AM": ("374", "374", "Arménie|Armenia|Armenien|Armenia|Armênia|Armenia",
+           "Asia/Yerevan"),
+    "AO": ("244", "244", "Angola|Angola|Angola|Angola|Angola|Angola",
+           "Africa/Luanda"),
+    "AR": ("54", "54", "Argentine|Argentina|Argentinien|Argentina|Argentina|Argentina",
+           "America/Argentina/Buenos_Aires America/Argentina/Cordoba America/Argentina/Salta America/Argentina/Jujuy America/Argentina/Tucuman America/Argentina/Catamarca America/Argentina/La_Rioja America/Argentina/San_Juan America/Argentina/Mendoza America/Argentina/San_Luis America/Argentina/Rio_Gallegos America/Argentina/Ushuaia"),
+    "AT": ("43", "43", "Autriche|Austria|Österreich|Austria|Áustria|Austria",
+           "Europe/Vienna"),
+    "AU": ("61", "61", "Australie|Australia|Australien|Australia|Austrália|Australia",
+           "Australia/Lord_Howe Antarctica/Macquarie Australia/Hobart Australia/Melbourne Australia/Sydney Australia/Broken_Hill Australia/Brisbane Australia/Lindeman Australia/Adelaide Australia/Darwin Australia/Perth Australia/Eucla"),
+    "AZ": ("994", "994", "Azerbaïdjan|Azerbaijan|Aserbaidschan|Azerbaiyán|Azerbaijão|Azerbaigian",
+           "Asia/Baku"),
+    "BD": ("880", "880", "Bangladesh|Bangladesh|Bangladesch|Bangladesh|Bangladesh|Bangladesh",
+           "Asia/Dhaka"),
+    "BE": ("32", "32", "Belgique|Belgium|Belgien|Bélgica|Bélgica|Belgio",
+           "Europe/Brussels"),
+    "BF": ("226", "226", "Burkina Faso|Burkina Faso|Burkina Faso|Burkina Faso|Burquina Faso|Burkina Faso",
+           "Africa/Ouagadougou"),
+    "BG": ("359", "359", "Bulgarie|Bulgaria|Bulgarien|Bulgaria|Bulgária|Bulgaria",
+           "Europe/Sofia"),
+    "BH": ("973", "973", "Bahreïn|Bahrain|Bahrain|Bahráin|Bahrain|Bahrain",
+           "Asia/Bahrain"),
+    "BI": ("257", "257", "Burundi|Burundi|Burundi|Burundi|Burundi|Burundi",
+           "Africa/Bujumbura"),
+    "BJ": ("229", "229", "Benin|Benin|Benin|Benín|Benin|Benin",
+           "Africa/Porto-Novo"),
+    "BO": ("591", "591", "Bolivie|Bolivia|Bolivien|Bolivia|Bolívia|Bolivia",
+           "America/La_Paz"),
+    "BR": ("55", "55", "Brésil|Brazil|Brasilien|Brasil|Brasil|Brasile",
+           "America/Noronha America/Belem America/Fortaleza America/Recife America/Araguaina America/Maceio America/Bahia America/Sao_Paulo America/Campo_Grande America/Cuiaba America/Santarem America/Porto_Velho America/Boa_Vista America/Manaus America/Eirunepe America/Rio_Branco"),
+    "BW": ("267", "267", "Botswana|Botswana|Botsuana|Botsuana|Botsuana|Botswana",
+           "Africa/Gaborone"),
+    "BY": ("375", "375", "Biélo-Russie|Belarus|Belarus|Bielorrusia|Belarus|Bielorussia",
+           "Europe/Minsk"),
+    "CA": ("1", "1204 1226 1236 1249 1250 1257 1263 1273 1289 1306 1343 1354 1365 1367 1368 1382 1403 1416 1418 1428 1431 1437 1438 1450 1468 1474 1506 1514 1519 1548 1579 1581 1584 1587 1600 1604 1613 1622 1633 1639 1647 1672 1683 1705 1709 1742 1753 1778 1780 1782 1807 1819 1825 1867 1873 1879 1902 1905 1942", "Canada|Canada|Kanada|Canadá|Canadá|Canada",
+           "America/St_Johns America/Halifax America/Glace_Bay America/Moncton America/Goose_Bay America/Blanc-Sablon America/Toronto America/Iqaluit America/Atikokan America/Winnipeg America/Resolute America/Rankin_Inlet America/Regina America/Swift_Current America/Edmonton America/Cambridge_Bay America/Inuvik America/Vancouver America/Creston America/Dawson_Creek America/Fort_Nelson America/Whitehorse America/Dawson"),
+    "CG": ("242", "242", "Congo|Congo|Kongo|Congo|Congo - Brazzaville|Congo",
+           "Africa/Brazzaville"),
+    "CH": ("41", "41", "Suisse|Switzerland|Schweiz|Suiza|Suíça|Svizzera",
+           "Europe/Zurich"),
+    "CI": ("225", "225", "Côte d'Ivoire|Côte d'Ivoire|Elfenbeinküste|Costa de Marfil|Costa do Marfim|Costa d'Avorio",
+           "Africa/Abidjan"),
+    "CL": ("56", "56", "Chili|Chile|Chile|Chile|Chile|Cile",
+           "America/Santiago America/Coyhaique America/Punta_Arenas Pacific/Easter"),
+    "CM": ("237", "237", "Cameroun|Cameroon|Kamerun|Camerún|República dos Camarões|Camerun",
+           "Africa/Douala"),
+    "CN": ("86", "86", "Chine|China|China|China|China|Cina",
+           "Asia/Shanghai Asia/Urumqi"),
+    "CO": ("57", "57", "Colombie|Colombia|Kolumbien|Colombia|Colômbia|Colombia",
+           "America/Bogota"),
+    "CR": ("506", "506", "Costa Rica|Costa Rica|Costa Rica|Costa Rica|Costa Rica|Costa Rica",
+           "America/Costa_Rica"),
+    "CZ": ("420", "420", "République Tchèque|Czech Republic|Tschechische Republik|Chequia|República Tcheca|Repubblica Ceca",
+           "Europe/Prague"),
+    "DE": ("49", "49", "Allemagne|Germany|Deutschland|Alemania|Alemanha|Germania",
+           "Europe/Berlin Europe/Busingen"),
+    "DK": ("45", "45", "Danemark|Denmark|Dänemark|Dinamarca|Dinamarca|Danimarca",
+           "Europe/Copenhagen"),
+    "DO": ("1", "1809 1829 1849", "République Dominicaine|Dominican Republic|Dominikanische Republik|República Dominicana|República Dominicana|Repubblica Dominicana",
+           "America/Santo_Domingo"),
+    "DZ": ("213", "213", "Algérie|Algeria|Algerien|Argelia|Argélia|Algeria",
+           "Africa/Algiers"),
+    "EC": ("593", "593", "Équateur|Ecuador|Ecuador|Ecuador|Equador|Ecuador",
+           "America/Guayaquil Pacific/Galapagos"),
+    "EG": ("20", "20", "Égypte|Egypt|Ägypten|Egipto|Egito|Egitto",
+           "Africa/Cairo"),
+    "ER": ("291", "291", "Érythrée|Eritrea|Eritrea|Eritrea|Eritreia|Eritrea",
+           "Africa/Asmara"),
+    "ES": ("34", "34", "Espagne|Spain|Spanien|España|Espanha|Spagna",
+           "Europe/Madrid Africa/Ceuta Atlantic/Canary"),
+    "ET": ("251", "251", "Éthiopie|Ethiopia|Äthiopien|Etiopía|Etiópia|Etiopia",
+           "Africa/Addis_Ababa"),
+    "FI": ("358", "358", "Finlande|Finland|Finnland|Finlandia|Finlândia|Finlandia",
+           "Europe/Helsinki"),
+    "FR": ("33", "33", "France|France|Frankreich|Francia|França|Francia",
+           "Europe/Paris"),
+    "GA": ("241", "241", "Gabon|Gabon|Gabun|Gabón|Gabão|Gabon",
+           "Africa/Libreville"),
+    "GB": ("44", "44", "Royaume-Uni|United Kingdom|Vereinigtes Königreich|Reino Unido|Reino Unido|Regno Unito",
+           "Europe/London"),
+    "GE": ("995", "995", "Géorgie|Georgia|Georgien|Georgia|Geórgia|Georgia",
+           "Asia/Tbilisi"),
+    "GH": ("233", "233", "Ghana|Ghana|Ghana|Ghana|Gana|Ghana",
+           "Africa/Accra"),
+    "GM": ("220", "220", "Gambie|Gambia|Gambia|Gambia|Gâmbia|Gambia",
+           "Africa/Banjul"),
+    "GR": ("30", "30", "Grèce|Greece|Griechenland|Grecia|Grécia|Grecia",
+           "Europe/Athens"),
+    "GT": ("502", "502", "Guatemala|Guatemala|Guatemala|Guatemala|Guatemala|Guatemala",
+           "America/Guatemala"),
+    "GW": ("245", "245", "Guinée-Bissau|Guinea-Bissau|Guinea-Bissau|Guinea-Bissau|Guiné Bissau|Guinea Bissau",
+           "Africa/Bissau"),
+    "HK": ("852", "852", "Hong-Kong|Hong Kong|Hongkong|Hong Kong|Hong Kong, Região Admin. Especial da China|Hong Kong",
+           "Asia/Hong_Kong"),
+    "HN": ("504", "504", "Honduras|Honduras|Honduras|Honduras|Honduras|Honduras",
+           "America/Tegucigalpa"),
+    "HR": ("385", "385", "Croatie|Croatia|Kroatien|Croacia|Croácia|Croazia",
+           "Europe/Zagreb"),
+    "HT": ("509", "509", "Haïti|Haiti|Haiti|Haití|Haiti|Haiti",
+           "America/Port-au-Prince"),
+    "HU": ("36", "36", "Hongrie|Hungary|Ungarn|Hungría|Hungria|Ungheria",
+           "Europe/Budapest"),
+    "ID": ("62", "62", "Indonésie|Indonesia|Indonesien|Indonesia|Indonésia|Indonesia",
+           "Asia/Jakarta Asia/Pontianak Asia/Makassar Asia/Jayapura"),
+    "IE": ("353", "353", "Irlande|Ireland|Irland|Irlanda|Irlanda|Irlanda",
+           "Europe/Dublin"),
+    "IL": ("972", "972", "Israël|Israel|Israel|Israel|Israel|Israele",
+           "Asia/Jerusalem"),
+    "IN": ("91", "91", "Inde|India|Indien|India|Índia|India",
+           "Asia/Kolkata"),
+    "IQ": ("964", "964", "Irak|Iraq|Irak|Iraq|Iraque|Iraq",
+           "Asia/Baghdad"),
+    "IT": ("39", "39", "Italie|Italy|Italien|Italia|Itália|Italia",
+           "Europe/Rome"),
+    "JM": ("1", "1658 1876", "Jamaïque|Jamaica|Jamaika|Jamaica|Jamaica|Giamaica",
+           "America/Jamaica"),
+    "JO": ("962", "962", "Jordanie|Jordan|Jordanien|Jordania|Jordânia|Giordania",
+           "Asia/Amman"),
+    "JP": ("81", "81", "Japon|Japan|Japan|Japón|Japão|Giappone",
+           "Asia/Tokyo"),
+    "KE": ("254", "254", "Kenya|Kenya|Kenia|Kenia|Quênia|Kenya",
+           "Africa/Nairobi"),
+    "KH": ("855", "855", "Cambodge|Cambodia|Kambodscha|Camboya|Camboja|Cambogia",
+           "Asia/Phnom_Penh"),
+    "KW": ("965", "965", "Koweit|Kuwait|Kuwait|Kuwait|Kuwait|Kuwait",
+           "Asia/Kuwait"),
+    "KZ": ("7", "76 77", "Kazakhstan|Kazakhstan|Kasachstan|Kazajstán|Casaquistão|Kazakhstan",
+           "Asia/Almaty Asia/Qyzylorda Asia/Qostanay Asia/Aqtobe Asia/Aqtau Asia/Atyrau Asia/Oral"),
+    "LA": ("856", "856", "Laos|Laos|Laos|Laos|República Popular Democrática do Laos|Laos",
+           "Asia/Vientiane"),
+    "LB": ("961", "961", "Liban|Lebanon|Libanon|Líbano|Líbano|Libano",
+           "Asia/Beirut"),
+    "LK": ("94", "94", "Sri Lanka|Sri Lanka|Sri Lanka|Sri Lanka|Sri Lanka|Sri Lanka",
+           "Asia/Colombo"),
+    "LR": ("231", "231", "Liberia|Liberia|Liberia|Liberia|Libéria|Liberia",
+           "Africa/Monrovia"),
+    "LS": ("266", "266", "Lesotho|Lesotho|Lesotho|Lesoto|Lesoto|Lesotho",
+           "Africa/Maseru"),
+    "LT": ("370", "370", "Lithuanie|Lithuania|Litauen|Lituania|Lituânia|Lituania",
+           "Europe/Vilnius"),
+    "LV": ("371", "371", "Lettonie|Latvia|Lettland|Letonia|Letônia|Lettonia",
+           "Europe/Riga"),
+    "LY": ("218", "218", "Libye|Libya|Libyen|Libia|Líbia|Libia",
+           "Africa/Tripoli"),
+    "MA": ("212", "212", "Maroc|Morocco|Marokko|Marruecos|Marrocos|Marocco",
+           "Africa/Casablanca"),
+    "MD": ("373", "373", "Moldavie|Moldova|Moldau|Moldavia|Moldávia|Moldavia",
+           "Europe/Chisinau"),
+    "MG": ("261", "261", "Madagascar|Madagascar|Madagaskar|Madagascar|Madagascar|Madagascar",
+           "Indian/Antananarivo"),
+    "MK": ("389", "389", "Macédoine|Macedonia|Mazedonien|Macedonia|Macedônia|Macedonia",
+           "Europe/Skopje"),
+    "ML": ("223", "223", "Mali|Mali|Mali|Malí|Mali|Mali",
+           "Africa/Bamako"),
+    "MN": ("976", "976", "Mongolie|Mongolia|Mongolei|Mongolia|Mongólia|Mongolia",
+           "Asia/Ulaanbaatar Asia/Hovd"),
+    "MR": ("222", "222", "Mauritanie|Mauritania|Mauretanien|Mauritania|Mauritânia|Mauritania",
+           "Africa/Nouakchott"),
+    "MW": ("265", "265", "Malawi|Malawi|Malawi|Malaui|Malawi|Malawi",
+           "Africa/Blantyre"),
+    "MX": ("52", "52", "Mexique|Mexico|Mexiko|México|México|Messico",
+           "America/Mexico_City America/Cancun America/Merida America/Monterrey America/Matamoros America/Chihuahua America/Ciudad_Juarez America/Ojinaga America/Mazatlan America/Bahia_Banderas America/Hermosillo America/Tijuana"),
+    "MY": ("60", "60", "Malaisie|Malaysia|Malaysia|Malasia|Malásia|Malaysia",
+           "Asia/Kuala_Lumpur Asia/Kuching"),
+    "MZ": ("258", "258", "Mozambique|Mozambique|Mosambik|Mozambique|Moçambique|Mozambico",
+           "Africa/Maputo"),
+    "NA": ("264", "264", "Namibie|Namibia|Namibia|Namibia|Namíbia|Namibia",
+           "Africa/Windhoek"),
+    "NE": ("227", "227", "Niger|Niger|Niger|Níger|Níger|Niger",
+           "Africa/Niamey"),
+    "NG": ("234", "234", "Nigéria|Nigeria|Nigeria|Nigeria|Nigéria|Nigeria",
+           "Africa/Lagos"),
+    "NI": ("505", "505", "Nicaragua|Nicaragua|Nicaragua|Nicaragua|Nicarágua|Nicaragua",
+           "America/Managua"),
+    "NL": ("31", "31", "Pays-Bas|Netherlands|Niederlande|Holanda|Holanda|Paesi Bassi",
+           "Europe/Amsterdam"),
+    "NO": ("47", "47", "Norvège|Norway|Norwegen|Noruega|Noruega|Norvegia",
+           "Europe/Oslo"),
+    "NP": ("977", "977", "Népal|Nepal|Nepal|Nepal|Nepal|Nepal",
+           "Asia/Kathmandu"),
+    "NZ": ("64", "64", "Nouvelle-Zélande|New Zealand|Neuseeland|Nueva Zelanda|Nova Zelândia|Nuova Zelanda",
+           "Pacific/Auckland Pacific/Chatham"),
+    "OM": ("968", "968", "Oman|Oman|Oman|Omán|Omã|Oman",
+           "Asia/Muscat"),
+    "PA": ("507", "507", "Panama|Panama|Panama|Panamá|Panamá|Panama",
+           "America/Panama"),
+    "PE": ("51", "51", "Pérou|Peru|Peru|Perú|Peru|Perù",
+           "America/Lima"),
+    "PG": ("675", "675", "Papouasie-Nouvelle-Guinée|Papua New Guinea|Papua-Neuguinea|Papúa New Guinea|Papua-Nova Guiné|Papua Nuova Guinea",
+           "Pacific/Port_Moresby Pacific/Bougainville"),
+    "PH": ("63", "63", "Philippines|Philippines|Philippinen|Filipinas|Filipinas|Filippine",
+           "Asia/Manila"),
+    "PK": ("92", "92", "Pakistan|Pakistan|Pakistan|Paquistán|Paquistão|Pakistan",
+           "Asia/Karachi"),
+    "PL": ("48", "48", "Pologne|Poland|Polen|Polonia|Polônia|Polonia",
+           "Europe/Warsaw"),
+    "PR": ("1", "1787 1939", "Porto Rico|Puerto Rico|Puerto Rico|Puerto Rico|Porto Rico|Puerto Rico",
+           "America/Puerto_Rico"),
+    "PT": ("351", "351", "Portugal|Portugal|Portugal|Portugal|Portugal|Portogallo",
+           "Europe/Lisbon Atlantic/Madeira Atlantic/Azores"),
+    "PY": ("595", "595", "Paraguay|Paraguay|Paraguay|Paraguay|Paraguai|Paraguay",
+           "America/Asuncion"),
+    "QA": ("974", "974", "Qatar|Qatar|Katar|Qatar|Catar|Qatar",
+           "Asia/Qatar"),
+    "RO": ("40", "40", "Roumanie|Romania|Rumänien|Rumania|Romênia|Romania",
+           "Europe/Bucharest"),
+    "RS": ("381", "381", "Serbie|Serbia|Serbien|Serbia|Sérvia|Serbia",
+           "Europe/Belgrade"),
+    "RU": ("7", "7", "Russie|Russia|Russland|Rusia|Rússia|Russia",
+           "Europe/Kaliningrad Europe/Moscow Europe/Kirov Europe/Volgograd Europe/Astrakhan Europe/Saratov Europe/Ulyanovsk Europe/Samara Asia/Yekaterinburg Asia/Omsk Asia/Novosibirsk Asia/Barnaul Asia/Tomsk Asia/Novokuznetsk Asia/Krasnoyarsk Asia/Irkutsk Asia/Chita Asia/Yakutsk Asia/Khandyga Asia/Vladivostok Asia/Ust-Nera Asia/Magadan Asia/Sakhalin Asia/Srednekolymsk Asia/Kamchatka Asia/Anadyr"),
+    "RW": ("250", "250", "Rwanda|Rwanda|Ruanda|Ruanda|Ruanda|Ruanda",
+           "Africa/Kigali"),
+    "SA": ("966", "966", "Arabie saoudite|Saudi Arabia|Saudi-Arabien|Arabia Saudita|Arábia Saudita|Arabia Saudita",
+           "Asia/Riyadh"),
+    "SD": ("249", "249", "Soudan|Sudan|Sudan|Sudán|Sudão|Sudan",
+           "Africa/Khartoum"),
+    "SE": ("46", "46", "Suède|Sweden|Schweden|Suecia|Suécia|Svezia",
+           "Europe/Stockholm"),
+    "SG": ("65", "65", "Singapour|Singapore|Singapur|Singapur|Cingapura|Singapore",
+           "Asia/Singapore"),
+    "SI": ("386", "386", "Slovénie|Slovenia|Slowenien|Eslovenia|Eslovênia|Slovenia",
+           "Europe/Ljubljana"),
+    "SK": ("421", "421", "Slovaquie|Slovakia|Slowakei|Eslovaquia|Eslováquia|Slovacchia",
+           "Europe/Bratislava"),
+    "SL": ("232", "232", "Sierra Leone|Sierra Leone|Sierra Leone|Sierra Leona|Serra Leoa|Sierra Leone",
+           "Africa/Freetown"),
+    "SN": ("221", "221", "Sénégal|Senegal|Senegal|Senegal|Senegal|Senegal",
+           "Africa/Dakar"),
+    "SO": ("252", "252", "Somalie|Somalia|Somalia|Somalia|Somália|Somalia",
+           "Africa/Mogadishu"),
+    "SS": ("211", "211", "Sud-Soudan|South Sudan|Südsudan|Sudán del Sur|South Sudan|Sudan del Sud",
+           "Africa/Juba"),
+    "SV": ("503", "503", "El Salvador|El Salvador|El Salvador|El Salvador|El Salvador|El Salvador",
+           "America/El_Salvador"),
+    "SZ": ("268", "268", "Swaziland|Swaziland|Swasiland|Suazilandia|Suazilândia|Swaziland",
+           "Africa/Mbabane"),
+    "TD": ("235", "235", "Tchad|Chad|Tschad|Chad|Chade|Ciad",
+           "Africa/Ndjamena"),
+    "TG": ("228", "228", "Togo|Togo|Togo|Togo|Togo|Togo",
+           "Africa/Lome"),
+    "TH": ("66", "66", "Thaïlande|Thailand|Thailand|Tailandia|Tailândia|Thailandia",
+           "Asia/Bangkok"),
+    "TJ": ("992", "992", "Tadjikistan|Tajikistan|Tadschikistan|Tayikistán|Tadjiquistão|Tagikistan",
+           "Asia/Dushanbe"),
+    "TM": ("993", "993", "Turkménistan|Turkmenistan|Turkmenistan|Turkmenistán|Turcomenistão|Turkmenistan",
+           "Asia/Ashgabat"),
+    "TN": ("216", "216", "Tunisie|Tunisia|Tunesien|Túnez|Tunísia|Tunisia",
+           "Africa/Tunis"),
+    "TR": ("90", "90", "Turquie|Turkey|Türkei|Turquía|Turquia|Turchia",
+           "Europe/Istanbul"),
+    "TW": ("886", "886", "Taiwan|Taiwan|Taiwan|Taiwán|Taiwan|Taiwan",
+           "Asia/Taipei"),
+    "TZ": ("255", "255", "Tanzanie|Tanzania|Tansania|Tanzania|Tanzânia|Tanzania",
+           "Africa/Dar_es_Salaam"),
+    "UA": ("380", "380", "Ukraine|Ukraine|Ukraine|Ucrania|Ucrânia|Ucraina",
+           "Europe/Simferopol Europe/Kyiv"),
+    "UG": ("256", "256", "Ouganda|Uganda|Uganda|Uganda|Uganda|Uganda",
+           "Africa/Kampala"),
+    "US": ("1", "1", "États-Unis|United States|Vereinigte Staaten von Amerika|Estados Unidos|Estados Unidos|Stati Uniti",
+           "America/New_York America/Detroit America/Kentucky/Louisville America/Kentucky/Monticello America/Indiana/Indianapolis America/Indiana/Vincennes America/Indiana/Winamac America/Indiana/Marengo America/Indiana/Petersburg America/Indiana/Vevay America/Chicago America/Indiana/Tell_City America/Indiana/Knox America/Menominee America/North_Dakota/Center America/North_Dakota/New_Salem America/North_Dakota/Beulah America/Denver America/Boise America/Phoenix America/Los_Angeles America/Anchorage America/Juneau America/Sitka America/Metlakatla America/Yakutat America/Nome America/Adak Pacific/Honolulu"),
+    "UY": ("598", "598", "Uruguay|Uruguay|Uruguay|Uruguay|Uruguai|Uruguay",
+           "America/Montevideo"),
+    "UZ": ("998", "998", "Ouzbékistan|Uzbekistan|Usbekistan|Uzbekistán|Uzbequistão|Uzbekistan",
+           "Asia/Samarkand Asia/Tashkent"),
+    "VE": ("58", "58", "Vénézuela|Venezuela|Venezuela|Venezuela|Venezuela|Venezuela",
+           "America/Caracas"),
+    "VN": ("84", "84", "Vietnam|Vietnam|Vietnam|Vietnam|Vietnã|Vietnam",
+           "Asia/Ho_Chi_Minh"),
+    "YE": ("967", "967", "Yémen|Yemen|Jemen|Yemen|Iêmen|Yemen",
+           "Asia/Aden"),
+    "ZA": ("27", "27", "Afrique du Sud|South Africa|Südafrika|Sudáfrica|África do Sul|Sudafrica",
+           "Africa/Johannesburg"),
+    "ZM": ("260", "260", "Zambie|Zambia|Sambia|Zambia|Zâmbia|Zambia",
+           "Africa/Lusaka"),
+    "ZW": ("263", "263", "Zimbabwe|Zimbabwe|Simbabwe|Zimbabue|Zimbábue|Zimbabwe",
+           "Africa/Harare"),
+}
+_NAME_LANGUAGES = ("fr", "en", "de", "es", "pt", "it")
+_COUNTRY_CODES = tuple(sorted(_COUNTRY_DATA))
+
+
+def _language_code(language: Any, where: str) -> str:
+    if not isinstance(language, Enum) or not isinstance(language.value, str):
+        raise ValueError(f"{where} takes Language.FR (got {language!r}), never a bare text.")
+    code = language.value[:2].lower()
+    return code if code in _NAME_LANGUAGES else "en"
+
+
+class _CountryBehaviour(str):
+    """What every ``Country`` knows: ``Country.from_phone("+22890…")``, ``.name_in(Language.FR)``,
+    ``.timezones``, ``.calling_code``."""
+
+    __slots__ = ()
+
+    @classmethod
+    def from_phone(cls, number: str) -> Optional["Country"]:
+        """The country of a phone number, read on its calling code: ``Country.from_phone("+228 90 00 00 00")`` is
+        ``Country.TG``. ``None`` when no country of the table has this code. The same reading as the hub's (the
+        country a message comes from, ``bot.countries``)."""
+        if not isinstance(number, str):
+            raise ValueError(f"Country.from_phone(number) takes the number as written, \"+22890000000\" (got {number!r}).")
+        digits = "".join(ch for ch in number if ch.isdigit())
+        best: Optional[str] = None
+        size = 0
+        for code, (_, prefixes, _, _) in _COUNTRY_DATA.items():
+            for prefix in prefixes.split():
+                if len(prefix) > size and digits.startswith(prefix):
+                    best, size = code, len(prefix)
+        return Country(best) if best else None
+
+    @classmethod
+    def depuis_le_numero(cls, numero: str) -> Optional["Country"]:
+        """``Country.from_phone`` in French: ``Pays.depuis_le_numero("+22890000000")`` is ``Pays.TG``."""
+        return cls.from_phone(numero)
+
+    def name_in(self, language: Any) -> str:
+        """The name of the country for a person: ``Country.BR.name_in(Language.FR)`` is ``"Brésil"``. French,
+        English, German, Spanish, Portuguese and Italian; English for every other language."""
+        names = _COUNTRY_DATA[str(self.value)][2].split("|")
+        return names[_NAME_LANGUAGES.index(_language_code(language, "Country.name_in"))]
+
+    def nom_en(self, langue: Any) -> str:
+        """``name_in`` in French: ``Pays.BR.nom_en(Langue.FR)`` is ``"Brésil"``."""
+        return self.name_in(langue)
+
+    @property
+    def calling_code(self) -> str:
+        """The calling code, without ``+``: ``Country.TG.calling_code`` is ``"228"``."""
+        return _COUNTRY_DATA[str(self.value)][0]
+
+    @property
+    def indicatif(self) -> str:
+        """``calling_code`` in French."""
+        return self.calling_code
+
+    @property
+    def timezones(self) -> tuple:
+        """The time zones of the country, as ``Timezone`` constants: ``(Timezone.AFRICA_LOME,)`` for ``Country.TG``,
+        several for ``Country.US``. Empty when ``technas/bot.py`` is not next to this file."""
+        try:
+            from .bot import Timezone
+        except ImportError:
+            return ()
+        known = {t.value: t for t in Timezone}
+        return tuple(known[z] for z in _COUNTRY_DATA[str(self.value)][3].split() if z in known)
+
+    @property
+    def fuseaux(self) -> tuple:
+        """``timezones`` in French."""
+        return self.timezones
+
 
 #: A country, by its ISO code: ``Country.TG``, ``Country.FR``. The same table as the prices
 #: (``t.functions.message_prices()``): the country of a person is read on their calling code.
-Country = Enum("Country", {code: code for code in _COUNTRY_CODES}, type=str)
+Country = Enum("Country", {code: code for code in _COUNTRY_CODES}, type=_CountryBehaviour)
 Country.__doc__ = ("A country, by its ISO code (Country.TG). The same table as the prices: the country of a person is "
-                   "read on their calling code. Pays in French.")
+                   "read on their calling code (Country.from_phone). Pays in French.")
 #: ``Country`` in French: ``Pays.TG``.
 Pays = Country
+
+
+class CountryMessage:
+    """What a person of a refused country gets (``bot.countries(…, refusal_message=…)``)::
+
+        CountryMessage("Sorry, we do not deliver to {country} yet.", times=1)
+        CountryMessage.silent()                   # nothing at all
+
+    ``{country}`` is the name of the country of the person, in their language. ``times``: at most this many per
+    person and per day (1 to 5). Without it, Technas sends its own apology, once a day, in the language of the
+    person (« Sorry, this service is not available in your country (Brazil) yet. »). Each one sent is a service
+    message: counted in your envelope, at the price of that country. ``MessageDePays("Désolé, {pays} …")`` in French.
+    """
+
+    __slots__ = ("text", "times", "is_silent")
+
+    def __init__(self, text: str, times: int = 1) -> None:
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_LIMIT_MESSAGE:
+            raise ValueError(f"CountryMessage(text) is a text of 1 to {MAX_LIMIT_MESSAGE} characters; "
+                             "CountryMessage.silent() sends nothing.")
+        if isinstance(times, bool) or not isinstance(times, int) or not 1 <= times <= MAX_LIMIT_MESSAGE_TIMES:
+            raise ValueError(f"CountryMessage(times=…) is a whole number from 1 to {MAX_LIMIT_MESSAGE_TIMES} "
+                             f"(got {times!r}).")
+        self.text: Optional[str] = text.strip()
+        self.times = times
+        self.is_silent = False
+
+    @classmethod
+    def silent(cls) -> "CountryMessage":
+        """No answer to a refused country: the message is only logged."""
+        message = cls.__new__(cls)
+        message.text, message.times, message.is_silent = None, 1, True
+        return message
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}.silent()" if self.is_silent else f"{type(self).__name__}({self.text!r}, times={self.times})"
+
+    def to_wire(self) -> dict:
+        return {"silence": True} if self.is_silent else {"texte": self.text, "fois": self.times}
+
+
+class MessageDePays(CountryMessage):
+    """``CountryMessage`` in French: ``MessageDePays("Désolé, nous ne livrons pas encore {pays}.", fois=1)``,
+    ``MessageDePays.silence()``. ``{pays}`` : le nom du pays de la personne, dans sa langue."""
+
+    __slots__ = ()
+
+    def __init__(self, texte: str, fois: int = 1) -> None:
+        super().__init__(texte, fois)
+
+    @classmethod
+    def silence(cls) -> "MessageDePays":
+        return cls.silent()  # type: ignore[return-value]
 
 
 def _countries(given: tuple, what: str) -> List[str]:
@@ -476,8 +885,8 @@ def countries_to_wire(rules: tuple, message: Optional["LimitMessage"]) -> dict:
     if not wire:
         raise ValueError("countries(Allowed(Country.TG)): at least one rule.")
     if message is not None:
-        if not isinstance(message, LimitMessage):
-            raise ValueError("message=LimitMessage(\"…\", times=1), never a bare text.")
+        if not isinstance(message, (LimitMessage, CountryMessage)):
+            raise ValueError("refusal_message=CountryMessage(\"…{country}…\", times=1), never a bare text.")
         wire["mot"] = message.to_wire()
     return wire
 

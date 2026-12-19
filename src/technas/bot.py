@@ -88,7 +88,7 @@ try:  # technas/limits.py travels with technas/bot.py (standard library only)
     from .limits import Limit, LimitReached, PerUser, Period
     from .limits import EnvelopeAlert, LimitMessage, MessageDeLimite, RechargeAuto, AutoTopUp, Seuil, Threshold, TopUpMethod
     from .limits import (Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage,
-                         countries_to_wire, BurstGrouping)
+                         countries_to_wire, BurstGrouping, CountryMessage, MessageDePays)
 except ImportError:  # bot.py copied alone in a folder: it still imports, bot.limits needs the package
     class Period(str, Enum):  # type: ignore[no-redef]
         MINUTE = "minute"
@@ -134,6 +134,7 @@ __all__ = [
     "PerUser", "Period", "PersonLimitReached", "Limits", "LimitTurn", "Usage", "MAX_GRANTS",
     "Threshold", "Seuil", "AutoTopUp", "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
     "Country", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
+    "CountryMessage", "MessageDePays", "User",
     "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "ProofError", "MissingSecret", "MediaError", "SettingError",
     "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
@@ -1788,12 +1789,56 @@ class Limits:
         return tuple(dict(g) for g in self._grants)
 
 
+class User:
+    """The person who wrote to the bot: ``ctx.user``.
+
+    ``phone``: their number as Technas received it (``"22890000000"``); ``country``: ``Country.TG``, read on the
+    calling code with the same table as the prices (``Country.from_phone``), ``None`` when no country has it.
+    ``ctx.user.country.name_in(Language.FR)``, ``ctx.user.country.timezones``. ``pays`` in French."""
+
+    __slots__ = ("phone", "country")
+
+    def __init__(self, phone: str, country: Optional["Country"] = None) -> None:
+        self.phone = phone
+        self.country = country
+
+    @property
+    def pays(self) -> Optional["Country"]:
+        return self.country
+
+    @property
+    def telephone(self) -> str:
+        return self.phone
+
+    def __repr__(self) -> str:
+        return f"User(phone={self.phone!r}, country={self.country!r})"
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, User) and (self.phone, self.country) == (other.phone, other.country)
+
+    def __hash__(self) -> int:
+        return hash((self.phone, self.country))
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> Optional["User"]:
+        phone = event.get("from")
+        if not isinstance(phone, str) or not phone:
+            return None
+        country = None
+        try:
+            given = event.get("country")
+            country = Country(given) if isinstance(given, str) and given in Country.__members__ else Country.from_phone(phone)
+        except (NameError, AttributeError, ValueError):   # bot.py copied alone, without technas/limits.py
+            country = None
+        return User(phone, country)
+
+
 class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -1813,6 +1858,7 @@ class Context:
                                          and window > 0 else None)
         given = event.get("settings")
         self._settings = Settings(given if isinstance(given, Mapping) else None)
+        self._user = User.from_event(event)
         person = event.get("profile")
         # What Technas keeps of this person for this bot (None: no person, e.g. a web request).
         self._profile: Optional[Dict[str, Any]] = json.loads(json.dumps(person)) if isinstance(person, dict) else None
@@ -2193,6 +2239,17 @@ class Context:
             self._profile = {}
         self._profile.clear()
         self._profile.update(value)
+
+    @property
+    def user(self) -> Optional["User"]:
+        """The person who wrote: ``ctx.user.phone``, ``ctx.user.country`` (``Country.TG``, read on the calling code).
+        ``None`` when no person is behind this run (a web request, a scheduled task with nobody)."""
+        return self._user
+
+    @property
+    def utilisateur(self) -> Optional["User"]:
+        """``ctx.user`` in French: ``ctx.utilisateur.pays``."""
+        return self._user
 
     @property
     def limits(self) -> Limits:
@@ -5650,6 +5707,7 @@ class Bot:
         return function
 
     def countries(self, *rules: Union[Allowed, Blocked, MaxPricePerMessage],
+                  refusal_message: Optional[CountryMessage] = None,
                   message: Optional[LimitMessage] = None) -> None:
         """The countries the bot serves, read on the calling code of the person (the table of the prices)::
 
@@ -5657,13 +5715,20 @@ class Bot:
             bot.countries(Blocked(Country.FR), MaxPricePerMessage(eur=0.01))
 
         A message from a country refused never reaches ``@bot.on_message``: it is logged (``pays.refuse`` in
-        ``technas logs``) and costs nothing. Nobody answers, unless you give ``message=LimitMessage("…", times=1)``
-        (``times`` per day at most). ``t.functions.set_countries(name, …)`` changes it without deploying.
-        ``bot.pays(Autorises(Pays.TG))`` in French."""
+        ``technas logs``) and the person gets an apology that names their country in their language, once a day
+        (« Sorry, this service is not available in your country (Brazil) yet. »). Your own text::
+
+            bot.countries(Allowed(Country.TG), refusal_message=CountryMessage("We only deliver in Togo, not in {country}."))
+
+        ``CountryMessage.silent()``: no answer. Each apology is a service message, at the price of that country.
+        ``t.functions.set_countries(name, …)`` changes it without deploying. ``bot.pays(Autorises(Pays.TG),
+        message_de_refus=MessageDePays("…{pays}…"))`` in French."""
         if self._countries is not None:
             raise BotError("bot.countries(…) is called once, with every rule.")
+        if refusal_message is not None and message is not None:
+            raise BotError("bot.countries(…, refusal_message=CountryMessage(…)): one message, not two.")
         try:
-            self._countries = countries_to_wire(rules, message)
+            self._countries = countries_to_wire(rules, refusal_message if refusal_message is not None else message)
         except ValueError as exc:
             raise BotError(str(exc)) from None
 
@@ -5703,9 +5768,10 @@ class Bot:
         """``bot.group_bursts`` in French: ``bot.regrouper(Regroupement(attente_s=3))``."""
         self.group_bursts(regroupement)
 
-    def pays(self, *regles: Union[Allowed, Blocked, MaxPricePerMessage], message: Optional[LimitMessage] = None) -> None:
-        """``bot.countries`` in French: ``bot.pays(Autorises(Pays.TG, Pays.BJ))``."""
-        self.countries(*regles, message=message)
+    def pays(self, *regles: Union[Allowed, Blocked, MaxPricePerMessage],
+             message_de_refus: Optional[CountryMessage] = None, message: Optional[LimitMessage] = None) -> None:
+        """``bot.countries`` in French: ``bot.pays(Autorises(Pays.TG, Pays.BJ), message_de_refus=MessageDePays("…"))``."""
+        self.countries(*regles, refusal_message=message_de_refus, message=message)
 
     def limits(self, *limits: PerUser, message: Optional[LimitMessage] = None,
                abuse_message: Optional[LimitMessage] = None,
@@ -6602,11 +6668,13 @@ class Bot:
                person: str = "22890000000") -> Context:
         """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over."""
         moment = now if now is not None else time.time()
-        return Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
-                             timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
-                             reply_window_until=moment + _WINDOW_SECONDS if window else None,
-                             settings=_setting_values(self._settings, settings, strict=True), profile=profile,
-                             db=self.test_db._for(str(person)), files=self.test_files)
+        context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
+                                timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
+                                reply_window_until=moment + _WINDOW_SECONDS if window else None,
+                                settings=_setting_values(self._settings, settings, strict=True), profile=profile,
+                                db=self.test_db._for(str(person)), files=self.test_files)
+        context._user = User.from_event({"from": str(person)})    # ctx.user, as Technas gives it
+        return context
 
     @property
     def test_files(self) -> "MemoryFiles":

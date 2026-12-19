@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.36.0
+
+- `Country.from_phone("+22890000000")` is `Country.TG` (`Pays.depuis_le_numero`), read with the table of the prices;
+  `Country.BR.name_in(Language.FR)` (`nom_en`), `.timezones` (`fuseaux`, `Timezone` constants), `.calling_code` (`indicatif`).
+  `+1` numbers are read by area code: Canada, the Dominican Republic, Jamaica, Puerto Rico, else the United States.
+- `ctx.user` (`ctx.utilisateur`): `User(phone, country)` of the person who wrote, `None` when nobody did.
+- A refused country gets an apology naming it in the person's language, once a day, at the price of that country:
+  `bot.countries(…, refusal_message=CountryMessage("…{country}…", times=1))`, `CountryMessage.silent()`;
+  `bot.pays(…, message_de_refus=MessageDePays("…{pays}…"))`, `MessageDePays.silence()`; also `t.functions.set_countries`.
+
 ## 0.35.0
 
 - `bot.keypad(Keypad(max_keys=1))` (`bot.clavier(Clavier(touches_max=1))`): during a call, a keypad entry reaches
