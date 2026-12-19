@@ -324,3 +324,24 @@ def test_on_envelope_and_the_limit_message_go_in_the_manifest():
     alone = Bot("seul")
     alone.limits(message=LimitMessage("See you tomorrow"))
     assert alone._limit_message.times == 1
+
+
+def test_a_limit_fixed_in_the_code_takes_no_setting_so_a_bot_with_20_settings_declares_its_limits():
+    from technas.bot import Bot, ParPersonne, Periode, PerUser, Period, Setting, SettingError
+    import pytest
+
+    def full() -> Bot:
+        bot = Bot("coach", fallback="…", settings=[Setting(f"s{i}", default=1) for i in range(20)])
+        bot.on_message(lambda message, ctx: None)
+        return bot
+
+    bot = full()
+    bot.limits(PerUser(messages=500, per=Period.DAY, adjustable=False),
+               ParPersonne(messages=15000, par=Periode.MONTH, reglable=False))
+    manifest = bot.manifest()
+    assert manifest["limites"] == [{"messages": 500, "periode": "jour"}, {"messages": 15000, "periode": "mois"}]
+    assert len(manifest["reglages"]) == 20 and "messages_per_day" not in {s["nom"] for s in manifest["reglages"]}
+    with pytest.raises(SettingError):
+        full().limits(PerUser(messages=500, per=Period.DAY))                 # adjustable: it would be the 21st
+    with pytest.raises(ValueError):
+        PerUser(messages=5, per=Period.DAY, setting="mine", adjustable=False)

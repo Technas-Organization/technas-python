@@ -6073,6 +6073,8 @@ class Bot:
             raise BotError("bot.limits: one limit per period (Period.DAY, Period.MONTH).")
         added: Dict[str, Setting] = {}
         for limit in limits:
+            if limit.setting is None:           # PerUser(…, adjustable=False): fixed in the code, no setting
+                continue
             if limit.setting in self._settings or limit.setting in added:
                 raise SettingError(f"The setting {limit.setting!r} already exists: the limit {limit!r} declares it. "
                                    f"Rename yours, or write PerUser(…, setting=\"another_name\").")
@@ -6080,7 +6082,7 @@ class Bot:
                                            description=f"Messages per person per {limit.per.value}")
         if len(self._settings) + len(added) > MAX_SETTINGS:
             raise SettingError(f"The bot would declare {len(self._settings) + len(added)} settings, {MAX_SETTINGS} at "
-                               "most (each limit is one).")
+                               "most (each limit is one; PerUser(…, adjustable=False) takes none).")
         self._settings.update(added)
         self._limits = tuple(limits)
         if for_calls:
@@ -6892,7 +6894,7 @@ class Bot:
         if limit is None:
             raise BotError(f"test_limit(per={per!r}): the bot declares no limit for that period (bot.limits(PerUser(…))).")
         context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender)
-        value = context.settings.get(limit.setting, limit.messages)
+        value = context.settings.get(limit.setting, limit.messages) if limit.setting else limit.messages
         moment = now if now is not None else time.time()
         days = 1 if limit.per is Period.DAY else 31
         hit = PersonLimitReached(value=int(value), period=limit.per, count=int(value) if count is None else count,
