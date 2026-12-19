@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.31.0
+
+- L'enveloppe passe à 500 messages par mois inclus (plafond du jour : 50, un dixième, réglable).
+- Paquets de 10 000 par zone de destinataires, comme Meta (`Zone.AFRICA`, `NIGERIA`, `EUROPE`, `OTHER`, `OWN_NUMBER`) :
+  `t.functions.buy_pack(zone, reference)` les paie avec les crédits du compte ; `envelope().packs.by_zone` et
+  `.price_eur` donnent le solde et le prix de chaque zone (66,03 €, 112,03 €, 496,03 €, 128,03 €, 0,034 € à ce jour).
+
 ## 0.30.0
 
 - L'enveloppe de messages du compte : 5 000 messages par mois inclus, puis le solde des paquets de 10 000 achetés

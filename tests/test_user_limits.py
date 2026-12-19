@@ -225,3 +225,30 @@ def test_the_envelope_is_read_and_its_daily_cap_set():
     assert seen[-1][2] == b'{"daily_cap":100}' or b'"daily_cap": 100' in seen[-1][2] or b'"daily_cap":100' in seen[-1][2]
     with pytest.raises(ValueError):
         functions.set_daily_cap(0)
+
+
+def test_a_pack_is_bought_for_one_zone():
+    import httpx
+    from technas.functions import Functions, Zone
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        packs = {"balance": 10000, "size": 10000, "by_zone": {"africa": 10000, "mars": 5},
+                 "price_eur": {"africa": 66.03, "europe": 496.03, "own_number": 0.034}}
+        env = {"day": {"used": 0, "cap": 50, "remaining": 50}, "month": {"used": 0, "cap": 10500, "remaining": 10500,
+                                                                          "included": 500}, "packs": packs}
+        if request.method == "POST":
+            return httpx.Response(200, json={"bought": True, "zone": "africa", "credits": 66030, "envelope": env})
+        return httpx.Response(200, json=env)
+
+    functions = Functions("tps_test_pk_x.whsec_y", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    left = functions.envelope()
+    assert left.packs.price_eur[Zone.EUROPE] == 496.03 and left.packs.by_zone == {Zone.AFRICA: 10000}
+    after = functions.buy_pack(Zone.AFRICA, "order-1")
+    assert after.packs.by_zone[Zone.AFRICA] == 10000 and seen[-1].url.path == "/v1/envelope/packs"
+    import json as _json
+    assert _json.loads(seen[-1].content) == {"zone": "africa", "reference": "order-1"}
+    for bad in (("africa", "r"), (Zone.AFRICA, "")):
+        with pytest.raises(ValueError):
+            functions.buy_pack(*bad)
