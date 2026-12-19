@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.34.0
+
+- Bursts grouped by Technas: three bubbles or five forwarded photos reach `@bot.on_message` once, after 2.5 s of calm.
+  `Message.texts` (every text, in order) and `Message.medias` (every file); a message alone is unchanged.
+  `bot.group_bursts(BurstGrouping(wait_s=3))` (`bot.regrouper(Regroupement(attente_s=3))`), 0 to 5 seconds.
+- The anti-abuse cap of Technas only stops robots now (more than 30 messages in 10 seconds).
+
 ## 0.33.0
 
 - `bot.countries(Allowed(...) | Blocked(...), MaxPricePerMessage(eur=...), message=LimitMessage(...))` (`bot.pays`, `Autorises`, `Interdits`, `PrixMaxParMessage`), `Country` / `Pays`; `t.functions.set_countries` and `t.functions.countries` (`CountryRules`).
