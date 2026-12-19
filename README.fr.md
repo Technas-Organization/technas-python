@@ -64,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.33.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.34.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1734,7 +1734,9 @@ Les objets : `Seuil`, `Threshold`, `RechargeAuto`, `AutoTopUp`, `TopUpMethod`, `
 
 `bot.pays(Autorises(Pays.TG, Pays.BJ))`, `Interdits(Pays.FR)` ou `PrixMaxParMessage(euros=0.01)` : un message d'un pays refusé n'atteint jamais `@bot.on_message`, il est journalisé (`pays.refuse`) et ne coûte rien ; `message=MessageDeLimite("…", fois=1)` lui répond. `t.functions.set_countries("shop", Allowed(Country.TG))` et `t.functions.countries("shop")` (un `CountryRules`) le changent et le lisent sans redéployer. `bot.limits(message_anti_abus=MessageDeLimite("…"))` : votre texte au plafond anti-abus de Technas, une fois par jour. Dans chaque texte, `{reprise}` devient l'heure de reprise, à l'heure de la personne ; `hit.reprise_locale()` la donne dans `@bot.on_limit`. En anglais : `bot.countries(Allowed(Country.TG))`, `Blocked`, `MaxPricePerMessage(eur=0.01)`, `abuse_message=`.
 
-Les objets : `Pays`, `Country`, `Autorises`, `Allowed`, `Interdits`, `Blocked`, `PrixMaxParMessage`, `MaxPricePerMessage`.
+Les objets : `Pays`, `Country`, `Autorises`, `Allowed`, `Interdits`, `Blocked`, `PrixMaxParMessage`, `MaxPricePerMessage`, `Regroupement`, `BurstGrouping`.
+
+**Rafales.** Une personne qui écrit en trois bulles, ou transfère cinq photos d'un coup, atteint `@bot.on_message` UNE fois : Technas attend 2,5 secondes de calme, puis vous remet `message.texts` (chaque texte, dans l'ordre ; `message.text` les joint par un retour à la ligne) et `message.medias` (chaque fichier ; `message.media` est le premier). Un message seul ne change pas (`texts` porte son texte). `bot.regrouper(Regroupement(attente_s=3))` règle l'attente, de 0 (chaque message tout de suite, comme avant) à 5 secondes ; en anglais `bot.group_bursts(BurstGrouping(wait_s=3))`. Un clic, une position, « stop » ou un mot de paiement n'attend jamais. Le plafond anti-abus n'arrête plus que les robots (plus de 30 messages en 10 secondes) ; un compte entreprise qui a besoin de plus le demande à Technas, qui le relève pour ce compte.
 
 ## Tests
 

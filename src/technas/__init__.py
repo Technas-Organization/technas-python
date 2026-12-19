@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
 from .limits import (AutoTopUp, EnvelopeAlert, Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage, Limit, LimitMessage, LimitReached, MessageDeLimite, PerUser, Period,
-                     RechargeAuto, Seuil, Threshold, TopUpMethod)
+                     RechargeAuto, Seuil, Threshold, TopUpMethod, BurstGrouping, Regroupement)
 from .names import Model, Voice
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 __all__ = ["Technas", "Model", "Voice", "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
            "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
            "Country", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
-           "__version__"]
+           "BurstGrouping", "Regroupement", "__version__"]
 
 _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 

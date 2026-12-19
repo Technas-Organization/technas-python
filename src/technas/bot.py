@@ -88,7 +88,7 @@ try:  # technas/limits.py travels with technas/bot.py (standard library only)
     from .limits import Limit, LimitReached, PerUser, Period
     from .limits import EnvelopeAlert, LimitMessage, MessageDeLimite, RechargeAuto, AutoTopUp, Seuil, Threshold, TopUpMethod
     from .limits import (Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage,
-                         countries_to_wire)
+                         countries_to_wire, BurstGrouping)
 except ImportError:  # bot.py copied alone in a folder: it still imports, bot.limits needs the package
     class Period(str, Enum):  # type: ignore[no-redef]
         MINUTE = "minute"
@@ -105,6 +105,13 @@ except ImportError:  # bot.py copied alone in a folder: it still imports, bot.li
         value: Optional[int] = None
         period: Any = None
         retry_after: Optional[int] = None
+
+    class BurstGrouping:  # type: ignore[no-redef]
+        def __init__(self, wait_s: float = 2.5) -> None:
+            self.wait_s = float(wait_s)
+
+        def to_wire(self) -> dict:
+            return {"attente_s": self.wait_s}
 
     class PerUser:  # type: ignore[no-redef]
         def __init__(self, **_: Any) -> None:
@@ -841,6 +848,18 @@ class Message:
     #: « Changer de langue », and ``choice`` is that option, ``text`` its title, as for a tap. ``None`` for a tap and
     #: for any other message. Never for a question asked with ``Reply.choices(…, free_text=True)``.
     choice_typed: Optional[str] = None
+    #: Every text of a burst, in order (see ``bot.group_bursts``): the person wrote three bubbles in a row, or
+    #: forwarded photos with captions. One text for a message alone, none for a file without a caption.
+    texts: Tuple[str, ...] = ()
+    #: Every file of a burst, in order (``media`` is the first). Same rule as ``media``: a bot that reads files.
+    medias: Tuple[Media, ...] = ()
+
+    def __post_init__(self) -> None:
+        # A message alone: its text and its file, so that ``texts`` and ``medias`` are always the whole message.
+        if not self.texts and self.text:
+            object.__setattr__(self, "texts", (self.text,))
+        if not self.medias and self.media is not None:
+            object.__setattr__(self, "medias", (self.media,))
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "Message":
@@ -855,7 +874,20 @@ class Message:
                        media=Media.from_event(event.get("media")), reply_to=Quoted.from_event(event.get("reply_to")),
                        location=Location.from_event(event.get("location")),
                        media_refused=_constant(refused, MediaRefused) if refused else None,
-                       choice_typed=_optional(event, "choice_typed") if _optional(event, "choice") else None)
+                       choice_typed=_optional(event, "choice_typed") if _optional(event, "choice") else None,
+                       texts=_texts(event), medias=_medias(event))
+
+
+def _texts(event: Mapping[str, Any]) -> Tuple[str, ...]:
+    """The texts of a burst (``texts``), or the text of the message alone."""
+    texts = event.get("texts")
+    return tuple(t for t in texts if isinstance(t, str) and t) if isinstance(texts, list) else ()
+
+
+def _medias(event: Mapping[str, Any]) -> Tuple[Media, ...]:
+    """The files of a burst (``medias``), or the file of the message alone."""
+    found = event.get("medias") if isinstance(event.get("medias"), list) else []
+    return tuple(m for m in (Media.from_event(x) for x in found) if m is not None)
 
 
 def _optional(event: Mapping[str, Any], key: str) -> Optional[str]:
@@ -5235,6 +5267,7 @@ class Bot:
         self._limit_message: Optional[LimitMessage] = None
         self._abuse_message: Optional[LimitMessage] = None
         self._countries: Optional[dict] = None
+        self._bursts: Optional[BurstGrouping] = None
         self._on_envelope: Optional[Tuple[_Handler, bool, Tuple[Threshold, ...]]] = None
         self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
@@ -5600,6 +5633,25 @@ class Bot:
         except ValueError as exc:
             raise BotError(str(exc)) from None
 
+    def group_bursts(self, grouping: BurstGrouping) -> None:
+        """How long Technas waits for the person to stop typing, then hands you their messages ONCE::
+
+            bot.group_bursts(BurstGrouping(wait_s=3))
+
+        Three bubbles in a row, or five photos forwarded at once, reach ``@bot.on_message`` as one ``Message``:
+        ``message.texts`` (every text, in order; ``message.text`` joins them), ``message.medias`` (every file).
+        Without this call Technas waits 2.5 seconds; ``BurstGrouping(wait_s=0)`` hands each message at once.
+        ``bot.regrouper(Regroupement(attente_s=3))`` in French."""
+        if not isinstance(grouping, BurstGrouping):
+            raise BotError("bot.group_bursts(BurstGrouping(wait_s=3)): a BurstGrouping, never a bare number.")
+        if self._bursts is not None:
+            raise BotError("bot.group_bursts(…) is called once.")
+        self._bursts = grouping
+
+    def regrouper(self, regroupement: BurstGrouping) -> None:
+        """``bot.group_bursts`` in French: ``bot.regrouper(Regroupement(attente_s=3))``."""
+        self.group_bursts(regroupement)
+
     def pays(self, *regles: Union[Allowed, Blocked, MaxPricePerMessage], message: Optional[LimitMessage] = None) -> None:
         """``bot.countries`` in French: ``bot.pays(Autorises(Pays.TG, Pays.BJ))``."""
         self.countries(*regles, message=message)
@@ -5894,6 +5946,8 @@ class Bot:
             manifest["mot_anti_abus"] = self._abuse_message.to_wire()
         if self._countries is not None:
             manifest["pays"] = self._countries
+        if self._bursts is not None:
+            manifest["regroupement"] = self._bursts.to_wire()
         if self._on_envelope is not None:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._schedules:

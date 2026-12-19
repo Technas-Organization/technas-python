@@ -480,3 +480,44 @@ def countries_to_wire(rules: tuple, message: Optional["LimitMessage"]) -> dict:
             raise ValueError("message=LimitMessage(\"…\", times=1), never a bare text.")
         wire["mot"] = message.to_wire()
     return wire
+
+
+#: The longest wait for a burst, in seconds.
+MAX_BURST_WAIT_S = 5.0
+
+
+class BurstGrouping:
+    """How long Technas waits for the person to stop typing before your bot gets their messages::
+
+        bot.group_bursts(BurstGrouping(wait_s=3))
+
+    A person who writes in three bubbles, or forwards five photos at once, reaches ``@bot.on_message`` ONCE:
+    ``message.texts`` holds every text in order (``message.text`` joins them with a new line), ``message.medias``
+    every file (``message.media`` is the first one). A message alone is unchanged (``texts`` has one text).
+    ``wait_s``: 0 (every message reaches your code at once, as before) to 5 seconds. Without this call Technas waits
+    2.5 seconds. A tap, a shared place, « stop » or a payment word never waits.
+    ``Regroupement(attente_s=3)`` is the same object in French.
+    """
+
+    __slots__ = ("wait_s",)
+
+    def __init__(self, wait_s: float = 2.5) -> None:
+        if isinstance(wait_s, bool) or not isinstance(wait_s, (int, float)) or not 0 <= wait_s <= MAX_BURST_WAIT_S:
+            raise ValueError(f"BurstGrouping(wait_s=…) is a number of seconds from 0 to {MAX_BURST_WAIT_S:g} "
+                             f"(got {wait_s!r}).")
+        self.wait_s = float(wait_s)
+
+    def __repr__(self) -> str:
+        return f"BurstGrouping(wait_s={self.wait_s:g})"
+
+    def to_wire(self) -> dict:
+        return {"attente_s": self.wait_s}
+
+
+class Regroupement(BurstGrouping):
+    """``BurstGrouping`` in French: ``bot.regrouper(Regroupement(attente_s=3))``."""
+
+    __slots__ = ()
+
+    def __init__(self, attente_s: float = 2.5) -> None:
+        super().__init__(wait_s=attente_s)
