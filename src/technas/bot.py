@@ -135,7 +135,7 @@ __all__ = [
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
-    "Timezone", "Language",
+    "Timezone", "Language", "Langue",
     "Setting", "Settings",
     "PerUser", "Period", "PersonLimitReached", "Limits", "LimitTurn", "Usage", "MAX_GRANTS",
     "ParPersonne", "Periode", "PerBot", "ParBot", "LimitScope", "Portee", "MaxCallDuration", "DureeMaxDAppel",
@@ -4581,6 +4581,10 @@ class Language(_Constant):
     ZH_TW = "zh-TW"
 
 
+#: The same constants, in French: ``Langue.FR``.
+Langue = Language
+
+
 class Timezone(_Constant):
     """The time zone of a bot: ``Bot(timezone=Timezone.AFRICA_LOME)``. It is the clock ``ctx.now()`` reads.
 
@@ -6001,12 +6005,20 @@ class Bot:
         yours to change. In every text, ``{reprise}`` becomes the time the conversation starts again, at the time and
         in the language of the person (« demain à partir de 1 h (heure de Paris) »).
 
+        ``LimitMessage("…")`` is sent AS WRITTEN to everyone: only ``{reprise}`` is translated, the rest of your
+        text is not. For ``message`` and ``call_message`` (not ``abuse_message``), one text per language of the person:
+        ``LimitMessage.per_language({Language.FR: "…", Language.EN: "…"}, default=None, times=1)``. Their language
+        is the one of their profile, else of the country of their number, else of the bot; a language you did not
+        write gets ``default``, or without it the sentence of Technas in that language.
+
         The same for CALLS, in the same call of ``bot.limits``::
 
             bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),
                        PerBot(call_minutes=2000, per=Period.MONTH), MaxCallDuration(minutes=10),
                        call_alerts=[LimitAlert.percent(80), LimitAlert.percent(95)],
-                       call_message=LimitMessage("You can call me again {reprise}.", times=1))
+                       call_message=LimitMessage.per_language({
+                           Language.EN: "You can call me again {reprise}.",
+                           Language.FR: "Tu pourras me rappeler {reprise}."}))
 
         ``PerUser(calls=…)`` / ``PerUser(call_minutes=…)``: per person; ``PerBot(…)``: for the whole bot;
         ``MaxCallDuration``: the longest call (1 to 30 minutes). Past a limit the call is not taken: the voice says
@@ -6014,7 +6026,8 @@ class Bot:
         ``hit.channel is Channel.CALL``; the text is also written, ``times`` times per period, when the 24 hours of
         WhatsApp are open. ``call_alerts``: where ``@bot.on_limit_near`` is told before a limit (five at most).
         You lower the caps of Technas, never raise them (``technas.limits.MAX_CALLS``). In French:
-        ``alertes_d_appel=[AlerteDeLimite.pourcentage(80)]``, ``message_d_appel=MessageDeLimite("…")``.
+        ``alertes_d_appel=[AlerteDeLimite.pourcentage(80)]``, ``message_d_appel=MessageDeLimite("…")``,
+        ``MessageDeLimite.par_langue({Langue.FR: "…"}, defaut=None, fois=1)``.
         """
         abuse = abuse_message if abuse_message is not None else message_anti_abus
         alerts = tuple(call_alerts or ()) + tuple(alertes_d_appel or ())
@@ -6028,6 +6041,9 @@ class Bot:
             if not isinstance(abuse, LimitMessage) or abuse.times != 1:
                 raise BotError("bot.limits(abuse_message=LimitMessage(\"…\")): a LimitMessage sent once a day "
                                "(times=1), never a bare text.")
+            if abuse.is_per_language:
+                raise BotError("bot.limits(abuse_message=…) takes ONE text for everyone, LimitMessage(\"…\"): a text "
+                               "per language (LimitMessage.per_language) is for message=… and call_message=… only.")
             self._abuse_message = abuse
             if not limits and message is None and not for_calls:
                 return
@@ -6072,7 +6088,9 @@ class Bot:
 
     def limites(self, *limites: Union[PerUser, PerBot, MaxCallDuration], **options: Any) -> None:
         """``bot.limits`` in French: ``bot.limites(ParPersonne(appels=3), alertes_d_appel=[AlerteDeLimite.pourcentage(80)],
-        message_d_appel=MessageDeLimite("Tu pourras me rappeler {reprise}."))``."""
+        message_d_appel=MessageDeLimite.par_langue({Langue.FR: "Tu pourras me rappeler {reprise}.",
+        Langue.EN: "You can call me again {reprise}."}))``. ``MessageDeLimite("…")`` est dit tel quel à tout le
+        monde : seul ``{reprise}`` est traduit."""
         self.limits(*limites, **options)
 
     @property

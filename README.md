@@ -1705,14 +1705,15 @@ whole bot (`PerBot`), the longest call (`MaxCallDuration`, 1 to 30 minutes), ale
 the text said and written at a limit (`call_message`).
 
 ```python
-from technas.bot import (Bot, Channel, LimitAlert, LimitMessage, LimitNear, MaxCallDuration, PerBot, PerUser, Period,
-                         PersonLimitReached, Reply, Say)
+from technas.bot import (Bot, Channel, Language, LimitAlert, LimitMessage, LimitNear, MaxCallDuration, PerBot, PerUser,
+                         Period, PersonLimitReached, Reply, Say)
 
 bot = Bot("accueil")
 bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),
            PerBot(call_minutes=2000, per=Period.MONTH), MaxCallDuration(minutes=10),
            call_alerts=[LimitAlert.percent(80), LimitAlert.percent(95)],
-           call_message=LimitMessage("You can call me again {reprise}.", times=1))
+           call_message=LimitMessage.per_language({Language.EN: "You can call me again {reprise}.",
+                                                   Language.FR: "Tu pourras me rappeler {reprise}."}, times=1))
 
 @bot.on_call_speech
 def speech(turn, ctx):
@@ -1736,6 +1737,13 @@ call is not taken: the voice says the text and hangs up, `@bot.on_limit` receive
 WhatsApp are open. `@bot.on_limit_near` needs at least one alert. `bot.countries(MaxPricePerMinute(eur=0.08))` refuses
 the calls of a country whose minute costs more. Tests: `bot.test_call_limit()` (a `LimitTurn`) and
 `bot.test_limit_near(80)` (a `LimitNearTurn`).
+
+`LimitMessage("…")` is said AS WRITTEN to everyone: only `{reprise}` is translated, the rest of your text is not. For
+`message=` and `call_message=` (not `abuse_message=` nor the message of a refused country), write one text per language
+of the person: `LimitMessage.per_language({Language.FR: "…", Language.EN: "…"}, default=None, times=1)`, keys among
+`Language.FR`, `EN`, `DE`, `ES`, `PT`, `IT`. The language of a person is the one of their profile, else of the country
+of their number, else of the bot. A language you did not write gets `default`, or without it the sentence of Technas
+in that language. In French: `MessageDeLimite.par_langue({Langue.FR: "…"}, defaut=None, fois=1)`.
 
 The objects: `PerBot`, `ParBot`, `ParPersonne`, `Periode`, `LimitScope`, `Portee`, `MaxCallDuration`, `DureeMaxDAppel`,
 `LimitAlert`, `AlerteDeLimite`, `LimitNear`, `MaxPricePerMinute`, `PrixMaxParMinute`.

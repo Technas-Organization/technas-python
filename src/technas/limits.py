@@ -21,6 +21,7 @@ are told too, once a day per limit (Console › Messages and e-mail).
 from __future__ import annotations
 
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, List, Mapping, Optional, Union
 
 __all__ = ["Limit", "Period", "Periode", "LimitReached", "PerUser", "ParPersonne", "PerBot", "ParBot", "LimitScope",
@@ -556,6 +557,23 @@ class RechargeAuto(AutoTopUp):
         super().__init__(threshold=seuil, amount_eur=montant, monthly_cap_eur=plafond_par_mois, method=moyen)
 
 
+#: The languages a text per language is written in (``LimitMessage.per_language``): the ones Technas writes itself.
+LIMIT_MESSAGE_LANGUAGES = ("fr", "en", "de", "es", "pt", "it")
+
+
+def _limit_text(text: Any, what: str) -> str:
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_LIMIT_MESSAGE:
+        raise ValueError(f"{what} is a text of 1 to {MAX_LIMIT_MESSAGE} characters.")
+    return text.strip()
+
+
+def _limit_times(times: Any) -> int:
+    if isinstance(times, bool) or not isinstance(times, int) or not 1 <= times <= MAX_LIMIT_MESSAGE_TIMES:
+        raise ValueError(f"LimitMessage(times=…) is a whole number from 1 to {MAX_LIMIT_MESSAGE_TIMES} "
+                         f"(got {times!r}).")
+    return times
+
+
 class LimitMessage:
     """What a person gets when they go past a limit, without writing a function::
 
@@ -564,33 +582,105 @@ class LimitMessage:
     ``times``: how many times this text is sent to one person in a period (1 to 5); after that, silence. A
     ``@bot.on_limit`` you write comes first. This refusal does not count in the limit of the person, and the
     anti-abuse cap of Technas stays above. ``MessageDeLimite("À demain !", fois=1)`` is the same object in French.
+
+    ``LimitMessage("…")`` is sent AS WRITTEN to everyone: Technas does not translate it, only ``{reprise}`` is
+    written in the language of the person. One text per language of the person::
+
+        LimitMessage.per_language({Language.FR: "Tu pourras me rappeler {reprise}.",
+                                   Language.EN: "You can call me again {reprise}."}, default=None, times=1)
     """
 
-    __slots__ = ("text", "times")
+    __slots__ = ("text", "times", "texts")
 
     def __init__(self, text: str, times: int = 1) -> None:
-        if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_LIMIT_MESSAGE:
-            raise ValueError(f"LimitMessage(text) is a text of 1 to {MAX_LIMIT_MESSAGE} characters.")
-        if isinstance(times, bool) or not isinstance(times, int) or not 1 <= times <= MAX_LIMIT_MESSAGE_TIMES:
-            raise ValueError(f"LimitMessage(times=…) is a whole number from 1 to {MAX_LIMIT_MESSAGE_TIMES} "
-                             f"(got {times!r}).")
-        self.text = text.strip()
-        self.times = times
+        self.text: Optional[str] = _limit_text(text, "LimitMessage(text)")
+        self.times = _limit_times(times)
+        self.texts: Optional[Mapping[Any, str]] = None
+
+    @classmethod
+    def per_language(cls, texts: Mapping[Any, str], *, default: Optional[str] = None,
+                     times: int = 1) -> "LimitMessage":
+        """One text per language of the PERSON, for ``bot.limits(message=…)`` and ``call_message=…``::
+
+            LimitMessage.per_language({Language.FR: "À demain, {reprise}.", Language.EN: "See you {reprise}."})
+
+        The keys are ``Language.FR``, ``EN``, ``DE``, ``ES``, ``PT`` or ``IT``. The language of a person is the one
+        of their profile, else the one of the country of their number, else the one of the bot. ``default``: the
+        text of every language you did not write; without it, they get the sentence of Technas, in their language.
+        ``MessageDeLimite.par_langue({Langue.FR: "…"}, defaut=None, fois=1)`` in French."""
+        if not isinstance(texts, Mapping) or not texts:
+            raise ValueError("LimitMessage.per_language({Language.FR: \"…\", Language.EN: \"…\"}): at least one text, "
+                             "in a dictionary.")
+        from .bot import Language
+
+        written = {}
+        for language, text in texts.items():
+            code = language.value if isinstance(language, Language) else None
+            if code not in LIMIT_MESSAGE_LANGUAGES:
+                raise ValueError(f"LimitMessage.per_language: {language!r} is not a language of a text. The keys are "
+                                 "Language.FR, Language.EN, Language.DE, Language.ES, Language.PT or Language.IT "
+                                 "(from technas.bot import Language), never a bare text; default=\"…\" is the text "
+                                 "of every other language.")
+            written[language] = _limit_text(text, f"LimitMessage.per_language: the text of Language.{language.name}")
+        message = cls.__new__(cls)
+        message.text = None if default is None else _limit_text(default, "LimitMessage.per_language(default=…)")
+        message.times = _limit_times(times)
+        message.texts = MappingProxyType(written)
+        return message
+
+    @property
+    def is_per_language(self) -> bool:
+        """Whether it was written with ``LimitMessage.per_language``."""
+        return self.texts is not None
+
+    def text_for(self, language: Any) -> Optional[str]:
+        """The text a person of this language gets: ``message.text_for(Language.DE)``. ``None``: you wrote nothing
+        for it, Technas sends its own sentence, in that language. ``{reprise}`` is filled by Technas."""
+        if not isinstance(language, Enum) or not isinstance(language.value, str):
+            raise ValueError(f"LimitMessage.text_for takes Language.FR (got {language!r}), never a bare text.")
+        code = language.value[:2].lower()
+        for written, text in (self.texts or {}).items():
+            if written.value == code:
+                return text
+        return self.text
 
     def __repr__(self) -> str:
-        return f"LimitMessage({self.text!r}, times={self.times})"
+        if self.texts is None:
+            return f"LimitMessage({self.text!r}, times={self.times})"
+        texts = ", ".join(f"Language.{language.name}: {text!r}" for language, text in self.texts.items())
+        return f"LimitMessage.per_language({{{texts}}}, default={self.text!r}, times={self.times})"
 
     def to_wire(self) -> dict:
-        return {"texte": self.text, "fois": self.times}
+        if self.texts is None:
+            return {"texte": self.text, "fois": self.times}
+        wire: dict = {"textes": {language.value: text for language, text in sorted(self.texts.items(),
+                                                                                key=lambda one: one[0].value)},
+                      "fois": self.times}
+        if self.text is not None:
+            wire["texte"] = self.text
+        return wire
+
+
+def _one_text(message: "LimitMessage", where: str) -> None:
+    """Refuses a text per language where Technas takes one text for everyone."""
+    if message.is_per_language:
+        raise ValueError(f"{where} takes ONE text for everyone, LimitMessage(\"…\"): a text per language "
+                         "(LimitMessage.per_language) is for bot.limits(message=…) and call_message=… only.")
 
 
 class MessageDeLimite(LimitMessage):
-    """``LimitMessage`` in French: ``MessageDeLimite("À demain !", fois=1)``."""
+    """``LimitMessage`` in French: ``MessageDeLimite("À demain !", fois=1)``, ou un texte par langue de la personne,
+    ``MessageDeLimite.par_langue({Langue.FR: "À demain.", Langue.EN: "See you tomorrow."}, defaut=None, fois=1)``."""
 
     __slots__ = ()
 
     def __init__(self, texte: str, fois: int = 1) -> None:
         super().__init__(texte, times=fois)
+
+    @classmethod
+    def par_langue(cls, textes: Mapping[Any, str], *, defaut: Optional[str] = None, fois: int = 1) -> "LimitMessage":
+        """``LimitMessage.per_language`` in French."""
+        return cls.per_language(textes, default=defaut, times=fois)
 
 
 class EnvelopeAlert:
@@ -1166,6 +1256,8 @@ def countries_to_wire(rules: tuple, message: Optional["LimitMessage"]) -> dict:
     if message is not None:
         if not isinstance(message, (LimitMessage, CountryMessage)):
             raise ValueError("refusal_message=CountryMessage(\"…{country}…\", times=1), never a bare text.")
+        if isinstance(message, LimitMessage):
+            _one_text(message, "The message of a refused country")
         wire["mot"] = message.to_wire()
     return wire
 

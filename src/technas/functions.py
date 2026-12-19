@@ -736,6 +736,22 @@ def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
     return []
 
 
+def _word_per_language(word: Any) -> bool:
+    """A text at a limit that may be written per language: ``texte``, ``textes`` or both, as Technas reads it."""
+    def good(text: Any) -> bool:
+        return isinstance(text, str) and 1 <= len(text.strip()) <= _limits.MAX_LIMIT_MESSAGE
+
+    if not isinstance(word, Mapping) or set(word) - {"texte", "textes", "fois"}:
+        return False
+    text, texts, times = word.get("texte"), word.get("textes"), word.get("fois", 1)
+    if isinstance(times, bool) or not isinstance(times, int) or not 1 <= times <= _limits.MAX_LIMIT_MESSAGE_TIMES:
+        return False
+    if texts is not None and (not isinstance(texts, Mapping) or not texts or any(
+            language not in _limits.LIMIT_MESSAGE_LANGUAGES or not good(one) for language, one in texts.items())):
+        return False
+    return good(text) if text is not None else texts is not None
+
+
 def _call_limits_defects(manifest: Mapping[str, Any]) -> List[str]:
     """``limites_d_appel``: the limits of calls of ``bot.limits(PerUser(calls=…), PerBot(…), MaxCallDuration(…))``,
     read as Technas reads them (the same caps)."""
@@ -749,7 +765,7 @@ def _call_limits_defects(manifest: Mapping[str, Any]) -> List[str]:
         return without_alert
     shape = ("`limites_d_appel` is {\"limites\": [{\"appels\" | \"minutes\": n, \"periode\": \"jour\" | \"mois\", "
              "\"portee\"?: \"personne\" | \"bot\"}], \"duree_max_min\"?: 1 to 30, \"alertes\"?: [1 to 99], "
-             "\"mot\"?: {\"texte\", \"fois\"}}: bot.limits(PerUser(calls=3, per=Period.DAY), MaxCallDuration(minutes=10))")
+             "\"mot\"?: {\"texte\"?, \"textes\"?, \"fois\"}}: bot.limits(PerUser(calls=3, per=Period.DAY), MaxCallDuration(minutes=10))")
     if not isinstance(block, Mapping) or not block or set(block) - {"limites", "duree_max_min", "alertes", "mot"}:
         return [shape]
     defects: List[str] = []
@@ -784,13 +800,10 @@ def _call_limits_defects(manifest: Mapping[str, Any]) -> List[str]:
                        "from 1 to 99 (per cent)")
         alerts = []
     word = block.get("mot")
-    if word is not None and (not isinstance(word, Mapping) or set(word) - {"texte", "fois"}
-                             or not isinstance(word.get("texte"), str)
-                             or not 1 <= len(word["texte"].strip()) <= _limits.MAX_LIMIT_MESSAGE
-                             or isinstance(word.get("fois", 1), bool) or not isinstance(word.get("fois", 1), int)
-                             or not 1 <= word.get("fois", 1) <= _limits.MAX_LIMIT_MESSAGE_TIMES):
+    if word is not None and not _word_per_language(word):
         defects.append(f"`limites_d_appel.mot` is {{\"texte\": 1 to {_limits.MAX_LIMIT_MESSAGE} characters, \"fois\": 1 to "
-                       f"{_limits.MAX_LIMIT_MESSAGE_TIMES}}}")
+                       f"{_limits.MAX_LIMIT_MESSAGE_TIMES}}}, or \"textes\": one text per language among "
+                       f"{', '.join(_limits.LIMIT_MESSAGE_LANGUAGES)} (LimitMessage.per_language)")
     if not alerts and not defects:
         defects += without_alert
     return defects

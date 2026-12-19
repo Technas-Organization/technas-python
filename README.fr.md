@@ -1731,14 +1731,15 @@ personne (`PerUser`, `ParPersonne`) ou pour tout le bot (`PerBot`, `ParBot`), la
 1 à 30 minutes), des alertes avant une limite (`LimitAlert`) et le texte dit et écrit à la limite (`call_message`).
 
 ```python
-from technas.bot import (AlerteDeLimite, Bot, Channel, DureeMaxDAppel, LimitNear, MessageDeLimite, ParBot, ParPersonne,
-                         Periode, PersonLimitReached, Reply, Say)
+from technas.bot import (AlerteDeLimite, Bot, Channel, DureeMaxDAppel, Langue, LimitNear, MessageDeLimite, ParBot,
+                         ParPersonne, Periode, PersonLimitReached, Reply, Say)
 
 bot = Bot("accueil")
 bot.limites(ParPersonne(appels=3, par=Periode.DAY), ParPersonne(minutes_d_appel=60, par=Periode.MONTH),
             ParBot(minutes_d_appel=2000, par=Periode.MONTH), DureeMaxDAppel(minutes=10),
             alertes_d_appel=[AlerteDeLimite.pourcentage(80), AlerteDeLimite.pourcentage(95)],
-            message_d_appel=MessageDeLimite("Tu pourras me rappeler {reprise}.", fois=1))
+            message_d_appel=MessageDeLimite.par_langue({Langue.FR: "Tu pourras me rappeler {reprise}.",
+                                                        Langue.EN: "You can call me again {reprise}."}, fois=1))
 
 @bot.on_call_speech
 def parole(tour, ctx):
@@ -1762,6 +1763,13 @@ mois. Au-delà, l'appel n'est pas mené : la voix dit le texte et raccroche, `@b
 `Reply` rendu est écrit tant que les 24 heures de WhatsApp sont ouvertes. `@bot.on_limit_near` exige au moins une alerte.
 `bot.pays(PrixMaxParMinute(euros=0.08))` refuse les appels d'un pays dont la minute coûte plus. Essais :
 `bot.test_call_limit()` (un `LimitTurn`) et `bot.test_limit_near(80)` (un `LimitNearTurn`).
+
+`MessageDeLimite("…")` est dit TEL QUEL à tout le monde : seul `{reprise}` est traduit, pas le reste de votre texte.
+Pour `message=` et `message_d_appel=` (pas `message_anti_abus=` ni le message d'un pays refusé), écrivez un texte par
+langue de la personne : `MessageDeLimite.par_langue({Langue.FR: "…", Langue.EN: "…"}, defaut=None, fois=1)`, clés parmi
+`Langue.FR`, `EN`, `DE`, `ES`, `PT`, `IT`. La langue d'une personne est celle de son profil, sinon celle du pays de son
+numéro, sinon celle du bot. Une langue que vous n'avez pas écrite reçoit `defaut`, ou sans lui la phrase de Technas
+dans cette langue. En anglais : `LimitMessage.per_language({Language.FR: "…"}, default=None, times=1)`.
 
 Les objets : `PerBot`, `ParBot`, `ParPersonne`, `Periode`, `LimitScope`, `Portee`, `MaxCallDuration`, `DureeMaxDAppel`,
 `LimitAlert`, `AlerteDeLimite`, `LimitNear`, `MaxPricePerMinute`, `PrixMaxParMinute`.
