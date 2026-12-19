@@ -533,6 +533,39 @@ class KeysEnd(_Constant):
     MAX = "max"
 
 
+class Keypad:
+    """How the keypad entry of a call ends, for the whole bot::
+
+        bot.keypad(Keypad(max_keys=1))
+
+    ``max_keys``: the entry reaches ``@bot.on_call_keys`` as soon as this many keys are typed, without waiting
+    3 seconds (``KEYS_TIMEOUT``) or ``#``. ``Keypad(max_keys=1)`` for a menu or a quiz answered with ONE key: the
+    answer counts at once. From 1 to ``MAX_KEYS``; without this call, 32. ``Clavier(touches_max=1)`` in French.
+    """
+
+    __slots__ = ("max_keys",)
+
+    def __init__(self, max_keys: int = MAX_KEYS) -> None:
+        if isinstance(max_keys, bool) or not isinstance(max_keys, int) or not 1 <= max_keys <= MAX_KEYS:
+            raise ValueError(f"Keypad(max_keys=…) is a whole number of keys from 1 to {MAX_KEYS} (got {max_keys!r}).")
+        self.max_keys = max_keys
+
+    def __repr__(self) -> str:
+        return f"Keypad(max_keys={self.max_keys})"
+
+    def to_wire(self) -> dict:
+        return {"saisie_max": self.max_keys}
+
+
+class Clavier(Keypad):
+    """``Keypad`` in French: ``bot.clavier(Clavier(touches_max=1))``."""
+
+    __slots__ = ()
+
+    def __init__(self, touches_max: int = MAX_KEYS) -> None:
+        super().__init__(max_keys=touches_max)
+
+
 class MediaKind(_Constant):
     """What a file is: ``message.media.kind == MediaKind.IMAGE``."""
 
@@ -5268,6 +5301,7 @@ class Bot:
         self._abuse_message: Optional[LimitMessage] = None
         self._countries: Optional[dict] = None
         self._bursts: Optional[BurstGrouping] = None
+        self._keypad: Optional[Keypad] = None
         self._on_envelope: Optional[Tuple[_Handler, bool, Tuple[Threshold, ...]]] = None
         self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
@@ -5648,6 +5682,23 @@ class Bot:
             raise BotError("bot.group_bursts(…) is called once.")
         self._bursts = grouping
 
+    def keypad(self, keypad: Keypad) -> None:
+        """How a keypad entry ends during a call, for this bot::
+
+            bot.keypad(Keypad(max_keys=1))       # a menu, a quiz: one key is the answer, at once
+
+        Without this call, an entry ends on ``#``, after 3 seconds without a key or at 32 keys.
+        ``bot.clavier(Clavier(touches_max=1))`` in French."""
+        if not isinstance(keypad, Keypad):
+            raise BotError("bot.keypad(Keypad(max_keys=1)): a Keypad, never a bare number.")
+        if self._keypad is not None:
+            raise BotError("bot.keypad(…) is called once.")
+        self._keypad = keypad
+
+    def clavier(self, clavier: Keypad) -> None:
+        """``bot.keypad`` in French: ``bot.clavier(Clavier(touches_max=1))``."""
+        self.keypad(clavier)
+
     def regrouper(self, regroupement: BurstGrouping) -> None:
         """``bot.group_bursts`` in French: ``bot.regrouper(Regroupement(attente_s=3))``."""
         self.group_bursts(regroupement)
@@ -5948,6 +5999,8 @@ class Bot:
             manifest["pays"] = self._countries
         if self._bursts is not None:
             manifest["regroupement"] = self._bursts.to_wire()
+        if self._keypad is not None:
+            manifest["clavier"] = self._keypad.to_wire()
         if self._on_envelope is not None:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._schedules:

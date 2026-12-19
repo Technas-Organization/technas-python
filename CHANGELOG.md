@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.35.0
+
+- `bot.keypad(Keypad(max_keys=1))` (`bot.clavier(Clavier(touches_max=1))`): during a call, a keypad entry reaches
+  `@bot.on_call_keys` as soon as that many keys are typed, without 3 seconds of silence or `#`. A menu or a quiz
+  answered with one key: the answer counts at once. From 1 to 32; without the call, nothing changes.
+
 ## 0.34.0
 
 - Bursts grouped by Technas: three bubbles or five forwarded photos reach `@bot.on_message` once, after 2.5 s of calm.
