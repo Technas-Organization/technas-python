@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.36.1
+
+- `technas check` and `technas deploy` accept the `clavier` key that `bot.keypad(Keypad(max_keys=1))` writes in the
+  manifest (0.35.0 wrote it, then refused it: a bot with a keypad could not be deployed).
+
 ## 0.36.0
 
 - `Country.from_phone("+22890000000")` is `Country.TG` (`Pays.depuis_le_numero`), read with the table of the prices;
