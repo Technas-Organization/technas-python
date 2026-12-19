@@ -21,7 +21,7 @@ are told too, once a day per limit (Console › Messages and e-mail).
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Mapping, Optional, Union
+from typing import Any, List, Mapping, Optional, Union
 
 __all__ = ["Limit", "Period", "LimitReached", "PerUser", "Threshold", "Seuil", "TopUpMethod", "AutoTopUp", "RechargeAuto",
            "LimitMessage", "MessageDeLimite", "EnvelopeAlert"]
@@ -371,3 +371,112 @@ class EnvelopeAlert:
         return EnvelopeAlert(threshold=seuil, remaining=int(event.get("remaining") or 0), total=int(event.get("total") or 0),
                              credits=float(credits) if isinstance(credits, (int, float)) and not isinstance(credits, bool)
                              else None)
+
+
+# ── The countries a bot serves (19/12/2026) ──────────────────────────────────
+
+_COUNTRY_CODES = (
+    "AE AF AL AM AO AR AT AU AZ BD BE BF BG BH BI BJ BO BR BW BY CA CG CH CI CL CM CN CO CR CZ DE DK DO DZ EC EG ER ES "
+    "ET FI FR GA GB GE GH GM GR GT GW HK HN HR HT HU ID IE IL IN IQ IT JM JO JP KE KH KW KZ LA LB LK LR LS LT LV LY MA "
+    "MD MG MK ML MN MR MW MX MY MZ NA NE NG NI NL NO NP NZ OM PA PE PG PH PK PL PR PT PY QA RO RS RU RW SA SD SE SG SI "
+    "SK SL SN SO SS SV SZ TD TG TH TJ TM TN TR TW TZ UA UG US UY UZ VE VN YE ZA ZM ZW").split()
+
+#: A country, by its ISO code: ``Country.TG``, ``Country.FR``. The same table as the prices
+#: (``t.functions.message_prices()``): the country of a person is read on their calling code.
+Country = Enum("Country", {code: code for code in _COUNTRY_CODES}, type=str)
+Country.__doc__ = ("A country, by its ISO code (Country.TG). The same table as the prices: the country of a person is "
+                   "read on their calling code. Pays in French.")
+#: ``Country`` in French: ``Pays.TG``.
+Pays = Country
+
+
+def _countries(given: tuple, what: str) -> List[str]:
+    if not given:
+        raise ValueError(f"{what}(Country.TG, …): at least one country.")
+    codes = []
+    for c in given:
+        if not isinstance(c, Country):
+            raise ValueError(f"{what} takes Country.XX (got {c!r}), never a bare text.")
+        codes.append(c.value)
+    return sorted(set(codes))
+
+
+class Allowed:
+    """Only these countries reach the bot: ``bot.countries(Allowed(Country.TG, Country.BJ))``. ``Autorises`` in
+    French."""
+
+    __slots__ = ("countries",)
+
+    def __init__(self, *countries: Country) -> None:
+        self.countries = _countries(countries, "Allowed")
+
+    def __repr__(self) -> str:
+        return "Allowed(" + ", ".join(f"Country.{c}" for c in self.countries) + ")"
+
+
+class Blocked:
+    """Every country but these: ``bot.countries(Blocked(Country.FR))``. ``Interdits`` in French."""
+
+    __slots__ = ("countries",)
+
+    def __init__(self, *countries: Country) -> None:
+        self.countries = _countries(countries, "Blocked")
+
+    def __repr__(self) -> str:
+        return "Blocked(" + ", ".join(f"Country.{c}" for c in self.countries) + ")"
+
+
+class MaxPricePerMessage:
+    """Refuses every country whose message costs more (a service message, Meta's price × 2):
+    ``bot.countries(MaxPricePerMessage(eur=0.01))``. ``PrixMaxParMessage(euros=0.01)`` in French."""
+
+    __slots__ = ("eur",)
+
+    def __init__(self, *, eur: float) -> None:
+        if isinstance(eur, bool) or not isinstance(eur, (int, float)) or not 0 < eur <= 1:
+            raise ValueError(f"MaxPricePerMessage(eur=…) is a price in euros, above 0 and at most 1 (got {eur!r}).")
+        self.eur = float(eur)
+
+    def __repr__(self) -> str:
+        return f"MaxPricePerMessage(eur={self.eur})"
+
+
+class Autorises(Allowed):
+    """``Allowed`` in French: ``Autorises(Pays.TG, Pays.BJ)``."""
+    __slots__ = ()
+
+
+class Interdits(Blocked):
+    """``Blocked`` in French: ``Interdits(Pays.FR)``."""
+    __slots__ = ()
+
+
+class PrixMaxParMessage(MaxPricePerMessage):
+    """``MaxPricePerMessage`` in French: ``PrixMaxParMessage(euros=0.01)``."""
+    __slots__ = ()
+
+    def __init__(self, *, euros: float) -> None:
+        super().__init__(eur=euros)
+
+
+def countries_to_wire(rules: tuple, message: Optional["LimitMessage"]) -> dict:
+    """The ``pays`` field of the manifest (and the body the hub keeps when it is set without deploying)."""
+    wire: dict = {}
+    for rule in rules:
+        if isinstance(rule, (Allowed, Blocked)):
+            if "autorises" in wire or "interdits" in wire:
+                raise ValueError("One Allowed(…) OR one Blocked(…), not both and not twice.")
+            wire["autorises" if isinstance(rule, Allowed) else "interdits"] = list(rule.countries)
+        elif isinstance(rule, MaxPricePerMessage):
+            if "prix_max_ueur" in wire:
+                raise ValueError("One MaxPricePerMessage(eur=…) at most.")
+            wire["prix_max_ueur"] = int(round(rule.eur * 1_000_000))
+        else:
+            raise ValueError(f"countries take Allowed(…), Blocked(…) or MaxPricePerMessage(eur=…) (got {rule!r}).")
+    if not wire:
+        raise ValueError("countries(Allowed(Country.TG)): at least one rule.")
+    if message is not None:
+        if not isinstance(message, LimitMessage):
+            raise ValueError("message=LimitMessage(\"…\", times=1), never a bare text.")
+        wire["mot"] = message.to_wire()
+    return wire
