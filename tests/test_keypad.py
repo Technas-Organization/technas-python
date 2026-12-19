@@ -83,3 +83,17 @@ def test_check_and_deploy_accept_the_keypad(tmp_path):
     (root / "bot.py").write_text(KEYPAD_BOT, encoding="utf-8")
     manifest = check(root).manifest
     assert manifest["clavier"] == {"saisie_max": 1} and manifest == read_manifest(root)
+
+
+def test_every_key_the_manifest_writes_is_known_to_check():
+    """0.37.2: ``manifest()`` wrote ``parrainage``, ``mot_anti_abus``, ``pays`` and ``regroupement``, and ``check``
+    refused them (``clavier`` had done the same in 0.35.0). Every key the manifest can write must be a known key."""
+    import inspect
+    import re
+    from technas.bot import Bot
+    from technas.functions import _KNOWN_KEYS
+    source = inspect.getsource(Bot.manifest)
+    written = set(re.findall(r'manifest\["([a-z_]+)"\]', source))
+    debut = re.search(r"manifest: Dict\[str, Any\] = \{(.*?)\}\n", source, re.S)
+    written |= set(re.findall(r'"([a-z_]+)":', debut.group(1))) if debut else set()
+    assert written and written <= set(_KNOWN_KEYS), sorted(written - set(_KNOWN_KEYS))
