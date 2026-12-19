@@ -64,7 +64,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.31.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.32.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -83,7 +83,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (la conversation que joue chaque numéro WhatsApp) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `set_daily_cap`, `buy_pack` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method` : une petite API JSON hébergée par Technas ([plus bas](#une-api-json-hébergée-pour-vous-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
@@ -1435,7 +1435,7 @@ for log in t.functions.logs(fn.name, limit=20):          # Log : at, version, ev
 t.functions.rollback(fn.name)                            # ou rollback(fn.name, 2)
 t.functions.list(); t.functions.get(fn.name); t.functions.remove(fn.name)
 t.functions.handoffs()                                   # qui est avec votre équipe ; hand_back(numéro), hand_back_all()
-t.functions.envelope()                                   # messages restants du jour et du mois (Envelope) ; set_daily_cap(n) ; buy_pack(Zone.AFRICA, réf)
+t.functions.envelope()                                   # messages restants (Envelope) ; set_daily_cap(n) ; set_alerts(Seuil.pourcentage(20)) ; set_auto_top_up(RechargeAuto(…)) ; message_price(country="TG")
 ```
 
 Les erreurs sont des `FunctionsError` (`from technas.functions import FunctionsError`) : `invalid_function` (lisez `defects` ; levée
@@ -1723,6 +1723,12 @@ def a_la_limite(hit, ctx):
 Chaque limite est aussi un réglage (`messages_per_day`, `messages_per_month`) : `technas settings set` la change
 sans redéployer. Sans `bot.limits`, Technas pose quand même 100 messages par jour et 1 500 par mois à chaque
 personne ; une limite du jour est bornée à 500 : vous l'ajustez, vous ne la supprimez pas. Un refus s'écrit `limit.reached` dans `technas logs`.
+
+### Enveloppe : prix par pays, alertes, recharge automatique
+
+20 messages par mois sont inclus ; au-delà, chaque message coûte le prix de Meta du pays de la personne × 2, débité en crédits. `t.functions.message_price(country="TG")` et `message_prices()` lisent les prix. Les seuils sont des objets : `Seuil.pourcentage(20)` ou `Seuil.messages(100)` (`Threshold.percent(20)` en anglais). `@bot.on_envelope(Seuil.pourcentage(20))` passe une fois par seuil franchi chaque mois et reçoit une `EnvelopeAlert`. `t.functions.set_auto_top_up(RechargeAuto(seuil=Seuil.pourcentage(30), montant=20, plafond_par_mois=60))` (`AutoTopUp(…)`, `TopUpMethod.CARD`) : le plafond du mois est obligatoire, la carte reste chez Stripe, le mobile money n'est jamais débité seul. Le texte envoyé à une limite sans fonction : `bot.limits(PerUser(messages=50, per=Period.DAY), message=MessageDeLimite("À demain.", fois=1))` (`LimitMessage("…", times=1)`).
+
+Les objets : `Seuil`, `Threshold`, `RechargeAuto`, `AutoTopUp`, `TopUpMethod`, `MessageDeLimite`, `LimitMessage`, `EnvelopeAlert`.
 
 ## Tests
 

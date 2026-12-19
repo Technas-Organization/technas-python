@@ -744,6 +744,13 @@ WIRE = {
                   "hours of WhatsApp are open with this account; the others are counted in technas logs, never sent. "
                   "run is the same for the tries of one run (retry 0, then 1 and 2 after a failure); a run more than "
                   "1 hour late is skipped, not caught up."},
+        {"event": {"type": "envelope.threshold", "threshold": {"percent": 20}, "remaining": 4, "total": 20,
+                   "credits": 1200, "period": "2026-12", "language": "fr", "now": 1797321602},
+         "answer": {"actions": []},
+         "rules": "Only for a function whose manifest lists enveloppe (seuils: 1 to 5 thresholds, {pourcentage} or "
+                  "{messages}) and envelope.threshold (with whatsapp.message). Comes once per threshold crossed per "
+                  "month, when the messages left in the envelope of the account (included ones, then what the credits "
+                  "pay at the price of the country) reach it; a top-up opens them again. The answer sends nothing."},
     ],
     "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }

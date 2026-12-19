@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 0.32.0
+
+- L'enveloppe passe au prix PAR PAYS : 20 messages par mois inclus, plafond du jour 20 (réglable) ; au-delà, chaque
+  message débite les crédits du compte au tarif Meta du pays du destinataire × 2, selon sa catégorie.
+  `t.functions.message_price(country="TG")` (ou `number=`, `category=MessageCategory.…`) rend un `MessagePrice` ;
+  `message_prices()` la grille entière (`RateCard`). Les zones et les paquets sont retirés (`buy_pack` lève `gone`).
+- Seuils d'alerte typés : `@bot.on_envelope(Threshold.percent(20), Threshold.messages(100))` reçoit un
+  `EnvelopeAlert`, une fois par seuil et par mois (et de nouveau après une recharge) ; `t.functions.set_alerts(…)`
+  pour ceux de la Console. En français : `Seuil.pourcentage(20)`.
+- Recharge automatique : `t.functions.set_auto_top_up(AutoTopUp(threshold=…, amount_eur=…, monthly_cap_eur=…))`
+  (`RechargeAuto(seuil=…, montant=…, plafond_par_mois=…)`), plafond du mois obligatoire, carte gardée par Stripe ou
+  demande à valider en mobile money.
+- Texte de limite sans fonction : `bot.limits(PerUser(…), message=LimitMessage("…", times=1))`
+  (`MessageDeLimite("…", fois=1)`) ; `@bot.on_limit` passe en premier.
+- Numéro propre : `envelope().own_number` (5 € par mois + 0,50 € les 1 000 messages).
+
 ## 0.31.0
 
 - L'enveloppe passe à 500 messages par mois inclus (plafond du jour : 50, un dixième, réglable).

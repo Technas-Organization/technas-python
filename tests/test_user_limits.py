@@ -205,50 +205,122 @@ def test_check_accepts_the_limits_and_says_how_to_write_them_wrong(tmp_path):
                for d in _manifest_defects({**good, "evenements": ["limit.reached"]}))
 
 
-def test_the_envelope_is_read_and_its_daily_cap_set():
+ENV = {"day": {"used": 9, "cap": 20, "remaining": 11, "set_by_you": False, "default_cap": 20},
+       "month": {"used": 9, "included": 20, "included_remaining": 11, "paid": 0, "spent_eur": 0.0, "remaining": 161},
+       "credits": {"balance": 1.0, "full": 1.0, "reference_price_eur": 0.006602},
+       "alerts": [{"percent": 20}], "auto_top_up": None,
+       "recent_alerts": [{"at": 1, "source": "top_up", "threshold": {"percent": 30}, "remaining": 5, "total": 20,
+                          "top_up": "to_confirm"}],
+       "own_number": {"monthly_eur": 5.0, "per_1000_messages_eur": 0.5}}
+
+
+def _functions(seen, answer=None):
     import httpx
-    from technas.functions import Envelope, Functions
+    from technas.functions import Functions
+
+    def default(request):
+        seen.append(request)
+        return httpx.Response(200, json=ENV)
+    return Functions("tps_test_pk_x.whsec_y", http_client=httpx.Client(transport=httpx.MockTransport(answer or default)))
+
+
+def test_the_envelope_is_read_and_its_daily_cap_set():
+    import json as _json
+    from technas import Threshold
+    from technas.functions import Envelope
     seen = []
-
-    def answer(request):
-        seen.append((request.method, request.url.path, request.content))
-        day = {"used": 9, "cap": 100 if request.method == "PUT" else 500, "remaining": 91, "set_by_you": request.method == "PUT",
-               "default_cap": 500}
-        return httpx.Response(200, json={"day": day, "month": {"used": 9, "cap": 5000, "remaining": 4991, "included": 5000,
-                                                               "from_packs": 0}, "packs": {"balance": 0, "size": 10000}})
-
-    functions = Functions("tps_test_pk_x.whsec_y", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    functions = _functions(seen)
     left = functions.envelope()
-    assert isinstance(left, Envelope) and (left.day.cap, left.month.remaining, left.included) == (500, 4991, 5000)
-    assert left.packs.size == 10000 and left.daily_set_by_you is False
-    assert functions.set_daily_cap(100).day.cap == 100 and seen[-1][:2] == ("PUT", "/v1/envelope")
-    assert seen[-1][2] == b'{"daily_cap":100}' or b'"daily_cap": 100' in seen[-1][2] or b'"daily_cap":100' in seen[-1][2]
+    assert isinstance(left, Envelope) and (left.day.cap, left.included, left.remaining) == (20, 20, 161)
+    assert left.alerts == (Threshold.percent(20),) and left.recent_alerts[0].top_up == "to_confirm"
+    assert left.own_number.monthly_eur == 5.0 and left.own_number.per_1000_messages_eur == 0.5
+    functions.set_daily_cap(100)
+    assert _json.loads(seen[-1].content) == {"daily_cap": 100}
     with pytest.raises(ValueError):
         functions.set_daily_cap(0)
 
 
-def test_a_pack_is_bought_for_one_zone():
+def test_alerts_and_the_automatic_top_up_are_typed_objects():
+    import json as _json
+    from technas import AutoTopUp, RechargeAuto, Seuil, Threshold, TopUpMethod
+    seen = []
+    functions = _functions(seen)
+    functions.set_alerts(Seuil.pourcentage(20), Threshold.messages(100))
+    assert _json.loads(seen[-1].content) == {"alerts": [{"percent": 20}, {"messages": 100}]}
+    functions.set_auto_top_up(RechargeAuto(seuil=Seuil.pourcentage(30), montant=20, plafond_par_mois=60))
+    assert _json.loads(seen[-1].content) == {"auto_top_up": {"threshold": {"percent": 30}, "amount_eur": 20.0,
+                                                             "monthly_cap_eur": 60.0, "method": "card"}}
+    functions.set_auto_top_up(None)
+    assert _json.loads(seen[-1].content) == {"auto_top_up": None}
+    for bad in (lambda: functions.set_alerts(20), lambda: functions.set_alerts({"percent": 20}),
+                lambda: Threshold.percent(0), lambda: Threshold.percent(True),
+                lambda: AutoTopUp(threshold=Threshold.percent(30), amount_eur=20, monthly_cap_eur=10),
+                lambda: AutoTopUp(threshold=30, amount_eur=20, monthly_cap_eur=60)):
+        with pytest.raises(ValueError):
+            bad()
+    with pytest.raises(TypeError):
+        AutoTopUp(threshold=Threshold.percent(30), amount_eur=20)            # the monthly cap is required
+    assert AutoTopUp(threshold=Threshold.percent(5), amount_eur=5, monthly_cap_eur=5,
+                     method=TopUpMethod.MOBILE_MONEY).to_api()["method"] == "mobile_money"
+
+
+def test_the_price_of_a_message_by_country_and_packs_are_gone():
     import httpx
-    from technas.functions import Functions, Zone
+    from technas.functions import FunctionsError, MessageCategory, Zone
     seen = []
 
     def answer(request):
         seen.append(request)
-        packs = {"balance": 10000, "size": 10000, "by_zone": {"africa": 10000, "mars": 5},
-                 "price_eur": {"africa": 66.03, "europe": 496.03, "own_number": 0.034}}
-        env = {"day": {"used": 0, "cap": 50, "remaining": 50}, "month": {"used": 0, "cap": 10500, "remaining": 10500,
-                                                                          "included": 500}, "packs": packs}
-        if request.method == "POST":
-            return httpx.Response(200, json={"bought": True, "zone": "africa", "credits": 66030, "envelope": env})
-        return httpx.Response(200, json=env)
+        if request.url.params.get("country"):
+            return httpx.Response(200, json={"country": "TG", "name": "Togo", "calling_code": "228",
+                                             "market": "Rest of Africa", "category": "marketing",
+                                             "price_eur": {"service": 0.006602, "marketing": 0.037202},
+                                             "price_eur_per_message": 0.037202})
+        return httpx.Response(200, json={"rate_card": "2026-10-01", "next_rate_card": "2027-01-01", "multiplier": 2,
+                                         "countries": [{"country": "DE", "name": "Germany", "market": "Germany",
+                                                        "price_eur": {"service": 0.091202}}],
+                                         "own_number": {"monthly_eur": 5.0, "per_1000_messages_eur": 0.5}})
 
-    functions = Functions("tps_test_pk_x.whsec_y", http_client=httpx.Client(transport=httpx.MockTransport(answer)))
-    left = functions.envelope()
-    assert left.packs.price_eur[Zone.EUROPE] == 496.03 and left.packs.by_zone == {Zone.AFRICA: 10000}
-    after = functions.buy_pack(Zone.AFRICA, "order-1")
-    assert after.packs.by_zone[Zone.AFRICA] == 10000 and seen[-1].url.path == "/v1/envelope/packs"
-    import json as _json
-    assert _json.loads(seen[-1].content) == {"zone": "africa", "reference": "order-1"}
-    for bad in (("africa", "r"), (Zone.AFRICA, "")):
-        with pytest.raises(ValueError):
-            functions.buy_pack(*bad)
+    functions = _functions(seen, answer)
+    togo = functions.message_price(country="TG", category=MessageCategory.MARKETING)
+    assert togo.price_eur == 0.037202 and togo.by_category[MessageCategory.SERVICE] == 0.006602
+    assert dict(seen[-1].url.params) == {"category": "marketing", "country": "TG"}
+    card = functions.message_prices()
+    assert card.of("de").price_eur == 0.091202 and card.next_rate_card == "2027-01-01"
+    with pytest.raises(ValueError):
+        functions.message_price()
+    with pytest.raises(FunctionsError):
+        functions.buy_pack(Zone.AFRICA, "r")
+
+
+def test_on_envelope_and_the_limit_message_go_in_the_manifest():
+    from technas.bot import Bot, BotError, EnvelopeAlert, LimitMessage, MessageDeLimite, PerUser, Period, Reply, Threshold
+    bot = Bot("coach")
+
+    @bot.on_message
+    def hello(message):
+        return Reply.text("hi")
+
+    seen = []
+
+    @bot.on_envelope(Threshold.percent(20), Threshold.messages(100))
+    def low(alert: EnvelopeAlert):
+        seen.append((alert.threshold, alert.remaining, alert.total))
+
+    bot.limits(PerUser(messages=3, per=Period.DAY), message=MessageDeLimite("À demain !", fois=2))
+    manifest = bot.manifest()
+    assert "envelope.threshold" in manifest["evenements"]
+    assert manifest["enveloppe"] == {"seuils": [{"pourcentage": 20}, {"messages": 100}]}
+    assert manifest["mot_de_limite"] == {"texte": "À demain !", "fois": 2}
+    answer = bot.handle({"type": "envelope.threshold", "threshold": {"percent": 20}, "remaining": 4, "total": 20,
+                         "credits": 0.0, "period": "month"})
+    assert answer == {"actions": []} and seen == [(Threshold.percent(20), 4, 20)]
+    with pytest.raises(BotError):
+        Bot("b").on_envelope(20)
+    with pytest.raises(BotError):
+        Bot("c").limits(message="À demain")
+    with pytest.raises(ValueError):
+        LimitMessage("x", times=9)
+    alone = Bot("seul")
+    alone.limits(message=LimitMessage("See you tomorrow"))
+    assert alone._limit_message.times == 1

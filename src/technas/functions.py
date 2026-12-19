@@ -42,6 +42,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -58,11 +59,12 @@ from .limits import LimitReached
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
-    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "EnvelopePacks", "Zone",
+    "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
+    "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
-    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "STATUSES", "WEB_EVENT",
+    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -102,8 +104,10 @@ STATUSES = ("sent", "delivered", "read", "failed")
 LIMIT_EVENT = "limit.reached"
 #: A scheduled task is due (``@bot.on_schedule``): what a bot with ``planifiees`` receives.
 SCHEDULE_EVENT = "schedule.run"
+#: The envelope of the account crossed a threshold of ``@bot.on_envelope``.
+ENVELOPE_EVENT = "envelope.threshold"
 EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
-                                                                             LIMIT_EVENT, SCHEDULE_EVENT)
+                                                                             LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -393,14 +397,9 @@ class Handoff:
                        since=[HandoffMessage.parse(x) for x in raw.get("since") or [] if isinstance(x, Mapping)])
 
 
-def _by_zone(raw: Any, read: Callable[[Any], Any]) -> Dict["Zone", Any]:
-    known = {z.value: z for z in Zone}
-    return {known[k]: read(v) for k, v in (raw.items() if isinstance(raw, Mapping) else ()) if k in known}
-
-
 @dataclass(frozen=True)
 class EnvelopePeriod:
-    """The messages of the account for a day or a month: ``used``, ``cap``, ``remaining``."""
+    """The messages of the account today: ``used``, ``cap``, ``remaining``."""
 
     used: int = 0
     cap: int = 0
@@ -413,63 +412,161 @@ class EnvelopePeriod:
 
 
 class Zone(str, Enum):
-    """Where the person a bot answers lives, as Meta prices a WhatsApp message. A pack serves one zone."""
+    """Gone since 0.32.0: a message is priced by the country of the person (``message_price``). Kept so that old
+    code still imports."""
 
-    AFRICA = "africa"          # Africa except Nigeria
+    AFRICA = "africa"
     NIGERIA = "nigeria"
     EUROPE = "europe"
     OTHER = "other"
-    #: Your own WhatsApp number: you pay Meta yourself, the pack covers our servers only, for any destination.
     OWN_NUMBER = "own_number"
 
 
-@dataclass(frozen=True)
-class EnvelopePacks:
-    """The packs bought: ``balance`` (messages not used yet, kept until used), ``size`` (messages in a pack),
-    ``by_zone`` (the balance of each ``Zone``) and ``price_eur`` (the price of a pack for each ``Zone``, in euros)."""
+class MessageCategory(str, Enum):
+    """The category of a WhatsApp message, as Meta prices it. A bot answering a person sends ``SERVICE``."""
 
-    balance: int = 0
-    size: int = 0
-    by_zone: Mapping[Zone, int] = field(default_factory=dict)
-    price_eur: Mapping[Zone, float] = field(default_factory=dict)
+    SERVICE = "service"
+    MARKETING = "marketing"
+    UTILITY = "utility"
+    AUTHENTICATION = "authentication"
+
+
+def _euros_or_none(v: Any) -> Optional[float]:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+@dataclass(frozen=True)
+class MessagePrice:
+    """The price of ONE message to a country: Meta's rate for that country × 2, by ``MessageCategory``, in euros.
+    ``price_eur`` is the price for the category asked (``message_price(…, category=…)``)."""
+
+    country: Optional[str] = None
+    name: str = ""
+    calling_code: Optional[str] = None
+    market: str = ""
+    by_category: Mapping[MessageCategory, float] = field(default_factory=dict)
+    category: MessageCategory = MessageCategory.SERVICE
+
+    @property
+    def price_eur(self) -> float:
+        return self.by_category.get(self.category, 0.0)
+
+    @staticmethod
+    def parse(raw: Any) -> "MessagePrice":
+        raw = raw if isinstance(raw, Mapping) else {}
+        prix = raw.get("price_eur") if isinstance(raw.get("price_eur"), Mapping) else {}
+        known = {c.value: c for c in MessageCategory}
+        return MessagePrice(country=raw.get("country") if isinstance(raw.get("country"), str) else None,
+                            name=str(raw.get("name") or ""), calling_code=raw.get("calling_code") or None,
+                            market=str(raw.get("market") or ""),
+                            by_category={known[k]: float(v) for k, v in prix.items()
+                                         if k in known and _euros_or_none(v) is not None},
+                            category=known.get(raw.get("category"), MessageCategory.SERVICE))
+
+
+@dataclass(frozen=True)
+class OwnNumber:
+    """Your own WhatsApp number (Meta bills you its messages): ``monthly_eur`` a month and ``per_1000_messages_eur``
+    for each 1,000 messages. AI and voice are billed apart."""
+
+    monthly_eur: Optional[float] = None
+    per_1000_messages_eur: Optional[float] = None
+
+    @staticmethod
+    def parse(raw: Any) -> "OwnNumber":
+        raw = raw if isinstance(raw, Mapping) else {}
+        return OwnNumber(_euros_or_none(raw.get("monthly_eur")), _euros_or_none(raw.get("per_1000_messages_eur")))
+
+
+@dataclass(frozen=True)
+class RateCard:
+    """The price of a message for every country (``message_prices()``): ``rate_card`` (the date of Meta's grid in
+    force), ``next_rate_card`` (the next one, which takes over by itself), ``multiplier`` (2) and ``countries``."""
+
+    rate_card: Optional[str] = None
+    next_rate_card: Optional[str] = None
+    multiplier: Optional[float] = None
+    countries: Tuple[MessagePrice, ...] = ()
+    own_number: OwnNumber = OwnNumber()
+
+    def of(self, country: str) -> Optional[MessagePrice]:
+        """The price for a country by its ISO code (``"TG"``), or None (then: ``"Other"``)."""
+        return next((c for c in self.countries if c.country == str(country).upper()), None)
+
+    @staticmethod
+    def parse(raw: Any) -> "RateCard":
+        raw = raw if isinstance(raw, Mapping) else {}
+        return RateCard(raw.get("rate_card"), raw.get("next_rate_card"), _euros_or_none(raw.get("multiplier")),
+                        tuple(MessagePrice.parse(c) for c in raw.get("countries") or () if isinstance(c, Mapping)),
+                        OwnNumber.parse(raw.get("own_number")))
+
+
+@dataclass(frozen=True)
+class EnvelopeAlertSent:
+    """A threshold crossed, as the Console lists it: ``source`` (``console``, ``bot`` or ``top_up``), ``threshold``,
+    ``remaining``, ``total``, and for a top-up ``top_up`` (``to_confirm``, ``card_charging``,
+    ``monthly_cap_reached``)."""
+
+    at: int = 0
+    source: str = ""
+    threshold: Optional[_limits.Threshold] = None
+    remaining: int = 0
+    total: int = 0
+    top_up: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class Envelope:
     """The messages the hosted bots of the account may still answer (``t.functions.envelope()``).
 
-    Each account includes 500 messages a month; past them, a message is taken from the pack of the zone of the
-    person it answers (``Zone``; then from ``Zone.OWN_NUMBER``). The account also has
-    a cap per day, a tenth of its month by default (``daily_default``), that you can set (``set_daily_cap``) so that
-    a hacked bot cannot empty everything in one night. When ``day.remaining`` or ``month.remaining`` is 0, the bots
-    are not called: each person gets a short sentence once, and you are told at 80 % and 100 % (e-mail, Console,
-    WhatsApp). The limits per person of ``bot.limits`` stay below.
+    Each account includes 20 messages a month. Past them, each message is paid from the credits of the account at
+    the price of the country of the person it answers (Meta's rate × 2, ``message_price``). A cap per day (20 by
+    default, ``set_daily_cap``) keeps a hacked bot from emptying everything in one night. Alert thresholds
+    (``set_alerts``, ``@bot.on_envelope``) and an automatic top-up (``set_auto_top_up``) keep the bots answering.
+    When the day is full or the credits are out, the bots are not called: each person gets a short sentence once.
     """
 
     day: EnvelopePeriod = EnvelopePeriod()
-    month: EnvelopePeriod = EnvelopePeriod()
-    #: Messages included each month.
+    #: Messages included each month, and how many of them are left.
     included: int = 0
-    #: Messages of this month taken from the packs.
-    from_packs: int = 0
-    packs: EnvelopePacks = EnvelopePacks()
-    #: True when ``day.cap`` is the one you set; False: the default, a tenth of the month.
+    included_remaining: int = 0
+    #: This month: messages answered, messages paid from the credits, and what they cost.
+    month_used: int = 0
+    month_paid: int = 0
+    month_spent_eur: float = 0.0
+    #: Messages the envelope still serves (included + what the credits pay at the last price), None if unknown.
+    remaining: Optional[int] = None
+    credits: Optional[float] = None
+    reference_price_eur: Optional[float] = None
     daily_set_by_you: bool = False
     daily_default: int = 0
+    alerts: Tuple[_limits.Threshold, ...] = ()
+    auto_top_up: Optional[_limits.AutoTopUp] = None
+    recent_alerts: Tuple[EnvelopeAlertSent, ...] = ()
+    own_number: OwnNumber = OwnNumber()
 
     @staticmethod
     def parse(raw: Any) -> "Envelope":
         raw = raw if isinstance(raw, Mapping) else {}
         day = raw.get("day") if isinstance(raw.get("day"), Mapping) else {}
         month = raw.get("month") if isinstance(raw.get("month"), Mapping) else {}
-        packs = raw.get("packs") if isinstance(raw.get("packs"), Mapping) else {}
-        return Envelope(day=EnvelopePeriod.parse(day), month=EnvelopePeriod.parse(month),
-                        included=_natural(month.get("included")), from_packs=_natural(month.get("from_packs")),
-                        packs=EnvelopePacks(_natural(packs.get("balance")), _natural(packs.get("size")),
-                                            _by_zone(packs.get("by_zone"), _natural),
-                                            _by_zone(packs.get("price_eur"), lambda v: float(v)
-                                                     if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0)),
-                        daily_set_by_you=day.get("set_by_you") is True, daily_default=_natural(day.get("default_cap")))
+        credits = raw.get("credits") if isinstance(raw.get("credits"), Mapping) else {}
+        recent = tuple(EnvelopeAlertSent(_natural(a.get("at")), str(a.get("source") or ""),
+                                         _limits.Threshold.parse(a.get("threshold")), _natural(a.get("remaining")),
+                                         _natural(a.get("total")), a.get("top_up"))
+                       for a in raw.get("recent_alerts") or () if isinstance(a, Mapping))
+        restants = month.get("remaining")
+        return Envelope(day=EnvelopePeriod.parse(day), included=_natural(month.get("included")),
+                        included_remaining=_natural(month.get("included_remaining")),
+                        month_used=_natural(month.get("used")), month_paid=_natural(month.get("paid")),
+                        month_spent_eur=_euros_or_none(month.get("spent_eur")) or 0.0,
+                        remaining=_natural(restants) if restants is not None else None,
+                        credits=_euros_or_none(credits.get("balance")),
+                        reference_price_eur=_euros_or_none(credits.get("reference_price_eur")),
+                        daily_set_by_you=day.get("set_by_you") is True, daily_default=_natural(day.get("default_cap")),
+                        alerts=tuple(x for x in (_limits.Threshold.parse(a) for a in raw.get("alerts") or ()) if x),
+                        auto_top_up=_limits.AutoTopUp.parse(raw.get("auto_top_up")), recent_alerts=recent,
+                        own_number=OwnNumber.parse(raw.get("own_number")))
 
 
 @dataclass(frozen=True)
@@ -573,7 +670,7 @@ def _path(name: Any, suffix: str = "") -> str:
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
-               "planifiees")
+               "planifiees", "enveloppe", "mot_de_limite")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -2110,31 +2207,68 @@ class Functions:
         return self._handoffs()[0]
 
     def envelope(self) -> Envelope:
-        """The messages your hosted bots may still answer, today and this month (an ``Envelope``)::
+        """The messages your hosted bots may still answer, and your credits (an ``Envelope``)::
 
             left = t.functions.envelope()
-            if left.month.remaining < 500:
-                ...                                  # buy a pack in the Console
+            if left.remaining is not None and left.remaining < 100:
+                ...                                  # top up in the Console, or set_auto_top_up(…)
         """
         return self._send(_Call("GET", "/v1/envelope", Envelope.parse))
 
     def set_daily_cap(self, messages: Optional[int]) -> Envelope:
-        """The most messages your bots answer in one day: 1 to the cap of the month. ``None``: back to the default,
-        a tenth of the month. Returns the ``Envelope`` as it now is."""
-        if messages is not None and (isinstance(messages, bool) or not isinstance(messages, int) or messages < 1):
-            raise ValueError(f"set_daily_cap(messages) is a whole number from 1, or None (got {messages!r}).")
+        """The most messages your bots answer in one day (1 to 1,000,000). ``None``: back to the default, 20.
+        Returns the ``Envelope`` as it now is."""
+        if messages is not None and (isinstance(messages, bool) or not isinstance(messages, int)
+                                     or not 1 <= messages <= 1_000_000):
+            raise ValueError(f"set_daily_cap(messages) is a whole number from 1 to 1,000,000, or None (got {messages!r}).")
         return self._send(_Call("PUT", "/v1/envelope", Envelope.parse, body={"daily_cap": messages}))
 
+    def set_alerts(self, *thresholds: _limits.Threshold) -> Envelope:
+        """The thresholds where the Console, the e-mail and the WhatsApp of your team tell you (at most 5)::
+
+            t.functions.set_alerts(Threshold.percent(20), Threshold.messages(100))
+
+        No threshold: none from the Console (those of ``@bot.on_envelope`` stay)."""
+        if len(thresholds) > 5 or not all(isinstance(x, _limits.Threshold) for x in thresholds):
+            raise ValueError("set_alerts(Threshold.percent(20), …): up to five Threshold objects, never a number or a dict.")
+        return self._send(_Call("PUT", "/v1/envelope", Envelope.parse,
+                                body={"alerts": [x.to_api() for x in thresholds] or None}))
+
+    def set_auto_top_up(self, top_up: Optional[_limits.AutoTopUp]) -> Envelope:
+        """The automatic top-up of your credits, or ``None`` to stop it::
+
+            t.functions.set_auto_top_up(AutoTopUp(threshold=Threshold.percent(30), amount_eur=20, monthly_cap_eur=60))
+
+        By card: the card kept by Stripe (Technas Pay), a receipt each time. By mobile money: never by itself, you
+        get a request to confirm at the threshold."""
+        if top_up is not None and not isinstance(top_up, _limits.AutoTopUp):
+            raise ValueError("set_auto_top_up(AutoTopUp(threshold=…, amount_eur=…, monthly_cap_eur=…)) or None.")
+        return self._send(_Call("PUT", "/v1/envelope", Envelope.parse,
+                                body={"auto_top_up": top_up.to_api() if top_up is not None else None}))
+
+    def message_price(self, *, country: Optional[str] = None, number: Optional[str] = None,
+                      category: MessageCategory = MessageCategory.SERVICE) -> MessagePrice:
+        """What ONE message beyond the included ones costs, by the country of the person (``country="TG"``) or their
+        number (``number="+228…"``)::
+
+            t.functions.message_price(country="FR").price_eur        # 0.049602
+        """
+        if (country is None) == (number is None):
+            raise ValueError("message_price(country=\"TG\") or message_price(number=\"+228…\"): one of the two.")
+        if not isinstance(category, MessageCategory):
+            raise ValueError("message_price(category=…) is a MessageCategory, e.g. MessageCategory.SERVICE.")
+        query = {"category": category.value, **({"country": country} if country else {"number": number})}
+        return self._send(_Call("GET", "/v1/envelope/prices?" + urllib.parse.urlencode(query), MessagePrice.parse))
+
+    def message_prices(self) -> RateCard:
+        """The price of one message for every country, Meta's rate × 2 (a ``RateCard``)."""
+        return self._send(_Call("GET", "/v1/envelope/prices", RateCard.parse))
+
     def buy_pack(self, zone: Zone, reference: str) -> Envelope:
-        """Buy a pack of 10,000 messages for one ``Zone``, paid with the credits of the account (its price:
-        ``envelope().packs.price_eur[zone]``). ``reference``: yours, unique; the same reference never buys twice.
-        Not enough credits: ``TechnasPayError`` with code ``insufficient_credits``. Returns the ``Envelope``."""
-        if not isinstance(zone, Zone):
-            raise ValueError(f"buy_pack(zone) is a Zone, e.g. Zone.AFRICA (got {zone!r}).")
-        if not isinstance(reference, str) or not 1 <= len(reference) <= 200:
-            raise ValueError("buy_pack(reference) is a text of 1 to 200 characters, unique to this purchase.")
-        return self._send(_Call("POST", "/v1/envelope/packs", lambda raw: Envelope.parse((raw or {}).get("envelope")),
-                                body={"zone": zone.value, "reference": reference}))
+        """Gone since 0.32.0: packs by zone no longer exist. Each message past the 20 included a month is paid from
+        your credits at the price of its country (``message_price``)."""
+        raise FunctionsError("gone", "Packs are gone: each message past the 20 included a month is paid from your credits at "
+                             "the price of its country (t.functions.message_price(country=…)).")
 
     def _handoffs(self) -> Tuple[Handoffs, Any]:
         """(the hand-offs, the answer of the API as it came: what ``technas handoffs --json`` prints)."""

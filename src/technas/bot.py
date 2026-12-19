@@ -86,6 +86,7 @@ from typing import (Any, Callable, Dict, FrozenSet, Generic, Iterable, Iterator,
 
 try:  # technas/limits.py travels with technas/bot.py (standard library only)
     from .limits import Limit, LimitReached, PerUser, Period
+    from .limits import EnvelopeAlert, LimitMessage, MessageDeLimite, RechargeAuto, AutoTopUp, Seuil, Threshold, TopUpMethod
 except ImportError:  # bot.py copied alone in a folder: it still imports, bot.limits needs the package
     class Period(str, Enum):  # type: ignore[no-redef]
         MINUTE = "minute"
@@ -122,6 +123,7 @@ __all__ = [
     "Timezone", "Language",
     "Setting", "Settings",
     "PerUser", "Period", "PersonLimitReached", "Limits", "LimitTurn", "Usage", "MAX_GRANTS",
+    "Threshold", "Seuil", "AutoTopUp", "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
     "BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "ProofError", "MissingSecret", "MediaError", "SettingError",
     "MAX_SETTINGS", "MAX_SETTING_CHOICES", "MAX_SETTING_TEXT", "MAX_SETTING_DESCRIPTION",
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
@@ -301,6 +303,7 @@ _EVENT_CALLBACK = "task.callback"
 _EVENT_STATUS = "whatsapp.status"
 #: A person went past a limit of ``bot.limits(PerUser(…))``: ``@bot.on_limit`` receives it.
 _EVENT_LIMIT = "limit.reached"
+_EVENT_ENVELOPE = "envelope.threshold"
 #: Grants in one answer (``ctx.limits.grant`` / ``revoke``).
 MAX_GRANTS = 20
 _PERSON_RE = re.compile(r"\+?[0-9]{6,20}")
@@ -5213,6 +5216,8 @@ class Bot:
         self._on_status: Optional[Tuple[_Handler, bool]] = None
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
         self._limits: Tuple[PerUser, ...] = ()
+        self._limit_message: Optional[LimitMessage] = None
+        self._on_envelope: Optional[Tuple[_Handler, bool, Tuple[Threshold, ...]]] = None
         self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
         self._tools: Dict[str, Tool] = {}
@@ -5559,10 +5564,15 @@ class Bot:
                                           "result: CallbackResult, ctx: Context) -> Optional[Reply]")
         return function
 
-    def limits(self, *limits: PerUser) -> None:
+    def limits(self, *limits: PerUser, message: Optional[LimitMessage] = None) -> None:
         """The limits YOU put on each person who writes to the bot, to bill your clients by the message::
 
-            bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
+            bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH),
+                       message=LimitMessage("You used your messages of today. See you tomorrow!", times=1))
+
+        ``message``: the text the person gets past a limit, ``times`` times per period at most, without a function
+        (``MessageDeLimite("…", fois=1)`` in French). A ``@bot.on_limit`` comes first. This refusal does not count
+        in the limit of the person. ``bot.limits(message=…)`` alone puts your text on the protection of Technas.
 
         One per period at most. A message past a limit does not reach ``@bot.on_message``: it reaches
         ``@bot.on_limit`` (a ``PersonLimitReached``), or, without it, the person gets a short sentence in the
@@ -5570,10 +5580,14 @@ class Bot:
         ``messages_per_month``): ``technas settings set NAME messages_per_day 100`` changes it without deploying.
         ``ctx.limits.grant(person, …)`` lifts it for one person. The anti-abuse cap of Technas stays above.
         """
-        if self._limits:
+        if self._limits or self._limit_message is not None:
             raise BotError("bot.limits(…) is called once, with every limit: bot.limits(PerUser(…), PerUser(…)).")
-        if not limits:
+        if message is not None and not isinstance(message, LimitMessage):
+            raise BotError(f"bot.limits(message=…) is a LimitMessage(\"…\", times=1) (got a {_kind(message)}), never a "
+                           "bare text.")
+        if not limits and message is None:
             raise BotError("bot.limits(PerUser(messages=50, per=Period.DAY)): at least one limit.")
+        self._limit_message = message
         for limit in limits:
             if not isinstance(limit, PerUser):
                 raise BotError(f"bot.limits takes PerUser(…) (got a {_kind(limit)}): write "
@@ -5624,6 +5638,31 @@ class Bot:
         self._on_limit = self._handler(function, "@bot.on_limit (without parentheses)",
                                        "hit: PersonLimitReached, ctx: Context) -> Optional[Reply]")
         return function
+
+    def on_envelope(self, *thresholds: Threshold) -> Callable[[F], F]:
+        """Decorator: the envelope of the account crossed one of these thresholds (``Threshold.percent(20)``,
+        ``Threshold.messages(100)``; ``Seuil.pourcentage(20)`` in French). Each fires once a month, and again after
+        a top-up; the Console shows it too (Limits › Envelope)::
+
+            @bot.on_envelope(Threshold.percent(20), Threshold.messages(100))
+            def low(alert: EnvelopeAlert, ctx: Context) -> None:
+                ctx.log(f"{alert.remaining} messages left of {alert.total}")
+
+        What the function returns is sent to nobody. At most 5 thresholds.
+        """
+        if not thresholds or len(thresholds) > 5 or not all(isinstance(x, Threshold) for x in thresholds):
+            raise BotError("@bot.on_envelope(Threshold.percent(20)): one to five Threshold objects, never a number or a "
+                           "dict.")
+        if self._on_envelope is not None:
+            raise BotError(f"A bot has ONE @bot.on_envelope (already `{self._on_envelope[0].__name__}`): give it every "
+                           "threshold, @bot.on_envelope(Threshold.percent(20), Threshold.messages(100)).")
+
+        def wrap(function: F) -> F:
+            handler, takes_context = self._handler(function, "@bot.on_envelope(Threshold…)",
+                                                   "alert: EnvelopeAlert, ctx: Context) -> None")
+            self._on_envelope = (handler, takes_context, tuple(dict.fromkeys(thresholds)))
+            return function
+        return wrap
 
     def on_status(self, *kinds: Any) -> Any:
         """Decorator: WhatsApp says what became of a message the bot sent with ``.track(key)``.
@@ -5745,6 +5784,11 @@ class Bot:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and nothing that answers a written message: "
                                "add @bot.on_message above a function.")
             events.append(_EVENT_LIMIT)
+        if self._on_envelope is not None:
+            if not hears:
+                raise BotError(f"The bot {self._name!r} has @bot.on_envelope and nothing that answers a written message: "
+                               "the envelope counts the messages your bots answer. Add @bot.on_message.")
+            events.append(_EVENT_ENVELOPE)
         if self._limits and not hears:
             raise BotError(f"The bot {self._name!r} has bot.limits(…) and nothing that answers a written message: a limit "
                            "counts the messages of a person. Add @bot.on_message above a function.")
@@ -5789,6 +5833,10 @@ class Bot:
             manifest["reglages"] = [setting.to_wire() for setting in self._settings.values()]
         if self._limits:
             manifest["limites"] = [limit.to_wire() for limit in self._limits]
+        if self._limit_message is not None:
+            manifest["mot_de_limite"] = self._limit_message.to_wire()
+        if self._on_envelope is not None:
+            manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._schedules:
             manifest["planifiees"] = [entry[0].to_wire(name, self._timezone) for name, entry in self._schedules.items()]
         return manifest
@@ -5819,6 +5867,13 @@ class Bot:
             return _weigh(context._with_profile(result), ToolError)
         if kind == _EVENT_LIMIT:
             return self._limit_reached(PersonLimitReached.from_event(event), context).wire
+        if kind == _EVENT_ENVELOPE:
+            if self._on_envelope is None:
+                raise BotError(f"The bot {self._name!r} received {_EVENT_ENVELOPE} and has no @bot.on_envelope: add one.")
+            function, takes_context, _ = self._on_envelope
+            alert = EnvelopeAlert.from_event(event)
+            _settle(function(alert, context) if takes_context else function(alert))
+            return {"actions": []}
         if kind == _CALL_START:
             return self._speak(kind, CallStart.from_event(event), context).wire
         if kind == _CALL_SPEECH:
