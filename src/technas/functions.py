@@ -64,7 +64,7 @@ __all__ = [
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
-    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
+    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -106,8 +106,12 @@ LIMIT_EVENT = "limit.reached"
 SCHEDULE_EVENT = "schedule.run"
 #: The envelope of the account crossed a threshold of ``@bot.on_envelope``.
 ENVELOPE_EVENT = "envelope.threshold"
+#: A limit of calls is nearly reached (``bot.limits(…, call_alerts=[LimitAlert.percent(80)])``): what a bot with
+#: ``@bot.on_limit_near`` receives.
+LIMIT_NEAR_EVENT = "limit.near"
 EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
-                                                                             LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT)
+                                                                             LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
+                                                                             LIMIT_NEAR_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -701,8 +705,14 @@ def _path(name: Any, suffix: str = "") -> str:
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
                "planifiees", "enveloppe", "mot_de_limite", "clavier", "parrainage",
-               "mot_anti_abus", "pays", "regroupement")
+               "mot_anti_abus", "pays", "regroupement", "limites_d_appel")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
+
+
+def _for_calls(manifest: Mapping[str, Any]) -> bool:
+    """Whether ``limit.reached`` may come from a CALL: limits of calls, and a call event the bot receives."""
+    events = manifest.get("evenements") or []
+    return "limites_d_appel" in manifest and isinstance(events, list) and any(e in CALL_EVENTS for e in events)
 
 
 def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
@@ -710,7 +720,8 @@ def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
     events = manifest.get("evenements") or []
     if "limites" not in manifest:
         return ["`evenements` lists \"limit.reached\" without `limites`: declare them with "
-                "bot.limits(PerUser(messages=50, per=Period.DAY))"] if isinstance(events, list) and LIMIT_EVENT in events else []
+                "bot.limits(PerUser(messages=50, per=Period.DAY))"] \
+            if isinstance(events, list) and LIMIT_EVENT in events and not _for_calls(manifest) else []
     given = manifest["limites"]
     good = isinstance(given, list) and 1 <= len(given) <= 2 and all(
         isinstance(x, Mapping) and set(x) <= {"messages", "periode", "reglage"}
@@ -723,6 +734,66 @@ def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
         return ["`limites` without \"whatsapp.message\" in `evenements`: a limit counts the messages of a conversation. "
                 "Add @bot.on_message above a function"]
     return []
+
+
+def _call_limits_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """``limites_d_appel``: the limits of calls of ``bot.limits(PerUser(calls=…), PerBot(…), MaxCallDuration(…))``,
+    read as Technas reads them (the same caps)."""
+    events = manifest.get("evenements") or []
+    events = events if isinstance(events, list) else []
+    block = manifest.get("limites_d_appel")
+    without_alert = ([f"`evenements` lists \"{LIMIT_NEAR_EVENT}\" without `limites_d_appel.alertes`: it would never be "
+                      "called. Declare at least one alert, bot.limits(PerUser(calls=3, per=Period.DAY), "
+                      "call_alerts=[LimitAlert.percent(80)])"] if LIMIT_NEAR_EVENT in events else [])
+    if block is None:
+        return without_alert
+    shape = ("`limites_d_appel` is {\"limites\": [{\"appels\" | \"minutes\": n, \"periode\": \"jour\" | \"mois\", "
+             "\"portee\"?: \"personne\" | \"bot\"}], \"duree_max_min\"?: 1 to 30, \"alertes\"?: [1 to 99], "
+             "\"mot\"?: {\"texte\", \"fois\"}}: bot.limits(PerUser(calls=3, per=Period.DAY), MaxCallDuration(minutes=10))")
+    if not isinstance(block, Mapping) or not block or set(block) - {"limites", "duree_max_min", "alertes", "mot"}:
+        return [shape]
+    defects: List[str] = []
+    periods = {"jour": _limits.Period.DAY, "mois": _limits.Period.MONTH}
+    scopes = {"personne": _limits.LimitScope.USER, "bot": _limits.LimitScope.BOT}
+    seen = set()
+    limits = block.get("limites") or []
+    if not isinstance(limits, list):
+        return [shape]
+    for one in limits:
+        if (not isinstance(one, Mapping) or set(one) - {"appels", "minutes", "periode", "portee"}
+                or ("appels" in one) == ("minutes" in one) or one.get("periode") not in periods
+                or one.get("portee", "personne") not in scopes):
+            return [shape]
+        measure, key = ("calls", "appels") if "appels" in one else ("call_minutes", "minutes")
+        where = (measure, scopes[one.get("portee", "personne")], periods[one["periode"]])
+        cap, value = _limits.MAX_CALLS[where], one[key]
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= cap:
+            defects.append(f"`limites_d_appel`: {key} per {one['periode']} ({one.get('portee', 'personne')}) is a whole "
+                           f"number from 1 to {cap}")
+        elif where in seen:
+            defects.append(f"`limites_d_appel`: one limit of {key} per {one['periode']} ({one.get('portee', 'personne')})")
+        seen.add(where)
+    duration = block.get("duree_max_min")
+    if duration is not None and (isinstance(duration, bool) or not isinstance(duration, int)
+                                 or not 1 <= duration <= _limits.MAX_CALL_DURATION_MIN):
+        defects.append(f"`limites_d_appel.duree_max_min` is a whole number from 1 to {_limits.MAX_CALL_DURATION_MIN}")
+    alerts = block.get("alertes") or []
+    if (not isinstance(alerts, list) or len(alerts) > _limits.MAX_LIMIT_ALERTS
+            or any(isinstance(a, bool) or not isinstance(a, int) or not 1 <= a <= 99 for a in alerts)):
+        defects.append(f"`limites_d_appel.alertes` is a list of {_limits.MAX_LIMIT_ALERTS} whole numbers at most, each "
+                       "from 1 to 99 (per cent)")
+        alerts = []
+    word = block.get("mot")
+    if word is not None and (not isinstance(word, Mapping) or set(word) - {"texte", "fois"}
+                             or not isinstance(word.get("texte"), str)
+                             or not 1 <= len(word["texte"].strip()) <= _limits.MAX_LIMIT_MESSAGE
+                             or isinstance(word.get("fois", 1), bool) or not isinstance(word.get("fois", 1), int)
+                             or not 1 <= word.get("fois", 1) <= _limits.MAX_LIMIT_MESSAGE_TIMES):
+        defects.append(f"`limites_d_appel.mot` is {{\"texte\": 1 to {_limits.MAX_LIMIT_MESSAGE} characters, \"fois\": 1 to "
+                       f"{_limits.MAX_LIMIT_MESSAGE_TIMES}}}")
+    if not alerts and not defects:
+        defects += without_alert
+    return defects
 
 
 def _schedules_defects(manifest: Mapping[str, Any]) -> List[str]:
@@ -804,7 +875,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif CALLBACK_EVENT in events and "whatsapp.message" not in events:
             defects.append("`evenements` lists \"task.callback\" without \"whatsapp.message\": a return address follows a "
                            "conversation, asked with ctx.callback(…) in @bot.on_message. Add @bot.on_message above a function")
-        elif LIMIT_EVENT in events and "whatsapp.message" not in events:
+        elif LIMIT_EVENT in events and "whatsapp.message" not in events and not _for_calls(manifest):
             defects.append("`evenements` lists \"limit.reached\" without \"whatsapp.message\": a limit counts the messages "
                            "of a conversation. Add @bot.on_message above a function")
         elif STATUS_EVENT in events and "whatsapp.message" not in events:
@@ -818,6 +889,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
     defects += _limits_defects(manifest)
+    defects += _call_limits_defects(manifest)
     defects += _schedules_defects(manifest)
     if "statuts" in manifest:
         statuses = manifest["statuts"]
@@ -1781,7 +1853,7 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 _DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", LIMIT_EVENT: "@bot.on_limit", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
@@ -1793,6 +1865,8 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "ai.before_reply": (("text", ""),),
     LIMIT_EVENT: (("choice", None), ("limit", {"messages": 3, "period": "day"}), ("count", 3), ("resets_at", 0),
                   ("first", True)),
+    LIMIT_NEAR_EVENT: (("call", "essai"), ("limit", {"calls": 3, "period": "day", "scope": "user"}), ("percent", 80),
+                       ("used", 3), ("remaining", 0), ("resets_at", 0), ("channel", "call")),
     "ai.tool_call": (("arguments", {}), ("text", "")),
     "ai.after_reply": (("text", ""), ("reply", ""), ("tools", [])),
     "ai.unknown": (("text", ""), ("reason", "unknown")),
@@ -2267,6 +2341,9 @@ class Functions:
             if message is not None:
                 raise ValueError("set_countries(name, message=…) needs at least one rule.")
             return self._send(_Call("PUT", _path(name, "/countries"), CountryRules.parse, {"countries": None}))
+        if any(isinstance(rule, _limits.MaxPricePerMinute) for rule in rules):
+            raise ValueError("set_countries: MaxPricePerMinute is declared in the code of the bot for now "
+                             "(bot.countries(MaxPricePerMinute(eur=…)), then technas deploy).")
         wire = _limits.countries_to_wire(rules, message)
         body = {**({"allowed": wire["autorises"]} if "autorises" in wire else {}),
                 **({"blocked": wire["interdits"]} if "interdits" in wire else {}),

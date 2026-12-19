@@ -23,7 +23,8 @@ _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
-            "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn")
+            "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
+            "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
 _EXCEPTIONS = ("BotError", "ReplyError", "ToolError", "StateError", "ProfileError", "MissingSecret", "MediaError", "SettingError")
 
 MCP_CONFIG = {"mcpServers": {"technas": {"command": "technas", "args": ["mcp"], "env": {"TECHNAS_SECRET": "tps_test_…"}}}}
@@ -180,7 +181,26 @@ WRITING = {
               "caps the value you set: you adjust it, you cannot remove it. The anti-abuse cap of Technas (500 messages a day per person) stays above and comes first. Each "
               "refusal is written in technas logs (event limit.reached; outcome ok when @bot.on_limit answered, "
               "mot_par_defaut or silence without it). Test: bot.test_limit(\"…\", choice=, first=, settings=) returns a "
-              "LimitTurn (.reply, .sent, .state, .granted, .wire).",
+              "LimitTurn (.reply, .sent, .state, .granted, .wire). "
+              "The same for CALLS, in the same bot.limits: PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, "
+              "per=Period.MONTH) per person, PerBot(calls=… | call_minutes=…, per=…) for the whole bot, "
+              "MaxCallDuration(minutes=10) for one call (1 to 30), call_alerts=[LimitAlert.percent(80), "
+              "LimitAlert.percent(95)] (five at most) and call_message=LimitMessage(\"… {reprise}\", times=1). You lower "
+              "the caps of Technas, never raise them: per person 20 calls a day, 200 a month, 120 minutes a day, 1,200 a "
+              "month; for the bot 2,000 calls a day, 30,000 a month, 6,000 minutes a day, 100,000 a month. Past a limit "
+              "the call is not taken: the voice says the text and hangs up, and @bot.on_limit receives the same "
+              "PersonLimitReached with .channel (Channel.CALL, Channel.WHATSAPP for a message), .scope (LimitScope.USER "
+              "or LimitScope.BOT), .calls or .call_minutes (None when it is not the measure; .messages for a message) "
+              "and .call_id; the Reply it returns is WRITTEN, only while the 24 hours of WhatsApp are open. "
+              "@bot.on_limit_near receives a LimitNear at each alert (.limit, .percent, .used, .remaining, .resets_at, "
+              ".channel, .scope, .period, .calls or .call_minutes, .sender); it needs at least one alert. Lift the "
+              "limits of calls of one person: ctx.limits.grant(person, calls=2), call_minutes=30, unlimited_calls=True "
+              "or revoke_calls=True (one per grant; a PerBot is never lifted). Countries: "
+              "bot.countries(MaxPricePerMinute(eur=0.08)) refuses the calls of a country whose minute costs more. "
+              "Test: bot.test_call_limit(calls=, call_minutes=, per=, scope=, window=) returns a LimitTurn, "
+              "bot.test_limit_near(percent, per=, scope=) a LimitNearTurn. In French: ParPersonne, ParBot, Periode, "
+              "Portee, DureeMaxDAppel, AlerteDeLimite.pourcentage(80), PrixMaxParMinute(euros=…), bot.limites(…, "
+              "alertes_d_appel=, message_d_appel=), @bot.on_limite_proche.",
     "later": "A long job: answer now, come back later. In @bot.on_message (or @bot.on_media, @bot.on_choice), "
              "ctx.later(after=timedelta(minutes=5), data={\"job\": job_id}) asks Technas to call @bot.on_due back after "
              f"that delay ({_bot.MIN_LATER} seconds to 24 hours; after=30 is 30 seconds), with that data "
@@ -593,7 +613,16 @@ WIRE = {
               "\"limit\": {\"messages\": 50, \"period\": \"day | month\"}, \"count\": 50, \"resets_at\": <epoch>, "
               "\"first\": true} to a bot that lists limit.reached in evenements; it answers like task.due (actions, "
               "possibly empty). Any answer of a conversation may carry accorder: [{\"de\": \"<number>\", \"messages\": 100} "
-              "| {\"de\": …, \"illimite\": true | false} | {\"de\": …, \"retirer\": true}] (20 at most).",
+              "| {\"de\": …, \"illimite\": true | false} | {\"de\": …, \"retirer\": true}] (20 at most). "
+              "Calls: limites_d_appel: {\"limites\": [{\"appels\" | \"minutes\": n, \"periode\": \"jour | mois\", "
+              "\"portee\": \"personne | bot\"}], \"duree_max_min\": 1 to 30, \"alertes\": [80, 95], \"mot\": {\"texte\", "
+              "\"fois\"}}, and pays may carry prix_max_minute_ueur (micro-euros). A call refused sends limit.reached "
+              "with \"channel\": \"call\", \"call\", \"limit\": {\"calls\" | \"call_minutes\": n, \"period\", \"scope\": "
+              "\"user | bot\"} and reprise; an alert sends {\"type\": \"limit.near\", \"limit\": {…}, \"percent\": 80, "
+              "\"used\", \"remaining\", \"resets_at\", \"channel\": \"call\"} to a bot that lists limit.near (it needs "
+              "alertes); its answer is sent to nobody. accorder also takes {\"de\": …, \"appels\": n} | "
+              "{\"de\": …, \"minutes_d_appel\": n} | {\"de\": …, \"appels_illimites\": true | false} | "
+              "{\"de\": …, \"retirer_appels\": true}, one key per grant.",
     "settings": "EVERY event carries settings: {\"images\": \"couleur\"}, each setting the manifest declares in reglages "
                 "with the value set now (technas settings set, the Console), else its default. A value the version in "
                 "service no longer allows gives the default. Read-only for the code: ctx.settings.",
@@ -751,6 +780,15 @@ WIRE = {
                   "{messages}) and envelope.threshold (with whatsapp.message). Comes once per threshold crossed per "
                   "month, when the messages left in the envelope of the account (included ones, then what the credits "
                   "pay at the price of the country) reach it; a top-up opens them again. The answer sends nothing."},
+        {"event": {"type": "limit.near", "call": "wacid.1", "channel": "call",
+                   "limit": {"call_minutes": 60, "period": "month", "scope": "user"}, "percent": 80, "used": 48,
+                   "remaining": 12, "resets_at": 1798761600, **_COMMON},
+         "answer": {"actions": []},
+         "rules": "Only for a function whose manifest lists limit.near and limites_d_appel with at least one alert "
+                  "(alertes: 1 to 5 percentages, 1 to 99). Comes once per alert, per limit of calls and per period, "
+                  "when the calls or the minutes counted reach that share of the limit (limit holds calls or "
+                  "call_minutes, period day | month, scope user | bot). The answer sends nothing. A call refused at "
+                  "the limit comes as limit.reached with channel call and the same limit."},
     ],
     "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }

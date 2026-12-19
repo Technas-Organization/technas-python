@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.37.2"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.38.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1697,6 +1697,48 @@ def at_the_limit(hit, ctx):
 Each limit is also a setting (`messages_per_day`, `messages_per_month`): `technas settings set` changes it
 without deploying. Without `bot.limits`, Technas still puts 100 messages a day and 1,500 a month on each person;
 a daily limit is held to 500 at most: you adjust it, you never remove it. A refusal is written `limit.reached` in `technas logs`.
+
+### Limits of calls: `PerUser(calls=…)`, `PerBot`, `MaxCallDuration`
+
+The same for the calls a bot answers, in the same `bot.limits`: calls or call minutes per person (`PerUser`) or for the
+whole bot (`PerBot`), the longest call (`MaxCallDuration`, 1 to 30 minutes), alerts before a limit (`LimitAlert`) and
+the text said and written at a limit (`call_message`).
+
+```python
+from technas.bot import (Bot, Channel, LimitAlert, LimitMessage, LimitNear, MaxCallDuration, PerBot, PerUser, Period,
+                         PersonLimitReached, Reply, Say)
+
+bot = Bot("accueil")
+bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),
+           PerBot(call_minutes=2000, per=Period.MONTH), MaxCallDuration(minutes=10),
+           call_alerts=[LimitAlert.percent(80), LimitAlert.percent(95)],
+           call_message=LimitMessage("You can call me again {reprise}.", times=1))
+
+@bot.on_call_speech
+def speech(turn, ctx):
+    return Say("Hello!")
+
+@bot.on_limit
+def at_the_limit(hit: PersonLimitReached, ctx):
+    if hit.channel is Channel.CALL and hit.first:          # hit.scope, hit.calls, hit.call_minutes
+        ctx.limits.grant(hit, call_minutes=10)             # or calls=2, unlimited_calls=True, revoke_calls=True
+        return Reply.text("I added 10 minutes: call me back.")
+
+@bot.on_limit_near
+def nearly(near: LimitNear, ctx):
+    ctx.log(f"{near.percent} %: {near.remaining} left of {near.limit}")
+```
+
+You lower the caps of Technas, never raise them: per person 20 calls a day, 200 a month, 120 minutes a day, 1,200 a
+month; for the whole bot 2,000 calls a day, 30,000 a month, 6,000 minutes a day, 100,000 a month. Past a limit the
+call is not taken: the voice says the text and hangs up, `@bot.on_limit` receives it (`hit.channel is Channel.CALL`,
+`hit.scope` is `LimitScope.USER` or `LimitScope.BOT`) and the `Reply` it returns is written while the 24 hours of
+WhatsApp are open. `@bot.on_limit_near` needs at least one alert. `bot.countries(MaxPricePerMinute(eur=0.08))` refuses
+the calls of a country whose minute costs more. Tests: `bot.test_call_limit()` (a `LimitTurn`) and
+`bot.test_limit_near(80)` (a `LimitNearTurn`).
+
+The objects: `PerBot`, `ParBot`, `ParPersonne`, `Periode`, `LimitScope`, `Portee`, `MaxCallDuration`, `DureeMaxDAppel`,
+`LimitAlert`, `AlerteDeLimite`, `LimitNear`, `MaxPricePerMinute`, `PrixMaxParMinute`.
 
 ### Envelope: price by country, alerts, automatic top-up
 

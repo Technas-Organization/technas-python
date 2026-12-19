@@ -23,8 +23,10 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, List, Mapping, Optional, Union
 
-__all__ = ["Limit", "Period", "LimitReached", "PerUser", "Threshold", "Seuil", "TopUpMethod", "AutoTopUp", "RechargeAuto",
-           "LimitMessage", "MessageDeLimite", "EnvelopeAlert"]
+__all__ = ["Limit", "Period", "Periode", "LimitReached", "PerUser", "ParPersonne", "PerBot", "ParBot", "LimitScope",
+           "Portee", "MaxCallDuration", "DureeMaxDAppel", "LimitAlert", "AlerteDeLimite", "Threshold", "Seuil",
+           "TopUpMethod", "AutoTopUp", "RechargeAuto", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
+           "MaxPricePerMinute", "PrixMaxParMinute"]
 
 
 class Limit(str, Enum):
@@ -74,6 +76,25 @@ class Period(str, Enum):
 
     def __str__(self) -> str:
         return self.value
+
+
+#: ``Period`` in French: ``Periode.DAY``, ``Periode.MONTH``.
+Periode = Period
+
+
+class LimitScope(str, Enum):
+    """Whom a limit counts: each person (``USER``, a ``PerUser``) or everyone together (``BOT``, a ``PerBot``).
+    ``Portee`` in French."""
+
+    USER = "user"
+    BOT = "bot"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+#: ``LimitScope`` in French: ``Portee.USER``, ``Portee.BOT``.
+Portee = LimitScope
 
 
 #: The error codes that mean "a limit was reached" when the server names no limit.
@@ -132,38 +153,261 @@ _SETTING_OF = {Period.DAY: "messages_per_day", Period.MONTH: "messages_per_month
 MAX_MESSAGES_PER_USER = 1_000_000
 
 
+#: The most YOU may declare for the calls of a bot: Technas holds these caps whatever the code says (you lower
+#: them, never raise them). By measure (``calls`` or ``call_minutes``), scope and period.
+MAX_CALLS = {
+    ("calls", LimitScope.USER, Period.DAY): 20,
+    ("calls", LimitScope.USER, Period.MONTH): 200,
+    ("call_minutes", LimitScope.USER, Period.DAY): 120,
+    ("call_minutes", LimitScope.USER, Period.MONTH): 1_200,
+    ("calls", LimitScope.BOT, Period.DAY): 2_000,
+    ("calls", LimitScope.BOT, Period.MONTH): 30_000,
+    ("call_minutes", LimitScope.BOT, Period.DAY): 6_000,
+    ("call_minutes", LimitScope.BOT, Period.MONTH): 100_000,
+}
+#: The longest call, in minutes.
+MAX_CALL_DURATION_MIN = 30
+#: Alerts before a call limit (``LimitAlert.percent(80)``), in one bot.
+MAX_LIMIT_ALERTS = 5
+
+
+def _day_or_month(per: Any, owner: str) -> Period:
+    if per not in (Period.DAY, Period.MONTH):
+        raise ValueError(f"{owner}(per=…) is Period.DAY or Period.MONTH (got {per!r}).")
+    return Period(per)
+
+
+def _call_measure(owner: str, scope: LimitScope, calls: Any, call_minutes: Any, per: Period) -> None:
+    """One of ``calls`` / ``call_minutes``, from 1 to the cap Technas holds for this scope and period."""
+    for name, value in (("calls", calls), ("call_minutes", call_minutes)):
+        if value is None:
+            continue
+        cap = MAX_CALLS[(name, scope, per)]
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= cap:
+            whom = "per person" if scope is LimitScope.USER else "for the whole bot"
+            raise ValueError(f"{owner}({name}=…, per=Period.{per.name}) is a whole number from 1 to {cap:,} "
+                             f"(got {value!r}): {cap:,} is the cap Technas holds {whom} per {per.value}.")
+
+
+def _call_wire(calls: Optional[int], call_minutes: Optional[int], per: Period, scope: LimitScope) -> dict:
+    wire: dict = {"appels": calls} if calls is not None else {"minutes": call_minutes}
+    wire["periode"] = "jour" if per is Period.DAY else "mois"
+    if scope is LimitScope.BOT:
+        wire["portee"] = "bot"
+    return wire
+
+
 class PerUser:
-    """A limit YOU put on each person who writes to your bot: ``messages`` per ``Period.DAY`` or ``Period.MONTH``.
+    """A limit YOU put on each person: ``messages`` they write to your bot, ``calls`` they place or
+    ``call_minutes`` they spend on the phone with it, per ``Period.DAY`` or ``Period.MONTH``.
 
-        bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
+        bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH),
+                   PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH))
 
-    The day and the month are those of the conversation (the time zone of the bot). Past a limit, the message
-    does not reach ``@bot.on_message``: ``@bot.on_limit`` receives it (a ``PersonLimitReached``), or, without
-    it, the person gets a short default sentence once per period. Each limit is also a setting of the bot
-    (``messages_per_day``, ``messages_per_month``, or ``setting=``): change it with ``technas settings set``,
-    without deploying. ``ctx.limits.grant(…)`` lifts it for one person. Without ``bot.limits``, Technas still
-    puts 100 messages a day and 1,500 a month on each person, and a daily limit is held to 500 at most: you adjust
-    it, you never remove it. The anti-abuse cap of Technas (500 messages a day per person) stays above it.
+    One measure per ``PerUser``. The day and the month are those of the conversation (the time zone of the bot).
+
+    Messages: past a limit, the message does not reach ``@bot.on_message``: ``@bot.on_limit`` receives it (a
+    ``PersonLimitReached``), or, without it, the person gets a short default sentence once per period. Each limit
+    is also a setting of the bot (``messages_per_day``, ``messages_per_month``, or ``setting=``): change it with
+    ``technas settings set``, without deploying. ``ctx.limits.grant(…)`` lifts it for one person. Without
+    ``bot.limits``, Technas still puts 100 messages a day and 1,500 a month on each person, and a daily limit is
+    held to 500 at most: you adjust it, you never remove it. The anti-abuse cap of Technas (500 messages a day per
+    person) stays above it.
+
+    Calls: past a limit the call is not taken (the voice says when the person may call again, then hangs up) and
+    ``@bot.on_limit`` receives it with ``hit.channel is Channel.CALL``. From 1 to the cap of Technas: 20 calls a
+    day, 200 a month, 120 minutes a day, 1,200 a month per person (``MAX_CALLS``); without a limit of yours, the
+    cap applies. ``ParPersonne(appels=3, par=Periode.DAY)`` is the same object in French.
     """
 
-    __slots__ = ("messages", "per", "setting")
+    __slots__ = ("messages", "calls", "call_minutes", "per", "setting")
 
-    def __init__(self, *, messages: int, per: Period = Period.DAY, setting: Optional[str] = None) -> None:
-        if isinstance(messages, bool) or not isinstance(messages, int) or not 1 <= messages <= MAX_MESSAGES_PER_USER:
+    #: Whom the limit counts.
+    scope = LimitScope.USER
+
+    def __init__(self, *, messages: Optional[int] = None, calls: Optional[int] = None,
+                 call_minutes: Optional[int] = None, per: Period = Period.DAY, setting: Optional[str] = None) -> None:
+        if sum(v is not None for v in (messages, calls, call_minutes)) != 1:
+            raise ValueError("PerUser(…) counts ONE thing: PerUser(messages=50, per=Period.DAY), PerUser(calls=3, "
+                             "per=Period.DAY) or PerUser(call_minutes=60, per=Period.MONTH). Two measures are two "
+                             "PerUser.")
+        if messages is not None and (isinstance(messages, bool) or not isinstance(messages, int)
+                                     or not 1 <= messages <= MAX_MESSAGES_PER_USER):
             raise ValueError(f"PerUser(messages=…) is a whole number from 1 to {MAX_MESSAGES_PER_USER:,} "
                              f"(got {messages!r}).")
-        if per not in (Period.DAY, Period.MONTH):
-            raise ValueError(f"PerUser(per=…) is Period.DAY or Period.MONTH (got {per!r}).")
+        self.per = _day_or_month(per, "PerUser")
+        _call_measure("PerUser", LimitScope.USER, calls, call_minutes, self.per)
+        if messages is None and setting is not None:
+            raise ValueError("PerUser(setting=…) names the setting of a limit of messages; a limit of calls has none.")
         self.messages = messages
-        self.per = Period(per)
-        self.setting = setting or _SETTING_OF[self.per]
+        self.calls = calls
+        self.call_minutes = call_minutes
+        self.setting = (setting or _SETTING_OF[self.per]) if messages is not None else None
+
+    @property
+    def for_calls(self) -> bool:
+        """True for a limit of calls or call minutes, False for a limit of messages."""
+        return self.messages is None
 
     def __repr__(self) -> str:
-        return f"PerUser(messages={self.messages}, per=Period.{self.per.name})"
+        name, value = next((n, getattr(self, n)) for n in ("messages", "calls", "call_minutes")
+                           if getattr(self, n) is not None)
+        return f"PerUser({name}={value}, per=Period.{self.per.name})"
 
     def to_wire(self) -> dict:
+        if self.for_calls:
+            return _call_wire(self.calls, self.call_minutes, self.per, LimitScope.USER)
         return {"messages": self.messages, "periode": "jour" if self.per is Period.DAY else "mois",
                 "reglage": self.setting}
+
+
+class ParPersonne(PerUser):
+    """``PerUser`` in French: ``ParPersonne(messages=50, par=Periode.DAY)``, ``ParPersonne(appels=3)``,
+    ``ParPersonne(minutes_d_appel=60, par=Periode.MONTH)``."""
+
+    __slots__ = ()
+
+    def __init__(self, *, messages: Optional[int] = None, appels: Optional[int] = None,
+                 minutes_d_appel: Optional[int] = None, par: Period = Period.DAY, reglage: Optional[str] = None) -> None:
+        super().__init__(messages=messages, calls=appels, call_minutes=minutes_d_appel, per=par, setting=reglage)
+
+
+class PerBot:
+    """A limit on the calls of the WHOLE bot, everyone together: ``calls`` or ``call_minutes`` per ``Period.DAY`` or
+    ``Period.MONTH``.
+
+        bot.limits(PerBot(call_minutes=2000, per=Period.MONTH))
+
+    Past it no call is taken until the period ends, and ``@bot.on_limit`` receives each refusal with
+    ``hit.scope is LimitScope.BOT``. From 1 to the cap of Technas: 2,000 calls a day, 30,000 a month, 6,000 minutes
+    a day, 100,000 a month (``MAX_CALLS``). ``ctx.limits.grant`` never lifts it: a grant is for one person.
+    ``ParBot(minutes_d_appel=2000, par=Periode.MONTH)`` is the same object in French.
+    """
+
+    __slots__ = ("calls", "call_minutes", "per")
+
+    scope = LimitScope.BOT
+    for_calls = True
+
+    def __init__(self, *, calls: Optional[int] = None, call_minutes: Optional[int] = None,
+                 per: Period = Period.DAY) -> None:
+        if (calls is None) == (call_minutes is None):
+            raise ValueError("PerBot(…) counts ONE thing: PerBot(calls=500, per=Period.DAY) or "
+                             "PerBot(call_minutes=2000, per=Period.MONTH). Two measures are two PerBot.")
+        self.per = _day_or_month(per, "PerBot")
+        _call_measure("PerBot", LimitScope.BOT, calls, call_minutes, self.per)
+        self.calls = calls
+        self.call_minutes = call_minutes
+
+    def __repr__(self) -> str:
+        name = "calls" if self.calls is not None else "call_minutes"
+        return f"PerBot({name}={getattr(self, name)}, per=Period.{self.per.name})"
+
+    def to_wire(self) -> dict:
+        return _call_wire(self.calls, self.call_minutes, self.per, LimitScope.BOT)
+
+
+class ParBot(PerBot):
+    """``PerBot`` in French: ``ParBot(appels=500, par=Periode.DAY)``, ``ParBot(minutes_d_appel=2000, par=Periode.MONTH)``."""
+
+    __slots__ = ()
+
+    def __init__(self, *, appels: Optional[int] = None, minutes_d_appel: Optional[int] = None,
+                 par: Period = Period.DAY) -> None:
+        super().__init__(calls=appels, call_minutes=minutes_d_appel, per=par)
+
+
+class MaxCallDuration:
+    """The longest one call may last, from 1 to 30 minutes (30 without it): ``bot.limits(MaxCallDuration(minutes=10))``.
+    One minute before the end the voice tells the person, then the call ends. ``DureeMaxDAppel(minutes=10)`` in French."""
+
+    __slots__ = ("minutes",)
+
+    def __init__(self, *, minutes: int) -> None:
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= MAX_CALL_DURATION_MIN:
+            raise ValueError(f"MaxCallDuration(minutes=…) is a whole number from 1 to {MAX_CALL_DURATION_MIN} "
+                             f"(got {minutes!r}).")
+        self.minutes = minutes
+
+    def __repr__(self) -> str:
+        return f"MaxCallDuration(minutes={self.minutes})"
+
+
+#: ``MaxCallDuration`` in French: ``DureeMaxDAppel(minutes=10)``.
+DureeMaxDAppel = MaxCallDuration
+
+
+class LimitAlert:
+    """A point BEFORE a limit of calls where your bot is told: ``LimitAlert.percent(80)`` (80 % of the limit used).
+    Never a dict, never a bare number::
+
+        bot.limits(PerUser(call_minutes=60, per=Period.MONTH),
+                   call_alerts=[LimitAlert.percent(80), LimitAlert.percent(95)])
+
+        @bot.on_limit_near
+        def nearly(near: LimitNear, ctx: Context) -> None: ...
+
+    From 1 to 99, five at most; each fires once per limit and per period. ``AlerteDeLimite.pourcentage(80)`` is the
+    same object in French.
+    """
+
+    __slots__ = ("value",)
+
+    def __init__(self, percent: int) -> None:
+        if isinstance(percent, bool) or not isinstance(percent, int) or not 1 <= percent <= 99:
+            raise ValueError(f"LimitAlert.percent(n) takes a whole number from 1 to 99 (got {percent!r}).")
+        self.value = percent
+
+    @classmethod
+    def percent(cls, n: int) -> "LimitAlert":
+        return cls(n)
+
+    pourcentage = percent
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, LimitAlert) and self.value == other.value
+
+    def __hash__(self) -> int:
+        return hash(("limit_alert", self.value))
+
+    def __repr__(self) -> str:
+        return f"LimitAlert.percent({self.value})"
+
+    def to_wire(self) -> int:
+        return self.value
+
+
+#: The same object, in French: ``AlerteDeLimite.pourcentage(80)``.
+AlerteDeLimite = LimitAlert
+
+
+def call_limits_to_wire(limits: tuple, duration: Optional[MaxCallDuration], alerts: tuple,
+                        message: Optional["LimitMessage"]) -> dict:
+    """The ``limites_d_appel`` field of the manifest: the limits of calls, the longest call, the alerts, the text."""
+    seen = set()
+    for limit in limits:
+        key = ("calls" if limit.calls is not None else "call_minutes", limit.scope, limit.per)
+        if key in seen:
+            raise ValueError(f"Two limits count the same thing ({limit!r}): one per measure, scope and period.")
+        seen.add(key)
+    if not all(isinstance(alert, LimitAlert) for alert in alerts):
+        raise ValueError("call_alerts=[LimitAlert.percent(80), LimitAlert.percent(95)]: LimitAlert objects, never a "
+                         "bare number.")
+    percents = sorted({alert.value for alert in alerts})
+    if len(percents) > MAX_LIMIT_ALERTS:
+        raise ValueError(f"call_alerts: {MAX_LIMIT_ALERTS} alerts at most (got {len(percents)}).")
+    if message is not None and not isinstance(message, LimitMessage):
+        raise ValueError("call_message=LimitMessage(\"… {reprise}\", times=1), never a bare text.")
+    wire: dict = {}
+    if limits:
+        wire["limites"] = [limit.to_wire() for limit in limits]
+    if duration is not None:
+        wire["duree_max_min"] = duration.minutes
+    if percents:
+        wire["alertes"] = percents
+    if message is not None:
+        wire["mot"] = message.to_wire()
+    return wire
 
 
 # ── The envelope of the account: thresholds, automatic top-up, the text at a limit ──────────────────────────────
@@ -835,6 +1079,10 @@ class Blocked:
         return "Blocked(" + ", ".join(f"Country.{c}" for c in self.countries) + ")"
 
 
+#: The highest price of a minute ``MaxPricePerMinute`` takes, in euros.
+MAX_PRICE_PER_MINUTE_EUR = 10
+
+
 class MaxPricePerMessage:
     """Refuses every country whose message costs more (a service message, Meta's price × 2):
     ``bot.countries(MaxPricePerMessage(eur=0.01))``. ``PrixMaxParMessage(euros=0.01)`` in French."""
@@ -848,6 +1096,24 @@ class MaxPricePerMessage:
 
     def __repr__(self) -> str:
         return f"MaxPricePerMessage(eur={self.eur})"
+
+
+class MaxPricePerMinute:
+    """Refuses the calls of every country whose minute costs more: ``bot.countries(MaxPricePerMinute(eur=0.08))``.
+    The same rule as ``MaxPricePerMessage``, for calls: the voice says the apology, then hangs up.
+    ``PrixMaxParMinute(euros=0.08)`` in French."""
+
+    __slots__ = ("eur",)
+
+    def __init__(self, *, eur: float) -> None:
+        if (isinstance(eur, bool) or not isinstance(eur, (int, float)) or not 0 < eur <= MAX_PRICE_PER_MINUTE_EUR
+                or int(round(eur * 1_000_000)) < 1):
+            raise ValueError(f"MaxPricePerMinute(eur=…) is a price in euros, above 0 and at most "
+                             f"{MAX_PRICE_PER_MINUTE_EUR} (got {eur!r}).")
+        self.eur = float(eur)
+
+    def __repr__(self) -> str:
+        return f"MaxPricePerMinute(eur={self.eur})"
 
 
 class Autorises(Allowed):
@@ -868,6 +1134,14 @@ class PrixMaxParMessage(MaxPricePerMessage):
         super().__init__(eur=euros)
 
 
+class PrixMaxParMinute(MaxPricePerMinute):
+    """``MaxPricePerMinute`` in French: ``PrixMaxParMinute(euros=0.08)``."""
+    __slots__ = ()
+
+    def __init__(self, *, euros: float) -> None:
+        super().__init__(eur=euros)
+
+
 def countries_to_wire(rules: tuple, message: Optional["LimitMessage"]) -> dict:
     """The ``pays`` field of the manifest (and the body the hub keeps when it is set without deploying)."""
     wire: dict = {}
@@ -880,8 +1154,13 @@ def countries_to_wire(rules: tuple, message: Optional["LimitMessage"]) -> dict:
             if "prix_max_ueur" in wire:
                 raise ValueError("One MaxPricePerMessage(eur=…) at most.")
             wire["prix_max_ueur"] = int(round(rule.eur * 1_000_000))
+        elif isinstance(rule, MaxPricePerMinute):
+            if "prix_max_minute_ueur" in wire:
+                raise ValueError("One MaxPricePerMinute(eur=…) at most.")
+            wire["prix_max_minute_ueur"] = int(round(rule.eur * 1_000_000))
         else:
-            raise ValueError(f"countries take Allowed(…), Blocked(…) or MaxPricePerMessage(eur=…) (got {rule!r}).")
+            raise ValueError("countries take Allowed(…), Blocked(…), MaxPricePerMessage(eur=…) or "
+                             f"MaxPricePerMinute(eur=…) (got {rule!r}).")
     if not wire:
         raise ValueError("countries(Allowed(Country.TG)): at least one rule.")
     if message is not None:

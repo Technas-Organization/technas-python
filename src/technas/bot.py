@@ -86,6 +86,8 @@ from typing import (Any, Callable, Dict, FrozenSet, Generic, Iterable, Iterator,
 
 try:  # technas/limits.py travels with technas/bot.py (standard library only)
     from .limits import Limit, LimitReached, PerUser, Period
+    from .limits import (AlerteDeLimite, DureeMaxDAppel, LimitAlert, LimitScope, MaxCallDuration, MaxPricePerMinute,
+                         ParBot, ParPersonne, PerBot, Periode, Portee, PrixMaxParMinute, call_limits_to_wire)
     from .limits import EnvelopeAlert, LimitMessage, MessageDeLimite, RechargeAuto, AutoTopUp, Seuil, Threshold, TopUpMethod
     from .limits import (Allowed, Autorises, Blocked, Country, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage,
                          countries_to_wire, BurstGrouping, CountryMessage, MessageDePays)
@@ -95,6 +97,10 @@ except ImportError:  # bot.py copied alone in a folder: it still imports, bot.li
         HOUR = "hour"
         DAY = "day"
         MONTH = "month"
+
+    class LimitScope(str, Enum):  # type: ignore[no-redef]
+        USER = "user"
+        BOT = "bot"
 
     class Limit(str, Enum):  # type: ignore[no-redef]
         BOT_MESSAGES_PER_USER_DAY = "bot_messages_per_user_day"
@@ -132,6 +138,8 @@ __all__ = [
     "Timezone", "Language",
     "Setting", "Settings",
     "PerUser", "Period", "PersonLimitReached", "Limits", "LimitTurn", "Usage", "MAX_GRANTS",
+    "ParPersonne", "Periode", "PerBot", "ParBot", "LimitScope", "Portee", "MaxCallDuration", "DureeMaxDAppel",
+    "LimitAlert", "AlerteDeLimite", "LimitNear", "LimitNearTurn", "MaxPricePerMinute", "PrixMaxParMinute",
     "Threshold", "Seuil", "AutoTopUp", "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
     "Country", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
     "CountryMessage", "MessageDePays", "User",
@@ -315,8 +323,13 @@ _EVENT_STATUS = "whatsapp.status"
 #: A person went past a limit of ``bot.limits(PerUser(…))``: ``@bot.on_limit`` receives it.
 _EVENT_LIMIT = "limit.reached"
 _EVENT_ENVELOPE = "envelope.threshold"
+#: A limit of calls is nearly reached (``bot.limits(…, call_alerts=[LimitAlert.percent(80)])``): ``@bot.on_limit_near``.
+_EVENT_LIMIT_NEAR = "limit.near"
 #: Grants in one answer (``ctx.limits.grant`` / ``revoke``).
 MAX_GRANTS = 20
+#: What ``ctx.limits.grant(person, name=…)`` writes in the answer, as Technas reads it.
+_GRANT_KEYS = {"messages": "messages", "unlimited": "illimite", "calls": "appels", "call_minutes": "minutes_d_appel",
+               "unlimited_calls": "appels_illimites", "revoke_calls": "retirer_appels"}
 _PERSON_RE = re.compile(r"\+?[0-9]{6,20}")
 #: A scheduled task is due (``@bot.on_schedule``).
 _EVENT_SCHEDULE = "schedule.run"
@@ -840,6 +853,23 @@ class LimitTurn:
     #: The exact answer sent to Technas.
     wire: Dict[str, Any] = field(default_factory=dict)
     #: What ``ctx.limits.grant`` / ``revoke`` asked, as Technas receives it.
+    granted: Tuple[Dict[str, Any], ...] = ()
+    #: What the bot keeps of this person after this event (``ctx.profile``).
+    profile: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LimitNearTurn:
+    """What ``bot.test_limit_near`` returns: one alert before a limit of calls, played as Technas would play it.
+    What the handler returns is sent to nobody."""
+
+    #: The memory of the conversation after it.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas.
+    wire: Dict[str, Any] = field(default_factory=dict)
+    #: What ``ctx.limits.grant`` asked, as Technas receives it.
     granted: Tuple[Dict[str, Any], ...] = ()
     #: What the bot keeps of this person after this event (``ctx.profile``).
     profile: Dict[str, Any] = field(default_factory=dict)
@@ -1648,6 +1678,21 @@ class Proofs:
         return wire
 
 
+def _whole_or(raw: Any, default: Optional[int]) -> Optional[int]:
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) else default
+
+
+def _limit_of_event(event: Mapping[str, Any]) -> Tuple[Optional[int], Optional[int], Optional[int], Period, "LimitScope", Channel]:
+    """What an event says of its limit: (messages, calls, call_minutes, period, scope, channel)."""
+    given = event.get("limit") if isinstance(event.get("limit"), Mapping) else {}
+    period = Period.MONTH if given.get("period") == "month" else Period.DAY
+    scope = LimitScope.BOT if given.get("scope") == LimitScope.BOT.value else LimitScope.USER
+    calls, minutes = _whole_or(given.get("calls"), None), _whole_or(given.get("call_minutes"), None)
+    on_call = event.get("channel") == Channel.CALL.value or calls is not None or minutes is not None
+    messages = None if on_call else _whole_or(given.get("messages"), 0)
+    return messages, calls, minutes, period, scope, Channel.CALL if on_call else Channel.WHATSAPP
+
+
 class PersonLimitReached(LimitReached):
     """What ``@bot.on_limit`` receives: a person went past one of YOUR limits (``bot.limits(PerUser(…))``).
 
@@ -1655,18 +1700,36 @@ class PersonLimitReached(LimitReached):
     ``count`` (the messages already counted in the period), ``resets_at`` (an aware ``datetime``: when the person
     may write again), ``first`` (True for the first refusal of the period: answer then, and stay quiet after, if
     you like) and ``message`` (what the person just wrote, a ``Message``: ``.text``, ``.choice``, ``.sender``).
+
+    ``channel`` says what was refused: ``Channel.WHATSAPP`` (a message) or ``Channel.CALL`` (a call that was not
+    taken). ``scope``: ``LimitScope.USER`` (a ``PerUser``) or ``LimitScope.BOT`` (a ``PerBot``, calls only). The
+    measure of the limit is the one that is not ``None`` among ``messages``, ``calls`` and ``call_minutes``
+    (``value`` is that number, ``count`` what was counted in the same unit). For a call, ``message`` carries no
+    text (only ``.sender``), ``call_id`` is the id of the call refused and ``limit`` is ``None``.
     """
 
     def __init__(self, *, value: int, period: Period, count: int, resets_at: datetime, first: bool,
-                 message: "Message") -> None:
-        super().__init__(f"{value} messages per {period.value} reached")
-        self.limit = Limit.BOT_MESSAGES_PER_USER_DAY if period is Period.DAY else Limit.BOT_MESSAGES_PER_USER_MONTH
+                 message: "Message", channel: Channel = Channel.WHATSAPP, scope: "LimitScope" = LimitScope.USER,
+                 calls: Optional[int] = None, call_minutes: Optional[int] = None, call_id: Optional[str] = None) -> None:
+        on_call = calls is not None or call_minutes is not None
+        what = "calls" if calls is not None else "call minutes" if call_minutes is not None else "messages"
+        super().__init__(f"{value} {what} per {period.value} reached")
+        if on_call:
+            self.limit = None                      # the limits of calls have no code in the Console yet
+        else:
+            self.limit = Limit.BOT_MESSAGES_PER_USER_DAY if period is Period.DAY else Limit.BOT_MESSAGES_PER_USER_MONTH
         self.value = value
         self.period = period
         self.count = count
         self.resets_at = resets_at
         self.first = first
         self.message = message
+        self.channel = Channel.CALL if on_call else channel
+        self.scope = scope
+        self.messages: Optional[int] = None if on_call else value
+        self.calls = calls
+        self.call_minutes = call_minutes
+        self.call_id = call_id
         self.retry_after = max(0, int(resets_at.timestamp() - time.time()))
         self.reprise: Optional[str] = None
 
@@ -1684,25 +1747,68 @@ class PersonLimitReached(LimitReached):
         """The number of the person, digits only (``message.sender``)."""
         return self.message.sender
 
+    @property
+    def on_call(self) -> bool:
+        """True when a CALL was refused (``channel is Channel.CALL``): what you return is written, never said."""
+        return self.channel is Channel.CALL
+
     def __repr__(self) -> str:
-        return (f"PersonLimitReached(value={self.value}, period=Period.{self.period.name}, count={self.count}, "
+        what = "calls" if self.calls is not None else "call_minutes" if self.call_minutes is not None else "value"
+        scope = ", scope=LimitScope.BOT" if self.scope is LimitScope.BOT else ""
+        return (f"PersonLimitReached({what}={self.value}, period=Period.{self.period.name}{scope}, count={self.count}, "
                 f"first={self.first})")
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "PersonLimitReached":
-        given = event.get("limit") if isinstance(event.get("limit"), Mapping) else {}
-        period = Period.MONTH if given.get("period") == "month" else Period.DAY
-        value = given.get("messages")
+        messages, calls, minutes, period, scope, channel = _limit_of_event(event)
+        value = next((v for v in (calls, minutes, messages) if v is not None), 0)
         resets = event.get("resets_at")
         moment = float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) else time.time()
-        count = event.get("count")
-        hit = PersonLimitReached(value=value if isinstance(value, int) and not isinstance(value, bool) else 0,
-                                  period=period, count=count if isinstance(count, int) and not isinstance(count, bool) else 0,
-                                  resets_at=datetime.fromtimestamp(moment, _utc_holder.utc),
-                                  first=event.get("first") is not False, message=Message.from_event(event))
+        hit = PersonLimitReached(value=value, period=period, count=_whole_or(event.get("count"), 0) or 0,
+                                 resets_at=datetime.fromtimestamp(moment, _utc_holder.utc),
+                                 first=event.get("first") is not False, message=Message.from_event(event),
+                                 channel=channel, scope=scope, calls=calls, call_minutes=minutes,
+                                 call_id=_optional(event, "call") if channel is Channel.CALL else None)
         if isinstance(event.get("reprise"), str):
             hit.reprise = event["reprise"]
         return hit
+
+
+@dataclass(frozen=True)
+class LimitNear:
+    """What ``@bot.on_limit_near`` receives: a limit of calls is nearly reached (``LimitAlert.percent(80)``).
+
+    ``percent``: the alert crossed (80); ``limit``: the value of the limit, ``used`` and ``remaining`` in the same
+    unit (calls, or minutes); ``resets_at`` (an aware ``datetime``); ``channel`` (``Channel.CALL``); ``scope``
+    (``LimitScope.USER`` for a ``PerUser``, ``LimitScope.BOT`` for a ``PerBot``); ``period``. The measure is the one
+    that is not ``None`` between ``calls`` and ``call_minutes``. ``sender``: the person whose call crossed it.
+    """
+
+    limit: int
+    percent: int
+    used: int
+    remaining: int
+    resets_at: datetime
+    channel: Channel = Channel.CALL
+    scope: "LimitScope" = LimitScope.USER
+    period: Period = Period.DAY
+    calls: Optional[int] = None
+    call_minutes: Optional[int] = None
+    sender: str = ""
+    call_id: Optional[str] = None
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "LimitNear":
+        _, calls, minutes, period, scope, channel = _limit_of_event(event)
+        value = next((v for v in (calls, minutes) if v is not None), 0)
+        used = _whole_or(event.get("used"), 0) or 0
+        resets = event.get("resets_at")
+        moment = float(resets) if isinstance(resets, (int, float)) and not isinstance(resets, bool) else time.time()
+        return LimitNear(limit=value, percent=_whole_or(event.get("percent"), 0) or 0, used=used,
+                         remaining=_whole_or(event.get("remaining"), max(0, value - used)) or 0,
+                         resets_at=datetime.fromtimestamp(moment, _utc_holder.utc), channel=channel, scope=scope,
+                         period=period, calls=calls, call_minutes=minutes, sender=str(event.get("from") or ""),
+                         call_id=_optional(event, "call"))
 
 
 @dataclass(frozen=True)
@@ -1733,7 +1839,14 @@ class Limits:
         ctx.limits.grant(message.sender, unlimited=True)   # no limit at all for this person
         ctx.limits.revoke(message.sender)                  # back to the limits, what was granted is erased
 
-    Applied when the answer is accepted by Technas. The anti-abuse cap of Technas stays above.
+    The same for the calls of one person (``PerUser(calls=…)``, ``PerUser(call_minutes=…)``)::
+
+        ctx.limits.grant(hit.sender, calls=2)              # 2 calls more, used past the limits
+        ctx.limits.grant(hit.sender, call_minutes=30)      # 30 minutes more
+        ctx.limits.grant(hit.sender, unlimited_calls=True) # no limit of calls for this person
+        ctx.limits.grant(hit.sender, revoke_calls=True)    # back to the limits of calls (ctx.limits.revoke_calls)
+
+    A limit of the whole bot (``PerBot``) is never lifted. Applied when the answer is accepted by Technas. The anti-abuse cap of Technas stays above.
     """
 
     def __init__(self, usage: Any = None) -> None:
@@ -1754,7 +1867,7 @@ class Limits:
 
     @staticmethod
     def _person(person: Any) -> str:
-        number = person.sender if isinstance(person, (Message, PersonLimitReached)) else person
+        number = person.sender if isinstance(person, (Message, PersonLimitReached, LimitNear)) else person
         if not isinstance(number, str) or not _PERSON_RE.fullmatch(number):
             raise BotError(f"ctx.limits: the person is a number, digits only, e.g. message.sender (got {number!r}).")
         return number.lstrip("+")
@@ -1764,24 +1877,42 @@ class Limits:
             raise BotError(f"ctx.limits: {MAX_GRANTS} grants at most in one answer.")
         self._grants.append(grant)
 
-    def grant(self, person: Any, *, messages: Optional[int] = None, unlimited: Optional[bool] = None) -> None:
+    def grant(self, person: Any, *, messages: Optional[int] = None, unlimited: Optional[bool] = None,
+              calls: Optional[int] = None, call_minutes: Optional[int] = None,
+              unlimited_calls: Optional[bool] = None, revoke_calls: Optional[bool] = None) -> None:
         """``messages=n``: n messages more for this person (1 to 1,000,000), used once past a limit, one per
-        message. ``unlimited=True``: no limit for this person; ``unlimited=False``: the limits again."""
+        message. ``unlimited=True``: no limit for this person; ``unlimited=False``: the limits again.
+
+        For calls: ``calls=n`` (n calls more), ``call_minutes=n`` (n minutes more), ``unlimited_calls=True`` (no
+        limit of calls; ``False``: the limits again), ``revoke_calls=True`` (what was granted for calls is erased).
+        ONE of the six per grant: two grants are two lines."""
         number = self._person(person)
-        if (messages is None) == (unlimited is None):
-            raise BotError("ctx.limits.grant(person, messages=100) or ctx.limits.grant(person, unlimited=True): one of the two.")
-        if messages is not None:
-            if isinstance(messages, bool) or not isinstance(messages, int) or not 1 <= messages <= 1_000_000:
-                raise BotError(f"ctx.limits.grant(messages=…) is a whole number from 1 to 1,000,000 (got {messages!r}).")
-            self._add({"de": number, "messages": messages})
-        else:
-            if not isinstance(unlimited, bool):
-                raise BotError(f"ctx.limits.grant(unlimited=…) is True or False (got {unlimited!r}).")
-            self._add({"de": number, "illimite": unlimited})
+        asked = {"messages": messages, "unlimited": unlimited, "calls": calls, "call_minutes": call_minutes,
+                 "unlimited_calls": unlimited_calls, "revoke_calls": revoke_calls}
+        given = [name for name, value in asked.items() if value is not None]
+        if len(given) != 1:
+            if set(given) <= {"messages", "unlimited"}:
+                raise BotError("ctx.limits.grant(person, messages=100) or ctx.limits.grant(person, unlimited=True): one of the two.")
+            raise BotError("ctx.limits.grant(person, …) takes ONE of messages=, unlimited=, calls=, call_minutes=, "
+                           f"unlimited_calls=, revoke_calls= (got {', '.join(given)}): write one grant per line.")
+        name, value = given[0], asked[given[0]]
+        if name in ("messages", "calls", "call_minutes"):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 1_000_000:
+                raise BotError(f"ctx.limits.grant({name}=…) is a whole number from 1 to 1,000,000 (got {value!r}).")
+        elif name == "revoke_calls":
+            if value is not True:
+                raise BotError(f"ctx.limits.grant(revoke_calls=…) is True (got {value!r}): leave it out to revoke nothing.")
+        elif not isinstance(value, bool):
+            raise BotError(f"ctx.limits.grant({name}=…) is True or False (got {value!r}).")
+        self._add({"de": number, _GRANT_KEYS[name]: value})
 
     def revoke(self, person: Any) -> None:
         """Back to the limits for this person: unlimited lifted, messages granted erased."""
         self._add({"de": self._person(person), "retirer": True})
+
+    def revoke_calls(self, person: Any) -> None:
+        """Back to the limits of calls for this person: unlimited lifted, calls and minutes granted erased."""
+        self.grant(person, revoke_calls=True)
 
     @property
     def granted(self) -> Tuple[Dict[str, Any], ...]:
@@ -5379,6 +5510,9 @@ class Bot:
         self._on_status: Optional[Tuple[_Handler, bool]] = None
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
         self._limits: Tuple[PerUser, ...] = ()
+        self._call_limits: Tuple[Union[PerUser, PerBot], ...] = ()
+        self._call_wire: Optional[Dict[str, Any]] = None
+        self._on_limit_near: Optional[Tuple[_Handler, bool]] = None
         self._limit_message: Optional[LimitMessage] = None
         self._abuse_message: Optional[LimitMessage] = None
         self._countries: Optional[dict] = None
@@ -5766,15 +5900,16 @@ class Bot:
                                           "result: CallbackResult, ctx: Context) -> Optional[Reply]")
         return function
 
-    def countries(self, *rules: Union[Allowed, Blocked, MaxPricePerMessage],
+    def countries(self, *rules: Union[Allowed, Blocked, MaxPricePerMessage, MaxPricePerMinute],
                   refusal_message: Optional[CountryMessage] = None,
                   message: Optional[LimitMessage] = None) -> None:
         """The countries the bot serves, read on the calling code of the person (the table of the prices)::
 
             bot.countries(Allowed(Country.TG, Country.BJ))
-            bot.countries(Blocked(Country.FR), MaxPricePerMessage(eur=0.01))
+            bot.countries(Blocked(Country.FR), MaxPricePerMessage(eur=0.01), MaxPricePerMinute(eur=0.08))
 
-        A message from a country refused never reaches ``@bot.on_message``: it is logged (``pays.refuse`` in
+        ``MaxPricePerMinute`` is the same rule for calls: a call from a country whose minute costs more is not taken
+        (``PrixMaxParMinute(euros=0.08)`` in French). A message from a country refused never reaches ``@bot.on_message``: it is logged (``pays.refuse`` in
         ``technas logs``) and the person gets an apology that names their country in their language, once a day
         (« Sorry, this service is not available in your country (Brazil) yet. »). Your own text::
 
@@ -5836,14 +5971,16 @@ class Bot:
         """``bot.group_bursts`` in French: ``bot.regrouper(Regroupement(attente_s=3))``."""
         self.group_bursts(regroupement)
 
-    def pays(self, *regles: Union[Allowed, Blocked, MaxPricePerMessage],
+    def pays(self, *regles: Union[Allowed, Blocked, MaxPricePerMessage, MaxPricePerMinute],
              message_de_refus: Optional[CountryMessage] = None, message: Optional[LimitMessage] = None) -> None:
         """``bot.countries`` in French: ``bot.pays(Autorises(Pays.TG, Pays.BJ), message_de_refus=MessageDePays("…"))``."""
         self.countries(*regles, refusal_message=message_de_refus, message=message)
 
-    def limits(self, *limits: PerUser, message: Optional[LimitMessage] = None,
+    def limits(self, *limits: Union[PerUser, PerBot, MaxCallDuration], message: Optional[LimitMessage] = None,
                abuse_message: Optional[LimitMessage] = None,
-               message_anti_abus: Optional[LimitMessage] = None) -> None:
+               message_anti_abus: Optional[LimitMessage] = None,
+               call_alerts: Iterable[LimitAlert] = (), call_message: Optional[LimitMessage] = None,
+               alertes_d_appel: Iterable[LimitAlert] = (), message_d_appel: Optional[LimitMessage] = None) -> None:
         """The limits YOU put on each person who writes to the bot, to bill your clients by the message::
 
             bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH),
@@ -5863,27 +6000,59 @@ class Bot:
         Technas (500 messages a day), once a day, ``LimitMessage("…")`` with ``times=1``; the cap itself is not
         yours to change. In every text, ``{reprise}`` becomes the time the conversation starts again, at the time and
         in the language of the person (« demain à partir de 1 h (heure de Paris) »).
+
+        The same for CALLS, in the same call of ``bot.limits``::
+
+            bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),
+                       PerBot(call_minutes=2000, per=Period.MONTH), MaxCallDuration(minutes=10),
+                       call_alerts=[LimitAlert.percent(80), LimitAlert.percent(95)],
+                       call_message=LimitMessage("You can call me again {reprise}.", times=1))
+
+        ``PerUser(calls=…)`` / ``PerUser(call_minutes=…)``: per person; ``PerBot(…)``: for the whole bot;
+        ``MaxCallDuration``: the longest call (1 to 30 minutes). Past a limit the call is not taken: the voice says
+        ``call_message`` (or the sentence of Technas), hangs up, and ``@bot.on_limit`` receives it with
+        ``hit.channel is Channel.CALL``; the text is also written, ``times`` times per period, when the 24 hours of
+        WhatsApp are open. ``call_alerts``: where ``@bot.on_limit_near`` is told before a limit (five at most).
+        You lower the caps of Technas, never raise them (``technas.limits.MAX_CALLS``). In French:
+        ``alertes_d_appel=[AlerteDeLimite.pourcentage(80)]``, ``message_d_appel=MessageDeLimite("…")``.
         """
         abuse = abuse_message if abuse_message is not None else message_anti_abus
+        alerts = tuple(call_alerts or ()) + tuple(alertes_d_appel or ())
+        spoken = call_message if call_message is not None else message_d_appel
+        if call_message is not None and message_d_appel is not None:
+            raise BotError("bot.limits(call_message=…) or message_d_appel=…: one text for the calls, not two.")
+        for_calls = bool(alerts) or spoken is not None or any(
+            isinstance(limit, (PerBot, MaxCallDuration)) or (isinstance(limit, PerUser) and limit.for_calls)
+            for limit in limits)
         if abuse is not None:
             if not isinstance(abuse, LimitMessage) or abuse.times != 1:
                 raise BotError("bot.limits(abuse_message=LimitMessage(\"…\")): a LimitMessage sent once a day "
                                "(times=1), never a bare text.")
             self._abuse_message = abuse
-            if not limits and message is None:
+            if not limits and message is None and not for_calls:
                 return
-        if self._limits or self._limit_message is not None:
+        if self._limits or self._limit_message is not None or self._call_wire is not None:
             raise BotError("bot.limits(…) is called once, with every limit: bot.limits(PerUser(…), PerUser(…)).")
         if message is not None and not isinstance(message, LimitMessage):
             raise BotError(f"bot.limits(message=…) is a LimitMessage(\"…\", times=1) (got a {_kind(message)}), never a "
                            "bare text.")
-        if not limits and message is None:
+        if not limits and message is None and not for_calls:
             raise BotError("bot.limits(PerUser(messages=50, per=Period.DAY)): at least one limit.")
-        self._limit_message = message
         for limit in limits:
-            if not isinstance(limit, PerUser):
-                raise BotError(f"bot.limits takes PerUser(…) (got a {_kind(limit)}): write "
-                               "bot.limits(PerUser(messages=50, per=Period.DAY)).")
+            if not isinstance(limit, (PerUser, PerBot, MaxCallDuration)):
+                raise BotError(f"bot.limits takes PerUser(…), PerBot(…) or MaxCallDuration(…) (got a {_kind(limit)}): "
+                               "write bot.limits(PerUser(messages=50, per=Period.DAY)).")
+        durations = [limit for limit in limits if isinstance(limit, MaxCallDuration)]
+        if len(durations) > 1:
+            raise BotError("bot.limits: one MaxCallDuration(minutes=…) at most.")
+        on_calls = tuple(limit for limit in limits if not isinstance(limit, MaxCallDuration) and limit.for_calls)
+        limits = tuple(limit for limit in limits if isinstance(limit, PerUser) and not limit.for_calls)
+        if for_calls:
+            try:
+                call_wire = call_limits_to_wire(on_calls, durations[0] if durations else None, alerts, spoken)
+            except ValueError as exc:
+                raise BotError(f"bot.limits: {exc}") from None
+        self._limit_message = message
         if len({limit.per for limit in limits}) != len(limits):
             raise BotError("bot.limits: one limit per period (Period.DAY, Period.MONTH).")
         added: Dict[str, Setting] = {}
@@ -5898,11 +6067,23 @@ class Bot:
                                "most (each limit is one).")
         self._settings.update(added)
         self._limits = tuple(limits)
+        if for_calls:
+            self._call_limits, self._call_wire = on_calls, call_wire
+
+    def limites(self, *limites: Union[PerUser, PerBot, MaxCallDuration], **options: Any) -> None:
+        """``bot.limits`` in French: ``bot.limites(ParPersonne(appels=3), alertes_d_appel=[AlerteDeLimite.pourcentage(80)],
+        message_d_appel=MessageDeLimite("Tu pourras me rappeler {reprise}."))``."""
+        self.limits(*limites, **options)
 
     @property
     def user_limits(self) -> Tuple[PerUser, ...]:
-        """The limits declared with ``bot.limits(…)``."""
+        """The limits of messages declared with ``bot.limits(…)``."""
         return self._limits
+
+    @property
+    def call_limits(self) -> Tuple[Union[PerUser, PerBot], ...]:
+        """The limits of calls declared with ``bot.limits(…)``: ``PerUser(calls=…)``, ``PerBot(call_minutes=…)``…"""
+        return self._call_limits
 
     def on_limit(self, function: F) -> F:
         """Decorator: a person went past one of your limits (``bot.limits(PerUser(…))``). Return what they get:
@@ -5923,6 +6104,11 @@ class Bot:
         does not reach ``@bot.on_message``. Once paid, lift the limit with ``ctx.limits.grant(person, messages=50)``
         (here, or in ``@bot.on_callback`` when Technas Pay calls back). Needs ``bot.limits(…)`` and
         ``@bot.on_message``.
+
+        A CALL refused by a limit of calls reaches the same function: ``hit.channel is Channel.CALL``,
+        ``hit.scope`` (``LimitScope.USER`` or ``LimitScope.BOT``), ``hit.calls`` or ``hit.call_minutes``. The voice
+        already said why and hung up; the ``Reply`` you return is WRITTEN to the person when the 24 hours of
+        WhatsApp are open. For calls alone, a bot that answers calls (``@bot.on_call_speech``) is enough.
         """
         if self._on_limit is not None:
             raise BotError(f"A bot has ONE @bot.on_limit (already `{self._on_limit[0].__name__}`): branch inside it on "
@@ -5930,6 +6116,30 @@ class Bot:
         self._on_limit = self._handler(function, "@bot.on_limit (without parentheses)",
                                        "hit: PersonLimitReached, ctx: Context) -> Optional[Reply]")
         return function
+
+    def on_limit_near(self, function: F) -> F:
+        """Decorator: a limit of calls is nearly reached, at one of the alerts of ``bot.limits(…, call_alerts=…)``::
+
+            bot.limits(PerUser(call_minutes=60, per=Period.MONTH), call_alerts=[LimitAlert.percent(80)])
+
+            @bot.on_limit_near
+            def nearly(near: LimitNear, ctx: Context) -> None:
+                ctx.log(f"{near.sender}: {near.remaining} minutes left of {near.limit}")
+
+        Each alert fires once per limit and per period. What the function returns is sent to nobody; ``ctx.state``,
+        ``ctx.profile`` and ``ctx.limits.grant`` work. Needs at least one alert: without ``call_alerts`` Technas
+        would never call it, and refuses the bot. ``@bot.on_limite_proche`` in French.
+        """
+        if self._on_limit_near is not None:
+            raise BotError(f"A bot has ONE @bot.on_limit_near (already `{self._on_limit_near[0].__name__}`): branch "
+                           "inside it on near.percent or near.scope.")
+        self._on_limit_near = self._handler(function, "@bot.on_limit_near (without parentheses)",
+                                            "near: LimitNear, ctx: Context) -> None")
+        return function
+
+    def on_limite_proche(self, function: F) -> F:
+        """``@bot.on_limit_near`` in French."""
+        return self.on_limit_near(function)
 
     def on_envelope(self, *thresholds: Threshold) -> Callable[[F], F]:
         """Decorator: the envelope of the account crossed one of these thresholds (``Threshold.percent(20)``,
@@ -6075,14 +6285,29 @@ class Bot:
                                "a status follows a message the bot sent with .track(key), in @bot.on_message. Add "
                                "@bot.on_message above a function.")
             events.append(_EVENT_STATUS)
+        takes_calls = self._calls is Calls.AI or _CALL_SPEECH in self._hooks
+        if self._call_wire is not None and not takes_calls:
+            raise BotError(f"The bot {self._name!r} has limits of calls and nothing that answers a call: add "
+                           "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
+        # As Technas reads it: for calls, @bot.on_limit needs a call event (@bot.on_call_speech…) in the manifest.
+        for_calls = self._call_wire is not None and any(event in self._hooks for event in
+                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END))
         if self._on_limit is not None:
-            if not self._limits:
+            if not self._limits and not for_calls:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and no limit: declare them with "
-                               "bot.limits(PerUser(messages=50, per=Period.DAY)).")
-            if not hears:
+                               "bot.limits(PerUser(messages=50, per=Period.DAY))"
+                               + (" (for the limits of calls of a bot with calls=Calls.AI, @bot.on_limit also needs "
+                                  "a limit of messages and @bot.on_message)." if self._call_wire is not None else "."))
+            if not hears and not for_calls:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and nothing that answers a written message: "
                                "add @bot.on_message above a function.")
             events.append(_EVENT_LIMIT)
+        if self._on_limit_near is not None:
+            if not (self._call_wire or {}).get("alertes"):
+                raise BotError(f"The bot {self._name!r} has @bot.on_limit_near and no alert: it would never be called. "
+                               "Declare at least one, bot.limits(PerUser(calls=3, per=Period.DAY), "
+                               "call_alerts=[LimitAlert.percent(80)]).")
+            events.append(_EVENT_LIMIT_NEAR)
         if self._on_envelope is not None:
             if not hears:
                 raise BotError(f"The bot {self._name!r} has @bot.on_envelope and nothing that answers a written message: "
@@ -6132,6 +6357,8 @@ class Bot:
             manifest["reglages"] = [setting.to_wire() for setting in self._settings.values()]
         if self._limits:
             manifest["limites"] = [limit.to_wire() for limit in self._limits]
+        if self._call_wire:
+            manifest["limites_d_appel"] = json.loads(json.dumps(self._call_wire))
         if self._limit_message is not None:
             manifest["mot_de_limite"] = self._limit_message.to_wire()
         if self._abuse_message is not None:
@@ -6177,6 +6404,8 @@ class Bot:
             return _weigh(context._with_profile(result), ToolError)
         if kind == _EVENT_LIMIT:
             return self._limit_reached(PersonLimitReached.from_event(event), context).wire
+        if kind == _EVENT_LIMIT_NEAR:
+            return self._limit_near(LimitNear.from_event(event), context).wire
         if kind == _EVENT_ENVELOPE:
             if self._on_envelope is None:
                 raise BotError(f"The bot {self._name!r} received {_EVENT_ENVELOPE} and has no @bot.on_envelope: add one.")
@@ -6316,11 +6545,20 @@ class Bot:
         self._may_come_back(context)
         value = _settle(function(hit, context) if takes_context else function(hit))
         if value is not None and isinstance(value, Say):
-            raise ReplyError("@bot.on_limit returned a Say: the person wrote, return a Reply (or None to send nothing).")
+            raise ReplyError("@bot.on_limit returned a Say: " + ("the call was refused and the voice already said why, "
+                             if hit.on_call else "the person wrote, ") + "return a Reply (or None to send nothing).")
         reply = Reply.of(value) if value is not None else None
         wire, state = self._closed(self._with_later(reply.to_wire() if reply is not None else {"actions": []}, context),
                                    context)
         return _profiled(LimitTurn(reply, reply is not None, state, context.lines, wire, context.limits.granted), context)
+
+    def _limit_near(self, near: LimitNear, context: Context) -> "LimitNearTurn":
+        if self._on_limit_near is None:
+            raise BotError(f"The bot {self._name!r} received {_EVENT_LIMIT_NEAR} and has no @bot.on_limit_near: add one.")
+        function, takes_context = self._on_limit_near
+        _settle(function(near, context) if takes_context else function(near))
+        wire, state = self._closed({"actions": []}, context)
+        return _profiled(LimitNearTurn(state, context.lines, wire, context.limits.granted), context)
 
     def _scheduled(self, run: ScheduledRun, context: Context) -> ScheduleTurn:
         entry = self._schedules.get(run.name)
@@ -6644,6 +6882,85 @@ class Bot:
                                  message=self._played(text, None, choice, sender, name, None, TEST_MESSAGE_ID, None,
                                                       None, Channel.WHATSAPP))
         return self._limit_reached(hit, context)
+
+    def _call_limit(self, method: str, calls: bool, call_minutes: bool, per: Period, scope: Any) -> Union[PerUser, PerBot]:
+        """The limit of calls a test plays: the one named, or the first one declared."""
+        if calls and call_minutes:
+            raise BotError(f"{method}(calls=True) or {method}(call_minutes=True): one measure.")
+        if not isinstance(scope, LimitScope):
+            raise BotError(f"{method}(scope=…) is LimitScope.USER or LimitScope.BOT (got {scope!r}).")
+        found = [l for l in self._call_limits if l.per is Period(per) and l.scope is scope
+                 and (not calls or l.calls is not None) and (not call_minutes or l.call_minutes is not None)]
+        if not found:
+            raise BotError(f"{method}: the bot declares no such limit of calls for Period.{Period(per).name} and "
+                           f"LimitScope.{scope.name} (it declares {list(self._call_limits) or 'none'}): "
+                           "bot.limits(PerUser(calls=3, per=Period.DAY)).")
+        return found[0]
+
+    def test_call_limit(self, *, calls: bool = False, call_minutes: bool = False, per: Period = Period.DAY,
+                        scope: "LimitScope" = LimitScope.USER, count: Optional[int] = None, first: bool = True,
+                        window: bool = True, state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",
+                        call: str = "essai", secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
+                        technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                        profile: Optional[Mapping[str, Any]] = None) -> LimitTurn:
+        """Play a call REFUSED by a limit of calls (declared with ``bot.limits``), here. Returns a ``LimitTurn``.
+
+            bot.limits(PerUser(calls=3, per=Period.DAY))
+            turn = bot.test_call_limit()                       # the 4th call of the day: not taken
+            assert turn.sent and "tomorrow" in turn.reply.texts[0]
+            closed = bot.test_call_limit(window=False)         # 24 hours over: nothing is written
+            assert not closed.sent
+
+        ``calls=True`` / ``call_minutes=True``, ``per`` and ``scope`` (``LimitScope.BOT`` for a ``PerBot``) choose
+        the limit; without them, the first one declared for the day and per person. ``count``: what was counted
+        (the limit by default). No call is placed and no voice speaks: only YOUR ``@bot.on_limit`` runs.
+        ``window=False``: the 24 hours of WhatsApp are over, so what it returns is not sent (a call does not open them).
+        """
+        limit = self._call_limit("test_call_limit", calls, call_minutes, per, scope)
+        value = limit.calls if limit.calls is not None else limit.call_minutes
+        context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender,
+                              window=window)
+        moment = now if now is not None else time.time()
+        days = 1 if limit.per is Period.DAY else 31
+        hit = PersonLimitReached(value=int(value), period=limit.per, count=int(value) if count is None else count,
+                                 resets_at=datetime.fromtimestamp(moment + days * 86400, _utc_holder.utc), first=first,
+                                 message=Message(sender=sender, channel=Channel.CALL), channel=Channel.CALL,
+                                 scope=limit.scope, calls=limit.calls, call_minutes=limit.call_minutes, call_id=call)
+        turn = self._limit_reached(hit, context)
+        return turn if window else LimitTurn(turn.reply, False, turn.state, turn.logs, turn.wire, turn.granted, turn.profile)
+
+    def test_limit_near(self, percent: Optional[int] = None, *, calls: bool = False, call_minutes: bool = False,
+                        per: Period = Period.DAY, scope: "LimitScope" = LimitScope.USER,
+                        state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000", call: str = "essai",
+                        secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                        settings: Optional[Mapping[str, Any]] = None,
+                        profile: Optional[Mapping[str, Any]] = None) -> LimitNearTurn:
+        """Play an alert before a limit of calls (``call_alerts``), here. Returns a ``LimitNearTurn``.
+
+            bot.limits(PerUser(call_minutes=60, per=Period.MONTH), call_alerts=[LimitAlert.percent(80)])
+            turn = bot.test_limit_near(per=Period.MONTH)       # 80 % of the 60 minutes: 48 used, 12 left
+            assert "12 minutes left" in turn.logs[0]
+
+        ``percent``: one of the alerts declared (the first one by default). The limit is chosen as in
+        ``test_call_limit``. ``used`` is the first count that crosses the alert, as on Technas.
+        """
+        alerts = (self._call_wire or {}).get("alertes") or []
+        if not alerts:
+            raise BotError("test_limit_near: the bot declares no alert (bot.limits(…, call_alerts=[LimitAlert.percent(80)])).")
+        crossed = alerts[0] if percent is None else percent
+        if crossed not in alerts:
+            raise BotError(f"test_limit_near(percent={percent!r}): the bot declares the alerts {alerts}.")
+        limit = self._call_limit("test_limit_near", calls, call_minutes, per, scope)
+        value = int(limit.calls if limit.calls is not None else limit.call_minutes)
+        used = min(value, -(-value * crossed // 100))                # the first count at or past the alert
+        moment = now if now is not None else time.time()
+        days = 1 if limit.per is Period.DAY else 31
+        near = LimitNear(limit=value, percent=crossed, used=used, remaining=value - used,
+                         resets_at=datetime.fromtimestamp(moment + days * 86400, _utc_holder.utc), channel=Channel.CALL,
+                         scope=limit.scope, period=limit.per, calls=limit.calls, call_minutes=limit.call_minutes,
+                         sender=sender, call_id=call)
+        return self._limit_near(near, self._local(state, secrets, now, technas, settings=settings, profile=profile,
+                                                  person=sender))
 
     def test_callback(self, body: Any = None, *, data: Any = None, expired: bool = False, attempt: int = 1,
                       can_reply: bool = True, blocked: Union[Blocked, str, None] = None,

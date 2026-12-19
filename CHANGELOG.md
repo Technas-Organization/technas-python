@@ -1,5 +1,20 @@
 # Journal des versions
 
+## 0.38.0
+
+- Limits of calls, as for messages: `bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period.MONTH),
+  PerBot(call_minutes=2000, per=Period.MONTH), MaxCallDuration(minutes=10), call_alerts=[LimitAlert.percent(80)],
+  call_message=LimitMessage("… {reprise}"))`. You lower the caps of Technas (`technas.limits.MAX_CALLS`), never raise them.
+  In French: `ParPersonne`, `ParBot`, `Periode`, `DureeMaxDAppel`, `AlerteDeLimite`, `bot.limites(…, alertes_d_appel=, message_d_appel=)`.
+- `@bot.on_limit` also receives a call refused: `hit.channel` (`Channel.CALL`), `hit.scope` (`LimitScope.USER` / `BOT`,
+  `Portee`), `hit.calls`, `hit.call_minutes`, `hit.messages`, `hit.call_id`. Nothing changes for messages.
+- `@bot.on_limit_near` (`@bot.on_limite_proche`) receives a `LimitNear` at each alert (`limit`, `percent`, `used`,
+  `remaining`, `resets_at`, `channel`, `scope`); it needs at least one alert.
+- `ctx.limits.grant(person, calls=…)`, `call_minutes=…`, `unlimited_calls=…`, `revoke_calls=True` (`ctx.limits.revoke_calls`).
+- `bot.countries(MaxPricePerMinute(eur=0.08))` (`PrixMaxParMinute(euros=…)`): the calls of a country whose minute costs more are refused.
+- Tests on your machine: `bot.test_call_limit(…)` and `bot.test_limit_near(…)`.
+- `technas check` and `technas deploy` accept the `limites_d_appel` key and the `limit.near` event.
+
 ## 0.37.2
 
 - `technas check` and `technas deploy` accept every key `manifest()` writes: `parrainage` (0.37.0), `mot_anti_abus`,
