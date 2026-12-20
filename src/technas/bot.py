@@ -131,7 +131,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
-    "Say", "Play", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -215,6 +215,8 @@ MAX_CALL_MESSAGES = 3
 MAX_PLAYS = 3
 #: ``Say.silence(wait=…)``: the longest wait, in seconds, for an answer written in WhatsApp during a call.
 MAX_WAIT = 900
+#: The longest instructions of ``Say(…).live(…)``: what the voice follows while it leads a part of a call.
+MAX_LIVE_INSTRUCTIONS = 4000
 #: Seconds of one played file: Technas cuts it there.
 MAX_PLAY_SECONDS = 180
 #: Bytes of one played file: a bigger one is not played (the call goes on).
@@ -3470,6 +3472,34 @@ class _ClassOrInstance:
 
 
 @dataclass(frozen=True)
+class Live:
+    """What the voice follows while it leads a part of a call on its own. Built by ``Say(…).live(…)``."""
+
+    #: The role, the language and the subject of this part of the call, added to the rules of Technas.
+    instructions: str
+    #: The names of the tools of the bot the voice may call; ``None``: all of them.
+    tools: Optional[Tuple[str, ...]] = None
+
+    def __post_init__(self) -> None:
+        _text(self.instructions, "Say(…).live(instructions)", MAX_LIVE_INSTRUCTIONS,
+              empty="write what the voice does in this part of the call: its role, the language, the subject.")
+        if self.tools is not None:
+            names = tuple(getattr(tool, "__name__", tool) for tool in self.tools)
+            if any(not isinstance(name, str) or not name.strip() for name in names):
+                raise ReplyError("Say(…).live(…, tools=[…]) takes the functions under @bot.tool, or their names, "
+                                 "e.g. tools=[topics, \"weak_points\"].")
+            if len(names) > MAX_TOOLS:
+                raise ReplyError(f"Say(…).live(…, tools=[…]) gives {MAX_TOOLS} tools at most; this is {len(names)}.")
+            object.__setattr__(self, "tools", names)
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"consignes": self.instructions}
+        if self.tools is not None:
+            wire["outils"] = list(self.tools)
+        return wire
+
+
+@dataclass(frozen=True)
 class Say:
     """What the voice says to the caller, in one turn of a call. Each call returns a new ``Say``.
 
@@ -3500,8 +3530,17 @@ class Say:
     no_voice_line: bool = False
     #: ``Say.silence(wait=…)``: seconds the call waits for a written answer before the usual silence rule.
     wait: Optional[int] = None
+    #: ``None`` (nothing changes), a ``Live`` after ``.live(…)`` (the voice leads from now on) or ``False`` after
+    #: ``.end_live()`` (your code leads again).
+    direct: Any = None
 
     def __post_init__(self) -> None:
+        if self.direct is not None and self.direct is not False and not isinstance(self.direct, Live):
+            raise ReplyError("The voice leads a part of the call with Say(\"…\").live(\"…\"), and gives it back with "
+                             "Say(\"…\").end_live().")
+        if self.direct is not None and (self.silent or self.no_voice_line or self.end is not None):
+            raise ReplyError(".live(…) and .end_live() go with a sentence the voice says, in a call with the voice "
+                             "line: not with Say.silence(), .without_voice_line(), .hangup() or .handoff().")
         plays = tuple(self.plays)
         object.__setattr__(self, "plays", plays)
         if any(not isinstance(play, Play) for play in plays):
@@ -3545,7 +3584,7 @@ class Say:
     def _send(self, message: Any) -> "Say":
         self._open("the messages (.text(…), .link(…), .image(…)…)")
         return Say(self.sentence, None, self.messages + (message,), self.plays, self.silent, self.no_voice_line,
-                   self.wait)
+                   self.wait, self.direct)
 
     @_ClassOrInstance
     def play(self_or_cls: Any, url: str, after: Optional[str] = None) -> "Say":
@@ -3566,7 +3605,8 @@ class Say:
         say._open("the files to play (.play(…))")
         if say.silent:
             raise ReplyError("Say.silence() plays nothing: to play a file, return Say.play(url) instead.")
-        return Say(say.sentence, None, say.messages, say.plays + (Play(url, after),), False, say.no_voice_line)
+        return Say(say.sentence, None, say.messages, say.plays + (Play(url, after),), False, say.no_voice_line,
+                   None, say.direct)
 
     def text(self, text: str) -> "Say":
         """Send this WhatsApp message to the caller during the call (3 messages at most, links and files included)."""
@@ -3626,12 +3666,51 @@ class Say:
         No AI leads the call and the model never answers on its own: nothing is said unless your code returns
         it. Choose it for a test on the keypad, with files (``Say.play``) and answers spoken aloud.
         """
-        return Say(self.sentence, self.end, self.messages, self.plays, self.silent, True)
+        return Say(self.sentence, self.end, self.messages, self.plays, self.silent, True, None, self.direct)
+
+    def live(self, instructions: str, tools: Optional[Iterable[Any]] = None) -> "Say":
+        """From this turn on, the voice leads the call ON ITS OWN: a real-time conversation, no wait.
+
+            @bot.on_call_keys
+            def choose(entry, ctx):
+                if entry.digits == "3":
+                    return Say("C'est parti. What did you do today?").live(
+                        "You chat in English with a B1 learner about travel. Short sentences, one question at a "
+                        "time. Never correct during the talk.", tools=[topics, weak_points])
+                ...
+
+        The voice says the sentence, then answers the caller by itself, in less than a second: your
+        ``@bot.on_call_speech`` is NOT called while it leads. ``instructions`` (``MAX_LIVE_INSTRUCTIONS`` characters
+        at most) are added to the rules of Technas, never in their place: give the role, the language, the level,
+        what to avoid. ``tools``: the functions under ``@bot.tool`` (or their names) the voice may call to read
+        your data, e.g. the topics or the weak points of the person; leave it out for all the tools of the bot.
+        Keep each tool fast: the caller waits while it runs.
+
+        The keypad still reaches ``@bot.on_call_keys``: return ``Say("…").end_live()`` there to lead again, or
+        ``Say("…").hangup()``. ``@bot.on_call_end`` receives the whole conversation in ``transcript``. If the
+        account cannot pay for the voice, the request is ignored and ``@bot.on_call_speech`` is called as before:
+        keep it working. Not in ``@bot.on_call_start`` and not in a call ``.without_voice_line()``.
+        """
+        self._open("the live part (.live(…))")
+        chosen = None if tools is None else tuple(tools)
+        return Say(self.sentence, None, self.messages, self.plays, self.silent, self.no_voice_line, self.wait,
+                   Live(instructions, chosen))
+
+    def end_live(self) -> "Say":
+        """After ``.live(…)``: the voice says the sentence and your code leads the call again.
+
+        Return it from ``@bot.on_call_keys`` (the caller pressed a key): ``@bot.on_call_speech`` is called again
+        for what the caller says next. To stop a live part after some time, ask ``ctx.later(…)`` when it starts
+        and end the call from ``@bot.on_due``.
+        """
+        self._open("the end of the live part (.end_live())")
+        return Say(self.sentence, None, self.messages, self.plays, self.silent, self.no_voice_line, self.wait, False)
 
     def hangup(self) -> "Say":
         """The voice says the sentence, then hangs up. Ends the call: nothing follows."""
         self._open("the other calls")
-        return Say(self.sentence, _HANGUP, self.messages, self.plays, False, self.no_voice_line)
+        return Say(self.sentence, _HANGUP, self.messages, self.plays, False, self.no_voice_line, None,
+                   self.direct)
 
     def handoff(self) -> "Say":
         """The voice says the sentence, the call ends, and your team is told, as for a written hand-off.
@@ -3644,7 +3723,8 @@ class Say:
         the same person is still answered: only written messages wait for your team.
         """
         self._open("the other calls")
-        return Say(self.sentence, _HANDOFF, self.messages, self.plays, False, self.no_voice_line)
+        return Say(self.sentence, _HANDOFF, self.messages, self.plays, False, self.no_voice_line, None,
+                   self.direct)
 
     @staticmethod
     def of(value: Any) -> "Say":
@@ -3697,6 +3777,8 @@ class Say:
             wire["attente_s"] = self.wait
         if self.end is not None:
             wire["fin"] = _ENDS[self.end]
+        if self.direct is not None:
+            wire["direct"] = self.direct.to_wire() if isinstance(self.direct, Live) else False
         if self.messages:
             wire["actions"] = _wire_actions(self.messages)
         if self.plays:
@@ -6646,6 +6728,16 @@ class Bot:
         if say.no_voice_line and event != _CALL_START:
             raise ReplyError(".without_voice_line() is chosen when the call starts, in @bot.on_call_start: the "
                              "whole call then runs without the voice model. It cannot change during the call.")
+        if say.direct is not None and event == _CALL_START:
+            raise ReplyError(".live(…) starts during the call, in @bot.on_call_speech or @bot.on_call_keys, after "
+                             "your greeting. For a call the Technas AI leads from the first second, declare "
+                             "Bot(…, calls=Calls.AI) instead.")
+        if isinstance(say.direct, Live) and say.direct.tools is not None:
+            unknown = [name for name in say.direct.tools if name not in self._tools]
+            if unknown:
+                raise ReplyError(f"Say(…).live(…, tools=[…]) names {unknown[0]!r}, which is not a tool of the bot "
+                                 f"{self._name!r}: put @bot.tool above the function"
+                                 + (f" (its tools: {', '.join(sorted(self._tools))})." if self._tools else "."))
         if event == _CALL_START and say.silent:
             raise ReplyError("A call starts with a greeting, not Say.silence(): say who answers, e.g. "
                              "Say(\"Bonjour, examen blanc.\").without_voice_line().")
