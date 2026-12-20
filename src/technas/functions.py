@@ -1111,6 +1111,12 @@ def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
 
 def _uses_web_module(root: Path) -> bool:
     """Whether the python code of the folder imports ``technas.web``."""
+    return _uses_module(root, "web")
+
+
+def _uses_module(root: Path, module: str) -> bool:
+    """Whether the python code of the folder imports ``technas.<module>``."""
+    full = f"technas.{module}"
     for relative, path in _files(root):
         if not relative.endswith(".py") or relative.startswith("node_modules/"):
             continue
@@ -1119,11 +1125,11 @@ def _uses_web_module(root: Path) -> bool:
         except (OSError, ValueError, SyntaxError):
             continue
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(a.name == "technas.web" or a.name.startswith("technas.web.") for a in node.names):
+            if isinstance(node, ast.Import) and any(a.name == full or a.name.startswith(full + ".") for a in node.names):
                 return True
             if isinstance(node, ast.ImportFrom) and node.level == 0 and (
-                    node.module == "technas.web" or (node.module or "").startswith("technas.web.")
-                    or (node.module == "technas" and any(a.name == "web" for a in node.names))):
+                    node.module == full or (node.module or "").startswith(full + ".")
+                    or (node.module == "technas" and any(a.name == module for a in node.names))):
                 return True
     return False
 
@@ -1482,6 +1488,8 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
             contents["technas/referral.py"] = (here / "referral.py").read_bytes()  # Referral, standard library only
             if _uses_web_module(root):
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
+            if _uses_module(root, "credits"):                           # Credits, standard library only
+                contents["technas/credits.py"] = (here / "credits.py").read_bytes()
     return contents, packages
 
 

@@ -125,6 +125,7 @@ except ImportError:  # bot.py copied alone in a folder: it still imports, bot.li
 
 if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is used
     from .db import Database, MemoryDatabase
+    from .credits import Credits, CreditsView
     from .files import Files, MemoryFiles
 
 __all__ = [
@@ -1992,7 +1993,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user", "_referral", "_bubbles")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user", "_referral", "_bubbles", "_credits_declared")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2046,6 +2047,8 @@ class Context:
         given_proofs = event.get("proofs")
         #: Public pages of cards (``ctx.preuves``): only when Technas offers them in this event.
         self._proofs: Optional[Proofs] = Proofs(given_proofs) if isinstance(given_proofs, Mapping) else None
+        #: The credits declared by the bot (``bot.credits``), set by ``Bot.handle``.
+        self._credits_declared: Any = None
 
     @property
     def referral(self) -> "ReferralLink":
@@ -2055,6 +2058,17 @@ class Context:
             ctx.referral.reach(TEST_DONE)       # the friend who came by a link is rewarded, and so is the referrer
         """
         return self._referral
+
+    @property
+    def credits(self) -> "CreditsView":
+        """The credits of the person of this turn (``technas.credits``): ``ctx.credits.charge("exam")``,
+        ``ctx.credits.balance``, ``ctx.credits.packs_reply()``. Declare them first: ``bot.credits(Credits(…))``."""
+        declared = self._credits_declared
+        if declared is None:
+            from .credits import CreditsError
+            raise CreditsError("ctx.credits needs bot.credits(Credits(prices={\"lesson\": 5})) first.")
+        from .credits import CreditsView
+        return CreditsView(self, declared)
 
     @property
     def preuves(self) -> Proofs:
@@ -5681,6 +5695,7 @@ class Bot:
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._on_due: Optional[Tuple[_Handler, bool]] = None
         self._referral_programme: Any = None
+        self._credits_declared: Any = None
         self._on_referral_reward: Optional[Tuple[_Handler, bool]] = None
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
         self._on_status: Optional[Tuple[_Handler, bool]] = None
@@ -5950,6 +5965,30 @@ class Bot:
             raise ReferralError(f"The bot {self._name!r} already has a referral programme: one per bot.")
         self._referral_programme = programme
         return programme
+
+    def credits(self, declared: "Credits") -> "Credits":
+        """Declare the credits of this bot (``technas.credits``): what each activity costs, the packs sold, the free
+        uses. Returns it. Each turn then reads ``ctx.credits``::
+
+            bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)],
+                                free=[Free.daily("lesson")]))
+            charge = ctx.credits.charge("exam")          # in a handler, BEFORE the activity
+
+        Declares the setting of the prices (``credits_prix``, or the name in ``Credits(price_setting=…)``; a setting
+        of yours with that name is kept). Once per bot."""
+        from .credits import Credits, CreditsError
+        if not isinstance(declared, Credits):
+            raise CreditsError("bot.credits(…) takes a Credits: bot.credits(Credits(prices={\"lesson\": 5})).")
+        if self._credits_declared is not None:
+            raise CreditsError(f"The bot {self._name!r} already declares its credits: once per bot.")
+        for setting in declared.settings():
+            if setting.name not in self._settings:
+                if len(self._settings) >= MAX_SETTINGS:
+                    raise CreditsError(f"The bot already declares {MAX_SETTINGS} settings: free one, or name one of "
+                                       f"yours in Credits(price_setting=…).")
+                self._settings[setting.name] = setting
+        self._credits_declared = declared
+        return declared
 
     def on_referral_reward(self, function: F) -> F:
         """Decorator: a reward of the referral programme falls, for the person of this run. Answers like ``@bot.on_due``.
@@ -6585,6 +6624,7 @@ class Bot:
         context._settings = Settings(_setting_values(
             self._settings, event.get("settings") if "settings" in event else dict(context.settings), strict=False))
         context._referral = _referral_link(event.get("referral"), self._referral_programme)
+        context._credits_declared = self._credits_declared
         kind = event.get("type")
         if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):     # whatsapp.message, and the next channels
             return self._answer(Message.from_event(event), context).wire
@@ -7290,6 +7330,7 @@ class Bot:
                                 settings=_setting_values(self._settings, settings, strict=True), profile=profile,
                                 db=self.test_db._for(str(person)), files=self.test_files)
         context._user = User.from_event({"from": str(person)})    # ctx.user, as Technas gives it
+        context._credits_declared = self._credits_declared
         return context
 
     @property

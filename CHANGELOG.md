@@ -1,5 +1,31 @@
 # Journal des versions
 
+## 0.42.0
+
+- `technas.credits`: credits your bot sells and spends, in a few lines (extracted from Dodokpo). Declare them once,
+  `bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)],
+  free=[Free.daily("lesson")], messages={"exam": 84}))`, then in a handler `charge = ctx.credits.charge("exam")`
+  BEFORE the activity: a free use if one is left, else the price taken now; not enough credits, `charge.reply` is
+  the answer to send (price, balance, "Buy credits" button). `charge.refund()` gives back once.
+- Prices change without deploying (setting `credits_prix`: `"lesson=5 exam=60"`). With `messages=…` (the bubbles an
+  activity sends), the price is raised in the person's country to cover them at Technas's rate card (Meta × 2);
+  `pays=non` turns it off; 0 stays free. `Free.once` (optionally `per=` a key), `Free.daily`, `Free.monthly`.
+- Packs: CFA francs in the CFA zone, euros elsewhere; `ctx.credits.packs_reply()`, `checkout(pack, pay=…,
+  customer=…)` (a Technas Pay link), `settle(reference, status, amount, currency)` credits ONCE at the amount asked.
+  `grant(credits, reason, reference)` once per reference. A validity (365 days after the last purchase by default).
+  Sentences in French, English, Spanish and German. The balance lives in the profile (key `_cr`).
+- `technas/credits.py` travels with the bot only when its code imports `technas.credits`.
+- `ctx.db` has three kinds, one token per run: `ctx.db.document` (the documents of before; `ctx.db.collection(…)`
+  still works), `ctx.db.cache` (`Cache`: fast key → value, everything expires: `get`, `set(…, ttl=, only_if_absent=)`,
+  `delete`, `incr`, `lock`, `unlock`, `ttl`; 64 KB a value, 10,000 live keys, 30 days at most) and `ctx.db.sql`
+  (`Sql`: PostgreSQL of the bot, its own schema and role: `query(sql, **params)` returns `Rows` (dicts, `.columns`,
+  `.truncated`, `.first()`, `.scalar()`), `execute(…)` returns the rows changed, `transaction()` (`Transaction`, all
+  or nothing, 50 statements), `tables()`; values in parameters `:name`, one statement per call, 2 s and 1,000 rows at
+  most, space and queries per day counted on the account and shown in the Console). Opened account by account.
+  In tests, `bot.test_db.cache` and `bot.test_db.sql` (SQLite) follow the same limits; their code stays out of the
+  deployed archive.
+- `ctx.db` and bot files send a `User-Agent` (the edge refused calls without one).
+
 ## 0.41.0
 
 - `t.images`: generate images, paid in the same AI credits as `t.llm`. `t.images.generate(prompt, width=, height=,

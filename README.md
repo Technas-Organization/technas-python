@@ -63,7 +63,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.40.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.42.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -730,6 +730,11 @@ With `Calls.AI`:
   it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
   over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
   `turn.bubbles_sent` counts the bubbles of a test exchange.
+- **Credits** (0.42.0, `technas.credits`): sell and spend credits in a few lines.
+  `bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)], free=[Free.daily("lesson")]))`,
+  then `charge = ctx.credits.charge("exam")` before the activity: `charge.ok` false means nothing was taken and
+  `charge.reply` is ready to send; `charge.refund()` gives back once. With `messages=` the price is raised in the
+  person's country to cover its WhatsApp messages. Packs in CFA francs or euros, `checkout(…)` then `settle(…)`.
 - **A live part in a call led by your code** (0.39.0): return
   `Say("C'est parti.").live("You chat in English with a B1 learner…", tools=[topics])` from
   `@bot.on_call_speech` or `@bot.on_call_keys`, and the voice leads from there on its own: it answers
@@ -1118,6 +1123,30 @@ def answer(message: Message, ctx: Context) -> Reply:
 Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in memory with the same rules
 (`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
 deployed before 0.20.0 must be deployed again to use `ctx.db`.
+
+### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql` (0.42.0)
+
+```python
+if ctx.db.cache.incr(f"minute:{message.sender}", ttl=60) > 5:     # 5 messages a minute
+    return Reply.text("One moment, please.")
+
+sql = ctx.db.sql
+sql.execute("create table if not exists orders (client text, total int)")
+sql.execute("insert into orders (client, total) values (:client, :total)", client=message.sender, total=12)
+top = sql.query("select client, sum(total) as t from orders group by client order by t desc", limit=10)
+with sql.transaction() as tx:                                     # all or nothing
+    tx.execute("update stock set n = n - 1 where item = :item and n > 0", item="tee")
+    tx.execute("insert into orders (client, total) values (:c, :t)", c=message.sender, t=15)
+```
+
+- `ctx.db.cache` (`Cache`): `get`, `set(…, ttl=, only_if_absent=)`, `delete`, `incr`, `lock`, `unlock`, `ttl`.
+  Everything expires (one day by default, 30 at most); 64 KB a value, 10,000 live keys per bot.
+- `ctx.db.sql` (`Sql`): PostgreSQL, a schema and a role of its own per bot; nothing else can read it. `query` returns
+  `Rows` (dicts, `.columns`, `.truncated`, `.first()`, `.scalar()`), `execute` the rows changed, `transaction()` a
+  `Transaction`, `tables()` the tables. Values in parameters (`:name`), one statement per call (SELECT, WITH,
+  INSERT, UPDATE, DELETE, CREATE/ALTER/DROP TABLE, INDEX, VIEW), 2 s and 1,000 rows at most, 50 tables; space and
+  queries per day are counted on the account and shown in the Console. Opened account by account.
+- Tests: `bot.test_db.cache` and `bot.test_db.sql` (SQLite in memory: PostgreSQL-only syntax is tried on Technas).
 
 ### A file the bot makes: `ctx.media.put`
 

@@ -30,6 +30,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Union
@@ -42,6 +43,9 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_TTL_DAYS = 7
 DEFAULT_TTL_DAYS = 3
 _TIMEOUT_S = 30
+
+#: Sent with every call: the edge of Technas (Cloudflare) refuses a call without one ("error code: 1010").
+_USER_AGENT = "technas-python"
 
 
 class FileType(str, Enum):
@@ -205,7 +209,7 @@ def _over_http(url: str, token: str) -> Callable[[bytes, str, int], Dict[str, An
     def send(data: bytes, kind: str, days: int) -> Dict[str, Any]:
         request = urllib.request.Request(url, data=data, method="POST", headers={
             "Authorization": f"Bearer {token}", "Content-Type": kind, "X-Ttl-Days": str(days),
-            "Accept": "application/json"})
+            "Accept": "application/json", "User-Agent": _USER_AGENT})
         try:
             with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as answer:
                 return json.loads(answer.read() or b"{}")
