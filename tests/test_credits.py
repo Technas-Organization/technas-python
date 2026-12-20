@@ -1,0 +1,148 @@
+"""technas.credits (0.41.0) : les crédits d'un bot, extraits de Dodokpo."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from technas.bot import Bot, Reply
+from technas.credits import BUY_CHOICE, MENU_CHOICE, PROFILE_KEY, Credits, CreditsError, Free, Pack, Reason
+
+JOUR = datetime(2026, 12, 20, 10, tzinfo=timezone.utc)
+PAQUETS = [Pack(50, cfa=250), Pack(100, cfa=500, eur=0.99), Pack(1000, cfa=3500, eur=6.99)]
+
+
+def _bot(**kwargs):
+    bot = Bot("essai_credits")
+    bot.credits(Credits(prices={"lecon": 5, "examen": 60}, packs=PAQUETS, **kwargs))
+    vu = {}
+
+    @bot.on_message
+    def answer(message, ctx):
+        vu["ctx"] = ctx
+        if message.text.startswith("donne"):
+            ctx.credits.grant(int(message.text.split()[1]), "essai", message.text)
+            return Reply.text(str(ctx.credits.balance))
+        if message.text == "rate":
+            c = ctx.credits.charge("examen")
+            if not c.ok:
+                return c.reply
+            c.refund()
+            c.refund()
+            return Reply.text(str(ctx.credits.balance))
+        c = ctx.credits.charge(message.text, key=message.choice)
+        if not c.ok:
+            return c.reply
+        return Reply.text(f"{c.reason.value} {c.price} {c.balance}")
+
+    return bot, vu
+
+
+NUMEROS = {"TG": "22890000000", "FR": "33612345678", "CM": "237690000000"}
+
+
+def _tour(bot, texte, profil=None, pays="TG", now=JOUR, settings=None):
+    """Le pays de ctx.user se lit sur l'indicatif du numéro, comme chez Technas."""
+    return bot.test_message(texte, profile=profil, sender=NUMEROS[pays], now=int(now.timestamp()), settings=settings)
+
+
+def test_solde_insuffisant_rien_n_est_pris_et_la_reponse_est_prete():
+    bot, _ = _bot()
+    t = _tour(bot, "examen")
+    assert "60 crédits" in t.reply.texts[0] and "0 crédit*" in t.reply.texts[0]
+    assert [o.id for o in t.reply.offered] == [BUY_CHOICE, MENU_CHOICE]
+    assert PROFILE_KEY not in (t.profile or {}) or t.profile[PROFILE_KEY].get("s", 0) == 0
+
+
+def test_payer_puis_rendre_une_seule_fois():
+    bot, _ = _bot()
+    t = _tour(bot, "donne 100")
+    t = _tour(bot, "rate", t.profile)
+    assert t.reply.texts[0] == "100"                     # 60 pris, puis rendus une seule fois malgré deux refund()
+    t = _tour(bot, "examen", t.profile)
+    assert t.reply.texts[0] == "paid 60 40"
+    assert sum(1 for m in t.profile[PROFILE_KEY]["j"] if m[2] == "refund") == 1
+
+
+def test_un_cadeau_ne_se_donne_qu_une_fois_par_reference():
+    bot, _ = _bot()
+    t = _tour(bot, "donne 30")
+    t = _tour(bot, "donne 30", t.profile)
+    assert t.profile[PROFILE_KEY]["s"] == 30
+
+
+def test_gratuites_du_jour_une_fois_et_par_cle():
+    bot, _ = _bot(free=[Free.daily("lecon"), Free.once("examen", per="langue")])
+    t = _tour(bot, "lecon")
+    assert t.reply.texts[0].startswith("free")
+    t = _tour(bot, "lecon", t.profile)
+    assert "5 crédits" in t.reply.texts[0]                # la deuxième du jour se paie
+    t = _tour(bot, "lecon", t.profile, now=JOUR + timedelta(days=1))
+    assert t.reply.texts[0].startswith("free")             # le lendemain, de nouveau gratuite
+
+
+def test_prix_releve_par_pays_et_reglage():
+    bot, vu = _bot(messages={"examen": 84})
+    _tour(bot, "examen", pays="TG")
+    togo = vu["ctx"].credits.price("examen")
+    _tour(bot, "examen", pays="FR")
+    france = vu["ctx"].credits.price("examen")
+    assert togo == 105 and france == 600                  # les chiffres de Dodokpo du 20/12/2026
+    _tour(bot, "examen", pays="FR", settings={"credits_prix": "examen=60 pays=non"})
+    assert vu["ctx"].credits.price("examen") == 60
+    _tour(bot, "examen", pays="FR", settings={"credits_prix": "examen=0"})
+    assert vu["ctx"].credits.price("examen") == 0
+
+
+def test_paquets_selon_le_pays():
+    bot, vu = _bot()
+    _tour(bot, "examen", pays="FR")
+    assert [p.credits for p, _, _ in vu["ctx"].credits.packs()] == [100, 1000]
+    _tour(bot, "examen", pays="CM")
+    assert [(p.credits, cur) for p, _, cur in vu["ctx"].credits.packs()][0] == (50, "XAF")
+
+
+def test_achat_credite_une_fois_au_bon_montant():
+    bot, vu = _bot()
+    t = _tour(bot, "examen")
+    v = vu["ctx"].credits
+    vu["ctx"].profile[PROFILE_KEY] = {"s": 0, "a": {"cr-1": [100, 0, "500", "XOF"]}}
+    assert v.settle("cr-1", "completed", 400, "XOF") is None
+    assert v.settle("cr-1", "pending", 500, "XOF") is None
+    assert v.settle("cr-1", "completed", 500, "XOF") == 100
+    assert v.settle("cr-1", "completed", 500, "XOF") is None
+    assert v.balance == 100 and v.expires_at is not None
+
+
+def test_le_solde_expire_apres_la_validite():
+    bot, vu = _bot(validity_days=30)
+    vieux = int((JOUR - timedelta(days=31)).timestamp())
+    t = _tour(bot, "examen", profil={PROFILE_KEY: {"s": 80, "x": vieux}})
+    assert "0 crédit*" in t.reply.texts[0]
+
+
+def test_declarations_fausses_dites_sur_la_machine():
+    with pytest.raises(CreditsError):
+        Credits(prices={})
+    with pytest.raises(CreditsError):
+        Credits(prices={"lecon": 5}, free=[Free.daily("autre")])
+    with pytest.raises(CreditsError):
+        Pack(10)
+    bot = Bot("essai_credits")
+    bot.credits(Credits(prices={"lecon": 5}))
+    with pytest.raises(CreditsError):
+        bot.credits(Credits(prices={"lecon": 5}))
+    assert "credits_prix" in bot.settings
+
+
+def test_credits_py_ne_part_que_si_le_bot_l_importe(tmp_path):
+    import io
+    import zipfile
+
+    from technas.functions import pack
+
+    def archive(code):
+        (tmp_path / "bot.py").write_text(code)
+        return zipfile.ZipFile(io.BytesIO(pack(tmp_path, cache=False))).namelist()
+
+    assert "technas/credits.py" not in archive("from technas.bot import Bot\nbot = Bot('essai')\n")
+    assert "technas/credits.py" in archive("from technas.bot import Bot\nfrom technas.credits import Credits\n"
+                                           "bot = Bot('essai')\n")
