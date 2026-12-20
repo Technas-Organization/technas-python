@@ -7,8 +7,9 @@
   two bubbles with `Bubbles.SEPARATE` (the default, as before) and one with `Bubbles.JOINED`, with the same words.
   Choose it once for the bot (`Bot(…, bubbles=Bubbles.JOINED)`), for one run (`ctx.bubbles = …`, e.g. from a
   setting, to change it without redeploying) or for one reply (`reply.with_bubbles(…)`): the reply wins over the
-  run, the run over the bot. Never lost: when the whole does not fit in one bubble (1,000 characters), or when a
-  file comes first, Technas sends separate bubbles and its log says so.
+  run, the run over the bot. Never lost: when the whole does not fit in one bubble (1,000 characters), or before an
+  audio, a card or a file that already has a caption, Technas sends separate bubbles and its log says so. An image,
+  a video or a document without a caption takes the texts as its caption.
 - `turn.bubbles_sent` and `technas.bot.bubbles_sent(wire)`: how many bubbles an answer makes, counted the way
   Technas sends it (all the texts of a reply already go in ONE bubble), to compare both ways in your tests.
 

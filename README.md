@@ -726,7 +726,7 @@ With `Calls.AI`:
   `Reply.text("Bravo !").choices("Question 2 ?", a="A", b="B")` makes one bubble instead of two, same words. For the
   whole bot (`Bot(…, bubbles=Bubbles.JOINED)`), one run (`ctx.bubbles = Bubbles(ctx.settings["bulles"])`, to change
   it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
-  over the bot. Over 1,000 characters, or when a file comes first, Technas sends separate bubbles and logs it.
+  over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
   `turn.bubbles_sent` counts the bubbles of a test exchange.
 - **A live part in a call led by your code** (0.39.0): return
   `Say("C'est parti.").live("You chat in English with a B1 learner…", tools=[topics])` from

@@ -536,8 +536,9 @@ class Bubbles(_Constant):
     from a setting, so it changes without redeploying) or for one reply (``reply.with_bubbles(…)``): the reply
     wins over the run, the run over the bot. Nothing set: ``SEPARATE``, as before.
 
-    Never lost: when the texts and the question do not fit in one bubble (1,000 characters), or when a file
-    comes first, Technas sends them in separate bubbles and its log says so. Each channel renders it as it
+    An image, a video or a document without a caption that comes first takes the texts as its caption (one bubble,
+    and the order is kept). Never lost: over 1,000 characters, or before an audio, a card or a file that already
+    has a caption, Technas sends separate bubbles and its log says so. Each channel renders it as it
     can; texts alone stay one text.
     """
 
@@ -4068,15 +4069,21 @@ MAX_JOINED_BODY = 1000
 def bubbles_sent(wire: Mapping[str, Any]) -> int:
     """The bubbles an answer (``turn.wire``) makes on WhatsApp, the way Technas sends it: every text together in
     ONE bubble, then one per link, file, card and question; with ``"bulles": "jointes"``, the texts go inside the
-    first link or question when it comes first among them and the whole fits ``MAX_JOINED_BODY``."""
+    first of them when it is a question or a link (the whole fits ``MAX_JOINED_BODY``), or become its caption when it
+    is an image, a video or a document without one."""
     actions = [a for a in (wire.get("actions") or []) if isinstance(a, Mapping)]
     texts = [a["texte"].strip() for a in actions if a.get("type") in ("texte", "humain")]
     others = [a for a in actions if a.get("type") not in ("texte", "humain")]
     if any(a.get("type") == "humain" for a in actions):
         return 1                                    # a hand-off: the texts and its sentence, one bubble
-    if texts and others and wire.get("bulles") == Bubbles.JOINED.value and others[0].get("type") in ("choix", "lien"):
-        if len("\n\n".join(texts + [str(others[0].get("texte") or "").strip()])) <= MAX_JOINED_BODY:
+    first = others[0] if others else {}
+    if texts and others and wire.get("bulles") == Bubbles.JOINED.value:
+        if first.get("type") in ("choix", "lien") and len(
+                "\n\n".join(texts + [str(first.get("texte") or "").strip()])) <= MAX_JOINED_BODY:
             return len(others)
+        if (first.get("type") == "media" and first.get("genre") in ("image", "video", "document")
+                and not first.get("legende") and len("\n\n".join(texts)) <= MAX_JOINED_BODY):
+            return len(others)              # the texts become the caption of the image, video or document
     return (1 if texts else 0) + len(others)
 
 

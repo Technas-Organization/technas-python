@@ -77,7 +77,11 @@ def test_le_compte_imite_l_envoi():
     assert bubbles_sent({"actions": [{"type": "texte", "texte": "a"}, lien], **joint}) == 1
     media = {"type": "media", "genre": "image", "url": "https://x"}
     choix = {"type": "choix", "texte": "q", "options": [{"id": "a", "titre": "A"}]}
-    assert bubbles_sent({"actions": [{"type": "texte", "texte": "a"}, media, choix], **joint}) == 3
+    assert bubbles_sent({"actions": [{"type": "texte", "texte": "a"}, media, choix], **joint}) == 2   # caption
+    audio = {"type": "media", "genre": "audio", "url": "https://x"}
+    assert bubbles_sent({"actions": [{"type": "texte", "texte": "a"}, audio, choix], **joint}) == 3
+    captioned = {**media, "legende": "IA"}
+    assert bubbles_sent({"actions": [{"type": "texte", "texte": "a"}, captioned, choix], **joint}) == 3
     long = {"type": "texte", "texte": "x" * MAX_JOINED_BODY}
     assert bubbles_sent({"actions": [long, choix], **joint}) == 2
     assert bubbles_sent({"actions": [{"type": "texte", "texte": "a"}, {"type": "humain", "texte": "b"}]}) == 1
