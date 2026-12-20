@@ -90,6 +90,6 @@ def test_each_limit_of_the_console_is_a_constant():
              "web_requests_per_minute", "web_requests_per_visitor_minute", "api_requests_per_minute",
              "sandbox_requests_per_minute", "sandbox_requests_per_day", "collect_cap_individual",
              "account_messages_per_day", "account_messages_per_month", "bot_messages_per_user_day",
-             "bot_messages_per_user_month"}
+             "bot_messages_per_user_month", "images_per_day", "images_concurrent"}
     assert {limit.value for limit in Limit} == codes
     assert str(Limit.AI_CREDITS) == "ai_credits"

@@ -27,6 +27,7 @@ t.functions.deploy("./suivi_commande")           # your own code behind the bot,
 answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
 said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text to speech
+t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, FLUX on our own card
 ```
 
 ## Pick your package
@@ -85,7 +86,8 @@ Put it in `TECHNAS_SECRET`.
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
-| `Model` / `Voice` | The names of the models and of the voices, as constants |
+| `t.images` | `generate`, `providers` (images paid in AI credits; today `ImageProvider.FLUX` only, on Technas' own graphics card, open by default; others will be opened per environment in the Console). FLUX renders text poorly and draws hands badly, and a negative instruction makes the thing appear ("no bicycle" draws one): describe what you want to see. One image at a time per environment, a daily cap (`Limit.IMAGES_PER_DAY`); the URL expires: `save` it |
+| `Model` / `Voice` / `ImageProvider` | The names of the models, of the voices and of the image providers, as constants |
 | `technas.pay` | `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod`: an amount with its currency, and who pays |
 
 Each product keeps its own documentation: [payments](https://github.com/Technas-Organization/technas-pay-python#readme),

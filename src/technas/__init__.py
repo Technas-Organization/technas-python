@@ -28,16 +28,17 @@ from .limits import (AutoTopUp, EnvelopeAlert, Allowed, Autorises, Blocked, Coun
                      RechargeAuto, Seuil, Threshold, TopUpMethod, BurstGrouping, Regroupement,
                      AlerteDeLimite, DureeMaxDAppel, LimitAlert, LimitScope, MaxCallDuration, MaxPricePerMinute, ParBot,
                      ParPersonne, PerBot, Periode, Portee, PrixMaxParMinute)
-from .names import Model, Voice
+from .names import ImageProvider, Model, Voice
 
 if TYPE_CHECKING:
     from .functions import Functions
+    from .images import Images
     from .llm import Llm
     from .pay import Pay
     from .speech import Speech
     from .whatsapp import WhatsApp
 
-__all__ = ["Technas", "Model", "Voice", "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
+__all__ = ["Technas", "Model", "Voice", "ImageProvider", "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
            "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
            "Country", "CountryMessage", "MessageDePays", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
            "BurstGrouping", "Regroupement",
@@ -48,7 +49,7 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech`` and ``t.images`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
                  http_client: Any = None) -> None:
@@ -67,6 +68,7 @@ class Technas:
         self._functions: Any = None
         self._llm: Any = None
         self._speech: Any = None
+        self._images: Any = None
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -130,8 +132,17 @@ class Technas:
             self._speech = Speech(self._resolved_secret(), **self._options)
         return self._speech
 
+    @property
+    def images(self) -> "Images":
+        """Images: ``generate()`` (FLUX on Technas' own graphics card) and ``providers()``."""
+        if self._images is None:
+            from .images import Images  # imported here: loads neither payments nor accounts
+
+            self._images = Images(self._resolved_secret(), **self._options)
+        return self._images
+
     def close(self) -> None:
-        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech):
+        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech, self._images):
             if product is not None:
                 product.close()
 

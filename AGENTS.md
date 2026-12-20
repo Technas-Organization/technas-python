@@ -2,7 +2,7 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les docstrings et les types (`src/technas/*.py`) commentent chaque fonction.
 
-Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`) et la voix (`t.speech`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`) et les images (`t.images`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
@@ -36,6 +36,7 @@ t = Technas()   # lit TECHNAS_SECRET
 | Une petite API JSON derrière un site (code hébergé par Technas) | `technas.web` : `App`, `@app.get(path)`, `Json`, puis `technas deploy` | [API JSON hébergée](#une-api-json-hébergée--technasweb) |
 | Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
 | Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
+| Générer une image | `t.images.generate(...)`, `t.images.providers()` | [Images](#images--timages) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
 
 ## Paiements : quelle devise s'applique
@@ -897,6 +898,17 @@ Mêmes crédits IA que `t.llm`, mêmes erreurs (`AIError`), même règle : côt�
 | Brancher LiveKit, Pipecat… | `t.speech.realtime_endpoint()` → `url`, `base_url`, `api_key`, `headers` | à chaque tour |
 
 N'inventez pas d'identifiant de voix ni de modèle, et n'affichez jamais de prix ni d'équivalent en euros des crédits IA.
+
+## Images : `t.images`
+
+Mêmes crédits IA que `t.llm`, mêmes erreurs (`AIError`). Aujourd'hui un seul fournisseur : `ImageProvider.FLUX` (FLUX.1 [schnell], sur la carte graphique de Technas), ouvert par défaut ; les autres s'ajouteront à la même liste, fermés tant que l'environnement ne les ouvre pas dans la Console (app › Accès de l'API).
+
+| Besoin | Appel | Débité |
+|---|---|---|
+| Générer une image (PNG, ~15 s) | `t.images.generate("A red bicycle against a blue wall", width=1024, height=768, seed=7)` → `url` (expire vite), `credits_charged`, `width`, `height`, `seed` ; `image.save("velo.png")` ou `image.download()` | par image, seulement si elle revient |
+| Savoir quels fournisseurs sont ouverts | `t.images.providers()` → `providers` (`provider`, `model`, `enabled`), `enabled`, `images_per_day` | rien |
+
+Écrire pour FLUX : décrire ce qu'on veut VOIR. Une consigne négative fait apparaître ce qu'elle nomme (« no bicycle » dessine un vélo). FLUX écrit mal un texte et dessine mal les mains : ajoutez le texte ensuite, par le code. Une image à la fois par environnement (`Limit.IMAGES_CONCURRENT`) et un plafond par jour (`Limit.IMAGES_PER_DAY`), levés en `LimitReached`.
 
 ## Recettes : partir du besoin
 

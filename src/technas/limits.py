@@ -42,6 +42,9 @@ class Limit(str, Enum):
     # AI
     AI_TOKENS_PER_DAY = "ai_tokens_per_day"
     AI_CREDITS = "ai_credits"
+    # Images (t.images)
+    IMAGES_PER_DAY = "images_per_day"
+    IMAGES_CONCURRENT = "images_concurrent"
     # Hosted bots and functions
     FUNCTION_CALLS_PER_DAY = "function_calls_per_day"
     FUNCTION_CALLS_PER_MINUTE = "function_calls_per_minute"

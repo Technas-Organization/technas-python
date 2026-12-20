@@ -42,3 +42,10 @@ class Voice(_Name):
     NINA = "nina"
     OSCAR = "oscar"
     SOPHIE = "sophie"
+
+
+class ImageProvider(str, Enum):
+    """The image providers of ``t.images``. Only FLUX today (on Technas' own graphics card, open by default);
+    the others will be added here, off by default until your environment opens them in the Technas Console."""
+
+    FLUX = "flux"

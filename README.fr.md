@@ -28,6 +28,7 @@ t.functions.deploy("./suivi_commande")           # votre propre code derrière l
 reponse = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
 entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # de la voix au texte
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # du texte à la voix
+t.images.generate("A red bicycle against a blue wall").save("velo.png")      # une image, FLUX sur notre carte
 ```
 
 ## Choisir son paquet
@@ -87,7 +88,8 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method` : une petite API JSON hébergée par Technas ([plus bas](#une-api-json-hébergée-pour-vous-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
-| `Model` / `Voice` | Les noms des modèles et des voix, en constantes |
+| `t.images` | `generate`, `providers` (des images payées en crédits IA ; aujourd'hui `ImageProvider.FLUX` seul, sur la carte graphique de Technas, ouvert par défaut ; les autres s'ouvriront par environnement dans la Console). FLUX écrit mal un texte et dessine mal les mains, et une consigne négative fait apparaître ce qu'elle nomme (« sans vélo » en dessine un) : décrivez ce que vous voulez voir. Une image à la fois par environnement, un plafond par jour (`Limit.IMAGES_PER_DAY`) ; l'adresse expire : `save` tout de suite |
+| `Model` / `Voice` / `ImageProvider` | Les noms des modèles, des voix et des fournisseurs d’images, en constantes |
 | `technas.pay` | `Money`, `Currency`, `Customer`, `Country`, `PaymentMethod` : un montant avec sa devise, et qui paie |
 
 Chaque produit garde sa documentation : [paiements](https://github.com/Technas-Organization/technas-pay-python#readme),

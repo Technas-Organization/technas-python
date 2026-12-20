@@ -32,7 +32,7 @@ def _parts(name: str) -> "tuple[str, str, str]":
 
 
 def test_the_guard_sees_the_six_products():
-    assert PRODUCTS == ["accounts", "functions", "llm", "pay", "speech", "whatsapp"]
+    assert PRODUCTS == ["accounts", "functions", "images", "llm", "pay", "speech", "whatsapp"]
     assert "chat" in _public(Llm) and "synthesize" in _public(Speech) and "deploy" in _public(Functions)
 
 
