@@ -167,3 +167,17 @@ def test_ctx_db_et_les_fichiers_se_presentent(monkeypatch):
             pass
     assert vus and all(v and v.startswith("technas-python") for v in vus)
     assert files._USER_AGENT.startswith("technas-python")
+
+
+def test_les_compteurs_du_mois_pour_la_console():
+    """Le journal ne garde que les derniers mouvements : le mois se compte à part (`m`), pour la Console."""
+    from datetime import timedelta
+    bot, _ = _bot()
+    t = _tour(bot, "donne 200")
+    t = _tour(bot, "rate", t.profile)                    # 60 pris puis rendus : 0 dépensé
+    t = _tour(bot, "examen", t.profile)
+    t = _tour(bot, "lecon", t.profile)
+    m = t.profile[PROFILE_KEY]["m"]
+    assert m == {"k": JOUR.strftime("%Y-%m"), "o": 200, "u": {"examen": 60, "lecon": 5}}
+    t = _tour(bot, "lecon", t.profile, now=JOUR + timedelta(days=40))   # un autre mois repart de zéro
+    assert t.profile[PROFILE_KEY]["m"] == {"k": (JOUR + timedelta(days=40)).strftime("%Y-%m"), "u": {"lecon": 5}}

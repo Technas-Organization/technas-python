@@ -328,7 +328,7 @@ class CreditsView:
         raw = self._ctx.profile.get(PROFILE_KEY)
         c = dict(raw) if isinstance(raw, dict) else {}
         c["s"] = int(c.get("s") or 0) if not isinstance(c.get("s"), bool) else 0
-        for k, kind in (("j", list), ("d", list), ("a", dict), ("f", dict)):
+        for k, kind in (("j", list), ("d", list), ("a", dict), ("f", dict), ("m", dict)):
             c[k] = kind(c.get(k) or kind())
         days = self._declared.validity_days
         if days and c["s"] > 0 and isinstance(c.get("x"), (int, float)) and _now(self._ctx) - int(c["x"]) > days * 86400:
@@ -342,8 +342,27 @@ class CreditsView:
         c["d"] = c["d"][-DONE_MAX:]
         self._ctx.profile[PROFILE_KEY] = {k: v for k, v in c.items() if v not in ({}, [], None)} or {"s": 0}
 
-    def _move(self, c: Dict[str, Any], delta: int, code: str, reference: str) -> None:
-        c["j"].append([_now(self._ctx), int(delta), code, reference[:40]])
+    def _move(self, c: Dict[str, Any], delta: int, code: str, reference: str, kind: str = "") -> None:
+        now = _now(self._ctx)
+        c["j"].append([now, int(delta), code, reference[:40]])
+        # The counters of the month, added up by Technas for the Console (bought, used per activity, offered,
+        # expired): the ledger keeps only the last moves.
+        month = datetime.fromtimestamp(now, tz=timezone.utc).strftime("%Y-%m")
+        m = c.get("m") if isinstance(c.get("m"), dict) and c["m"].get("k") == month else {"k": month}
+        kind = kind or ("bought" if code == "purchase" else "expired" if code == "expired" else
+                        "refund" if code == "refund" else "used" if delta < 0 else "offered")
+        if kind == "bought":
+            m["a"] = int(m.get("a") or 0) + int(delta)
+        elif kind == "expired":
+            m["e"] = int(m.get("e") or 0) - int(delta)
+        elif kind == "offered":
+            m["o"] = int(m.get("o") or 0) + int(delta)
+        else:                                            # used (negative) or refunded (positive), per activity
+            per = m.get("u") if isinstance(m.get("u"), dict) else {}
+            activity = code if kind == "used" else (reference.rsplit("-", 1)[0] if "-" in reference else "refund")
+            per[activity[:24]] = int(per.get(activity[:24]) or 0) - int(delta)
+            m["u"] = {k: v for k, v in per.items() if v}
+        c["m"] = m
 
     # ── reading ──
     @property

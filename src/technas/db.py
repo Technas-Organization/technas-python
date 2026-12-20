@@ -138,6 +138,7 @@ _ERRORS: Dict[str, Type[DatabaseError]] = {
     "invalid_request": QueryError, "document_too_large": DocumentTooLarge, "limit_reached": LimitReached,
     "quota_exceeded": QuotaExceeded, "unavailable": DatabaseUnavailable, "timeout": DatabaseUnavailable,
     "unauthorized": DatabaseNotAvailable, "not_found": DatabaseNotAvailable, "request_too_large": DocumentTooLarge,
+    "too_large": DocumentTooLarge, "conflict": QueryError,
 }
 
 
@@ -585,13 +586,97 @@ def _sort(sort: Any) -> List[List[Any]]:
 _SORT_ALIASES = {"created_at": _RESERVED}
 
 
-# ── The database of the bot ──────────────────────────────────────────────────
+# ── The cache of the bot: key → value, fast, everything expires ──────────────
 
-class Database:
-    """The documents of your bot: ``ctx.db.collection("sessions")``. Nothing else can read them."""
+#: The limits of ``ctx.db.cache``, the same as Technas keeps them.
+CACHE_TTL_DEFAULT_S = 86_400
+CACHE_TTL_MAX_S = 30 * 86_400
+CACHE_VALUE_MAX_BYTES = 65_536
+CACHE_KEY_MAX = 200
+CACHE_KEYS_PER_BOT = 10_000
+
+
+def _ttl_s(ttl: Union[int, float, timedelta, None]) -> Optional[int]:
+    if ttl is None:
+        return None
+    seconds = ttl.total_seconds() if isinstance(ttl, timedelta) else ttl
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 1 <= seconds <= CACHE_TTL_MAX_S:
+        raise QueryError(f"ttl is from 1 second to 30 days (got {ttl!r}).")
+    return int(seconds)
+
+
+class Cache:
+    """The fast key → value store of your bot (``ctx.db.cache``): counters per minute, sessions, short locks.
+    Everything expires: one day by default, 30 days at most. A JSON value of 64 KB at most, 10,000 live keys per
+    bot. Nothing else can read it."""
 
     def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]) -> None:
         self._transport = transport
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """The value, or ``default`` when the key is missing or expired."""
+        said = self._call({"op": "get", "key": key})
+        return said["value"] if said.get("found") else default
+
+    def set(self, key: str, value: Any, *, ttl: Union[int, float, timedelta, None] = None,
+            only_if_absent: bool = False) -> bool:
+        """Keep ``value`` (JSON) for ``ttl`` (seconds or a timedelta). ``only_if_absent``: only when the key is
+        free. Returns whether it was kept."""
+        return bool(self._call({"op": "set", "key": key, "value": value, "ttl_s": _ttl_s(ttl),
+                                "only_if_absent": bool(only_if_absent)})["stored"])
+
+    def delete(self, key: str) -> bool:
+        return bool(self._call({"op": "delete", "key": key})["deleted"])
+
+    def incr(self, key: str, by: int = 1, *, ttl: Union[int, float, timedelta, None] = None) -> int:
+        """Add ``by`` atomically and return the new value; a new key starts at 0 and gets ``ttl``.
+        ``ctx.db.cache.incr(f"minute:{ctx.user.id}", ttl=60) > 5`` limits a person to 5 messages a minute."""
+        return int(self._call({"op": "incr", "key": key, "by": by, "ttl_s": _ttl_s(ttl)})["value"])
+
+    def lock(self, key: str, *, ttl: Union[int, float, timedelta] = 30) -> bool:
+        """Take a short lock: True for the one turn that gets it, until ``unlock`` or ``ttl``."""
+        return bool(self._call({"op": "lock", "key": key, "ttl_s": _ttl_s(ttl)})["acquired"])
+
+    def unlock(self, key: str) -> bool:
+        return bool(self._call({"op": "unlock", "key": key})["deleted"])
+
+    def ttl(self, key: str) -> Optional[int]:
+        """Seconds left before the key expires; ``None`` when it is missing."""
+        said = self._call({"op": "ttl", "key": key})
+        return said.get("ttl_s") if said.get("found") else None
+
+    def _call(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        key = demand.get("key")
+        if not isinstance(key, str) or not 1 <= len(key) <= CACHE_KEY_MAX:
+            raise QueryError(f"A cache key is a text of 1 to {CACHE_KEY_MAX} characters (got {key!r}).")
+        if self._transport is None:
+            raise DatabaseNotAvailable("This run has no cache: deploy the bot again, or ask Technas to open it.")
+        return self._transport({k: v for k, v in demand.items() if v is not None})
+
+    def __repr__(self) -> str:
+        return "Cache()"
+
+
+# ── The database of the bot ──────────────────────────────────────────────────
+
+class Database:
+    """The databases of your bot: ``ctx.db.document`` (documents: ``ctx.db.collection("sessions")`` is the
+    same), ``ctx.db.cache`` (key → value, fast). Nothing else can read them."""
+
+    def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
+                 cache: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
+        self._transport = transport
+        self._cache = Cache(cache)
+
+    @property
+    def document(self) -> "Database":
+        """The documents of the bot (MongoDB at Technas): ``ctx.db.document.collection("sessions")``."""
+        return self
+
+    @property
+    def cache(self) -> Cache:
+        """The fast key → value store of the bot (Redis at Technas)."""
+        return self._cache
 
     def collection(self, name: str) -> Collection:
         """One collection, by its name (lower case, digits and _, 1 to 40, starting with a letter)."""
@@ -646,7 +731,9 @@ def _over_http(url: str, token: str) -> Callable[[Dict[str, Any]], Dict[str, Any
 def _from_context(access: Any) -> Database:
     """The database of a run, from what the hosted function received (``ctx.documents``), or one that says why not."""
     if isinstance(access, Mapping) and isinstance(access.get("url"), str) and isinstance(access.get("jeton"), str):
-        return Database(_over_http(access["url"], access["jeton"]))
+        cache = access.get("cache")
+        return Database(_over_http(access["url"], access["jeton"]),
+                        _over_http(cache, access["jeton"]) if isinstance(cache, str) else None)
     return Database(None)
 
 
@@ -772,7 +859,8 @@ class MemoryDatabase(Database):
     ``now`` moves the clock (a document past its ``ttl_days`` is gone)."""
 
     def __init__(self) -> None:
-        super().__init__(self._serve)
+        super().__init__(self._serve, self._serve_cache)
+        self._keys: Dict[str, Tuple[Any, float]] = {}          # the cache: key → (value, expires at)
         self._rows: Dict[str, List[Dict[str, Any]]] = {}
         self._person: str = ""
         self._ids = itertools.count(1)          # shared by the views of each turn: ids keep growing
@@ -780,14 +868,48 @@ class MemoryDatabase(Database):
         self.now: Optional[float] = None
 
     def clear(self) -> None:
-        """Forget every document."""
+        """Forget every document and every cache key."""
         self._rows.clear()
+        self._keys.clear()
+
+    def _serve_cache(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        """``ctx.db.cache`` in memory, with the same limits as Technas."""
+        now, op, key = self._time(), demand["op"], demand["key"]
+        for k in [k for k, (_, end) in self._keys.items() if end <= now]:
+            del self._keys[k]
+        ttl = demand.get("ttl_s") or CACHE_TTL_DEFAULT_S
+        if op in ("set", "incr", "lock") and key not in self._keys and len(self._keys) >= CACHE_KEYS_PER_BOT:
+            raise LimitReached(f"cache: {CACHE_KEYS_PER_BOT} live keys per bot at most", "limit_reached")
+        if op == "get":
+            return {"found": key in self._keys, "value": copy.deepcopy(self._keys[key][0]) if key in self._keys else None}
+        if op == "ttl":
+            return {"found": key in self._keys, "ttl_s": int(self._keys[key][1] - now) if key in self._keys else None}
+        if op in ("delete", "unlock"):
+            return {"deleted": self._keys.pop(key, None) is not None}
+        if op == "set":
+            if len(json.dumps(demand.get("value"), ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > CACHE_VALUE_MAX_BYTES:
+                raise DocumentTooLarge(f"value: {CACHE_VALUE_MAX_BYTES} bytes at most in JSON", "too_large")
+            if demand.get("only_if_absent") and key in self._keys:
+                return {"stored": False}
+            self._keys[key] = (copy.deepcopy(demand.get("value")), now + ttl)
+            return {"stored": True}
+        if op == "lock":
+            if key in self._keys:
+                return {"acquired": False}
+            self._keys[key] = (True, now + ttl)
+            return {"acquired": True}
+        value, end = self._keys.get(key, (0, now + ttl))
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise QueryError("incr: the value of this key is not a whole number", "conflict")
+        self._keys[key] = (value + int(demand.get("by", 1)), end)
+        return {"value": self._keys[key][0]}
 
     def _for(self, person: str) -> "MemoryDatabase":
         """The same documents, seen by the turn of one person (``forget_person`` forgets hers)."""
         view = copy.copy(self)
         view._person = person
         view._transport = view._serve
+        view._cache = Cache(view._serve_cache)
         return view
 
     def _time(self) -> float:
