@@ -146,3 +146,24 @@ def test_credits_py_ne_part_que_si_le_bot_l_importe(tmp_path):
     assert "technas/credits.py" not in archive("from technas.bot import Bot\nbot = Bot('essai')\n")
     assert "technas/credits.py" in archive("from technas.bot import Bot\nfrom technas.credits import Credits\n"
                                            "bot = Bot('essai')\n")
+
+
+def test_ctx_db_et_les_fichiers_se_presentent(monkeypatch):
+    """Sans User-Agent, Cloudflare répond 403 « error code: 1010 » au code d'un bot (vu en prod le 20/12/2026)."""
+    import urllib.request
+
+    from technas import db, files
+    vus = []
+
+    def urlopen(request, timeout=None):
+        vus.append(request.get_header("User-agent"))
+        raise OSError("hors ligne")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    for module, contexte in ((db, {"url": "https://x/fonctions/documents", "jeton": "j"}), ):
+        try:
+            module._from_context(contexte).collection("c").count()
+        except Exception:  # noqa: BLE001
+            pass
+    assert vus and all(v and v.startswith("technas-python") for v in vus)
+    assert files._USER_AGENT.startswith("technas-python")

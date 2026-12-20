@@ -51,6 +51,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union
@@ -78,6 +79,9 @@ _COLLECTION_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 _RESERVED = "id"
 _TIMEOUT_S = 5.0
+
+#: Sent with every call: the edge of Technas (Cloudflare) refuses a call without one ("error code: 1010").
+_USER_AGENT = "technas-python"
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────
@@ -621,7 +625,7 @@ def _over_http(url: str, token: str) -> Callable[[Dict[str, Any]], Dict[str, Any
     def call(demand: Dict[str, Any]) -> Dict[str, Any]:
         body = json.dumps(demand, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         request = urllib.request.Request(url, data=body, method="POST", headers={
-            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"})
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json", "User-Agent": _USER_AGENT})
         try:
             with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as answer:
                 return json.loads(answer.read() or b"{}")
