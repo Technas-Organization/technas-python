@@ -1127,6 +1127,27 @@ Essai sans réseau : tous les `bot.test_…` partagent `bot.test_db`, une base e
 (`bot.test_db.collection("seances").count()`, `bot.test_db.clear()`, `bot.test_db.now` avance son horloge). Un bot
 déployé avant 0.20.0 se redéploie pour se servir de `ctx.db`.
 
+
+### Un cache et une base SQL : `ctx.db.cache`, `ctx.db.sql` (0.41.0)
+
+```python
+if ctx.db.cache.incr(f"minute:{message.sender}", ttl=60) > 5:     # 5 messages par minute
+    return Reply.text("Un instant, s'il te plaît.")
+
+sql = ctx.db.sql
+sql.execute("create table if not exists commandes (client text, total int)")
+sql.execute("insert into commandes (client, total) values (:client, :total)", client=message.sender, total=12)
+top = sql.query("select client, sum(total) as t from commandes group by client order by t desc", limit=10)
+```
+
+- `ctx.db.cache` (`Cache`) : `get`, `set(…, ttl=, only_if_absent=)`, `delete`, `incr`, `lock`, `unlock`, `ttl`. Tout
+  expire (un jour par défaut, 30 au plus) ; 64 Ko par valeur, 10 000 clés vivantes par bot.
+- `ctx.db.sql` (`Sql`) : PostgreSQL, un schéma et un rôle par bot, que personne d'autre ne lit. `query` rend des
+  `Rows`, `execute` le nombre de lignes changées, `transaction()` tout ou rien, `tables()`. Valeurs en paramètres
+  (`:nom`), une instruction par appel, 2 s et 1 000 lignes au plus, 50 tables ; place et requêtes du jour comptées
+  sur le compte, visibles dans la Console. Ouvert compte par compte.
+- Essais : `bot.test_db.cache` et `bot.test_db.sql` (SQLite en mémoire).
+
 ### Un fichier que le bot fabrique : `ctx.media.put`
 
 Un bot n'envoie un fichier que par une adresse `https://`, et un audio synthétisé n'est que des octets.

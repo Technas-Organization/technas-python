@@ -1124,6 +1124,30 @@ Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in
 (`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
 deployed before 0.20.0 must be deployed again to use `ctx.db`.
 
+### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql` (0.41.0)
+
+```python
+if ctx.db.cache.incr(f"minute:{message.sender}", ttl=60) > 5:     # 5 messages a minute
+    return Reply.text("One moment, please.")
+
+sql = ctx.db.sql
+sql.execute("create table if not exists orders (client text, total int)")
+sql.execute("insert into orders (client, total) values (:client, :total)", client=message.sender, total=12)
+top = sql.query("select client, sum(total) as t from orders group by client order by t desc", limit=10)
+with sql.transaction() as tx:                                     # all or nothing
+    tx.execute("update stock set n = n - 1 where item = :item and n > 0", item="tee")
+    tx.execute("insert into orders (client, total) values (:c, :t)", c=message.sender, t=15)
+```
+
+- `ctx.db.cache` (`Cache`): `get`, `set(…, ttl=, only_if_absent=)`, `delete`, `incr`, `lock`, `unlock`, `ttl`.
+  Everything expires (one day by default, 30 at most); 64 KB a value, 10,000 live keys per bot.
+- `ctx.db.sql` (`Sql`): PostgreSQL, a schema and a role of its own per bot; nothing else can read it. `query` returns
+  `Rows` (dicts, `.columns`, `.truncated`, `.first()`, `.scalar()`), `execute` the rows changed, `transaction()` a
+  `Transaction`, `tables()` the tables. Values in parameters (`:name`), one statement per call (SELECT, WITH,
+  INSERT, UPDATE, DELETE, CREATE/ALTER/DROP TABLE, INDEX, VIEW), 2 s and 1,000 rows at most, 50 tables; space and
+  queries per day are counted on the account and shown in the Console. Opened account by account.
+- Tests: `bot.test_db.cache` and `bot.test_db.sql` (SQLite in memory: PostgreSQL-only syntax is tried on Technas).
+
 ### A file the bot makes: `ctx.media.put`
 
 A bot sends a file by an `https://` address only, and a synthesized audio is bytes. `ctx.media.put` keeps the

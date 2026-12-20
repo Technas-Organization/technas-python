@@ -59,7 +59,7 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Seque
 __all__ = [
     "Database", "Collection", "Document", "Where", "Or", "Asc", "Desc",
     "Gt", "Gte", "Lt", "Lte", "Ne", "In", "NotIn", "Exists",
-    "Set", "Unset", "Inc", "Push",
+    "Set", "Unset", "Inc", "Push", "Sql", "Rows", "Transaction",
     "DatabaseError", "QueryError", "DocumentTooLarge", "LimitReached", "QuotaExceeded", "DatabaseUnavailable",
     "DatabaseNotAvailable", "MemoryDatabase",
     "MAX_DOCUMENT_BYTES", "MAX_RESULTS", "MAX_COLLECTIONS", "MAX_DOCUMENTS_PER_COLLECTION", "MAX_TTL_DAYS",
@@ -138,7 +138,8 @@ _ERRORS: Dict[str, Type[DatabaseError]] = {
     "invalid_request": QueryError, "document_too_large": DocumentTooLarge, "limit_reached": LimitReached,
     "quota_exceeded": QuotaExceeded, "unavailable": DatabaseUnavailable, "timeout": DatabaseUnavailable,
     "unauthorized": DatabaseNotAvailable, "not_found": DatabaseNotAvailable, "request_too_large": DocumentTooLarge,
-    "too_large": DocumentTooLarge, "conflict": QueryError,
+    "too_large": DocumentTooLarge, "conflict": QueryError, "sql_error": QueryError, "forbidden": QueryError,
+    "rate_limited": LimitReached,
 }
 
 
@@ -606,9 +607,8 @@ def _ttl_s(ttl: Union[int, float, timedelta, None]) -> Optional[int]:
 
 
 class Cache:
-    """The fast key → value store of your bot (``ctx.db.cache``): counters per minute, sessions, short locks.
-    Everything expires: one day by default, 30 days at most. A JSON value of 64 KB at most, 10,000 live keys per
-    bot. Nothing else can read it."""
+    """``ctx.db.cache``: fast key → value of the bot. Expires (1 day by default, 30 at most); 64 KB a value,
+    10,000 live keys."""
 
     def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]) -> None:
         self._transport = transport
@@ -620,8 +620,7 @@ class Cache:
 
     def set(self, key: str, value: Any, *, ttl: Union[int, float, timedelta, None] = None,
             only_if_absent: bool = False) -> bool:
-        """Keep ``value`` (JSON) for ``ttl`` (seconds or a timedelta). ``only_if_absent``: only when the key is
-        free. Returns whether it was kept."""
+        """Keep ``value`` (JSON) for ``ttl``; ``only_if_absent``: only a free key. Returns whether kept."""
         return bool(self._call({"op": "set", "key": key, "value": value, "ttl_s": _ttl_s(ttl),
                                 "only_if_absent": bool(only_if_absent)})["stored"])
 
@@ -629,8 +628,7 @@ class Cache:
         return bool(self._call({"op": "delete", "key": key})["deleted"])
 
     def incr(self, key: str, by: int = 1, *, ttl: Union[int, float, timedelta, None] = None) -> int:
-        """Add ``by`` atomically and return the new value; a new key starts at 0 and gets ``ttl``.
-        ``ctx.db.cache.incr(f"minute:{ctx.user.id}", ttl=60) > 5`` limits a person to 5 messages a minute."""
+        """Add ``by`` atomically, return the new value; a new key starts at 0 with ``ttl``."""
         return int(self._call({"op": "incr", "key": key, "by": by, "ttl_s": _ttl_s(ttl)})["value"])
 
     def lock(self, key: str, *, ttl: Union[int, float, timedelta] = 30) -> bool:
@@ -657,16 +655,109 @@ class Cache:
         return "Cache()"
 
 
+# ── SQL: a relational database of the bot (``ctx.db.sql``) ───────────────────
+
+SQL_ROWS_MAX = 1000
+SQL_BATCH_MAX = 50
+SQL_TIMEOUT_MS = 2000
+
+
+class Rows(List[Dict[str, Any]]):
+    """Rows as dicts; ``columns`` in order; ``truncated``: more matched than ``limit``."""
+
+    def __init__(self, columns: Sequence[str], rows: Sequence[Sequence[Any]], truncated: bool = False) -> None:
+        super().__init__(dict(zip(columns, row)) for row in rows)
+        self.columns: List[str] = list(columns)
+        self.truncated = bool(truncated)
+
+    def first(self) -> Optional[Dict[str, Any]]:
+        return self[0] if self else None
+
+    def scalar(self) -> Any:
+        """First column of the first row, or ``None``."""
+        return self[0][self.columns[0]] if self and self.columns else None
+
+
+def _named(params: Optional[Mapping[str, Any]], named: Mapping[str, Any]) -> Dict[str, Any]:
+    both = {**(params or {}), **named}
+    return {k: v.value if isinstance(v, Enum) else v.isoformat() if isinstance(v, datetime) else v
+            for k, v in both.items()}
+
+
+class Transaction:
+    """Statements sent together when the ``with`` block ends: all or none. Results: ``results``, after the block."""
+
+    def __init__(self, sql: "Sql") -> None:
+        self._sql = sql
+        self._statements: List[Dict[str, Any]] = []
+        self.results: List[Rows] = []
+
+    def execute(self, sql: str, params: Optional[Mapping[str, Any]] = None, **named: Any) -> None:
+        if len(self._statements) >= SQL_BATCH_MAX:
+            raise QueryError(f"A transaction holds {SQL_BATCH_MAX} statements at most.")
+        self._statements.append({"sql": sql, "params": _named(params, named)})
+
+    def __enter__(self) -> "Transaction":
+        return self
+
+    def __exit__(self, kind: Any, error: Any, trace: Any) -> bool:
+        if kind is None and self._statements:
+            said = self._sql._call({"op": "batch", "statements": self._statements})
+            self.results = [Rows(r["columns"], r["rows"], r.get("truncated", False)) for r in said["results"]]
+        return False
+
+
+class Sql:
+    """``ctx.db.sql``: PostgreSQL of the bot. Values in parameters (``:name``); one statement per call, 2 s and
+    1,000 rows at most. ``ctx.db.sql.execute("insert into t (a) values (:a)", a=1)``"""
+
+    def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]) -> None:
+        self._transport = transport
+
+    def query(self, sql: str, params: Optional[Mapping[str, Any]] = None, *, limit: Optional[int] = None,
+              **named: Any) -> Rows:
+        """The rows of a ``SELECT`` (or of ``INSERT … RETURNING``)."""
+        demand: Dict[str, Any] = {"op": "query", "sql": sql, "params": _named(params, named)}
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= SQL_ROWS_MAX:
+                raise QueryError(f"limit is from 1 to {SQL_ROWS_MAX} (got {limit!r}).")
+            demand["limit"] = limit
+        said = self._call(demand)
+        return Rows(said["columns"], said["rows"], said.get("truncated", False))
+
+    def execute(self, sql: str, params: Optional[Mapping[str, Any]] = None, **named: Any) -> int:
+        """Run one statement (``INSERT``, ``UPDATE``, ``DELETE``, ``CREATE TABLE``…). Returns the rows changed."""
+        return int(self._call({"op": "execute", "sql": sql, "params": _named(params, named)}).get("rowcount", 0))
+
+    def transaction(self) -> Transaction:
+        """``with ctx.db.sql.transaction() as tx: tx.execute(…)``: all or nothing."""
+        return Transaction(self)
+
+    def tables(self) -> List[str]:
+        """The tables of the bot."""
+        return list(self._call({"op": "tables"})["tables"])
+
+    def _call(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        if self._transport is None:
+            raise DatabaseNotAvailable("This run has no SQL database: ask Technas to open it to your account.")
+        return self._transport(demand)
+
+    def __repr__(self) -> str:
+        return "Sql()"
+
+
 # ── The database of the bot ──────────────────────────────────────────────────
 
 class Database:
     """The databases of your bot: ``ctx.db.document`` (documents: ``ctx.db.collection("sessions")`` is the
-    same), ``ctx.db.cache`` (key → value, fast). Nothing else can read them."""
+    same), ``ctx.db.cache`` (key → value, fast), ``ctx.db.sql`` (tables, PostgreSQL). Nothing else can read them."""
 
     def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
-                 cache: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
+                 cache: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+                 sql: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
         self._transport = transport
         self._cache = Cache(cache)
+        self._sql = Sql(sql)
 
     @property
     def document(self) -> "Database":
@@ -677,6 +768,11 @@ class Database:
     def cache(self) -> Cache:
         """The fast key → value store of the bot (Redis at Technas)."""
         return self._cache
+
+    @property
+    def sql(self) -> Sql:
+        """The relational database of the bot (PostgreSQL at Technas)."""
+        return self._sql
 
     def collection(self, name: str) -> Collection:
         """One collection, by its name (lower case, digits and _, 1 to 40, starting with a letter)."""
@@ -731,9 +827,10 @@ def _over_http(url: str, token: str) -> Callable[[Dict[str, Any]], Dict[str, Any
 def _from_context(access: Any) -> Database:
     """The database of a run, from what the hosted function received (``ctx.documents``), or one that says why not."""
     if isinstance(access, Mapping) and isinstance(access.get("url"), str) and isinstance(access.get("jeton"), str):
-        cache = access.get("cache")
+        cache, sql = access.get("cache"), access.get("sql")
         return Database(_over_http(access["url"], access["jeton"]),
-                        _over_http(cache, access["jeton"]) if isinstance(cache, str) else None)
+                        _over_http(cache, access["jeton"]) if isinstance(cache, str) else None,
+                        _over_http(sql, access["jeton"]) if isinstance(sql, str) else None)
     return Database(None)
 
 
@@ -859,8 +956,9 @@ class MemoryDatabase(Database):
     ``now`` moves the clock (a document past its ``ttl_days`` is gone)."""
 
     def __init__(self) -> None:
-        super().__init__(self._serve, self._serve_cache)
+        super().__init__(self._serve, self._serve_cache, self._serve_sql)
         self._keys: Dict[str, Tuple[Any, float]] = {}          # the cache: key → (value, expires at)
+        self._sqlite: Any = self._new_sqlite()                  # ``ctx.db.sql``: SQLite in memory, shared by the views
         self._rows: Dict[str, List[Dict[str, Any]]] = {}
         self._person: str = ""
         self._ids = itertools.count(1)          # shared by the views of each turn: ids keep growing
@@ -871,38 +969,26 @@ class MemoryDatabase(Database):
         """Forget every document and every cache key."""
         self._rows.clear()
         self._keys.clear()
+        self._sqlite.close()
+        self._sqlite = self._new_sqlite()
+
+    @staticmethod
+    def _new_sqlite() -> Any:
+        import sqlite3
+
+        return sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+
+    def _serve_sql(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        """``ctx.db.sql`` in memory (SQLite), for tests only: kept out of the deployed archive."""
+        from ._sql_memory import serve  # test-only module, never needed on Technas
+
+        return serve(self._sqlite, demand)
 
     def _serve_cache(self, demand: Dict[str, Any]) -> Dict[str, Any]:
-        """``ctx.db.cache`` in memory, with the same limits as Technas."""
-        now, op, key = self._time(), demand["op"], demand["key"]
-        for k in [k for k, (_, end) in self._keys.items() if end <= now]:
-            del self._keys[k]
-        ttl = demand.get("ttl_s") or CACHE_TTL_DEFAULT_S
-        if op in ("set", "incr", "lock") and key not in self._keys and len(self._keys) >= CACHE_KEYS_PER_BOT:
-            raise LimitReached(f"cache: {CACHE_KEYS_PER_BOT} live keys per bot at most", "limit_reached")
-        if op == "get":
-            return {"found": key in self._keys, "value": copy.deepcopy(self._keys[key][0]) if key in self._keys else None}
-        if op == "ttl":
-            return {"found": key in self._keys, "ttl_s": int(self._keys[key][1] - now) if key in self._keys else None}
-        if op in ("delete", "unlock"):
-            return {"deleted": self._keys.pop(key, None) is not None}
-        if op == "set":
-            if len(json.dumps(demand.get("value"), ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > CACHE_VALUE_MAX_BYTES:
-                raise DocumentTooLarge(f"value: {CACHE_VALUE_MAX_BYTES} bytes at most in JSON", "too_large")
-            if demand.get("only_if_absent") and key in self._keys:
-                return {"stored": False}
-            self._keys[key] = (copy.deepcopy(demand.get("value")), now + ttl)
-            return {"stored": True}
-        if op == "lock":
-            if key in self._keys:
-                return {"acquired": False}
-            self._keys[key] = (True, now + ttl)
-            return {"acquired": True}
-        value, end = self._keys.get(key, (0, now + ttl))
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise QueryError("incr: the value of this key is not a whole number", "conflict")
-        self._keys[key] = (value + int(demand.get("by", 1)), end)
-        return {"value": self._keys[key][0]}
+        """``ctx.db.cache`` in memory, for tests only: kept out of the deployed archive."""
+        from ._sql_memory import serve_cache  # test-only module, never needed on Technas
+
+        return serve_cache(self._keys, self._time(), demand)
 
     def _for(self, person: str) -> "MemoryDatabase":
         """The same documents, seen by the turn of one person (``forget_person`` forgets hers)."""
@@ -910,6 +996,7 @@ class MemoryDatabase(Database):
         view._person = person
         view._transport = view._serve
         view._cache = Cache(view._serve_cache)
+        view._sql = Sql(view._serve_sql)
         return view
 
     def _time(self) -> float:
