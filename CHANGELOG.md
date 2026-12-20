@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.39.0
+
+- `Say("…").live(instructions, tools=[…])`: from this turn on, the voice leads the call ON ITS OWN, a real-time
+  conversation without the wait of a code turn (measured: an answer in about half a second, 5 to 12 seconds
+  before). Returned from `@bot.on_call_speech` or `@bot.on_call_keys`, during a call that started with your code.
+  `instructions` (4,000 characters at most) are added to the rules of Technas; `tools` are the `@bot.tool`
+  functions the voice may call to read your data (all of them when left out). `Say("…").end_live()` gives the
+  call back to your code; the keypad always reaches `@bot.on_call_keys`. When the account cannot pay for the
+  voice, the request is ignored and `@bot.on_call_speech` is called as before.
+
 ## 0.38.1
 
 - `PerUser(messages=…, per=…, adjustable=False)` (`ParPersonne(…, reglable=False)`): a limit of messages fixed in

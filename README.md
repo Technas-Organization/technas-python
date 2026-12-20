@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.38.1"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.39.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -721,6 +721,14 @@ With `Calls.AI`:
   caller. `technas check` refuses the first and the last. `@bot.on_call_start` (your greeting),
   `@bot.on_call_keys` (your code answers the keys, our AI says what it returns) and
   `@bot.on_call_end` stay optional.
+- **A live part in a call led by your code** (0.39.0): return
+  `Say("C'est parti.").live("You chat in English with a B1 learner…", tools=[topics])` from
+  `@bot.on_call_speech` or `@bot.on_call_keys`, and the voice leads from there on its own: it answers
+  in about half a second and `@bot.on_call_speech` is not called meanwhile. The instructions (4,000
+  characters at most) are added to ours; `tools` names the `@bot.tool` functions the voice may call
+  (all of them when left out). The keypad still reaches `@bot.on_call_keys`:
+  `Say("Merci.").end_live()` gives the call back to your code. If the account cannot pay for the
+  voice, the request is ignored and `@bot.on_call_speech` is called as before.
 - A call is paid from the AI credits of the account, as in writing, under the same daily ceiling.
   When the AI of the account is off or its credits are spent, the voice says the `fallback` of the
   bot and hangs up, and your team is told as for a failure.
