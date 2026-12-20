@@ -1,4 +1,4 @@
-"""ctx.db.sql (0.41.0) : une base relationnelle par bot ; en essai, SQLite en mémoire avec les bornes de Technas."""
+"""ctx.db.sql (0.42.0) : une base relationnelle par bot ; en essai, SQLite en mémoire avec les bornes de Technas."""
 import pytest
 
 from technas.bot import Bot, Reply

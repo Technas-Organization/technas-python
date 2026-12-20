@@ -1,4 +1,4 @@
-"""technas.credits (0.41.0) : les crédits d'un bot, extraits de Dodokpo."""
+"""technas.credits (0.42.0) : les crédits d'un bot, extraits de Dodokpo."""
 from datetime import datetime, timedelta, timezone
 
 import pytest

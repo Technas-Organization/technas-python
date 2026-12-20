@@ -1,4 +1,4 @@
-"""ctx.db.cache (0.41.0) : clé → valeur rapide, tout expire ; ctx.db.document = la base de documents d'avant."""
+"""ctx.db.cache (0.42.0) : clé → valeur rapide, tout expire ; ctx.db.document = la base de documents d'avant."""
 import pytest
 
 from technas.bot import Bot, Reply

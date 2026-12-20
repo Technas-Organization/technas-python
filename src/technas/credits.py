@@ -1,4 +1,4 @@
-"""``technas.credits``: credits your bot sells and spends, in a few lines (extracted from Dodokpo, 0.41.0).
+"""``technas.credits``: credits your bot sells and spends, in a few lines (extracted from Dodokpo, 0.42.0).
 
     from technas.bot import Bot, Reply
     from technas.credits import Credits, Free, Pack
