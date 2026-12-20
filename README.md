@@ -62,7 +62,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.39.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.40.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -721,6 +721,13 @@ With `Calls.AI`:
   caller. `technas check` refuses the first and the last. `@bot.on_call_start` (your greeting),
   `@bot.on_call_keys` (your code answers the keys, our AI says what it returns) and
   `@bot.on_call_end` stay optional.
+- **Joined bubbles** (0.40.0): Meta bills every bubble sent. All the texts of a reply already leave as ONE bubble;
+  with `Bubbles.JOINED` they go INSIDE the bubble of the buttons or link that follows:
+  `Reply.text("Bravo !").choices("Question 2 ?", a="A", b="B")` makes one bubble instead of two, same words. For the
+  whole bot (`Bot(…, bubbles=Bubbles.JOINED)`), one run (`ctx.bubbles = Bubbles(ctx.settings["bulles"])`, to change
+  it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
+  over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
+  `turn.bubbles_sent` counts the bubbles of a test exchange.
 - **A live part in a call led by your code** (0.39.0): return
   `Say("C'est parti.").live("You chat in English with a B1 learner…", tools=[topics])` from
   `@bot.on_call_speech` or `@bot.on_call_keys`, and the voice leads from there on its own: it answers

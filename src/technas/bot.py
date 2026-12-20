@@ -130,7 +130,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
+    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -523,6 +523,27 @@ class Channel(_Constant):
     #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
     #: Never the channel of a written message.
     CALL = "call"
+
+
+class Bubbles(_Constant):
+    """How the texts of a reply reach the person: each in its own bubble, or inside the bubble that follows.
+
+    WhatsApp counts (and Meta bills) every bubble sent. ``Reply.text("Bravo !").choices("Question 2 ?", a="A")``
+    is two bubbles with ``SEPARATE``; with ``JOINED`` the texts go at the top of the bubble of the buttons (or
+    of the link) that follows: one bubble, the same words.
+
+    Set it once for the whole bot (``Bot(…, bubbles=Bubbles.JOINED)``), for one run (``ctx.bubbles = …``, e.g.
+    from a setting, so it changes without redeploying) or for one reply (``reply.with_bubbles(…)``): the reply
+    wins over the run, the run over the bot. Nothing set: ``SEPARATE``, as before.
+
+    An image, a video or a document without a caption that comes first takes the texts as its caption (one bubble,
+    and the order is kept). Never lost: over 1,000 characters, or before an audio, a card or a file that already
+    has a caption, Technas sends separate bubbles and its log says so. Each channel renders it as it
+    can; texts alone stay one text.
+    """
+
+    SEPARATE = "separees"
+    JOINED = "jointes"
 
 
 class Calls(_Constant):
@@ -1971,7 +1992,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user", "_referral")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user", "_referral", "_bubbles")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2010,6 +2031,7 @@ class Context:
         self._callback_refused: Optional[str] = _CALLBACK_ELSEWHERE
         #: What ``ctx.cancel`` asked: keys, or everything.
         self._cancelled: List[str] = []
+        self._bubbles: Optional[Bubbles] = None
         self._cancelled_all = False
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
         #: What ``ctx.send`` asked (a scheduled task only).
@@ -2323,6 +2345,20 @@ class Context:
     def timezone(self) -> str:
         """The time zone of the conversation: the one of the bot, else the one of the number, else ``UTC``."""
         return self._timezone
+
+    @property
+    def bubbles(self) -> Optional[Bubbles]:
+        """How the texts of THIS run's replies reach the person (``Bubbles.JOINED`` or ``Bubbles.SEPARATE``), or
+        ``None``: the bot's choice (``Bot(…, bubbles=…)``). Set it from a setting to change it without redeploying::
+
+            ctx.bubbles = Bubbles(ctx.settings["bulles"])
+
+        A reply's own ``.with_bubbles(…)`` wins over it."""
+        return self._bubbles
+
+    @bubbles.setter
+    def bubbles(self, value: Union[Bubbles, str, None]) -> None:
+        self._bubbles = None if value is None else _bubbles(value, "ctx.bubbles")
 
     def now(self) -> datetime:
         """The time it is for the person, as an aware ``datetime``. Everything else on the server is UTC."""
@@ -3059,6 +3095,15 @@ _A = {MediaKind.IMAGE: "an image", MediaKind.DOCUMENT: "a document", MediaKind.A
       MediaKind.VIDEO: "a video"}
 
 
+def _bubbles(value: Any, where: str) -> "Bubbles":
+    """A ``Bubbles``, from the member or its text; anything else is refused with what to write."""
+    try:
+        return value if isinstance(value, Bubbles) else Bubbles(value)
+    except ValueError:
+        raise ReplyError(f"{where}: Bubbles.JOINED (texts inside the next bubble) or Bubbles.SEPARATE (one bubble "
+                         f"each), not {value!r}.") from None
+
+
 def _quote_id(value: Any) -> Optional[str]:
     """The id to quote, from a ``Message``, a ``Quoted`` or a text. ``None``: a message without id."""
     if isinstance(value, Message):
@@ -3139,8 +3184,12 @@ class Reply:
     #: The key given to ``.track(key)``: WhatsApp's statuses of the last message of this reply reach
     #: ``@bot.on_status`` with it. ``None``: not tracked.
     tracked: Optional[str] = None
+    #: ``Bubbles.JOINED``, ``Bubbles.SEPARATE``, or ``None``: the run's or the bot's choice (``with_bubbles``).
+    bubbles: Optional[Bubbles] = None
 
     def __post_init__(self) -> None:
+        if self.bubbles is not None:
+            object.__setattr__(self, "bubbles", _bubbles(self.bubbles, "Reply.with_bubbles(…)"))
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
         if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card)) for action in actions):
@@ -3168,7 +3217,7 @@ class Reply:
                              "give their address in a text.")
 
     def _then(self, action: _Action) -> "Reply":
-        return Reply(self.actions + (action,), self.quoted, self.tracked)
+        return Reply(self.actions + (action,), self.quoted, self.tracked, self.bubbles)
 
     def _add_text(self, text: str) -> "Reply":
         """Add one message. ``Reply.text("…")`` starts a reply, ``.text("…")`` adds a second message."""
@@ -3257,7 +3306,7 @@ class Reply:
         """
         if self.quoted is not None:
             raise ReplyError("A reply quotes ONE message, and this one already does: keep one .quote(…).")
-        return Reply(self.actions, _quote_id(message), self.tracked)
+        return Reply(self.actions, _quote_id(message), self.tracked, self.bubbles)
 
     text = _Starts[_TextCall](_add_text)
     handoff = _Starts[_TextCall](_add_handoff)
@@ -3282,7 +3331,13 @@ class Reply:
         """
         if self.tracked is not None:
             raise ReplyError("A reply is tracked under ONE key, and this one already is: keep one .track(…).")
-        return Reply(self.actions, self.quoted, _key(key, "Reply.track(key)"))
+        return Reply(self.actions, self.quoted, _key(key, "Reply.track(key)"), self.bubbles)
+
+    def with_bubbles(self, bubbles: Union[Bubbles, str]) -> "Reply":
+        """This reply only: ``Bubbles.JOINED`` (the texts inside the bubble of the buttons or link that follows: one
+        bubble billed instead of two) or ``Bubbles.SEPARATE`` (one bubble each). Wins over ``ctx.bubbles`` and
+        ``Bot(…, bubbles=…)``."""
+        return Reply(self.actions, self.quoted, self.tracked, _bubbles(bubbles, "Reply.with_bubbles(…)"))
 
     def link(self, text: str, *, button: str, url: str) -> "Reply":
         """Add a button that opens a page (``https://`` only). 2 links at most, after at least one text."""
@@ -3352,6 +3407,8 @@ class Reply:
             wire["citer"] = self.quoted
         if self.tracked is not None:
             wire["suivre"] = self.tracked
+        if self.bubbles is not None:
+            wire["bulles"] = self.bubbles.value
         return wire
 
 
@@ -3997,6 +4054,37 @@ class Turn:
     cancelled_all: bool = False
     #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
     profile: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def bubbles_sent(self) -> int:
+        """How many WhatsApp bubbles this answer makes, as Technas sends them (each one is billed by Meta).
+        Compare ``Bubbles.SEPARATE`` and ``Bubbles.JOINED`` on the same exchange."""
+        return bubbles_sent(self.wire)
+
+
+#: The body of a bubble that takes the texts with ``Bubbles.JOINED`` (WhatsApp allows 1,024; Technas keeps a margin).
+MAX_JOINED_BODY = 1000
+
+
+def bubbles_sent(wire: Mapping[str, Any]) -> int:
+    """The bubbles an answer (``turn.wire``) makes on WhatsApp, the way Technas sends it: every text together in
+    ONE bubble, then one per link, file, card and question; with ``"bulles": "jointes"``, the texts go inside the
+    first of them when it is a question or a link (the whole fits ``MAX_JOINED_BODY``), or become its caption when it
+    is an image, a video or a document without one."""
+    actions = [a for a in (wire.get("actions") or []) if isinstance(a, Mapping)]
+    texts = [a["texte"].strip() for a in actions if a.get("type") in ("texte", "humain")]
+    others = [a for a in actions if a.get("type") not in ("texte", "humain")]
+    if any(a.get("type") == "humain" for a in actions):
+        return 1                                    # a hand-off: the texts and its sentence, one bubble
+    first = others[0] if others else {}
+    if texts and others and wire.get("bulles") == Bubbles.JOINED.value:
+        if first.get("type") in ("choix", "lien") and len(
+                "\n\n".join(texts + [str(first.get("texte") or "").strip()])) <= MAX_JOINED_BODY:
+            return len(others)
+        if (first.get("type") == "media" and first.get("genre") in ("image", "video", "document")
+                and not first.get("legende") and len("\n\n".join(texts)) <= MAX_JOINED_BODY):
+            return len(others)              # the texts become the caption of the image, video or document
+    return (1 if texts else 0) + len(others)
 
 
 @dataclass(frozen=True)
@@ -5533,7 +5621,7 @@ class Bot:
                  language: Union[Language, str, None] = Language.FR,
                  network: Iterable[str] = (), sdk: bool = False, media: bool = False,
                  team: Optional[Team] = None, calls: Optional[Calls] = None,
-                 settings: Iterable[Setting] = ()) -> None:
+                 settings: Iterable[Setting] = (), bubbles: Union[Bubbles, str, None] = None) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -5554,6 +5642,8 @@ class Bot:
         if len(hosts) > MAX_HOSTS:
             raise BotError(f"network has {len(hosts)} hosts, {MAX_HOSTS} at most.")
         self._name = name
+        #: How the texts of every reply reach the person, unless the run or the reply says otherwise (``Bubbles``).
+        self._bubbles: Optional[Bubbles] = None if bubbles is None else _bubbles(bubbles, "Bot(…, bubbles=…)")
         self._fallback = fallback.strip() if fallback else None
         self._timeout = timeout
         self._timezone = timezone
@@ -6606,6 +6696,9 @@ class Bot:
             if self._on_callback is not None:
                 cancel["retours"] = which
             wire["annuler"] = cancel
+        bubbles = context._bubbles or self._bubbles
+        if bubbles is not None and wire.get("actions") and "bulles" not in wire:
+            wire["bulles"] = bubbles.value
         if "suivre" in wire and self._on_status is None:
             raise ReplyError(f"The reply is tracked (.track({wire['suivre']!r})) and the bot {self._name!r} has no "
                              "@bot.on_status: nobody would receive the statuses. Add @bot.on_status above a function, "
