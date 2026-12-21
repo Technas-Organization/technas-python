@@ -66,7 +66,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.46.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.47.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1131,6 +1131,22 @@ Essai sans réseau : tous les `bot.test_…` partagent `bot.test_db`, une base e
 déployé avant 0.20.0 se redéploie pour se servir de `ctx.db`.
 
 
+### La fiche du bot : `technas.listing` (0.47.0)
+
+Ce qu'un magasin de bots montre du vôtre, déclaré en objets.
+`from technas.listing import Listing, Texts, Price, PriceUnit, Category, Publisher`, puis
+`bot.listing(Listing(slug="mon-bot", name="Mon bot", icon="https://example.com/icone.png", tagline=Texts(fr=…, en=…, pt=…, es=…, de=…, it=…), description=Texts(…), category=Category.EDUCATION, prices=[Price(500, "XOF", per=PriceUnit.MONTH, countries=[Country.TG])], countries=[Country.TG], publisher=Publisher("Ma société", website="https://example.com")))`.
+`slug` est le nom public du bot dans son adresse, unique chez Technas. `tagline` (10 à 80 signes) et
+`description` (40 à 1 500) prennent les six langues (`Texts.same("Pack")` écrit le même mot partout). `icon` et
+`screenshots` (8 au plus) sont des images en https. Aucun prix : le bot est gratuit. Une erreur lève
+`ListingError` dès la construction, avec `error.field` et quoi écrire. `technas deploy` l'envoie ; `technas list`
+montre le lien `wa.me` du bot et le QR code du lien (`qr_text` dessine `listing.qr`). Sans redéployer :
+`t.functions.listing.get(name)` (un `ListingState`), `.put(name, listing)`, `.remove(name)` ; chaque `Function`
+de `t.functions.list()` porte un `ListingSummary`. Un déploiement ne remplace la fiche gardée par Technas que si
+celle du code a changé : une retouche faite dans la Console tient. Une fiche naît en brouillon
+(`ListingStatus.DRAFT`) et rien dans le SDK ne la publie : le statut ne se déclare jamais, et le magasin n'est
+pas encore ouvert au public. En français : `bot.fiche(Fiche(…))`, `Textes`, `Prix`, `Unite`, `Categorie`, `Editeur`.
+
 ### Un cache et une base SQL : `ctx.db.cache`, `ctx.db.sql` (0.42.0)
 
 ```python
@@ -1367,7 +1383,7 @@ Quand une reprise échoue, c'est Technas qui décide :
 | `technas chat [dossier]` | Converse avec le bot sur votre machine, dans un terminal : vous écrivez, vous choisissez un bouton aux flèches, la mémoire et le journal paraissent dans la marge, jusqu'à Ctrl-C. `/media ./photo.jpg légende` envoie un fichier, `/reset` oublie la conversation. Après un passage de main le bot se tait, comme en production : `/handback` lui rend la conversation. Hors terminal : une erreur qui renvoie à `run` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie (le bot se charge, manifeste, limites, paquets, archive), et rien n'est envoyé |
 | `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
-| `technas list` | Vos bots |
+| `technas list` | Vos bots ; sous un bot qui a une fiche : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho dans un terminal. **Jamais en argument** |

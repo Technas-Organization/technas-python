@@ -58,7 +58,7 @@ from . import limits as _limits
 from .limits import LimitReached
 
 __all__ = [
-    "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "Log", "Invocation",
+    "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "ListingSummary", "ListingState", "ListingStatus", "qr_text", "Log", "Invocation",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
@@ -223,6 +223,9 @@ class Function:
     #: The settings the bot declares and the value of each now (``technas settings list``). ``None`` when Technas
     #: did not say (an older server).
     settings: Optional[List["FunctionSetting"]] = None
+    #: The listing of the bot in short (``technas list``): its public name, its status, its link and the QR code of
+    #: the link. ``None`` without a listing.
+    listing: Optional["ListingSummary"] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Function":
@@ -236,7 +239,90 @@ class Function:
                         web=FunctionWeb.parse(raw["web"]) if isinstance(raw.get("web"), Mapping) else None,
                         calls="ia" if (raw.get("calls") or raw.get("appels")) == "ia" else None,
                         settings=[FunctionSetting.parse(x) for x in raw["settings"] if isinstance(x, Mapping)]
-                        if isinstance(raw.get("settings"), list) else None)
+                        if isinstance(raw.get("settings"), list) else None,
+                        listing=ListingSummary.parse(raw["listing"]) if isinstance(raw.get("listing"), Mapping) else None)
+
+
+class ListingStatus(str, Enum):
+    """Where a listing stands. A listing is born a ``DRAFT``; ``PREVIEW``: Technas lets its page be seen by its
+    link, unlisted. Nothing in the SDK changes a status."""
+
+    DRAFT = "draft"
+    PREVIEW = "preview"
+
+
+def _status(raw: Any) -> Optional[ListingStatus]:
+    return ListingStatus(raw) if raw in (s.value for s in ListingStatus) else None
+
+
+def _qr(raw: Any) -> List[str]:
+    return [str(x) for x in raw] if isinstance(raw, list) else []
+
+
+@dataclass(frozen=True)
+class ListingSummary:
+    """The listing of a bot in short, as ``t.functions.list()`` gives it."""
+
+    slug: Optional[str] = None
+    name: Optional[str] = None
+    status: Optional[ListingStatus] = None
+    #: The wa.me link that opens the bot, or ``None`` when it has none yet.
+    link: Optional[str] = None
+    #: The QR code of ``link``: one string of ``0`` and ``1`` per row (``qr_text`` draws it). Empty without a link.
+    qr: List[str] = field(default_factory=list)
+    #: The address of its page, only when Technas shows it. ``None`` for a draft.
+    page: Optional[str] = None
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "ListingSummary":
+        text = lambda key: raw.get(key) if isinstance(raw.get(key), str) and raw.get(key) else None  # noqa: E731
+        return ListingSummary(slug=text("slug"), name=text("name"), status=_status(raw.get("status")),
+                              link=text("link"), qr=_qr(raw.get("qr")), page=text("page"))
+
+
+@dataclass(frozen=True)
+class ListingState:
+    """The listing Technas keeps for a bot (``t.functions.listing.get``), and what Technas knows of it."""
+
+    #: The listing, or ``None`` when the bot has none.
+    listing: Optional[Any] = None
+    status: Optional[ListingStatus] = None
+    #: ``"sdk"`` (a deploy, or ``listing.put``) or ``"console"``: who wrote it last.
+    source: Optional[str] = None
+    #: Epoch seconds.
+    updated_at: Optional[int] = None
+    link: Optional[str] = None
+    qr: List[str] = field(default_factory=list)
+    page: Optional[str] = None
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "ListingState":
+        from .listing import Listing
+        text = lambda key: raw.get(key) if isinstance(raw.get(key), str) and raw.get(key) else None  # noqa: E731
+        kept = raw.get("listing")
+        return ListingState(listing=Listing.from_wire(kept) if isinstance(kept, Mapping) else None,
+                            status=_status(raw.get("status")), source=text("source"),
+                            updated_at=raw.get("updated_at") if isinstance(raw.get("updated_at"), int) else None,
+                            link=text("link"), qr=_qr(raw.get("qr")), page=text("page"))
+
+
+def qr_text(rows: Sequence[str], *, color: bool = False) -> str:
+    """The QR code of a link (``ListingSummary.qr``) drawn for a terminal, two rows per line of text.
+
+    ``color=True`` paints it black on white with ANSI colours (any terminal theme). Without colours the blocks are
+    the LIGHT squares: right on a dark terminal, the usual case."""
+    if not rows:
+        return ""
+    rows = list(rows) + (["0" * len(rows[0])] if len(rows) % 2 else [])
+    lines = []
+    for top, bottom in zip(rows[0::2], rows[1::2]):
+        if color:
+            signs = {("1", "1"): "\u2588", ("1", "0"): "\u2580", ("0", "1"): "\u2584", ("0", "0"): " "}
+            lines.append("\x1b[30;47m" + "".join(signs[pair] for pair in zip(top, bottom)) + "\x1b[0m")
+        else:
+            signs = {("0", "0"): "\u2588", ("0", "1"): "\u2580", ("1", "0"): "\u2584", ("1", "1"): " "}
+            lines.append("".join(signs[pair] for pair in zip(top, bottom)))
+    return "\n".join(lines)
 
 
 @dataclass(frozen=True)
@@ -705,7 +791,7 @@ def _path(name: Any, suffix: str = "") -> str:
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "delai_hors_appel_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
                "planifiees", "enveloppe", "mot_de_limite", "clavier", "parrainage",
-               "mot_anti_abus", "pays", "regroupement", "limites_d_appel")
+               "mot_anti_abus", "pays", "regroupement", "limites_d_appel", "fiche")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -1109,6 +1195,8 @@ def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
                 if (name == "technas" or name in ("technas.bot", "technas.web", "technas.db", "technas.files")
                         or name.startswith(("technas.bot.", "technas.web.", "technas.db.", "technas.files."))):
                     uses_bot = True      # technas.web travels with technas.bot, which it imports
+                elif name == "technas.listing" or name.startswith("technas.listing."):
+                    pass                 # travels when imported (see _contents), standard library only
                 elif name.startswith("technas."):
                     others.append(f"{relative} imports {name}")
     return uses_bot, others
@@ -1495,6 +1583,8 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
             if _uses_module(root, "credits"):                           # Credits, standard library only
                 contents["technas/credits.py"] = (here / "credits.py").read_bytes()
+            if _uses_module(root, "listing"):                           # Listing, standard library only
+                contents["technas/listing.py"] = (here / "listing.py").read_bytes()
     return contents, packages
 
 
@@ -2150,6 +2240,32 @@ class _Settings:
         return self.put(name, {setting: None})
 
 
+class _Listings:
+    """The listing of a bot (``technas.listing``): what a store shows of it. Written here without deploying."""
+
+    def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
+        self._send = send
+
+    def get(self, name: str) -> ListingState:
+        """The listing Technas keeps for the bot ``name`` (``.listing`` is ``None`` when it has none), its status, its
+        wa.me link, the QR code of the link, and its page when Technas shows it."""
+        return self._send(_Call("GET", _path(name, "/listing"), ListingState.parse))
+
+    def put(self, name: str, listing: Any) -> ListingState:
+        """Write the listing of the bot ``name``: ``t.functions.listing.put("anglais", Listing(…))``. It replaces the
+        one kept; its status does not change (a new listing is a draft). A slug another bot holds is refused
+        (``FunctionsError`` ``invalid_function``, and nothing changes)."""
+        from .listing import Listing
+        if not isinstance(listing, Listing):
+            raise FunctionsError("invalid_request", "listing is a Listing: from technas.listing import Listing, then "
+                                                    "t.functions.listing.put(name, Listing(slug=…, name=…, …))")
+        return self._send(_Call("PUT", _path(name, "/listing"), ListingState.parse, {"listing": listing.to_wire()}))
+
+    def remove(self, name: str) -> bool:
+        """Remove the listing of the bot ``name``: its slug is free again. True when there was one."""
+        return self._send(_Call("DELETE", _path(name, "/listing"), lambda raw: bool(raw.get("removed"))))
+
+
 _PROFILE_NUMBER = re.compile(r"^\+?[0-9]{6,15}$")
 
 
@@ -2204,6 +2320,7 @@ class Functions:
         self._owns_http = http_client is None
         self.secrets = _Secrets(self._send)
         self.settings = _Settings(self._send)
+        self.listing = _Listings(self._send)
         self.profiles = _Profiles(self._send)
 
     def __repr__(self) -> str:

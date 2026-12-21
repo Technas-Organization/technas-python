@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.47.0
+
+- The listing of a bot (`technas.listing`): what a bot store shows of it. `bot.listing(Listing(slug=, name=, icon=,
+  tagline=Texts(…), description=Texts(…), category=Category.…, publisher=Publisher(…), screenshots=, prices=[Price(…)],
+  countries=))`, checked when built (`ListingError`, with `field`), the six languages required. `technas deploy` sends
+  it (`fiche` in the manifest); `technas list` shows the `wa.me` link and the QR code of each bot that has one
+  (`Function.listing`, `qr_text`). `t.functions.listing.get|put|remove` writes it without deploying. A listing is
+  born a draft; nothing in the SDK publishes it. The rules are held equal to the server and to the Node SDK by
+  `tests/listing_cases.json`. Without `bot.listing`, nothing changes on the wire.
+
 ## 0.46.0
 
 - The test run joined to a card or a report: `Reply.card(..., run=TestRun(...))` and `Reply.report(..., run=...)`

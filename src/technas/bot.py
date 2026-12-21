@@ -126,6 +126,7 @@ except ImportError:  # bot.py copied alone in a folder: it still imports, bot.li
 if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is used
     from .db import Database, MemoryDatabase
     from .credits import Credits, CreditsView
+    from .listing import Listing
     from .files import Files, MemoryFiles
     from .identity import MemoryIdentity, PersonIdentity
 
@@ -6023,6 +6024,7 @@ class Bot:
         self._on_due: Optional[Tuple[_Handler, bool]] = None
         self._referral_programme: Any = None
         self._credits_declared: Any = None
+        self._listing_declared: Any = None
         self._on_referral_reward: Optional[Tuple[_Handler, bool]] = None
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
         self._on_status: Optional[Tuple[_Handler, bool]] = None
@@ -6316,6 +6318,27 @@ class Bot:
                 self._settings[setting.name] = setting
         self._credits_declared = declared
         return declared
+
+    def listing(self, declared: "Listing") -> "Listing":
+        """Declare the listing of this bot (``technas.listing``): what a store shows of it. Returns it::
+
+            from technas.listing import Category, Listing, Publisher, Texts
+            bot.listing(Listing(slug="my-bot", name="My bot", icon="https://example.com/icon.png",
+                                tagline=Texts(fr="…", en="…", pt="…", es="…", de="…", it="…"),
+                                description=Texts(fr="…", en="…", pt="…", es="…", de="…", it="…"),
+                                category=Category.EDUCATION, publisher=Publisher("My company")))
+
+        ``technas deploy`` sends it; ``technas list`` shows the link and the QR code of the bot. A listing is born a
+        draft: nothing here publishes it. Once per bot. ``bot.fiche(Fiche(…))`` in French."""
+        from .listing import Listing, ListingError
+        if not isinstance(declared, Listing):
+            raise ListingError("fiche", "bot.listing(…) takes a Listing: bot.listing(Listing(slug=\"my-bot\", …)).")
+        if self._listing_declared is not None:
+            raise ListingError("fiche", f"The bot {self._name!r} already declares its listing: once per bot.")
+        self._listing_declared = declared
+        return declared
+
+    fiche = listing
 
     def on_referral_reward(self, function: F) -> F:
         """Decorator: a reward of the referral programme falls, for the person of this run. Answers like ``@bot.on_due``.
@@ -6931,6 +6954,8 @@ class Bot:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._referral_programme is not None:
             manifest["parrainage"] = dict(self._referral_programme.to_wire())
+        if self._listing_declared is not None:
+            manifest["fiche"] = self._listing_declared.to_wire()     # what a store shows of the bot, born a draft
         if self._schedules:
             manifest["planifiees"] = [entry[0].to_wire(name, self._timezone) for name, entry in self._schedules.items()]
         return manifest

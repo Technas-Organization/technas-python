@@ -44,7 +44,7 @@ from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
-                        WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, after_reply_event,
+                        WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, qr_text, after_reply_event,
                         before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, due_event, message_event, status_event,
                         run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
@@ -119,7 +119,7 @@ class _Out:
 
 #: What only a web app has, and what only a bot whose calls are led by our AI has. Left out of the JSON of the
 #: others, which stays what it was.
-_WEB_ONLY = {Function: ("web", "calls", "settings"), Log: ("method", "path", "status")}
+_WEB_ONLY = {Function: ("web", "calls", "settings", "listing"), Log: ("method", "path", "status")}
 
 
 def _plain(value: Any) -> Any:
@@ -150,7 +150,27 @@ def _summary(fn: Function, style: Optional[_tui.Style] = None) -> str:
         parts.append("instructions: set")
     if fn.web is not None and fn.web.url:
         parts.append(fn.web.url)
-    return f"{style.bold(fn.name) if style else fn.name}  " + "  ".join(parts)
+    return f"{style.bold(fn.name) if style else fn.name}  " + "  ".join(parts) + _listing_lines(fn, style)
+
+
+def _listing_lines(fn: Function, style: Optional[_tui.Style] = None) -> str:
+    """Under a bot that has a listing: its public name and status, its wa.me link, its page when Technas shows it,
+    and the QR code of the link."""
+    listing = fn.listing
+    if listing is None:
+        return ""
+    status = listing.status.value if listing.status is not None else "draft"
+    lines = [f"  listing: {listing.name or '-'} ({listing.slug or '-'}), {status}"]
+    if listing.link:
+        lines.append(f"  link:    {listing.link}")
+    else:
+        lines.append("  link:    none yet (the bot is not opened on a WhatsApp number)")
+    if listing.page:
+        lines.append(f"  page:    {listing.page}")
+    if listing.link and listing.qr:
+        drawn = qr_text(listing.qr, color=bool(style and style.color))
+        lines.append("\n".join("  " + row for row in drawn.split("\n")))
+    return "\n" + "\n".join(lines)
 
 
 # ── The commands that stay on this machine ───────────────────────────────────────────────────
