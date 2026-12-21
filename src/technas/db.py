@@ -59,7 +59,7 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Seque
 __all__ = [
     "Database", "Collection", "Document", "Where", "Or", "Asc", "Desc",
     "Gt", "Gte", "Lt", "Lte", "Ne", "In", "NotIn", "Exists",
-    "Set", "Unset", "Inc", "Push", "Sql", "Rows", "Transaction",
+    "Set", "Unset", "Inc", "Push", "Sql", "Rows", "Transaction", "Graph", "Node", "Path",
     "DatabaseError", "QueryError", "DocumentTooLarge", "LimitReached", "QuotaExceeded", "DatabaseUnavailable",
     "DatabaseNotAvailable", "MemoryDatabase",
     "MAX_DOCUMENT_BYTES", "MAX_RESULTS", "MAX_COLLECTIONS", "MAX_DOCUMENTS_PER_COLLECTION", "MAX_TTL_DAYS",
@@ -746,6 +746,122 @@ class Sql:
         return "Sql()"
 
 
+GRAPH_DEPTH_MAX = 6
+
+
+class Node:
+    """A node of ``ctx.db.graph``: ``label``, ``key``, ``props`` (and ``depth`` when found by ``neighbors``)."""
+
+    __slots__ = ("label", "key", "props", "depth")
+
+    def __init__(self, label: str, key: str, props: Optional[Dict[str, Any]] = None, depth: int = 0) -> None:
+        self.label, self.key, self.props, self.depth = label, key, dict(props or {}), depth
+
+    def __getitem__(self, name: str) -> Any:
+        return self.props[name]
+
+    def get(self, name: str, default: Any = None) -> Any:
+        return self.props.get(name, default)
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, Node) and (self.label, self.key) == (other.label, other.key)
+
+    def __hash__(self) -> int:
+        return hash((self.label, self.key))
+
+    def __repr__(self) -> str:
+        return f"Node({self.label!r}, {self.key!r}, {self.props!r})"
+
+
+class Path(list):
+    """The nodes of a shortest path, in order; ``edges`` holds the type of each link between them."""
+
+    edges: List[str] = []
+
+
+def _node(said: Any) -> Optional[Node]:
+    return Node(said["label"], said["key"], said.get("props"), int(said.get("depth", 0))) if said else None
+
+
+def _ref(node: Any) -> List[str]:
+    if isinstance(node, Node):
+        return [node.label, node.key]
+    if isinstance(node, (tuple, list)) and len(node) == 2:
+        return [node[0], str(node[1])]
+    raise QueryError(f"A node is (label, key) or a Node (got {node!r}).")
+
+
+class Graph:
+    """``ctx.db.graph``: the graph of the bot. ``merge_node("Student", key, level="B1")``,
+    ``merge_edge(("Student", a), "KNOWS", ("Student", b))``, ``neighbors(("Student", a), "KNOWS", depth=2)``,
+    ``shortest_path(a, b)``. Depth 6 at most, 1,000 nodes returned, 2 s."""
+
+    def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]) -> None:
+        self._transport = transport
+
+    def merge_node(self, label: str, key: Any, props: Optional[Mapping[str, Any]] = None, *,
+                   inc: Optional[Mapping[str, float]] = None, **named: Any) -> Node:
+        """Create the node or merge ``props`` into it; ``inc={"seen": 1}`` adds to counters."""
+        return _node(self._call({"op": "merge_node", "label": label, "key": str(key), "props": _named(props, named),
+                                 "inc": dict(inc) if inc else None})["node"])
+
+    def merge_edge(self, source: Any, type: str, target: Any, props: Optional[Mapping[str, Any]] = None, *,
+                   inc: Optional[Mapping[str, float]] = None, **named: Any) -> Dict[str, Any]:
+        """Link two nodes (created if missing); one link per (source, type, target), its ``props`` merged."""
+        return self._call({"op": "merge_edge", "from": _ref(source), "type": type, "to": _ref(target),
+                           "props": _named(props, named), "inc": dict(inc) if inc else None})["edge"]
+
+    def delete_node(self, label: str, key: Any) -> int:
+        """Delete the node and its links. Returns 1, or 0 if it was not there."""
+        return int(self._call({"op": "delete_node", "label": label, "key": str(key)})["deleted"])
+
+    def delete_edge(self, source: Any, type: str, target: Any) -> int:
+        return int(self._call({"op": "delete_edge", "from": _ref(source), "type": type, "to": _ref(target)})["deleted"])
+
+    def node(self, label: str, key: Any) -> Optional[Node]:
+        return _node(self._call({"op": "node", "label": label, "key": str(key)})["node"])
+
+    def nodes(self, label: str, where: Optional[Mapping[str, Any]] = None, *, limit: Optional[int] = None) -> List[Node]:
+        """The nodes of a label, ``where`` their props equal the values given."""
+        demand: Dict[str, Any] = {"op": "nodes", "label": label, "where": dict(where or {})}
+        if limit is not None:
+            demand["limit"] = limit
+        return [_node(n) for n in self._call(demand)["nodes"]]
+
+    def neighbors(self, node: Any, type: Any = None, *, direction: str = "out", depth: int = 1,
+                  label: Optional[str] = None, limit: Optional[int] = None) -> List[Node]:
+        """The nodes reached from ``node`` in ``depth`` hops at most (``direction``: out, in or both), nearest
+        first; each carries its ``depth``."""
+        demand: Dict[str, Any] = {"op": "neighbors", "node": _ref(node), "type": type, "direction": direction,
+                                  "depth": depth, "label": label}
+        if limit is not None:
+            demand["limit"] = limit
+        return [_node(n) for n in self._call(demand)["nodes"]]
+
+    def shortest_path(self, source: Any, target: Any, type: Any = None, *, direction: str = "out",
+                      max_hops: int = GRAPH_DEPTH_MAX) -> Optional[Path]:
+        """The nodes of a shortest path, or ``None`` if none within ``max_hops``."""
+        said = self._call({"op": "shortest_path", "from": _ref(source), "to": _ref(target), "type": type,
+                           "direction": direction, "max_hops": max_hops})
+        if said.get("path") is None:
+            return None
+        path = Path(_node(n) for n in said["path"])
+        path.edges = list(said.get("edges") or [])
+        return path
+
+    def count(self) -> Dict[str, int]:
+        """``{"nodes": …, "edges": …, "nodes_max": …, "edges_max": …}``."""
+        return {k: int(v) for k, v in self._call({"op": "count"}).items() if k != "ms"}
+
+    def _call(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        if self._transport is None:
+            raise DatabaseNotAvailable("This run has no graph: ask Technas to open it to your account.")
+        return self._transport({k: v for k, v in demand.items() if v is not None})
+
+    def __repr__(self) -> str:
+        return "Graph()"
+
+
 # ── The database of the bot ──────────────────────────────────────────────────
 
 class Database:
@@ -754,10 +870,12 @@ class Database:
 
     def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
                  cache: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
-                 sql: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
+                 sql: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+                 graph: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
         self._transport = transport
         self._cache = Cache(cache)
         self._sql = Sql(sql)
+        self._graph = Graph(graph)
 
     @property
     def document(self) -> "Database":
@@ -773,6 +891,11 @@ class Database:
     def sql(self) -> Sql:
         """The relational database of the bot (PostgreSQL at Technas)."""
         return self._sql
+
+    @property
+    def graph(self) -> Graph:
+        """The graph of the bot: nodes, links, neighbours, shortest paths."""
+        return self._graph
 
     def collection(self, name: str) -> Collection:
         """One collection, by its name (lower case, digits and _, 1 to 40, starting with a letter)."""
@@ -827,10 +950,9 @@ def _over_http(url: str, token: str) -> Callable[[Dict[str, Any]], Dict[str, Any
 def _from_context(access: Any) -> Database:
     """The database of a run, from what the hosted function received (``ctx.documents``), or one that says why not."""
     if isinstance(access, Mapping) and isinstance(access.get("url"), str) and isinstance(access.get("jeton"), str):
-        cache, sql = access.get("cache"), access.get("sql")
-        return Database(_over_http(access["url"], access["jeton"]),
-                        _over_http(cache, access["jeton"]) if isinstance(cache, str) else None,
-                        _over_http(sql, access["jeton"]) if isinstance(sql, str) else None)
+        j = access["jeton"]
+        more = [_over_http(access.get(k), j) if isinstance(access.get(k), str) else None for k in ("cache", "sql", "graph")]
+        return Database(_over_http(access["url"], j), *more)
     return Database(None)
 
 
@@ -956,7 +1078,8 @@ class MemoryDatabase(Database):
     ``now`` moves the clock (a document past its ``ttl_days`` is gone)."""
 
     def __init__(self) -> None:
-        super().__init__(self._serve, self._serve_cache, self._serve_sql)
+        super().__init__(self._serve, self._serve_cache, self._serve_sql, self._serve_graph)
+        self._graph_store: Dict[str, Any] = {"nodes": {}, "edges": {}}
         self._keys: Dict[str, Tuple[Any, float]] = {}          # the cache: key → (value, expires at)
         self._sqlite: Any = self._new_sqlite()                  # ``ctx.db.sql``: SQLite in memory, shared by the views
         self._rows: Dict[str, List[Dict[str, Any]]] = {}
@@ -971,6 +1094,7 @@ class MemoryDatabase(Database):
         self._keys.clear()
         self._sqlite.close()
         self._sqlite = self._new_sqlite()
+        self._graph_store = {"nodes": {}, "edges": {}}
 
     @staticmethod
     def _new_sqlite() -> Any:
@@ -983,6 +1107,11 @@ class MemoryDatabase(Database):
         from ._sql_memory import serve  # test-only module, never needed on Technas
 
         return serve(self._sqlite, demand)
+
+    def _serve_graph(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        from ._sql_memory import serve_graph  # test-only module, never needed on Technas
+
+        return serve_graph(self._graph_store, demand)
 
     def _serve_cache(self, demand: Dict[str, Any]) -> Dict[str, Any]:
         """``ctx.db.cache`` in memory, for tests only: kept out of the deployed archive."""
@@ -997,6 +1126,7 @@ class MemoryDatabase(Database):
         view._transport = view._serve
         view._cache = Cache(view._serve_cache)
         view._sql = Sql(view._serve_sql)
+        view._graph = Graph(view._serve_graph)
         return view
 
     def _time(self) -> float:

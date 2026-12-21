@@ -76,7 +76,7 @@ def test_the_new_names_and_the_version():
         assert name in module.__all__
     assert module.STATUS_EVENT == "whatsapp.status" and module.STATUS_EVENT in module.EVENTS
     assert module.STATUSES == ("sent", "delivered", "read", "failed") == tuple(k.value for k in StatusKind)
-    assert technas.__version__ == "0.42.0"
+    assert technas.__version__ == "0.43.0"
 
 
 # ── The reply that asks, the manifest ─────────────────────────────────────────────────────────

@@ -63,7 +63,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.42.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.43.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -730,7 +730,7 @@ With `Calls.AI`:
   it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
   over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
   `turn.bubbles_sent` counts the bubbles of a test exchange.
-- **Credits** (0.42.0, `technas.credits`): sell and spend credits in a few lines.
+- **Credits** (0.43.0, `technas.credits`): sell and spend credits in a few lines.
   `bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)], free=[Free.daily("lesson")]))`,
   then `charge = ctx.credits.charge("exam")` before the activity: `charge.ok` false means nothing was taken and
   `charge.reply` is ready to send; `charge.refund()` gives back once. With `messages=` the price is raised in the
@@ -1124,7 +1124,7 @@ Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in
 (`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
 deployed before 0.20.0 must be deployed again to use `ctx.db`.
 
-### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql` (0.42.0)
+### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql` (0.43.0)
 
 ```python
 if ctx.db.cache.incr(f"minute:{message.sender}", ttl=60) > 5:     # 5 messages a minute
@@ -1147,6 +1147,21 @@ with sql.transaction() as tx:                                     # all or nothi
   INSERT, UPDATE, DELETE, CREATE/ALTER/DROP TABLE, INDEX, VIEW), 2 s and 1,000 rows at most, 50 tables; space and
   queries per day are counted on the account and shown in the Console. Opened account by account.
 - Tests: `bot.test_db.cache` and `bot.test_db.sql` (SQLite in memory: PostgreSQL-only syntax is tried on Technas).
+
+### A graph: `ctx.db.graph` (0.43.0)
+
+A graph per bot, in the same PostgreSQL as `ctx.db.sql` and under the bot's own role, opened with it.
+
+```python
+g = ctx.db.graph
+g.merge_node("Student", ctx.user.id, level="B1")
+g.merge_edge(("Student", ctx.user.id), "REVISED", ("Word", "breakfast"), inc={"times": 1})
+friends = g.neighbors(("Student", ctx.user.id), "KNOWS", depth=2)      # Node: .key, .props, .depth
+route = g.shortest_path(("Place", "Lomé"), ("Place", "Kara"), "ROAD")  # Path of Node, .edges
+```
+
+No query language: depth 6, 1,000 nodes returned, 100,000 nodes and 500,000 links per bot. In tests,
+`bot.test_db.graph` runs in memory with the same bounds.
 
 ### A file the bot makes: `ctx.media.put`
 
