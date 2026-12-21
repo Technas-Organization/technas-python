@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.50.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.51.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1700,6 +1700,8 @@ from technas.speech import SpokenPart       # a text that mixes languages: one v
 note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
                             SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
 level = t.speech.synthesize("Niveau estimé : B1.", language="fr")      # French accent; « B1 » said as one word
+from technas.speech import RecordedPart     # a name the voice cannot say: your recording, put in at the voice's loudness
+intro = t.speech.synthesize([SpokenPart("Voici ton bilan, préparé par", "fr"), RecordedPart.from_file("nom.wav")])
 ```
 
 **What each paid call was for.** The Console lists the movements of your AI credits. Without a label, each line

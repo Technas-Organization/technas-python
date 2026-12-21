@@ -230,3 +230,39 @@ def test_wrong_parts_are_refused_before_any_call():
         with pytest.raises(AIError):
             t.speech.synthesize(text, **options)
     assert seen == []
+
+
+def _wav(seconds: float = 0.5, rate: int = 24000, channels: int = 1) -> bytes:
+    import io, wave
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x10\x00" * channels * int(rate * seconds))
+    return out.getvalue()
+
+
+def test_a_recorded_name_is_sent_as_an_audio_part_between_the_texts():
+    import base64
+    from technas.speech import RecordedPart, SpokenPart
+    seen: List[httpx.Request] = []
+    t = _client(lambda _r: httpx.Response(200, content=b"ID3-une-note", headers={"x-credits-charged": "2"}), seen)
+    nom = RecordedPart(_wav())
+    t.speech.synthesize([SpokenPart("Voici ton bilan, préparé par", "fr"), nom, SpokenPart(".", "fr")], voice=Voice.ALBA)
+    parts = json.loads(seen[0].content)["parts"]
+    assert parts[0] == {"text": "Voici ton bilan, préparé par", "language": "fr"} and parts[2] == {"text": ".", "language": "fr"}
+    assert base64.b64decode(parts[1]["audio"]) == nom.wav and list(parts[1]) == ["audio"]
+    assert "wav" not in repr(nom) or "\\x" not in repr(nom)
+
+
+def test_a_wrong_recording_is_refused_before_any_call():
+    from technas.speech import RecordedPart, SpokenPart
+    for wav in (_wav(rate=16000), _wav(channels=2), _wav(seconds=7), b"pas un wav", _wav(seconds=0)):
+        with pytest.raises(AIError):
+            RecordedPart(wav)
+    seen: List[httpx.Request] = []
+    t = _client(lambda _r: httpx.Response(200, content=b"x"), seen)
+    with pytest.raises(AIError):
+        t.speech.synthesize([RecordedPart(_wav())])                      # at least one text
+    assert seen == []

@@ -24,8 +24,11 @@ characters said, per 1,000 tokens of a voice-to-voice turn. Too few credits: ``A
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
+import wave
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Union
@@ -35,7 +38,7 @@ import httpx
 from ._ai import DEFAULT_BASE_URL, USER_AGENT, AIError, Transport, number, refuse
 from .names import Voice
 
-__all__ = ["Speech", "AIError", "Voice", "Transcription", "SpokenAudio", "SpokenPart", "Voices",
+__all__ = ["Speech", "AIError", "Voice", "Transcription", "SpokenAudio", "SpokenPart", "RecordedPart", "Voices",
            "RealtimeSession", "RealtimeEndpoint", "Audio"]
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
@@ -75,6 +78,29 @@ class SpokenPart:
             raise refuse("text", f"of a SpokenPart is a string of 1 to {MAX_TEXT} characters")
         if not _is_language(self.language):
             raise refuse("language", "of a SpokenPart is a two- or three-letter lowercase code, e.g. fr")
+
+
+@dataclass(frozen=True)
+class RecordedPart:
+    """A fixed recording put in the note as it is, between ``SpokenPart`` pieces: a proper name the voice cannot say.
+    ``wav`` is WAV bytes, mono, 16-bit, 24 kHz, 6 seconds at most. The service brings it to the loudness of the voice
+    around it, with a short pause on each side, and does not charge for it. ``RecordedPart.from_file(path)``."""
+    wav: bytes = field(repr=False)
+
+    def __post_init__(self) -> None:
+        try:
+            with wave.open(io.BytesIO(self.wav), "rb") as w:
+                if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, 24000):
+                    raise refuse("wav", "of a RecordedPart is mono, 16-bit, 24 kHz")
+                if not 0 < w.getnframes() <= 24000 * 6:
+                    raise refuse("wav", "of a RecordedPart lasts 6 seconds at most")
+        except (wave.Error, EOFError, TypeError) as e:
+            raise refuse("wav", "of a RecordedPart is the bytes of a WAV file") from e
+
+    @classmethod
+    def from_file(cls, path: str) -> "RecordedPart":
+        with open(path, "rb") as f:
+            return cls(f.read())
 
 
 def _is_language(code: Any) -> bool:
@@ -171,10 +197,12 @@ class _Gateway:
                              duration_seconds=number(data.get("duration_seconds")),
                              credits_charged=int(number(data.get("credits_charged"))))
 
-    def synthesize(self, text: Union[str, Sequence[SpokenPart]], *, voice: Optional[str], format: str,
-                   instructions: Optional[str], language: Optional[str] = None) -> SpokenAudio:
+    def synthesize(self, text: Union[str, Sequence[Union[SpokenPart, RecordedPart]]], *, voice: Optional[str],
+                   format: str, instructions: Optional[str], language: Optional[str] = None) -> SpokenAudio:
         body: Dict[str, Any] = ({"text": text} if isinstance(text, str)
-                                else {"parts": [{"text": p.text, "language": p.language} for p in text]})
+                                else {"parts": [{"audio": base64.b64encode(p.wav).decode("ascii")}
+                                                if isinstance(p, RecordedPart)
+                                                else {"text": p.text, "language": p.language} for p in text]})
         body["format"] = format
         if language is not None:
             body["language"] = language
@@ -266,7 +294,8 @@ class Speech:
         return self._gateway.transcribe(data, filename=name, content_type=content_type or "application/octet-stream",
                                          language=language, prompt=prompt)
 
-    def synthesize(self, text: Union[str, Sequence[SpokenPart]], *, voice: Union[Voice, str, None] = None,
+    def synthesize(self, text: Union[str, Sequence[Union[SpokenPart, RecordedPart]]], *,
+                   voice: Union[Voice, str, None] = None,
                    format: str = "mp3", instructions: Optional[str] = None,
                    language: Optional[str] = None) -> SpokenAudio:
         """The audio of a text (4,000 characters at most). ``voice``: a ``Voice``; left out, ``Voice.ALBA``.
@@ -276,14 +305,17 @@ class Speech:
 
         A text that mixes languages is a list of ``SpokenPart`` instead: the same voice says each part in its own
         language, and the parts come back as one audio (mp3, wav or pcm; 40 parts at most, 4,000 characters in all).
-        Charged once, per thousand characters, like a single text.
+        Charged once, per thousand characters, like a single text. A ``RecordedPart`` among them is a fixed recording
+        put in as it is (a proper name the voice cannot say), brought to the loudness of the voice, not charged.
         """
         if isinstance(voice, Enum):
             voice = voice.value
         if isinstance(text, (list, tuple)):
-            if not 1 <= len(text) <= MAX_PARTS or not all(isinstance(p, SpokenPart) for p in text):
-                raise refuse("text", f"is a string, or a list of 1 to {MAX_PARTS} SpokenPart")
-            if sum(len(p.text) for p in text) > MAX_TEXT:
+            if not 1 <= len(text) <= MAX_PARTS or not all(isinstance(p, (SpokenPart, RecordedPart)) for p in text):
+                raise refuse("text", f"is a string, or a list of 1 to {MAX_PARTS} SpokenPart or RecordedPart")
+            if not any(isinstance(p, SpokenPart) for p in text):
+                raise refuse("text", "holds at least one SpokenPart")
+            if sum(len(p.text) for p in text if isinstance(p, SpokenPart)) > MAX_TEXT:
                 raise refuse("text", f"holds {MAX_TEXT} characters at most, all parts together")
             if language is not None:
                 raise refuse("language", "goes in each SpokenPart when the text is a list of parts")
