@@ -10,7 +10,7 @@ import pytest
 
 import technas
 from technas import Technas
-from technas.bot import Bot, Context, Reply, ReplyError, Report, ReportQuestion
+from technas.bot import Bot, Context, Reply, ReplyError, Report, ReportQuestion, SkillScore, TestMode, TestRun
 from technas.identity import (Identity, IdentityError, IdentityNotAvailable, IdentityState, IdentityStatus,
                               IdentityUnavailable, IdentityVerification, MemoryIdentity, NoCreditsForIdentity,
                               _from_context)
@@ -22,7 +22,7 @@ VERIFIED = {"verified": True, "state": "verifiee", "verification_id": "v-1", "na
 
 
 def test_the_version():
-    assert technas.__version__ == "0.45.0"
+    assert technas.__version__ == "0.46.0"
 
 
 # ── The objects ──────────────────────────────────────────────────────────────
@@ -185,3 +185,61 @@ def test_a_report_never_says_certified():
     with pytest.raises(ReplyError):
         Reply.report("kente", name="Awa", big="B1 certifié", language="Anglais",
                      questions=[ReportQuestion(1, "Écoute", True)])
+
+
+# ── The test run joined to a card or a report ────────────────────────────────
+
+RUN = TestRun(TestMode.WRITTEN, 20, total_seconds=540.5, skills=[SkillScore("Écoute", 7, 10),
+                                                                    SkillScore("Grammaire", 10, 10)],
+              read_receipts=True)
+RUN_WIRE = {"mode": "ecrit", "questions": 20, "temps_total_s": 540,
+            "competences": [["Écoute", 7, 10], ["Grammaire", 10, 10]], "lecture": True}
+
+
+def test_a_card_carries_its_test_run():
+    wire = Reply.card("kente-vertical", **KW, verifiable=True, run=RUN).to_wire()["actions"][0]
+    assert wire["deroule"] == RUN_WIRE
+    assert "deroule" not in Reply.card("kente-vertical", **KW, verifiable=True).to_wire()["actions"][0]
+
+
+def test_a_report_carries_its_test_run():
+    def report(**kw):
+        return Reply.report("kente", name="Awa", big="B1", language="Anglais",
+                            questions=[ReportQuestion(1, "Écoute", True, 12)], **kw).to_wire()["actions"][0]
+    assert report(run=RUN)["deroule"] == RUN_WIRE
+    assert "deroule" not in report()
+    bare = report(run=TestRun("appel", 1))
+    assert bare["deroule"] == {"mode": "appel", "questions": 1, "temps_total_s": None, "competences": [],
+                               "lecture": None}
+    assert report(run=TestRun(TestMode.LISTENING, 3, 41.5, read_receipts=False))["deroule"]["temps_total_s"] == 42
+    assert report(run=TestRun(TestMode.LISTENING, 3, 42.5))["deroule"]["temps_total_s"] == 42  # to the even one
+
+
+@pytest.mark.parametrize("skill", [
+    dict(name="", correct=1, asked=1), dict(name="x" * 41, correct=1, asked=1), dict(name="Écoute", correct=-1, asked=1),
+    dict(name="Écoute", correct=3, asked=2), dict(name="Écoute", correct=0, asked=0),
+    dict(name="Écoute", correct=True, asked=1), dict(name="Écoute", correct=1.0, asked=2),
+    dict(name="Niveau TOEIC", correct=1, asked=1), dict(name="Diplôme", correct=1, asked=1)])
+def test_a_wrong_skill_score_raises(skill):
+    with pytest.raises(ReplyError):
+        SkillScore(**skill)
+
+
+@pytest.mark.parametrize("run", [
+    dict(mode="oral", questions=1), dict(mode=TestMode.CALL, questions=0), dict(mode=TestMode.CALL, questions=201),
+    dict(mode=TestMode.CALL, questions=True), dict(mode=TestMode.CALL, questions=2.0),
+    dict(mode=TestMode.CALL, questions=1, total_seconds=-1), dict(mode=TestMode.CALL, questions=1, total_seconds="9"),
+    dict(mode=TestMode.CALL, questions=1, skills=[("Écoute", 1, 1)]),
+    dict(mode=TestMode.CALL, questions=1, skills=[SkillScore(f"S{i}", 1, 1) for i in range(9)]),
+    dict(mode=TestMode.CALL, questions=1, read_receipts="oui")])
+def test_a_wrong_test_run_raises(run):
+    with pytest.raises(ReplyError):
+        TestRun(**run)
+
+
+def test_a_run_is_a_test_run_object():
+    with pytest.raises(ReplyError):
+        Reply.card("kente-vertical", **KW, run=RUN_WIRE)
+    with pytest.raises(ReplyError):
+        Reply.report("kente", name="Awa", big="B1", language="Anglais",
+                     questions=[ReportQuestion(1, "Écoute", True)], run=RUN_WIRE)
