@@ -22,7 +22,7 @@ VERIFIED = {"verified": True, "state": "verifiee", "verification_id": "v-1", "na
 
 
 def test_the_version():
-    assert technas.__version__ == "0.47.0"
+    assert technas.__version__ == "0.48.0"
 
 
 # ── The objects ──────────────────────────────────────────────────────────────
@@ -179,6 +179,14 @@ def test_a_report_goes_out_as_the_hub_reads_it():
 def test_a_wrong_report_line_raises(question):
     with pytest.raises(ReplyError):
         ReportQuestion(**question)
+
+
+def test_a_report_line_carries_its_topic_only_when_given():
+    assert ReportQuestion(3, "Lecture", True, 12, topic="Logement").to_wire() == [3, "Lecture", True, 12, "Logement"]
+    assert ReportQuestion(3, "Lecture", True).to_wire() == [3, "Lecture", True, None]
+    for topic in ("", "x" * 41, "certifié"):
+        with pytest.raises(ReplyError):
+            ReportQuestion(1, "Lecture", True, topic=topic)
 
 
 def test_a_report_never_says_certified():
