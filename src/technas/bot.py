@@ -3270,6 +3270,9 @@ class ReportQuestion:
     correct: bool
     #: Seconds between the question sent and the answer received; ``None``: not measured.
     seconds: Optional[float] = None
+    #: The topic of the question, in the reader's language (« Logement », « Santé »), shown in its own column;
+    #: ``None``: no topic. A topic, never the question itself.
+    topic: Optional[str] = None
 
     def __post_init__(self) -> None:
         if isinstance(self.number, bool) or not isinstance(self.number, int) or not 1 <= self.number <= 999:
@@ -3281,12 +3284,15 @@ class ReportQuestion:
             if isinstance(self.seconds, bool) or not isinstance(self.seconds, (int, float)) \
                     or not 0 <= self.seconds <= 86400:
                 raise ReplyError(f"ReportQuestion.seconds is between 0 and 86400, or None, not {self.seconds!r}.")
-        word = _forbidden_word(self.skill)
-        if word:
-            raise ReplyError(f"A report never says « certifié », « diplôme » or « TOEIC » (found {self.skill!r}).")
+        if self.topic is not None:
+            _text(self.topic, "The topic of a report line", MAX_REPORT_SKILL, empty="write it, or leave it None.")
+        for text in (self.skill, self.topic or ""):
+            if _forbidden_word(text):
+                raise ReplyError(f"A report never says « certifié », « diplôme » or « TOEIC » (found {text!r}).")
 
     def to_wire(self) -> List[Any]:
-        return [self.number, self.skill, self.correct, None if self.seconds is None else int(round(self.seconds))]
+        line = [self.number, self.skill, self.correct, None if self.seconds is None else int(round(self.seconds))]
+        return line + [self.topic] if self.topic is not None else line
 
 
 @dataclass(frozen=True)

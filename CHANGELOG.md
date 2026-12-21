@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.48.0
+
+- A report line can carry its topic: `ReportQuestion(1, "Écoute", True, 41, topic="Logement")`, in the reader's
+  language, 40 characters at most. The report and the verification page show it in a « Thème » column. A topic,
+  never the question. Without `topic`, nothing changes on the wire.
+
 ## 0.47.0
 
 - The listing of a bot (`technas.listing`): what a bot store shows of it. `bot.listing(Listing(slug=, name=, icon=,
