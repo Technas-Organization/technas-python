@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.46.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.47.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -733,6 +733,18 @@ With `Calls.AI`:
   it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
   over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
   `turn.bubbles_sent` counts the bubbles of a test exchange.
+- **Listing** (0.47.0, `technas.listing`): what a bot store shows of your bot, declared as objects.
+  `from technas.listing import Listing, Texts, Price, PriceUnit, Category, Publisher`, then
+  `bot.listing(Listing(slug="my-bot", name="My bot", icon="https://example.com/icon.png", tagline=Texts(fr=…, en=…, pt=…, es=…, de=…, it=…), description=Texts(…), category=Category.EDUCATION, prices=[Price(500, "XOF", per=PriceUnit.MONTH, countries=[Country.TG])], countries=[Country.TG], publisher=Publisher("My company", website="https://example.com")))`.
+  `slug` is the public name of the bot in its address, unique at Technas. `tagline` (10 to 80 characters) and
+  `description` (40 to 1500) take the six languages (`Texts.same("Pack")` writes one word everywhere). `icon` and
+  `screenshots` (8 at most) are https images. No price: the bot is free. A mistake raises `ListingError` when the
+  object is built, with `error.field` and what to write. `technas deploy` sends it; `technas list` shows the
+  `wa.me` link of the bot and the QR code of the link (`qr_text` draws `listing.qr`). Without deploying:
+  `t.functions.listing.get(name)` (a `ListingState`), `.put(name, listing)`, `.remove(name)`; each `Function` of
+  `t.functions.list()` carries a `ListingSummary`. A deploy replaces the listing kept by Technas only when the one
+  of the code changed: an edit made in the Console stays. A listing is born a draft (`ListingStatus.DRAFT`) and
+  nothing in the SDK publishes it: the status is never declared, and the store is not open to the public yet.
 - **Credits** (0.42.0, `technas.credits`): sell and spend credits in a few lines.
   `bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)], free=[Free.daily("lesson")]))`,
   then `charge = ctx.credits.charge("exam")` before the activity: `charge.ok` false means nothing was taken and
@@ -1363,7 +1375,7 @@ When a step fails, Technas decides:
 | `technas chat [directory]` | Talks with the bot on your machine, in a terminal: you write, you pick a button with the arrows, the memory and the logs show in the margin, until Ctrl-C. `/media ./photo.jpg caption` sends a file, `/reset` forgets the conversation. After a hand-off the bot is silent, as in production: `/handback` gives the conversation back to it. Out of a terminal: an error that says to use `run` |
 | `technas check [directory]` | Everything `deploy` verifies (the bot loads, manifest, limits, packages, archive), and nothing is sent |
 | `technas deploy [directory]` | Checks, installs the packages, puts a new version in service. `--no-cache`, `--no-key` |
-| `technas list` | Your bots |
+| `technas list` | Your bots; under a bot with a listing: its listing, its `wa.me` link and the QR code of the link |
 | `technas versions <name>` | The versions kept, and the one in service |
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |

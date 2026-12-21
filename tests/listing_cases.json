@@ -1,0 +1,1173 @@
+{
+ "_lire": "Contrat de la fiche d'un bot (magasin Technas). Ce fichier est IDENTIQUE dans technas-bot (tests/locataires/fiche_cas.json), technas-python (tests/listing_cases.json) et technas-node (test/listing_cases.json) : changer une règle = changer les trois. Chaque cas part de `bonne`, joue ses `gestes` (poser une valeur à un chemin, ou retirer un chemin), puis : `valides` sont acceptés (et `propre`, s'il est donné, dit la valeur rangée de ces clés, null = clé absente) ; `refus` sont refusés avec UN défaut, sur `champ`.",
+ "constantes": {
+  "langues": [
+   "fr",
+   "en",
+   "pt",
+   "es",
+   "de",
+   "it"
+  ],
+  "categories": [
+   "education",
+   "commerce",
+   "beaute",
+   "immobilier",
+   "sante",
+   "finance",
+   "services_publics",
+   "transport",
+   "restauration",
+   "divertissement",
+   "productivite",
+   "emploi",
+   "autre"
+  ],
+  "unites": [
+   "unique",
+   "message",
+   "minute",
+   "seance",
+   "jour",
+   "semaine",
+   "mois",
+   "an"
+  ],
+  "reserves": [
+   "admin",
+   "afa",
+   "aide",
+   "alma",
+   "api",
+   "assets",
+   "atelier",
+   "bot",
+   "bots",
+   "catalogue",
+   "categories",
+   "editeur",
+   "editeurs",
+   "legal",
+   "magasin",
+   "mofiala",
+   "sena",
+   "signaler",
+   "static",
+   "store",
+   "technas",
+   "www"
+  ],
+  "limites": {
+   "nom": [
+    2,
+    30
+   ],
+   "accroche": [
+    10,
+    80
+   ],
+   "description": [
+    40,
+    1500
+   ],
+   "libelle": [
+    1,
+    60
+   ],
+   "captures": 8,
+   "prix": 12,
+   "pays": 250,
+   "adresse": 300,
+   "montant": 1000000000,
+   "editeur_nom": [
+    2,
+    60
+   ]
+  }
+ },
+ "bonne": {
+  "identifiant": "exemple-bot",
+  "nom": "Exemple",
+  "icone": "https://media.technas.fr/bots/exemple/icone.png",
+  "captures": [
+   "https://media.technas.fr/bots/exemple/1.jpg",
+   "https://media.technas.fr/bots/exemple/2.webp"
+  ],
+  "accroche": {
+   "fr": "Ton niveau en langues, en quelques minutes",
+   "en": "Your language level in a few minutes",
+   "pt": "O teu nível de línguas em poucos minutos",
+   "es": "Tu nivel de idiomas en pocos minutos",
+   "de": "Dein Sprachniveau in wenigen Minuten",
+   "it": "Il tuo livello di lingua in pochi minuti"
+  },
+  "description": {
+   "fr": "Dodokpo estime ton niveau en anglais, allemand, espagnol ou français.\n\nTu réponds sur WhatsApp, à l'écrit ou à l'oral.",
+   "en": "Dodokpo estimates your level in English, German, Spanish or French.\n\nYou answer on WhatsApp, in writing or by voice.",
+   "pt": "O Dodokpo estima o teu nível de inglês, alemão, espanhol ou francês.\n\nRespondes no WhatsApp, por escrito ou por voz.",
+   "es": "Dodokpo estima tu nivel de inglés, alemán, español o francés.\n\nRespondes en WhatsApp, por escrito o por voz.",
+   "de": "Dodokpo schätzt dein Niveau in Englisch, Deutsch, Spanisch oder Französisch.\n\nDu antwortest auf WhatsApp, schriftlich oder mündlich.",
+   "it": "Dodokpo stima il tuo livello di inglese, tedesco, spagnolo o francese.\n\nRispondi su WhatsApp, per iscritto o a voce."
+  },
+  "categorie": "education",
+  "prix": [
+   {
+    "montant": 500,
+    "devise": "XOF",
+    "unite": "mois",
+    "pays": [
+     "TG",
+     "BJ"
+    ],
+    "libelle": {
+     "fr": "Pack",
+     "en": "Pack",
+     "pt": "Pack",
+     "es": "Pack",
+     "de": "Pack",
+     "it": "Pack"
+    }
+   },
+   {
+    "montant": 1.99,
+    "devise": "EUR",
+    "unite": "unique"
+   }
+  ],
+  "pays": [
+   "TG",
+   "BJ",
+   "FR"
+  ],
+  "editeur": {
+   "nom": "Technas OÜ",
+   "site": "https://technas.fr",
+   "email": "hello@technas.fr"
+  }
+ },
+ "valides": [
+  {
+   "nom": "la fiche complète",
+   "gestes": []
+  },
+  {
+   "nom": "sans captures, sans prix, sans pays : gratuit partout",
+   "gestes": [
+    {
+     "retirer": [
+      "captures"
+     ]
+    },
+    {
+     "retirer": [
+      "prix"
+     ]
+    },
+    {
+     "retirer": [
+      "pays"
+     ]
+    }
+   ],
+   "propre": {
+    "captures": [],
+    "prix": [],
+    "pays": null
+   }
+  },
+  {
+   "nom": "les espaces de bord sont retirés",
+   "gestes": [
+    {
+     "poser": [
+      "nom"
+     ],
+     "valeur": "  Exemple  "
+    },
+    {
+     "poser": [
+      "editeur",
+      "nom"
+     ],
+     "valeur": " Technas OÜ "
+    }
+   ],
+   "propre": {
+    "nom": "Exemple"
+   }
+  },
+  {
+   "nom": "un montant entier écrit en décimal devient entier",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500.0,
+       "devise": "XOF",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "propre": {
+    "prix": [
+     {
+      "montant": 500,
+      "devise": "XOF",
+      "unite": "mois"
+     }
+    ]
+   }
+  },
+  {
+   "nom": "éditeur sans site ni e-mail",
+   "gestes": [
+    {
+     "retirer": [
+      "editeur",
+      "site"
+     ]
+    },
+    {
+     "retirer": [
+      "editeur",
+      "email"
+     ]
+    }
+   ],
+   "propre": {
+    "editeur": {
+     "nom": "Technas OÜ"
+    }
+   }
+  },
+  {
+   "nom": "identifiant de 3 signes",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "abc"
+    }
+   ]
+  },
+  {
+   "nom": "identifiant de 32 signes",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+   ]
+  },
+  {
+   "nom": "nom de 30 signes",
+   "gestes": [
+    {
+     "poser": [
+      "nom"
+     ],
+     "valeur": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+    }
+   ]
+  },
+  {
+   "nom": "accroche de 80 signes",
+   "gestes": [
+    {
+     "poser": [
+      "accroche",
+      "fr"
+     ],
+     "valeur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "nom": "description de 1500 signes",
+   "gestes": [
+    {
+     "poser": [
+      "description",
+      "de"
+     ],
+     "valeur": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+   ]
+  },
+  {
+   "nom": "huit captures",
+   "gestes": [
+    {
+     "poser": [
+      "captures"
+     ],
+     "valeur": [
+      "https://media.technas.fr/c/0.png",
+      "https://media.technas.fr/c/1.png",
+      "https://media.technas.fr/c/2.png",
+      "https://media.technas.fr/c/3.png",
+      "https://media.technas.fr/c/4.png",
+      "https://media.technas.fr/c/5.png",
+      "https://media.technas.fr/c/6.png",
+      "https://media.technas.fr/c/7.png"
+     ]
+    }
+   ]
+  },
+  {
+   "nom": "chaque catégorie de la liste",
+   "gestes": [
+    {
+     "poser": [
+      "categorie"
+     ],
+     "valeur": "services_publics"
+    }
+   ]
+  }
+ ],
+ "refus": [
+  {
+   "nom": "une clé de trop",
+   "gestes": [
+    {
+     "poser": [
+      "note"
+     ],
+     "valeur": 5
+    }
+   ],
+   "champ": "note"
+  },
+  {
+   "nom": "un statut ne se déclare pas",
+   "gestes": [
+    {
+     "poser": [
+      "statut"
+     ],
+     "valeur": "public"
+    }
+   ],
+   "champ": "statut"
+  },
+  {
+   "nom": "sans identifiant",
+   "gestes": [
+    {
+     "retirer": [
+      "identifiant"
+     ]
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "sans éditeur",
+   "gestes": [
+    {
+     "retirer": [
+      "editeur"
+     ]
+    }
+   ],
+   "champ": "editeur"
+  },
+  {
+   "nom": "identifiant en majuscules",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "Exemple"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant de 2 signes",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "ab"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant de 33 signes",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant fini par un tiret",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "exemple-"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant à deux tirets de suite",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "mon--bot"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant qui commence par un chiffre",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "1bot"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant réservé",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "technas"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "identifiant d'un de nos bots",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "mofiala"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "nom d'un signe",
+   "gestes": [
+    {
+     "poser": [
+      "nom"
+     ],
+     "valeur": "X"
+    }
+   ],
+   "champ": "nom"
+  },
+  {
+   "nom": "nom de 31 signes",
+   "gestes": [
+    {
+     "poser": [
+      "nom"
+     ],
+     "valeur": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+    }
+   ],
+   "champ": "nom"
+  },
+  {
+   "nom": "nom sur deux lignes",
+   "gestes": [
+    {
+     "poser": [
+      "nom"
+     ],
+     "valeur": "Exem\nple"
+    }
+   ],
+   "champ": "nom"
+  },
+  {
+   "nom": "nom qui n'est pas un texte",
+   "gestes": [
+    {
+     "poser": [
+      "nom"
+     ],
+     "valeur": 12
+    }
+   ],
+   "champ": "nom"
+  },
+  {
+   "nom": "icône en http",
+   "gestes": [
+    {
+     "poser": [
+      "icone"
+     ],
+     "valeur": "http://media.technas.fr/i.png"
+    }
+   ],
+   "champ": "icone"
+  },
+  {
+   "nom": "icône avec une requête",
+   "gestes": [
+    {
+     "poser": [
+      "icone"
+     ],
+     "valeur": "https://media.technas.fr/i.png?x=1"
+    }
+   ],
+   "champ": "icone"
+  },
+  {
+   "nom": "icône qui n'est pas une image",
+   "gestes": [
+    {
+     "poser": [
+      "icone"
+     ],
+     "valeur": "https://media.technas.fr/i.svg"
+    }
+   ],
+   "champ": "icone"
+  },
+  {
+   "nom": "icône sans chemin",
+   "gestes": [
+    {
+     "poser": [
+      "icone"
+     ],
+     "valeur": "https://media.technas.fr"
+    }
+   ],
+   "champ": "icone"
+  },
+  {
+   "nom": "neuf captures",
+   "gestes": [
+    {
+     "poser": [
+      "captures"
+     ],
+     "valeur": [
+      "https://media.technas.fr/c/0.png",
+      "https://media.technas.fr/c/1.png",
+      "https://media.technas.fr/c/2.png",
+      "https://media.technas.fr/c/3.png",
+      "https://media.technas.fr/c/4.png",
+      "https://media.technas.fr/c/5.png",
+      "https://media.technas.fr/c/6.png",
+      "https://media.technas.fr/c/7.png",
+      "https://media.technas.fr/c/8.png"
+     ]
+    }
+   ],
+   "champ": "captures"
+  },
+  {
+   "nom": "deux fois la même capture",
+   "gestes": [
+    {
+     "poser": [
+      "captures"
+     ],
+     "valeur": [
+      "https://media.technas.fr/c/1.png",
+      "https://media.technas.fr/c/1.png"
+     ]
+    }
+   ],
+   "champ": "captures"
+  },
+  {
+   "nom": "une capture qui n'est pas une adresse",
+   "gestes": [
+    {
+     "poser": [
+      "captures"
+     ],
+     "valeur": [
+      "capture.png"
+     ]
+    }
+   ],
+   "champ": "captures"
+  },
+  {
+   "nom": "accroche à cinq langues",
+   "gestes": [
+    {
+     "poser": [
+      "accroche"
+     ],
+     "valeur": {
+      "fr": "Ton niveau en langues, en quelques minutes",
+      "en": "Your language level in a few minutes",
+      "pt": "O teu nível de línguas em poucos minutos",
+      "es": "Tu nivel de idiomas en pocos minutos",
+      "de": "Dein Sprachniveau in wenigen Minuten"
+     }
+    }
+   ],
+   "champ": "accroche"
+  },
+  {
+   "nom": "accroche avec une langue de trop",
+   "gestes": [
+    {
+     "poser": [
+      "accroche",
+      "nl"
+     ],
+     "valeur": "Je taalniveau in een paar minuten"
+    }
+   ],
+   "champ": "accroche"
+  },
+  {
+   "nom": "accroche trop courte",
+   "gestes": [
+    {
+     "poser": [
+      "accroche",
+      "en"
+     ],
+     "valeur": "Too short"
+    }
+   ],
+   "champ": "accroche"
+  },
+  {
+   "nom": "accroche de 81 signes",
+   "gestes": [
+    {
+     "poser": [
+      "accroche",
+      "fr"
+     ],
+     "valeur": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ],
+   "champ": "accroche"
+  },
+  {
+   "nom": "accroche sur deux lignes",
+   "gestes": [
+    {
+     "poser": [
+      "accroche",
+      "fr"
+     ],
+     "valeur": "Ton niveau\nen quelques minutes"
+    }
+   ],
+   "champ": "accroche"
+  },
+  {
+   "nom": "accroche en texte seul",
+   "gestes": [
+    {
+     "poser": [
+      "accroche"
+     ],
+     "valeur": "Ton niveau en quelques minutes"
+    }
+   ],
+   "champ": "accroche"
+  },
+  {
+   "nom": "description trop courte",
+   "gestes": [
+    {
+     "poser": [
+      "description",
+      "pt"
+     ],
+     "valeur": "Curto"
+    }
+   ],
+   "champ": "description"
+  },
+  {
+   "nom": "description de 1501 signes",
+   "gestes": [
+    {
+     "poser": [
+      "description",
+      "de"
+     ],
+     "valeur": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+   ],
+   "champ": "description"
+  },
+  {
+   "nom": "description vide dans une langue",
+   "gestes": [
+    {
+     "poser": [
+      "description",
+      "it"
+     ],
+     "valeur": "   "
+    }
+   ],
+   "champ": "description"
+  },
+  {
+   "nom": "catégorie hors de la liste",
+   "gestes": [
+    {
+     "poser": [
+      "categorie"
+     ],
+     "valeur": "jeux"
+    }
+   ],
+   "champ": "categorie"
+  },
+  {
+   "nom": "treize prix",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 1,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 2,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 3,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 4,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 5,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 6,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 7,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 8,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 9,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 10,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 11,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 12,
+       "devise": "XOF",
+       "unite": "mois"
+      },
+      {
+       "montant": 13,
+       "devise": "XOF",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix à zéro",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 0,
+       "devise": "XOF",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix négatif",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": -5,
+       "devise": "XOF",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix à trois décimales",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 1.999,
+       "devise": "EUR",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix écrit en texte",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": "500",
+       "devise": "XOF",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix vrai ou faux",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": true,
+       "devise": "XOF",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "devise en minuscules",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500,
+       "devise": "xof",
+       "unite": "mois"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "unité inconnue",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500,
+       "devise": "XOF",
+       "unite": "trimestre"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix sans unité",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500,
+       "devise": "XOF"
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix avec une clé de trop",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500,
+       "devise": "XOF",
+       "unite": "mois",
+       "promo": true
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix dont un pays est mal écrit",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500,
+       "devise": "XOF",
+       "unite": "mois",
+       "pays": [
+        "Togo"
+       ]
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "prix dont le libellé n'a qu'une langue",
+   "gestes": [
+    {
+     "poser": [
+      "prix"
+     ],
+     "valeur": [
+      {
+       "montant": 500,
+       "devise": "XOF",
+       "unite": "mois",
+       "libelle": {
+        "fr": "Pack"
+       }
+      }
+     ]
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "pays en minuscules",
+   "gestes": [
+    {
+     "poser": [
+      "pays"
+     ],
+     "valeur": [
+      "tg"
+     ]
+    }
+   ],
+   "champ": "pays"
+  },
+  {
+   "nom": "pays vide",
+   "gestes": [
+    {
+     "poser": [
+      "pays"
+     ],
+     "valeur": []
+    }
+   ],
+   "champ": "pays"
+  },
+  {
+   "nom": "deux fois le même pays",
+   "gestes": [
+    {
+     "poser": [
+      "pays"
+     ],
+     "valeur": [
+      "TG",
+      "TG"
+     ]
+    }
+   ],
+   "champ": "pays"
+  },
+  {
+   "nom": "éditeur en texte seul",
+   "gestes": [
+    {
+     "poser": [
+      "editeur"
+     ],
+     "valeur": "Technas"
+    }
+   ],
+   "champ": "editeur"
+  },
+  {
+   "nom": "éditeur avec une clé de trop",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "verifie"
+     ],
+     "valeur": true
+    }
+   ],
+   "champ": "editeur"
+  },
+  {
+   "nom": "éditeur sans nom",
+   "gestes": [
+    {
+     "retirer": [
+      "editeur",
+      "nom"
+     ]
+    }
+   ],
+   "champ": "editeur.nom"
+  },
+  {
+   "nom": "nom d'éditeur d'un signe",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "nom"
+     ],
+     "valeur": "T"
+    }
+   ],
+   "champ": "editeur.nom"
+  },
+  {
+   "nom": "site en http",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "site"
+     ],
+     "valeur": "http://technas.fr"
+    }
+   ],
+   "champ": "editeur.site"
+  },
+  {
+   "nom": "site sans domaine",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "site"
+     ],
+     "valeur": "https://localhost"
+    }
+   ],
+   "champ": "editeur.site"
+  },
+  {
+   "nom": "e-mail sans arobase",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "email"
+     ],
+     "valeur": "hello.technas.fr"
+    }
+   ],
+   "champ": "editeur.email"
+  }
+ ]
+}
