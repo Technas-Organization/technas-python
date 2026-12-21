@@ -1700,6 +1700,8 @@ from technas.speech import SpokenPart       # a text that mixes languages: one v
 note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
                             SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
 level = t.speech.synthesize("Niveau estimé : B1.", language="fr")      # French accent; « B1 » said as one word
+from technas.speech import RecordedPart     # a name the voice cannot say: your recording, put in at the voice's loudness
+intro = t.speech.synthesize([SpokenPart("Voici ton bilan, préparé par", "fr"), RecordedPart.from_file("nom.wav")])
 ```
 
 **What each paid call was for.** The Console lists the movements of your AI credits. Without a label, each line

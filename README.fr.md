@@ -1715,6 +1715,8 @@ from technas.speech import SpokenPart       # un texte qui mêle des langues : u
 note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
                             SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
 niveau = t.speech.synthesize("Niveau estimé : B1.", language="fr")     # accent français ; « B1 » dit d'un trait
+from technas.speech import RecordedPart     # un nom que la voix ne sait pas dire : votre enregistrement, au volume de la voix
+intro = t.speech.synthesize([SpokenPart("Voici ton bilan, préparé par", "fr"), RecordedPart.from_file("nom.wav")])
 ```
 
 **Ce que chaque appel payant a servi à faire.** La Console liste les mouvements de vos crédits IA. Sans libellé,

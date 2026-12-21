@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.51.0
+
+- `RecordedPart(wav)` (or `RecordedPart.from_file(path)`) among the `SpokenPart` of `t.speech.synthesize`: a fixed
+  recording put in the note as it is, for a proper name the voice cannot say. WAV, mono, 16-bit, 24 kHz, 6 s at most,
+  checked before any call (`AIError`). The service brings it to the loudness of the voice around it, with a short
+  pause on each side, and does not charge for it. A list of parts holds at least one `SpokenPart`.
+
 ## 0.50.0
 
 - What each paid call was for, on the movements of the AI credits in the Console (instead of "AI by the API"):
