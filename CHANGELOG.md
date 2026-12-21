@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.43.0
+
+- `ctx.db.graph`: a graph per bot, in the same PostgreSQL as `ctx.db.sql`, under the bot's own role (nothing else
+  can read it). `merge_node(label, key, **props, inc=)`, `merge_edge(source, type, target, **props, inc=)` (nodes
+  created if missing), `delete_node`, `delete_edge`, `node`, `nodes(label, where)`, `neighbors(node, type,
+  direction=, depth=, label=)` (nearest first, each `Node` carries its `depth`), `shortest_path(source, target,
+  type, max_hops=)` (a `Path` of nodes, `.edges` the link types), `count()`. Depth 6 at most, 1,000 nodes returned,
+  100,000 nodes and 500,000 links per bot. In tests, `bot.test_db.graph` runs in memory with the same bounds.
+
 ## 0.42.0
 
 - `technas.credits`: credits your bot sells and spends, in a few lines (extracted from Dodokpo). Declare them once,
