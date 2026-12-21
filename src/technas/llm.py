@@ -25,7 +25,7 @@ from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequen
 
 import httpx
 
-from ._ai import DEFAULT_BASE_URL, AIError, Transport, number, refuse
+from ._ai import DEFAULT_BASE_URL, AIError, CallLabel, Transport, current_label, number, refuse
 from .names import Model
 
 __all__ = ["Llm", "AIError", "Model", "ModelPrice", "Message", "ChatRequest", "ChatResult", "ChatChunk",
@@ -154,8 +154,8 @@ class _Gateway:
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 
-    def chat(self, request: ChatRequest) -> ChatResult:
-        data = self._transport.json("POST", "/v1/llm/chat/completions", json=dict(request))
+    def chat(self, request: ChatRequest, call_label: Optional[CallLabel] = None) -> ChatResult:
+        data = self._transport.json("POST", "/v1/llm/chat/completions", json=dict(request), call_label=call_label)
         choices = data.get("choices") if isinstance(data.get("choices"), list) else []
         choice = choices[0] if choices and isinstance(choices[0], Mapping) else {}
         message = choice.get("message") if isinstance(choice.get("message"), Mapping) else {}
@@ -165,8 +165,8 @@ class _Gateway:
                           finish_reason=choice.get("finish_reason"), usage=Usage.parse(data.get("usage")),
                           credits_charged=int(number(data.get("credits_charged"))), raw=data)
 
-    def stream(self, request: ChatRequest) -> Iterator[ChatChunk]:
-        for event in self._transport.events("/v1/llm/chat/completions", {**request, "stream": True}):
+    def stream(self, request: ChatRequest, call_label: Optional[CallLabel] = None) -> Iterator[ChatChunk]:
+        for event in self._transport.events("/v1/llm/chat/completions", {**request, "stream": True}, call_label):
             error = event.get("error")
             if isinstance(error, Mapping):
                 raise AIError(str(error.get("code") or "unavailable"), str(error.get("message") or ""), 503)
@@ -219,18 +219,24 @@ class Llm:
 
     def chat(self, *, messages: Sequence[Union[Message, Mapping[str, Any]]], model: Union[Model, str, None] = None,
              max_tokens: Optional[int] = None, temperature: Optional[float] = None,
-             response_format: Union[str, Mapping[str, str], None] = None) -> ChatResult:
-        """One answer from the model. ``model``: a ``Model``; left out, Technas uses ``Model.FAST``."""
-        return self._gateway.chat(chat_request(model, messages, max_tokens, temperature, response_format))
+             response_format: Union[str, Mapping[str, str], None] = None, label: Optional[str] = None) -> ChatResult:
+        """One answer from the model. ``model``: a ``Model``; left out, Technas uses ``Model.FAST``.
+
+        ``label``: what this call is for (``"answer correction"``), shown on the movement of your AI credits in the
+        Console; without it, the Console says "AI by the API". ``technas.labelled(…)`` labels a whole block."""
+        return self._gateway.chat(chat_request(model, messages, max_tokens, temperature, response_format),
+                                  current_label(label))
 
     def stream(self, *, messages: Sequence[Union[Message, Mapping[str, Any]]], model: Union[Model, str, None] = None,
                max_tokens: Optional[int] = None, temperature: Optional[float] = None,
-               response_format: Union[str, Mapping[str, str], None] = None) -> Iterator[ChatChunk]:
+               response_format: Union[str, Mapping[str, str], None] = None,
+               label: Optional[str] = None) -> Iterator[ChatChunk]:
         """The answer piece by piece. Credits are charged at the end; the last chunk says how many.
 
-        Checked now, called when you start iterating.
+        Checked now, called when you start iterating. ``label``: as for ``chat``.
         """
-        return self._gateway.stream(chat_request(model, messages, max_tokens, temperature, response_format))
+        return self._gateway.stream(chat_request(model, messages, max_tokens, temperature, response_format),
+                                    current_label(label))
 
     def close(self) -> None:
         self._transport.close()

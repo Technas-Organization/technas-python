@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.50.0
+
+- What each paid call was for, on the movements of the AI credits in the Console (instead of "AI by the API"):
+  `t.llm.chat(..., label="answer correction")`, `t.llm.stream(..., label=…)`, or a block
+  `with technas.labelled("oral review", person=…, exchange=…):` that labels every paid call inside it (AI, speech,
+  images). Sent in `X-Technas-*` headers, never to the model. A bot run (`Bot.handle`) labels its calls by itself
+  with the bot, the person (name, else number, masked by Technas before it is written) and the message; a web app
+  with the app and the request.
+
 ## 0.49.0
 
 - `t.speech.synthesize(..., language="fr")`: the text is said with that language's accent, and a CEFR level such

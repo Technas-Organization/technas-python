@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.49.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.50.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1700,6 +1700,21 @@ from technas.speech import SpokenPart       # a text that mixes languages: one v
 note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
                             SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
 level = t.speech.synthesize("Niveau estimé : B1.", language="fr")      # French accent; « B1 » said as one word
+```
+
+**What each paid call was for.** The Console lists the movements of your AI credits. Without a label, each line
+says "AI by the API". Give `label=` to a call, or wrap a block in `labelled(…)` (`technas.labelled`, which holds a `CallLabel`): each movement then says
+what it did, for whom, and the debits of one exchange are grouped. Nothing of it reaches the model. In a bot,
+Technas fills in the bot, the person (their name, otherwise their number, masked before it is written) and the
+message by itself: add only what the call did.
+
+```python
+import technas
+
+fix = t.llm.chat(messages=[...], label="answer correction")
+with technas.labelled("oral review", person=student.name, exchange=lesson.id):   # a technas.CallLabel
+    heard = t.speech.transcribe(audio)
+    review = t.llm.chat(messages=[...])
 ```
 
 Models and voices have Technas names, as constants. You never write a provider's identifier: Technas

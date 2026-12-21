@@ -66,7 +66,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.49.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.50.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1715,6 +1715,21 @@ from technas.speech import SpokenPart       # un texte qui mêle des langues : u
 note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
                             SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
 niveau = t.speech.synthesize("Niveau estimé : B1.", language="fr")     # accent français ; « B1 » dit d'un trait
+```
+
+**Ce que chaque appel payant a servi à faire.** La Console liste les mouvements de vos crédits IA. Sans libellé,
+chaque ligne dit « IA par l'API ». Donnez `label=` à un appel, ou entourez un bloc de `labelled(…)` (`technas.labelled`, qui porte un `CallLabel`) :
+chaque mouvement dit alors ce qu'il a fait, pour qui, et les débits d'un même échange sont regroupés. Rien n'en
+part au modèle. Dans un bot, Technas remplit seul le bot, la personne (son nom, sinon son numéro, masqué avant
+d'être écrit) et le message : n'ajoutez que ce que l'appel a fait.
+
+```python
+import technas
+
+correction = t.llm.chat(messages=[...], label="correction d'une réponse")
+with technas.labelled("bilan vocal", person=eleve.nom, exchange=lecon.id):   # un technas.CallLabel
+    entendu = t.speech.transcribe(audio)
+    bilan = t.llm.chat(messages=[...])
 ```
 
 Les modèles et les voix portent des noms Technas, en constantes. Vous n'écrivez jamais l'identifiant

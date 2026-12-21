@@ -58,7 +58,7 @@ from datetime import date, datetime, tzinfo
 from enum import Enum
 from typing import Any, Callable, ClassVar, Dict, Iterable, List, Mapping, Optional, Tuple, Type, TypeVar, Union
 
-from .bot import (MAX_HOSTS, MAX_TIMEOUT, MIN_TIMEOUT, BotError, Context, Language, Timezone, _as_json, _Constant, _constant,
+from .bot import (_labelled_run, MAX_HOSTS, MAX_TIMEOUT, MIN_TIMEOUT, BotError, Context, Language, Timezone, _as_json, _Constant, _constant,
                   _HOST_RE, _kind, _language_text, _NAME_RE, _plain, _settle, _takes_context, _timezone_text)
 
 __all__ = [
@@ -943,7 +943,9 @@ class App:
             raise WebError(f"Unknown event type {event.get('type')!r}: a web app answers {EVENT} only. A bot and a "
                            "web app are two functions: write the bot with technas.bot, in its own folder.")
         context = ctx if isinstance(ctx, Context) else _WebContext(ctx, event, timezone=self._timezone, sdk=self._sdk)
-        return self._serve(event, context).wire
+        # The paid calls of this request say which app made them (no person: a web request has none).
+        with _labelled_run(getattr(self, "_name", ""), {"id": event.get("id")}):
+            return self._serve(event, context).wire
 
     def find(self, method: Union[Method, str], path: str) -> Tuple[Optional[Route], Dict[str, str], bool]:
         """(the route that answers, the parameters of the path, whether the path exists under another method).

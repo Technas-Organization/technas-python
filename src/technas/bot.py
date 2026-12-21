@@ -1990,6 +1990,29 @@ class User:
         return User(phone, country)
 
 
+class _NoLabel:
+    """``bot.py`` copied alone: the runs carry no label."""
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+
+def _labelled_run(bot: str, event: Mapping[str, Any]) -> Any:
+    """The label of the paid calls of one run: the bot, the person (their name, else their number: Technas masks
+    it before writing it down) and the exchange (the message, the call, the scheduled run). Nothing without the
+    SDK next to this file."""
+    try:
+        from ._ai import labelled
+    except ImportError:
+        return _NoLabel()
+    person = str(event.get("name") or event.get("from") or "") or None
+    exchange = next((str(event[k]) for k in ("id", "call", "run", "task") if event.get(k) not in (None, "")), None)
+    return labelled(source=bot or None, person=person, exchange=exchange)
+
+
 class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
@@ -6974,9 +6997,16 @@ class Bot:
     # ── Running ──────────────────────────────────────────────────────────────────────────────
 
     def handle(self, event: Mapping[str, Any], ctx: Any = None) -> Dict[str, Any]:
-        """What Technas calls for each event. Returns the answer in the format Technas reads."""
+        """What Technas calls for each event. Returns the answer in the format Technas reads.
+
+        Every paid call of ``ctx.technas`` made during the run says, on the movements of your AI credits in the
+        Console, which bot made it, for whom and in which exchange (``technas.labelled`` adds what it was for)."""
         if not isinstance(event, Mapping):
             raise BotError("handle(event, ctx) receives the event as a dict.")
+        with _labelled_run(self._name, event):
+            return self._handle(event, ctx)
+
+    def _handle(self, event: Mapping[str, Any], ctx: Any = None) -> Dict[str, Any]:
         context = ctx if isinstance(ctx, Context) else Context(ctx, event, timezone=self._timezone, sdk=self._sdk)
         # What Technas sends, completed by the defaults of this bot (a value it no longer allows gives the default).
         context._settings = Settings(_setting_values(
