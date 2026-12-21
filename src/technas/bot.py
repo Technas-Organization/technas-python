@@ -127,11 +127,12 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
     from .db import Database, MemoryDatabase
     from .credits import Credits, CreditsView
     from .files import Files, MemoryFiles
+    from .identity import MemoryIdentity, PersonIdentity
 
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES",
+    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -1993,7 +1994,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_user", "_referral", "_bubbles", "_credits_declared")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2041,6 +2042,7 @@ class Context:
         #: The database of the bot (``ctx.db``), opened on first use.
         self._db: Any = None
         self._files: Any = None
+        self._identity: Any = None
         self._limits = Limits(event.get("usage"))
         #: ``ctx.referral`` (the bot completes it with its programme in ``handle``); None: bot.py copied alone.
         self._referral: Any = _referral_link(event.get("referral"), None)
@@ -2086,10 +2088,11 @@ class Context:
               reply_window_until: Optional[float] = None,
               settings: Optional[Mapping[str, Any]] = None,
               profile: Optional[Mapping[str, Any]] = None, db: Any = None,
-              proofs: Union[bool, Iterable[str]] = False, files: Any = None) -> "Context":
+              proofs: Union[bool, Iterable[str]] = False, files: Any = None, identity: Any = None) -> "Context":
         """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
         (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``).
         ``files``: what ``ctx.media`` gives (default: a new ``MemoryFiles``).
+        ``identity``: what ``ctx.identity`` gives (default: a new ``MemoryIdentity``, nobody verified).
         ``proofs``: ``True`` (or the tokens of the person's pages) offers ``ctx.preuves``, on example.com;
         ``False``: no ``ctx.preuves``, as where Technas does not offer it."""
         raw = types.SimpleNamespace(function=function, version=0, secrets=dict(secrets or {}),
@@ -2114,6 +2117,10 @@ class Context:
             from .files import MemoryFiles
             files = MemoryFiles()
         context._files = files
+        if identity is None:
+            from .identity import MemoryIdentity
+            identity = MemoryIdentity()
+        context._identity = identity
         return context
 
     @property
@@ -2410,6 +2417,18 @@ class Context:
             from .files import _from_context
             self._files = _from_context(getattr(self._raw, "fichiers", None))
         return self._files
+
+    @property
+    def identity(self) -> "PersonIdentity":
+        """Technas Identity for the person who wrote (see ``technas.identity``): ``v = ctx.identity.start("Kossi
+        Agbeko")`` gives the link to send (``v.url``), ``ctx.identity.status()`` says ``verified``, the name read on
+        the document and since when. No ``person``: Technas knows who wrote, the code cannot verify somebody else.
+        Opened account by account (``IdentityNotAvailable`` elsewhere), paid in Technas credits at the verdict.
+        Synchronous: no ``await``. In your tests: ``bot.test_identity``."""
+        if self._identity is None:
+            from .identity import _from_context as _identity_from_context
+            self._identity = _identity_from_context(getattr(self._raw, "identite", None))
+        return self._identity
 
     @property
     def profile(self) -> Dict[str, Any]:
@@ -2994,6 +3013,21 @@ MAX_CARD_FIGURES, MAX_CARD_LABEL, MAX_CARD_VALUE = 3, 20, 12
 MAX_CARD_OVERLINE, MAX_CARD_FOOTER, MAX_CARD_NOTE = 30, 40, 60
 #: Never on a card, whatever the case or the accents: a card is an estimate, not a certificate.
 CARD_FORBIDDEN_WORDS = ("certifi", "diplome", "toeic")
+#: The languages of the words Technas adds to a card or a report (« Identité vérifiée », the QR caption, the
+#: headings of a report): ``ui_language``. ``None``: French.
+CARD_UI_LANGUAGES = ("fr", "en", "es", "de", "pt", "it")
+#: A report (``Reply.report``): 1 to 200 questions, a skill of 40 characters, a file name of 60.
+MAX_REPORT_QUESTIONS, MAX_REPORT_SKILL, MAX_REPORT_FILE_NAME = 200, 40, 60
+_REPORT_FILE_NAME = re.compile(r"^[\w .()-]{1,56}\.pdf$")
+
+
+def _ui_language(value: Any, where: str) -> Optional[str]:
+    if value is None:
+        return None
+    if value not in CARD_UI_LANGUAGES:
+        raise ReplyError(f"{where}: ui_language is one of {', '.join(CARD_UI_LANGUAGES)} (or None: French), not "
+                         f"{value!r}.")
+    return str(value)
 
 
 def _forbidden_word(text: str) -> Optional[str]:
@@ -3040,8 +3074,18 @@ class Card:
     #: ``"resultat"`` only: one short line (``"Questions de niveau A2 à B1"``), 60 characters. Never dropped: when
     #: room runs short, the language joins it (« Anglais · questions de niveau A2 à B1 »).
     note: Optional[str] = None
+    #: ``True``: Technas prints a QR code to a public page that confirms what the card says (``bot.technas.fr/v/…``,
+    #: a long random address, never indexed) and, ONLY when Technas Identity verified this person, writes the name
+    #: read on their document next to an « Identité vérifiée » seal instead of ``name``. Not verified: ``name``, no
+    #: seal. The code never says who is verified: Technas reads it (``ctx.identity`` says it to the code).
+    verifiable: bool = False
+    #: The language of the words Technas adds (the seal, the QR caption): ``CARD_UI_LANGUAGES``; ``None``: French.
+    ui_language: Optional[str] = None
 
     def __post_init__(self) -> None:
+        if not isinstance(self.verifiable, bool):
+            raise ReplyError(f"verifiable is True or False, not {_kind(self.verifiable)}.")
+        object.__setattr__(self, "ui_language", _ui_language(self.ui_language, "Reply.card(…)"))
         if self.model not in card_models():
             raise ReplyError(f"Unknown card model {self.model!r}: a style ({', '.join(CARD_STYLES)}), then "
                              f"-vertical or -carre, e.g. \"kente-vertical\".")
@@ -3102,6 +3146,136 @@ class Card:
             wire["mention"] = self.footer
         if self.note is not None:
             wire["note"] = self.note
+        if self.verifiable:
+            wire["verifiable"] = True
+        if self.ui_language is not None:
+            wire["langue_interface"] = self.ui_language
+        return wire
+
+
+@dataclass(frozen=True)
+class ReportQuestion:
+    """One line of a report: the number of the question, the SKILL it measured (« Écoute », « Grammaire »), right or
+    wrong, and the time spent. Never the question, its options, the answer or the correction: a report must not
+    let anyone copy the test."""
+
+    number: int
+    skill: str
+    correct: bool
+    #: Seconds between the question sent and the answer received; ``None``: not measured.
+    seconds: Optional[float] = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.number, bool) or not isinstance(self.number, int) or not 1 <= self.number <= 999:
+            raise ReplyError(f"ReportQuestion.number is a whole number from 1 to 999, not {self.number!r}.")
+        _text(self.skill, "The skill of a report line", MAX_REPORT_SKILL, empty="write it, e.g. \"Écoute\".")
+        if not isinstance(self.correct, bool):
+            raise ReplyError(f"ReportQuestion.correct is True or False, not {_kind(self.correct)}.")
+        if self.seconds is not None:
+            if isinstance(self.seconds, bool) or not isinstance(self.seconds, (int, float)) \
+                    or not 0 <= self.seconds <= 86400:
+                raise ReplyError(f"ReportQuestion.seconds is between 0 and 86400, or None, not {self.seconds!r}.")
+        word = _forbidden_word(self.skill)
+        if word:
+            raise ReplyError(f"A report never says « certifié », « diplôme » or « TOEIC » (found {self.skill!r}).")
+
+    def to_wire(self) -> List[Any]:
+        return [self.number, self.skill, self.correct, None if self.seconds is None else int(round(self.seconds))]
+
+
+@dataclass(frozen=True)
+class Report:
+    """A PDF Technas draws for the bot and sends as a document: a level report. Built by ``Reply.report(…)``.
+
+    Page 1 is the result, in the style of the share card (``style``, one of ``CARD_STYLES``) with the total time;
+    the next pages list each question: its number, the skill measured, right or wrong, the time spent; the last
+    one ends with the signature, the identity line (« Identité vérifiée par Technas Identity le … » only when
+    Technas Identity verified this person, else « Identité non vérifiée ») and a QR code to the public page that
+    confirms the report (``verifiable``). Never a question, an option, an answer or a correction. It says
+    « niveau estimé » (``estimate``) or « résultat d'entraînement », never « certifié ». Drawn after the turn."""
+
+    style: str
+    name: str
+    big: str
+    language: str
+    questions: Tuple[ReportQuestion, ...]
+    overline: Optional[str] = None
+    detail: Optional[str] = None
+    figures: Tuple[Tuple[str, str], ...] = ()
+    on: Optional[date] = None
+    #: ``None``: the sum of the measured times.
+    total_seconds: Optional[int] = None
+    #: ``True``: a level estimate (« niveau estimé »); ``False``: « résultat d'entraînement ».
+    estimate: bool = True
+    note: Optional[str] = None
+    caption: Optional[str] = None
+    #: The name the person sees (``"niveau-anglais.pdf"``); ``None``: chosen by Technas.
+    file_name: Optional[str] = None
+    ui_language: Optional[str] = None
+    verifiable: bool = True
+
+    def __post_init__(self) -> None:
+        if self.style not in CARD_STYLES:
+            raise ReplyError(f"Unknown report style {self.style!r}: one of {', '.join(CARD_STYLES)}.")
+        _text(self.name, "The name on a report", MAX_CARD_NAME, empty="write the name the person confirmed.")
+        _text(self.big, "The big text of a report", MAX_CARD_BIG, empty="write the level, e.g. \"B2\".")
+        _text(self.language, "The language of a report", MAX_CARD_LANGUAGE, empty="write it, e.g. \"Anglais\".")
+        questions = tuple(self.questions)
+        if not 1 <= len(questions) <= MAX_REPORT_QUESTIONS or not all(isinstance(q, ReportQuestion) for q in questions):
+            raise ReplyError(f"A report lists 1 to {MAX_REPORT_QUESTIONS} questions, each a ReportQuestion(number, "
+                             "skill, correct, seconds).")
+        object.__setattr__(self, "questions", questions)
+        figures = tuple(tuple(pair) for pair in self.figures)
+        if len(figures) > MAX_CARD_FIGURES or any(len(pair) != 2 for pair in figures):
+            raise ReplyError(f"A report has {MAX_CARD_FIGURES} figures at most, each a pair (\"Écoute\", \"78 %\").")
+        for label, value in figures:
+            _text(label, "The label of a figure", MAX_CARD_LABEL, empty="write it, e.g. \"Écoute\".")
+            _text(value, "The value of a figure", MAX_CARD_VALUE, empty="write it, e.g. \"78 %\".")
+        object.__setattr__(self, "figures", figures)
+        for value, what, most in ((self.overline, "overline", MAX_CARD_OVERLINE), (self.detail, "detail", MAX_CARD_DETAIL),
+                                  (self.note, "note", MAX_CARD_NOTE), (self.caption, "caption", MAX_CAPTION)):
+            if value is not None:
+                _text(value, f"The {what} of a report", most, empty="leave it out.")
+        if self.on is not None and not isinstance(self.on, date):
+            raise ReplyError(f"The date of a report is a datetime.date, not {_kind(self.on)}.")
+        if self.total_seconds is not None and (isinstance(self.total_seconds, bool) or not isinstance(self.total_seconds, int)
+                                               or not 0 <= self.total_seconds <= 7 * 86400):
+            raise ReplyError(f"total_seconds is a whole number of seconds (0 to a week), or None, not {self.total_seconds!r}.")
+        for flag in ("estimate", "verifiable"):
+            if not isinstance(getattr(self, flag), bool):
+                raise ReplyError(f"{flag} is True or False, not {_kind(getattr(self, flag))}.")
+        if self.file_name is not None and (not isinstance(self.file_name, str)
+                                           or not _REPORT_FILE_NAME.match(self.file_name)):
+            raise ReplyError(f"file_name ends with .pdf, {MAX_REPORT_FILE_NAME} characters at most (letters, digits, "
+                             "spaces, . ( ) - _), e.g. \"niveau-anglais.pdf\".")
+        object.__setattr__(self, "ui_language", _ui_language(self.ui_language, "Reply.report(…)"))
+        for text in (self.name, self.big, self.language, self.overline, self.detail, self.note, self.caption,
+                     *(t for pair in figures for t in pair)):
+            word = _forbidden_word(text) if text else None
+            if word:
+                raise ReplyError(f"A report never says « certifié », « diplôme » or « TOEIC » (found {text!r}): it is "
+                                 "an estimate. Write « niveau estimé », or « résultat ».")
+
+    @property
+    def total(self) -> int:
+        """The total time written on page 1, in seconds."""
+        if self.total_seconds is not None:
+            return self.total_seconds
+        return int(round(sum(q.seconds or 0 for q in self.questions)))
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"type": "rapport", "style": self.style, "nom": self.name, "grand": self.big,
+                                "langue": self.language, "questions": [q.to_wire() for q in self.questions],
+                                "temps_total_s": self.total, "estime": self.estimate, "verifiable": self.verifiable}
+        for key, value in (("surtitre", self.overline), ("detail", self.detail), ("note", self.note),
+                           ("legende", self.caption), ("fichier", self.file_name),
+                           ("langue_interface", self.ui_language)):
+            if value is not None:
+                wire[key] = value
+        if self.figures:
+            wire["chiffres"] = [list(pair) for pair in self.figures]
+        if self.on is not None:
+            wire["date"] = self.on.isoformat()
         return wire
 
 
@@ -3133,7 +3307,7 @@ def _quote_id(value: Any) -> Optional[str]:
     return value
 
 
-_Action = Union[_Text, Link, _Handoff, _Ask, Attachment, Card]
+_Action = Union[_Text, Link, _Handoff, _Ask, Attachment, Card, Report]
 
 
 class _TextCall(typing.Protocol):
@@ -3160,7 +3334,16 @@ class _CardCall(typing.Protocol):
     def __call__(self, model: str, *, family: str, name: str, big: str, language: str,
                  detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                  caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
-                 note: Optional[str] = None) -> "Reply": ...
+                 note: Optional[str] = None, verifiable: bool = False, ui_language: Optional[str] = None) -> "Reply": ...
+
+
+class _ReportCall(typing.Protocol):
+    def __call__(self, style: str, *, name: str, big: str, language: str, questions: Iterable[ReportQuestion],
+                 overline: Optional[str] = None, detail: Optional[str] = None,
+                 figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
+                 total_seconds: Optional[int] = None, estimate: bool = True, note: Optional[str] = None,
+                 caption: Optional[str] = None, file_name: Optional[str] = None, ui_language: Optional[str] = None,
+                 verifiable: bool = True) -> "Reply": ...
 
 
 class _QuoteCall(typing.Protocol):
@@ -3206,9 +3389,9 @@ class Reply:
             object.__setattr__(self, "bubbles", _bubbles(self.bubbles, "Reply.with_bubbles(…)"))
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
-        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card)) for action in actions):
+        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card, Report)) for action in actions):
             raise ReplyError("Build a reply with Reply.text(…), .link(…), .image(…), .document(…), .audio(…), "
-                             ".video(…), .card(…), .choices(…) and .handoff(…).")
+                             ".video(…), .card(…), .report(…), .choices(…) and .handoff(…).")
         if self.quoted is not None:
             object.__setattr__(self, "quoted", _quote_id(self.quoted))
         if self.tracked is not None:
@@ -3225,7 +3408,7 @@ class Reply:
         if sum(1 for action in actions if isinstance(action, Link)) > MAX_LINKS:
             raise ReplyError(f"A reply has {MAX_LINKS} links at most; this is the {MAX_LINKS + 1}rd. "
                              "Keep the two that matter, or write the address in a text.")
-        if sum(1 for action in actions if isinstance(action, (Attachment, Card))) > MAX_ATTACHMENTS:
+        if sum(1 for action in actions if isinstance(action, (Attachment, Card, Report))) > MAX_ATTACHMENTS:
             raise ReplyError(f"A reply has {MAX_ATTACHMENTS} files at most (images, documents, audios, videos and cards "
                              f"together); this is the {MAX_ATTACHMENTS + 1}th. Send the others in the next reply, or "
                              "give their address in a text.")
@@ -3296,7 +3479,7 @@ class Reply:
     def _add_card(self, model: str, *, family: str, name: str, big: str, language: str,
                   detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                   caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
-                  note: Optional[str] = None) -> "Reply":
+                  note: Optional[str] = None, verifiable: bool = False, ui_language: Optional[str] = None) -> "Reply":
         """Send a share card Technas draws from your words: a level, a streak, a progress.
 
         ``Reply.card("kente-vertical", family="niveau", name="Akossiwa KPODAR", big="B2", language="Anglais",
@@ -3307,9 +3490,30 @@ class Reply:
         ``footer`` (``None``: « niveau estimé »; ``""``: the date alone; else 40 characters) and
         ``note="Questions de niveau A2 à B1"`` (60 characters); any other family refuses them. No text of a card
         says « certifié », « diplôme » or « TOEIC ».
+
+        ``verifiable=True``: a QR code to a public page that confirms the card, and the name read on the identity
+        document with an « Identité vérifiée » seal when (and only when) Technas Identity verified this person.
+        ``ui_language``: the language of those added words (``CARD_UI_LANGUAGES``; ``None``: French).
         """
         return self._then(Card(model, family, name, big, language, detail, tuple(figures), on, caption, overline,
-                               footer, note))
+                               footer, note, verifiable, ui_language))
+
+    def _add_report(self, style: str, *, name: str, big: str, language: str, questions: Iterable[ReportQuestion],
+                    overline: Optional[str] = None, detail: Optional[str] = None,
+                    figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
+                    total_seconds: Optional[int] = None, estimate: bool = True, note: Optional[str] = None,
+                    caption: Optional[str] = None, file_name: Optional[str] = None, ui_language: Optional[str] = None,
+                    verifiable: bool = True) -> "Reply":
+        """Send a level report as a PDF Technas draws (see ``Report``): page 1 the result and the total time, then
+        one line per question (number, skill, right or wrong, time), then the signature, the identity line and a QR
+        code to the page that confirms it.
+
+        ``Reply.report("kente", name="Akossiwa", big="B1", language="Anglais", questions=[ReportQuestion(1,
+        "Écoute", True, 14), …], figures=[("Score", "14/20")], caption="Ton document de niveau")``. Counts as a
+        file (3 at most in a reply). Never put a question, an option, an answer or a correction in it.
+        """
+        return self._then(Report(style, name, big, language, tuple(questions), overline, detail, tuple(figures), on,
+                                 total_seconds, estimate, note, caption, file_name, ui_language, verifiable))
 
     def _add_quote(self, message: Union["Message", Quoted, str]) -> "Reply":
         """Answer ONE message in particular: the first message of this reply is shown as an answer to it.
@@ -3330,6 +3534,7 @@ class Reply:
     audio = _Starts[_AudioCall](_add_audio)
     video = _Starts[_CaptionedCall](_add_video)
     card = _Starts[_CardCall](_add_card)
+    report = _Starts[_ReportCall](_add_report)
     quote = _Starts[_QuoteCall](_add_quote)
 
     def track(self, key: Union[str, Enum]) -> "Reply":
@@ -3375,7 +3580,7 @@ class Reply:
     @property
     def texts(self) -> Tuple[str, ...]:
         """Every sentence the person reads, in order (texts, question, hand-off sentence)."""
-        return tuple(action.text for action in self.actions if not isinstance(action, (Link, Attachment, Card)))
+        return tuple(action.text for action in self.actions if not isinstance(action, (Link, Attachment, Card, Report)))
 
     @property
     def links(self) -> Tuple[Link, ...]:
@@ -3390,6 +3595,11 @@ class Reply:
     def cards(self) -> Tuple[Card, ...]:
         """The cards Technas draws and sends, in order (``Reply.card``)."""
         return tuple(action for action in self.actions if isinstance(action, Card))
+
+    @property
+    def reports(self) -> Tuple[Report, ...]:
+        """The PDF reports Technas draws and sends, in order (``Reply.report``)."""
+        return tuple(action for action in self.actions if isinstance(action, Report))
 
     @property
     def free_text(self) -> bool:
@@ -7047,7 +7257,7 @@ class Bot:
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=wire["fuseau"],
                                 now=when.timestamp() + late.total_seconds(), sdk=self._sdk, technas=technas,
                                 settings=_setting_values(self._settings, settings, strict=True),
-                                db=self.test_db._for("schedule"), files=self.test_files)
+                                db=self.test_db._for("schedule"), files=self.test_files, identity=self.test_identity)
         return self._scheduled(run, context)
 
     def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
@@ -7314,7 +7524,7 @@ class Bot:
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), timezone=self._timezone,
                                 sdk=self._sdk, technas=technas,
                                 settings=_setting_values(self._settings, settings, strict=True), profile=profile,
-                                db=self.test_db._for("22890000000"), files=self.test_files)
+                                db=self.test_db._for("22890000000"), files=self.test_files, identity=self.test_identity)
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
@@ -7328,10 +7538,21 @@ class Bot:
                                 timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
                                 reply_window_until=moment + _WINDOW_SECONDS if window else None,
                                 settings=_setting_values(self._settings, settings, strict=True), profile=profile,
-                                db=self.test_db._for(str(person)), files=self.test_files)
+                                db=self.test_db._for(str(person)), files=self.test_files, identity=self.test_identity)
         context._user = User.from_event({"from": str(person)})    # ctx.user, as Technas gives it
         context._credits_declared = self._credits_declared
         return context
+
+    @property
+    def test_identity(self) -> "MemoryIdentity":
+        """What ``ctx.identity`` answers in the turns you play here (in memory): nobody is verified until you say
+        so. ``bot.test_identity.verify("KPODAR Akossiwa")``, ``.review()``, ``.reject()``, ``.withdraw()``;
+        ``.started`` lists the names declared; ``.closed = True`` behaves as an account not opened."""
+        found = self.__dict__.get("_test_identity")
+        if found is None:
+            from .identity import MemoryIdentity
+            found = self.__dict__["_test_identity"] = MemoryIdentity()
+        return found
 
     @property
     def test_files(self) -> "MemoryFiles":

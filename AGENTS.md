@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les docstrings et les types (`src/technas/*.py`) commentent chaque fonction.
 
-Un seul client, un seul secret, six produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`) et les images (`t.images`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, huit produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`) et la vérification d'identité (`t.identity`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.44.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.45.0"`.
 
 ```python
 # technas_client.py
@@ -37,6 +37,7 @@ t = Technas()   # lit TECHNAS_SECRET
 | Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
 | Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
 | Générer une image | `t.images.generate(...)`, `t.images.providers()` | [Images](#images--timages) |
+| Vérifier qu'un nom correspond à une pièce d'identité | `t.identity.start(...)`, `t.identity.status(...)`, `ctx.identity` | [Identité](#identité--tidentity) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
 
 ## Paiements : quelle devise s'applique
@@ -912,6 +913,20 @@ Mêmes crédits IA que `t.llm`, mêmes erreurs (`AIError`). Aujourd'hui un seul 
 | Savoir quels fournisseurs sont ouverts | `t.images.providers()` → `providers` (`provider`, `model`, `enabled`), `enabled`, `images_per_day` | rien |
 
 Écrire pour FLUX : décrire ce qu'on veut VOIR. Une consigne négative fait apparaître ce qu'elle nomme (« no bicycle » dessine un vélo). FLUX écrit mal un texte et dessine mal les mains : ajoutez le texte ensuite, par le code. Une image à la fois par environnement (`Limit.IMAGES_CONCURRENT`) et un plafond par jour (`Limit.IMAGES_PER_DAY`), levés en `LimitReached`.
+
+## Identité : `t.identity`
+
+Technas Identity vérifie qu'un nom correspond à une pièce d'identité : la personne ouvre un lien, montre sa pièce et son visage au prestataire ; l'app ne voit jamais la pièce, seulement le verdict et le nom lu dessus. Payé par le compte, en crédits Technas, au verdict facturé. Ouvert compte par compte (`IdentityNotAvailable` sinon) ; `tps_test_` vérifie dans le bac à sable du prestataire.
+
+| Besoin | Appel | Débité |
+|---|---|---|
+| Ouvrir une vérification | `t.identity.start(person="user-42", declared_name="Awa Mensah", return_url=…, country="TG")` → `IdentityVerification` : `.url` (le lien à envoyer), `.expires_at`, `.state` | au verdict |
+| Lire où elle en est | `t.identity.status(person="user-42")` → `IdentityStatus` : `.verified`, `.state` (`IdentityState.VERIFIED`, `PENDING`… ; `.pending`), `.name` (lu sur la pièce, seulement vérifiée), `.since`, `.document` (`IdentityDocument` : `type`, `country`) | rien |
+| Dans un bot hébergé, pour la personne du tour | `ctx.identity.start("Awa Mensah", country="TG")`, `ctx.identity.status()` : Technas sait qui écrit, le code ne peut pas demander la vérification d'un autre | au verdict |
+
+`person` est VOTRE identifiant stable de la personne (jamais un numéro en clair si vous pouvez l'éviter). Erreurs : `IdentityNotAvailable` (compte fermé, ou bot déployé avant 0.45.0 : le redéployer), `NoCreditsForIdentity`, `IdentityUnavailable` (service muet), `IdentityError`. Essai : `bot.test_identity` (`MemoryIdentity` : `.verify(nom)`, `.reject()`, `.withdraw()`).
+
+**Documents vérifiables.** `Reply.card(…, verifiable=True, ui_language="fr")` ajoute un QR vers une page publique de Technas qui confirme ce que la carte affirme ; le sceau « Identité vérifiée » et le nom lu sur la pièce n'apparaissent que si Technas Identity a vérifié la personne (écrits par Technas, jamais par le code). `Reply.report(style="kente", name=…, big="B1", language="Anglais", questions=[ReportQuestion(1, "Écoute", True, 42)], total_seconds=…, verifiable=True)` envoie un PDF de niveau : page 1 le résultat, puis une ligne par question (numéro, compétence, juste ou non, temps), puis signature, identité et QR. Jamais l'énoncé, les options, la réponse ni la correction. « niveau estimé », jamais « certifié ».
 
 ## Recettes : partir du besoin
 
