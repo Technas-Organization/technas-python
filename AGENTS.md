@@ -8,7 +8,7 @@ Un seul client, un seul secret, huit produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.49.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.50.0"`.
 
 ```python
 # technas_client.py
@@ -845,6 +845,7 @@ L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le s
 1. **Côté serveur seulement.** L'interface appelle le serveur de l'app, qui appelle Technas : sinon n'importe qui dépenserait les crédits IA.
 2. Pour `model`, écrivez une constante : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement) ou `Model.EXPERT` (raisonnement difficile), `from technas import Model`. **N'écrivez jamais l'identifiant d'un fournisseur** (`claude-…`, `gpt-…`) : il sera refusé (`unknown_model`). Sans `model`, Technas prend `Model.FAST`.
 3. `chat` rend une réponse entière ; `stream` la rend au fil de l'eau, son dernier morceau porte `usage` et `credits_charged`.
+4. **Dites à quoi sert chaque appel** : `label="correction d'une réponse"` sur `chat` / `stream`, ou un bloc `with technas.labelled("bilan vocal", person=…, exchange=…):` autour de plusieurs appels payants (IA, voix, images). La Console montre ce libellé sur chaque mouvement de crédits IA et regroupe les débits d'un même échange ; sans lui, elle écrit « IA par l'API ». Dans un bot, le bot, la personne et le message sont remplis seuls : ne passez que `label`. Jamais de donnée sensible dans un libellé (un numéro est masqué par Technas, le reste est écrit tel quel).
 
 ```python
 # FastAPI (serveur)

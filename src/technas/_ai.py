@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import dataclasses
 import json
 import os
 import re
 from typing import Any, Dict, Iterator, List, Mapping, Optional
+from urllib.parse import quote
 
 
 import httpx
@@ -48,6 +52,68 @@ class AILimitReached(AIError, LimitReached):
     """A limit reached (``technas.limits``): ``limit``, ``value``, ``period``, ``retry_after``."""
 
 
+#: Characters kept of each part of a ``CallLabel`` (the Console shows 80 at most).
+LABEL_MAX = 80
+
+
+@dataclasses.dataclass(frozen=True)
+class CallLabel:
+    """What a paid call (AI, speech, images) was for: the Console shows it on each movement of your AI credits.
+
+    ``label``: what it did (``"oral review"``, ``"answer correction"``); ``source``: the bot or the function that
+    called; ``person``: who it was for, a name or a number (Technas masks any number before writing it down);
+    ``exchange``: one value for the calls of the same exchange, so the Console groups their debits. All optional;
+    nothing of it reaches the model. In a bot, Technas fills ``source``, ``person`` and ``exchange`` by itself."""
+
+    label: Optional[str] = None
+    source: Optional[str] = None
+    person: Optional[str] = None
+    exchange: Optional[str] = None
+
+    def over(self, base: Optional["CallLabel"]) -> "CallLabel":
+        """This label, its missing parts taken from ``base``."""
+        if base is None:
+            return self
+        return CallLabel(**{f.name: getattr(self, f.name) or getattr(base, f.name) for f in dataclasses.fields(self)})
+
+    def headers(self) -> Dict[str, str]:
+        found: Dict[str, str] = {}
+        for f in dataclasses.fields(self):
+            value = getattr(self, f.name)
+            if value is None:
+                continue
+            text = " ".join(str(value).split())[:LABEL_MAX]
+            if text:
+                found[f"X-Technas-{f.name.capitalize()}"] = quote(text, safe="")
+        return found
+
+
+_CALL_LABEL: "contextvars.ContextVar[Optional[CallLabel]]" = contextvars.ContextVar("technas_call_label", default=None)
+
+
+@contextlib.contextmanager
+def labelled(label: Optional[str] = None, *, source: Optional[str] = None, person: Optional[str] = None,
+             exchange: Optional[str] = None) -> Iterator[CallLabel]:
+    """Every paid call made inside the block says what it was for (``CallLabel``)::
+
+        with technas.labelled("oral review", person=student.name):
+            text = t.speech.transcribe(audio).text
+            review = t.llm.chat(messages=[...])
+
+    Blocks nest: the inner one completes the outer one."""
+    current = CallLabel(label, source, person, exchange).over(_CALL_LABEL.get())
+    token = _CALL_LABEL.set(current)
+    try:
+        yield current
+    finally:
+        _CALL_LABEL.reset(token)
+
+
+def current_label(label: Optional[str] = None) -> CallLabel:
+    """The label in force now, ``label`` over it: captured when a stream is created, sent when it starts."""
+    return CallLabel(label).over(_CALL_LABEL.get())
+
+
 def refuse(field: str, message: str) -> AIError:
     return AIError("invalid_request", f"{field}: {message}", 0, [{"field": field, "message": message}])
 
@@ -80,8 +146,10 @@ class Transport:
             self.mode, self.__api_key = match.group(1), match.group(2)
         return self.__api_key
 
-    def headers(self) -> Dict[str, str]:
-        return {"Authorization": f"Bearer {self.key()}", "User-Agent": USER_AGENT}
+    def headers(self, call_label: Optional[CallLabel] = None) -> Dict[str, str]:
+        found = {"Authorization": f"Bearer {self.key()}", "User-Agent": USER_AGENT}
+        found.update((call_label or current_label()).headers())
+        return found
 
     @staticmethod
     def error(response: httpx.Response) -> AIError:
@@ -99,9 +167,9 @@ class Transport:
             return AIError(str(data["code"]), str(data.get("message", "")), status, errors)
         return AIError("unavailable" if status >= 500 else "request_refused", f"HTTP {status}", status)
 
-    def request(self, method: str, path: str, **options: Any) -> httpx.Response:
+    def request(self, method: str, path: str, *, call_label: Optional[CallLabel] = None, **options: Any) -> httpx.Response:
         """The response of a successful call; an ``AIError`` otherwise."""
-        headers = self.headers()
+        headers = self.headers(call_label)
         try:
             response = self.http.request(method, self.base_url + path, headers=headers, **options)
         except httpx.HTTPError as exc:
@@ -110,17 +178,17 @@ class Transport:
             raise self.error(response)
         return response
 
-    def json(self, method: str, path: str, **options: Any) -> Dict[str, Any]:
-        response = self.request(method, path, **options)
+    def json(self, method: str, path: str, *, call_label: Optional[CallLabel] = None, **options: Any) -> Dict[str, Any]:
+        response = self.request(method, path, call_label=call_label, **options)
         try:
             data = response.json()
         except ValueError:
             data = None
         return data if isinstance(data, dict) else {}
 
-    def events(self, path: str, body: Mapping[str, Any]) -> Iterator[Dict[str, Any]]:
+    def events(self, path: str, body: Mapping[str, Any], call_label: Optional[CallLabel] = None) -> Iterator[Dict[str, Any]]:
         """The JSON events of a server-sent stream, until ``[DONE]``."""
-        headers = self.headers()
+        headers = self.headers(call_label)
         try:
             with self.http.stream("POST", self.base_url + path, json=dict(body), headers=headers) as response:
                 if response.status_code >= 400:

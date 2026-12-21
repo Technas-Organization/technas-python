@@ -45,7 +45,15 @@ __all__ = ["Technas", "Model", "Voice", "ImageProvider", "Limit", "LimitReached"
            "Country", "CountryMessage", "MessageDePays", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
            "BurstGrouping", "Regroupement",
            "PerBot", "ParBot", "ParPersonne", "Periode", "LimitScope", "Portee", "MaxCallDuration", "DureeMaxDAppel",
-           "LimitAlert", "AlerteDeLimite", "MaxPricePerMinute", "PrixMaxParMinute", "__version__"]
+           "LimitAlert", "AlerteDeLimite", "MaxPricePerMinute", "PrixMaxParMinute", "CallLabel", "labelled", "__version__"]
+
+
+def __getattr__(name: str) -> Any:
+    # ``technas.labelled`` and ``technas.CallLabel`` load the HTTP layer only when read.
+    if name in ("CallLabel", "labelled"):
+        from . import _ai
+        return getattr(_ai, name)
+    raise AttributeError(f"module 'technas' has no attribute {name!r}")
 
 _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
