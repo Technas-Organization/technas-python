@@ -132,7 +132,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion",
+    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -3040,6 +3040,106 @@ def card_models() -> Tuple[str, ...]:
     return tuple(f"{s}-{f}" for s in CARD_STYLES for f in CARD_FORMATS)
 
 
+class TestMode(_Constant):
+    """How a test was taken, written on the page that confirms a card or a report (``TestRun.mode``)."""
+
+    #: Answered in writing (WhatsApp messages and buttons).
+    WRITTEN = "ecrit"
+    #: Answered aloud, during a voice call.
+    CALL = "appel"
+    #: Listening questions: audios sent, answers written.
+    LISTENING = "oreille"
+
+
+TestMode.__test__ = False  # type: ignore[attr-defined]  # a name pytest would otherwise try to collect
+
+#: A test run (``TestRun``): 1 to 200 questions, 8 skills at most, a skill name of 40 characters.
+MAX_RUN_QUESTIONS, MAX_RUN_SKILLS, MAX_RUN_SKILL = 200, 8, 40
+
+
+@dataclass(frozen=True)
+class SkillScore:
+    """The score of one skill in a test run: ``SkillScore("Écoute", 7, 10)`` (7 right out of 10 asked)."""
+
+    __test__ = False
+
+    name: str
+    correct: int
+    asked: int
+
+    def __post_init__(self) -> None:
+        _text(self.name, "The name of a skill", MAX_RUN_SKILL, empty="write it, e.g. \"Écoute\".")
+        for what in ("correct", "asked"):
+            value = getattr(self, what)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ReplyError(f"SkillScore.{what} is a whole number, not {_kind(value)}.")
+        if self.asked < 1:
+            raise ReplyError(f"SkillScore.asked is 1 or more, not {self.asked!r}.")
+        if not 0 <= self.correct <= self.asked:
+            raise ReplyError(f"SkillScore.correct is between 0 and asked ({self.asked}), not {self.correct!r}.")
+        if _forbidden_word(self.name):
+            raise ReplyError(f"A test run never says « certifié », « diplôme » or « TOEIC » (found {self.name!r}).")
+
+    def to_wire(self) -> List[Any]:
+        return [self.name, self.correct, self.asked]
+
+
+@dataclass(frozen=True)
+class TestRun:
+    """How the test went, joined to a card or a report (``run=``) and shown on the public page that confirms it:
+    the mode, the number of questions, the total time, the score per skill, and whether the person's WhatsApp read
+    receipts were on. Never a question, an option or an answer.
+
+    ``TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10)], read_receipts=True)``.
+    The time counts from the moment each question was READ when read receipts are on, from the moment it was SENT
+    when they are off (``read_receipts=False``); ``None``: not known."""
+
+    __test__ = False
+
+    mode: TestMode
+    questions: int
+    #: The total time in seconds, rounded to the whole second (to the even one on a half); ``None``: not measured.
+    total_seconds: Optional[float] = None
+    #: 8 at most.
+    skills: Tuple[SkillScore, ...] = ()
+    #: ``True``/``False``: the person's WhatsApp read receipts were on/off; ``None``: not known.
+    read_receipts: Optional[bool] = None
+
+    def __post_init__(self) -> None:
+        try:
+            mode = TestMode(self.mode)
+        except ValueError:
+            raise ReplyError(f"TestRun.mode is a TestMode (WRITTEN, CALL, LISTENING), not {self.mode!r}.") from None
+        object.__setattr__(self, "mode", mode)
+        if isinstance(self.questions, bool) or not isinstance(self.questions, int) \
+                or not 1 <= self.questions <= MAX_RUN_QUESTIONS:
+            raise ReplyError(f"TestRun.questions is a whole number from 1 to {MAX_RUN_QUESTIONS}, not "
+                             f"{self.questions!r}.")
+        if self.total_seconds is not None and (isinstance(self.total_seconds, bool)
+                                               or not isinstance(self.total_seconds, (int, float))
+                                               or not 0 <= self.total_seconds <= 7 * 86400):
+            raise ReplyError(f"TestRun.total_seconds is between 0 and a week, or None, not {self.total_seconds!r}.")
+        if isinstance(self.skills, (str, SkillScore)):
+            raise ReplyError("TestRun.skills is a list of SkillScore(name, correct, asked).")
+        skills = tuple(self.skills)
+        if len(skills) > MAX_RUN_SKILLS or not all(isinstance(s, SkillScore) for s in skills):
+            raise ReplyError(f"TestRun.skills lists {MAX_RUN_SKILLS} SkillScore(name, correct, asked) at most.")
+        object.__setattr__(self, "skills", skills)
+        if self.read_receipts is not None and not isinstance(self.read_receipts, bool):
+            raise ReplyError(f"TestRun.read_receipts is True, False or None, not {_kind(self.read_receipts)}.")
+
+    def to_wire(self) -> Dict[str, Any]:
+        return {"mode": self.mode.value, "questions": self.questions,
+                "temps_total_s": None if self.total_seconds is None else int(round(self.total_seconds)),
+                "competences": [s.to_wire() for s in self.skills], "lecture": self.read_receipts}
+
+
+def _run(value: Any, where: str) -> Optional[TestRun]:
+    if value is not None and not isinstance(value, TestRun):
+        raise ReplyError(f"{where}: run is a TestRun(mode, questions, …) or None, not {_kind(value)}.")
+    return value
+
+
 @dataclass(frozen=True)
 class Card:
     """An image Technas draws for the bot and sends: a share card (a level, a streak, a progress). Built by
@@ -3081,10 +3181,13 @@ class Card:
     verifiable: bool = False
     #: The language of the words Technas adds (the seal, the QR caption): ``CARD_UI_LANGUAGES``; ``None``: French.
     ui_language: Optional[str] = None
+    #: How the test went (``TestRun``), shown on the page that confirms the card; ``None``: nothing said.
+    run: Optional[TestRun] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.verifiable, bool):
             raise ReplyError(f"verifiable is True or False, not {_kind(self.verifiable)}.")
+        _run(self.run, "Reply.card(…)")
         object.__setattr__(self, "ui_language", _ui_language(self.ui_language, "Reply.card(…)"))
         if self.model not in card_models():
             raise ReplyError(f"Unknown card model {self.model!r}: a style ({', '.join(CARD_STYLES)}), then "
@@ -3150,6 +3253,8 @@ class Card:
             wire["verifiable"] = True
         if self.ui_language is not None:
             wire["langue_interface"] = self.ui_language
+        if self.run is not None:
+            wire["deroule"] = self.run.to_wire()
         return wire
 
 
@@ -3213,8 +3318,11 @@ class Report:
     file_name: Optional[str] = None
     ui_language: Optional[str] = None
     verifiable: bool = True
+    #: How the test went (``TestRun``), shown on the page that confirms the report; ``None``: nothing said.
+    run: Optional[TestRun] = None
 
     def __post_init__(self) -> None:
+        _run(self.run, "Reply.report(…)")
         if self.style not in CARD_STYLES:
             raise ReplyError(f"Unknown report style {self.style!r}: one of {', '.join(CARD_STYLES)}.")
         _text(self.name, "The name on a report", MAX_CARD_NAME, empty="write the name the person confirmed.")
@@ -3276,6 +3384,8 @@ class Report:
             wire["chiffres"] = [list(pair) for pair in self.figures]
         if self.on is not None:
             wire["date"] = self.on.isoformat()
+        if self.run is not None:
+            wire["deroule"] = self.run.to_wire()
         return wire
 
 
@@ -3334,7 +3444,8 @@ class _CardCall(typing.Protocol):
     def __call__(self, model: str, *, family: str, name: str, big: str, language: str,
                  detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                  caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
-                 note: Optional[str] = None, verifiable: bool = False, ui_language: Optional[str] = None) -> "Reply": ...
+                 note: Optional[str] = None, verifiable: bool = False, ui_language: Optional[str] = None,
+                 run: Optional[TestRun] = None) -> "Reply": ...
 
 
 class _ReportCall(typing.Protocol):
@@ -3343,7 +3454,7 @@ class _ReportCall(typing.Protocol):
                  figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                  total_seconds: Optional[int] = None, estimate: bool = True, note: Optional[str] = None,
                  caption: Optional[str] = None, file_name: Optional[str] = None, ui_language: Optional[str] = None,
-                 verifiable: bool = True) -> "Reply": ...
+                 verifiable: bool = True, run: Optional[TestRun] = None) -> "Reply": ...
 
 
 class _QuoteCall(typing.Protocol):
@@ -3479,7 +3590,8 @@ class Reply:
     def _add_card(self, model: str, *, family: str, name: str, big: str, language: str,
                   detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                   caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
-                  note: Optional[str] = None, verifiable: bool = False, ui_language: Optional[str] = None) -> "Reply":
+                  note: Optional[str] = None, verifiable: bool = False, ui_language: Optional[str] = None,
+                  run: Optional[TestRun] = None) -> "Reply":
         """Send a share card Technas draws from your words: a level, a streak, a progress.
 
         ``Reply.card("kente-vertical", family="niveau", name="Akossiwa KPODAR", big="B2", language="Anglais",
@@ -3494,16 +3606,18 @@ class Reply:
         ``verifiable=True``: a QR code to a public page that confirms the card, and the name read on the identity
         document with an « Identité vérifiée » seal when (and only when) Technas Identity verified this person.
         ``ui_language``: the language of those added words (``CARD_UI_LANGUAGES``; ``None``: French).
+        ``run=TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10)],
+        read_receipts=True)``: how the test went, shown on that page (never a question or an answer).
         """
         return self._then(Card(model, family, name, big, language, detail, tuple(figures), on, caption, overline,
-                               footer, note, verifiable, ui_language))
+                               footer, note, verifiable, ui_language, run))
 
     def _add_report(self, style: str, *, name: str, big: str, language: str, questions: Iterable[ReportQuestion],
                     overline: Optional[str] = None, detail: Optional[str] = None,
                     figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                     total_seconds: Optional[int] = None, estimate: bool = True, note: Optional[str] = None,
                     caption: Optional[str] = None, file_name: Optional[str] = None, ui_language: Optional[str] = None,
-                    verifiable: bool = True) -> "Reply":
+                    verifiable: bool = True, run: Optional[TestRun] = None) -> "Reply":
         """Send a level report as a PDF Technas draws (see ``Report``): page 1 the result and the total time, then
         one line per question (number, skill, right or wrong, time), then the signature, the identity line and a QR
         code to the page that confirms it.
@@ -3511,9 +3625,12 @@ class Reply:
         ``Reply.report("kente", name="Akossiwa", big="B1", language="Anglais", questions=[ReportQuestion(1,
         "Écoute", True, 14), …], figures=[("Score", "14/20")], caption="Ton document de niveau")``. Counts as a
         file (3 at most in a reply). Never put a question, an option, an answer or a correction in it.
+        ``run=TestRun(…)``: how the test went (mode, questions, total time, score per skill, read receipts), shown
+        on the page that confirms the report.
         """
         return self._then(Report(style, name, big, language, tuple(questions), overline, detail, tuple(figures), on,
-                                 total_seconds, estimate, note, caption, file_name, ui_language, verifiable))
+                                 total_seconds, estimate, note, caption, file_name, ui_language, verifiable,
+                                 run))
 
     def _add_quote(self, message: Union["Message", Quoted, str]) -> "Reply":
         """Answer ONE message in particular: the first message of this reply is shown as an answer to it.

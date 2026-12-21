@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.46.0
+
+- The test run joined to a card or a report: `Reply.card(..., run=TestRun(...))` and `Reply.report(..., run=...)`
+  write `deroule`. `TestRun(mode, questions, total_seconds=None, skills=(), read_receipts=None)`, with
+  `TestMode` (`WRITTEN`, `CALL`, `LISTENING`) and `SkillScore(name, correct, asked)`, checked when built
+  (`ReplyError`). The verification page shows the mode, the number of questions, the total time, the score per
+  skill and whether WhatsApp read receipts were on (time counted from reading when they are, from sending
+  otherwise). Never a question or an answer. Without `run`, nothing changes on the wire.
+
 ## 0.45.0
 
 - `t.identity`: Technas Identity checks that a name matches an ID document. `t.identity.start(person=,
