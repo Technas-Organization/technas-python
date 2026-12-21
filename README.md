@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.48.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.49.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1695,6 +1695,11 @@ for chunk in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "cont
 heard = t.speech.transcribe(open("note.ogg", "rb"), language="fr")      # 25 MB, 10 minutes at most
 said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA, format="mp3")   # no voice: Voice.ALBA
 open("bonjour.mp3", "wb").write(said.audio)
+
+from technas.speech import SpokenPart       # a text that mixes languages: one voice, each part with its own accent
+note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
+                            SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
+level = t.speech.synthesize("Niveau estimé : B1.", language="fr")      # French accent; « B1 » said as one word
 ```
 
 Models and voices have Technas names, as constants. You never write a provider's identifier: Technas

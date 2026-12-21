@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.49.0
+
+- `t.speech.synthesize(..., language="fr")`: the text is said with that language's accent, and a CEFR level such
+  as « B1 » is read as a letter and a number, without a pause.
+- A text that mixes languages: `t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I went.", "en")])`
+  (`from technas.speech import SpokenPart`). The same voice says each part in its own language, and the parts come
+  back as ONE audio (mp3, wav or pcm; 40 parts, 4,000 characters in all), charged once per thousand characters.
+  Checked before any call (`AIError`). A plain text without `language` is sent as before.
+
 ## 0.48.0
 
 - A report line can carry its topic: `ReportQuestion(1, "Écoute", True, 41, topic="Logement")`, in the reader's

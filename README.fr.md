@@ -66,7 +66,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.48.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.49.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1710,6 +1710,11 @@ for morceau in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "co
 
 entendu = t.speech.transcribe(open("note.ogg", "rb"), language="fr")    # 25 Mo et 10 minutes au plus
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # sans voix : Voice.ALBA
+
+from technas.speech import SpokenPart       # un texte qui mêle des langues : une voix, chaque morceau avec son accent
+note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
+                            SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
+niveau = t.speech.synthesize("Niveau estimé : B1.", language="fr")     # accent français ; « B1 » dit d'un trait
 ```
 
 Les modèles et les voix portent des noms Technas, en constantes. Vous n'écrivez jamais l'identifiant
