@@ -94,12 +94,12 @@ MAX_URL = 300
 MAX_AMOUNT = 1_000_000_000
 PUBLISHER_NAME_MIN, PUBLISHER_NAME_MAX = 2, 60
 
-_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
-_IMAGE = re.compile(r"^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}(/[A-Za-z0-9._~%+-]+)+\.(png|jpg|jpeg|webp)$")
-_SITE = re.compile(r"^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}(/[A-Za-z0-9._~%+/-]*)?$")
-_EMAIL = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$")
-_CURRENCY = re.compile(r"^[A-Z]{3}$")
-_COUNTRY = re.compile(r"^[A-Z]{2}$")
+_SLUG = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]\Z")
+_IMAGE = re.compile(r"^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}(/[A-Za-z0-9._~%+-]+)+\.(png|jpg|jpeg|webp)\Z")
+_SITE = re.compile(r"^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}(/[A-Za-z0-9._~%+/-]*)?\Z")
+_EMAIL = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}\Z")
+_CURRENCY = re.compile(r"^[A-Z]{3}\Z")
+_COUNTRY = re.compile(r"^[A-Z]{2}\Z")
 _KEYS = ("identifiant", "nom", "icone", "captures", "accroche", "description", "categorie", "prix", "pays", "editeur")
 _REQUIRED = ("identifiant", "nom", "icone", "accroche", "description", "categorie", "editeur")
 

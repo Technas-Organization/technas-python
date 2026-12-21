@@ -1168,6 +1168,112 @@
     }
    ],
    "champ": "editeur.email"
+  },
+  {
+   "nom": "identifiant fini par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "identifiant"
+     ],
+     "valeur": "exemple-bot\n"
+    }
+   ],
+   "champ": "identifiant"
+  },
+  {
+   "nom": "icône finie par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "icone"
+     ],
+     "valeur": "https://media.technas.fr/bots/exemple/icone.png\n"
+    }
+   ],
+   "champ": "icone"
+  },
+  {
+   "nom": "capture finie par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "captures"
+     ],
+     "valeur": [
+      "https://media.technas.fr/bots/exemple/icone.png\n"
+     ]
+    }
+   ],
+   "champ": "captures"
+  },
+  {
+   "nom": "site fini par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "site"
+     ],
+     "valeur": "https://technas.fr\n"
+    }
+   ],
+   "champ": "editeur.site"
+  },
+  {
+   "nom": "email fini par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "editeur",
+      "email"
+     ],
+     "valeur": "hello@technas.fr\n"
+    }
+   ],
+   "champ": "editeur.email"
+  },
+  {
+   "nom": "devise finie par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "prix",
+      0,
+      "devise"
+     ],
+     "valeur": "XOF\n"
+    }
+   ],
+   "champ": "prix"
+  },
+  {
+   "nom": "pays fini par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "pays",
+      0
+     ],
+     "valeur": "TG\n"
+    }
+   ],
+   "champ": "pays"
+  },
+  {
+   "nom": "pays d'un prix fini par un saut de ligne",
+   "gestes": [
+    {
+     "poser": [
+      "prix",
+      0,
+      "pays",
+      0
+     ],
+     "valeur": "TG\n"
+    }
+   ],
+   "champ": "prix"
   }
  ]
 }

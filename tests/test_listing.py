@@ -31,7 +31,7 @@ CASES_FILE = Path(__file__).resolve().parent / "listing_cases.json"
 CASES = json.loads(CASES_FILE.read_text(encoding="utf-8"))
 GOOD = CASES["bonne"]
 #: The same file in technas-bot (the server), here and in technas-node. Changing a rule changes the three, and this.
-CONTRACT_SHA256 = "6e7f7c9875a940ca04ac98303a0678b7aa291276b11f78bb87b7d138586767ab"
+CONTRACT_SHA256 = "c8304b3c9b77087b607e6b84e201645a45561eaae5a74dec7dd0c29be7f5cf41"
 SECRET = "tps_test_pk_x.whsec_y"
 LINK = "https://wa.me/22872096926?text=Ouvrir%20Exemple"
 QR = ["0000", "0110", "0101", "0000"]
