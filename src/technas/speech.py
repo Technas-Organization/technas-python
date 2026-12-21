@@ -28,18 +28,19 @@ import json
 import os
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Union
+from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Union
 
 import httpx
 
 from ._ai import DEFAULT_BASE_URL, USER_AGENT, AIError, Transport, number, refuse
 from .names import Voice
 
-__all__ = ["Speech", "AIError", "Voice", "Transcription", "SpokenAudio", "Voices",
+__all__ = ["Speech", "AIError", "Voice", "Transcription", "SpokenAudio", "SpokenPart", "Voices",
            "RealtimeSession", "RealtimeEndpoint", "Audio"]
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 MAX_TEXT = 4000
+MAX_PARTS = 40
 FORMATS = ("mp3", "wav", "opus", "pcm")
 #: Audio to transcribe: bytes, a path, or a binary file object.
 Audio = Union[bytes, bytearray, str, "os.PathLike[str]", BinaryIO]
@@ -60,6 +61,24 @@ class SpokenAudio:
     content_type: str = "audio/mpeg"
     credits_charged: int = 0
     request_id: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class SpokenPart:
+    """A piece of text and the language it is said in (``fr``, ``en``…). Give ``synthesize`` a list of them: the same
+    voice says each piece with that language's accent, and the pieces come back as ONE audio."""
+    text: str
+    language: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str) or not self.text.strip() or len(self.text) > MAX_TEXT:
+            raise refuse("text", f"of a SpokenPart is a string of 1 to {MAX_TEXT} characters")
+        if not _is_language(self.language):
+            raise refuse("language", "of a SpokenPart is a two- or three-letter lowercase code, e.g. fr")
+
+
+def _is_language(code: Any) -> bool:
+    return isinstance(code, str) and 2 <= len(code) <= 3 and code.isascii() and code.isalpha() and code.islower()
 
 
 @dataclass(frozen=True)
@@ -152,8 +171,13 @@ class _Gateway:
                              duration_seconds=number(data.get("duration_seconds")),
                              credits_charged=int(number(data.get("credits_charged"))))
 
-    def synthesize(self, text: str, *, voice: Optional[str], format: str, instructions: Optional[str]) -> SpokenAudio:
-        body: Dict[str, Any] = {"text": text, "format": format}
+    def synthesize(self, text: Union[str, Sequence[SpokenPart]], *, voice: Optional[str], format: str,
+                   instructions: Optional[str], language: Optional[str] = None) -> SpokenAudio:
+        body: Dict[str, Any] = ({"text": text} if isinstance(text, str)
+                                else {"parts": [{"text": p.text, "language": p.language} for p in text]})
+        body["format"] = format
+        if language is not None:
+            body["language"] = language
         if voice is not None:
             body["voice"] = voice
         if instructions is not None:
@@ -242,23 +266,41 @@ class Speech:
         return self._gateway.transcribe(data, filename=name, content_type=content_type or "application/octet-stream",
                                          language=language, prompt=prompt)
 
-    def synthesize(self, text: str, *, voice: Union[Voice, str, None] = None, format: str = "mp3",
-                   instructions: Optional[str] = None) -> SpokenAudio:
+    def synthesize(self, text: Union[str, Sequence[SpokenPart]], *, voice: Union[Voice, str, None] = None,
+                   format: str = "mp3", instructions: Optional[str] = None,
+                   language: Optional[str] = None) -> SpokenAudio:
         """The audio of a text (4,000 characters at most). ``voice``: a ``Voice``; left out, ``Voice.ALBA``.
 
-        ``format``: mp3, wav, opus or pcm.
+        ``format``: mp3, wav, opus or pcm. ``language`` (``fr``, ``en``…): the text is said with that language's
+        accent, and a CEFR level such as « B1 » is read as a letter and a number.
+
+        A text that mixes languages is a list of ``SpokenPart`` instead: the same voice says each part in its own
+        language, and the parts come back as one audio (mp3, wav or pcm; 40 parts at most, 4,000 characters in all).
+        Charged once, per thousand characters, like a single text.
         """
         if isinstance(voice, Enum):
             voice = voice.value
-        if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
+        if isinstance(text, (list, tuple)):
+            if not 1 <= len(text) <= MAX_PARTS or not all(isinstance(p, SpokenPart) for p in text):
+                raise refuse("text", f"is a string, or a list of 1 to {MAX_PARTS} SpokenPart")
+            if sum(len(p.text) for p in text) > MAX_TEXT:
+                raise refuse("text", f"holds {MAX_TEXT} characters at most, all parts together")
+            if language is not None:
+                raise refuse("language", "goes in each SpokenPart when the text is a list of parts")
+            if format == "opus":
+                raise refuse("format", "is mp3, wav or pcm for a list of parts")
+            text = list(text)
+        elif not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise refuse("text", f"is a string of 1 to {MAX_TEXT} characters")
+        if language is not None and not _is_language(language):
+            raise refuse("language", "is a two- or three-letter lowercase code, e.g. fr")
         if format not in FORMATS:
             raise refuse("format", "is mp3, wav, opus or pcm")
         if voice is not None and not (isinstance(voice, str) and voice):
             raise refuse("voice", "is a Voice (Voice.ALBA, Voice.NINA, …) or an id from speech.voices()")
         if instructions is not None and not (isinstance(instructions, str) and len(instructions) <= 500):
             raise refuse("instructions", "is a string of at most 500 characters")
-        return self._gateway.synthesize(text, voice=voice, format=format, instructions=instructions)
+        return self._gateway.synthesize(text, voice=voice, format=format, instructions=instructions, language=language)
 
     def realtime(self) -> RealtimeSession:
         """Open a voice-to-voice session (OpenAI Realtime events). Charged at each turn."""

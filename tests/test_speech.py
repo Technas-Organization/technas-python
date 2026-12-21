@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List
 import httpx
 import pytest
 
-from technas import Technas
+from technas import Technas, Voice
 from technas.speech import AIError, RealtimeSession, Speech, SpokenAudio, Transcription, Voices
 
 SECRET = "tps_test_pk_demo12345678.whsec_demo"
@@ -201,3 +201,32 @@ def test_a_wrong_voice_is_refused_before_any_call(voice):
     with pytest.raises(AIError) as refused:
         t.speech.synthesize("Bonjour", voice=voice)
     assert refused.value.code == "invalid_request" and "Voice.ALBA" in str(refused.value) and seen == []
+
+
+def test_a_text_in_several_languages_is_sent_as_parts_and_comes_back_as_one_audio():
+    from technas.speech import SpokenPart
+    seen: List[httpx.Request] = []
+    t = _client(lambda _r: httpx.Response(200, content=b"ID3-une-note", headers={"x-credits-charged": "3"}), seen)
+    parts = [SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market yesterday.", "en")]
+    out = t.speech.synthesize(parts, voice=Voice.ALBA, instructions="Calm.")
+    assert out.audio == b"ID3-une-note" and out.credits_charged == 3
+    assert json.loads(seen[0].content) == {"parts": [{"text": "Tu as dit :", "language": "fr"},
+                                                     {"text": "I go to the market yesterday.", "language": "en"}],
+                                           "format": "mp3", "voice": "alba", "instructions": "Calm."}
+    t.speech.synthesize("Niveau estimé : B1.", language="fr")
+    assert json.loads(seen[1].content) == {"text": "Niveau estimé : B1.", "format": "mp3", "language": "fr"}
+
+
+def test_wrong_parts_are_refused_before_any_call():
+    from technas.speech import SpokenPart
+    for build in (lambda: SpokenPart("", "fr"), lambda: SpokenPart("a", "French"), lambda: SpokenPart("a", "FR")):
+        with pytest.raises(AIError):
+            build()
+    seen: List[httpx.Request] = []
+    t = _client(lambda _r: httpx.Response(200, content=b"x"), seen)
+    ok = SpokenPart("a", "fr")
+    for text, options in [([], {}), ([ok] * 41, {}), (["a"], {}), ([SpokenPart("a" * 4000, "fr"), ok], {}),
+                          ([ok], {"language": "fr"}), ([ok], {"format": "opus"}), ("a", {"language": "fra-x"})]:
+        with pytest.raises(AIError):
+            t.speech.synthesize(text, **options)
+    assert seen == []
