@@ -63,7 +63,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.43.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.44.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -730,7 +730,7 @@ With `Calls.AI`:
   it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
   over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
   `turn.bubbles_sent` counts the bubbles of a test exchange.
-- **Credits** (0.43.0, `technas.credits`): sell and spend credits in a few lines.
+- **Credits** (0.42.0, `technas.credits`): sell and spend credits in a few lines.
   `bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)], free=[Free.daily("lesson")]))`,
   then `charge = ctx.credits.charge("exam")` before the activity: `charge.ok` false means nothing was taken and
   `charge.reply` is ready to send; `charge.refund()` gives back once. With `messages=` the price is raised in the
@@ -1124,7 +1124,7 @@ Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in
 (`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
 deployed before 0.20.0 must be deployed again to use `ctx.db`.
 
-### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql` (0.43.0)
+### A cache and a SQL database: `ctx.db.cache`, `ctx.db.sql` (0.42.0)
 
 ```python
 if ctx.db.cache.incr(f"minute:{message.sender}", ttl=60) > 5:     # 5 messages a minute

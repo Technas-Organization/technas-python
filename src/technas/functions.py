@@ -702,7 +702,7 @@ def _path(name: Any, suffix: str = "") -> str:
 
 # ── The folder you deploy: its manifest, its packages, its archive ───────────────────────────
 
-_KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "memoire_mo", "reseau", "repli",
+_KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "delai_hors_appel_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
                "planifiees", "enveloppe", "mot_de_limite", "clavier", "parrainage",
                "mot_anti_abus", "pays", "regroupement", "limites_d_appel")
@@ -937,6 +937,11 @@ def _manifest_defects(manifest: Any) -> List[str]:
             if tools and isinstance(manifest.get("evenements", ["whatsapp.message"]), list) \
                     and "connector.tool" not in manifest.get("evenements", ["whatsapp.message"]):
                 defects.append("`evenements` must list \"connector.tool\": that is how a tool of `outils` is called")
+    if "delai_hors_appel_s" in manifest:
+        off = manifest["delai_hors_appel_s"]
+        if isinstance(off, bool) or not isinstance(off, (int, float)) or not MIN_TIMEOUT_S <= off <= MAX_TIMEOUT_S:
+            defects.append(f"`delai_hors_appel_s` is a number of seconds, from {MIN_TIMEOUT_S} to {MAX_TIMEOUT_S}: the time "
+                           "of a turn where nobody waits on the line (a reminder, a callback, a message)")
     if "delai_s" in manifest:
         delay = manifest["delai_s"]
         if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not MIN_TIMEOUT_S <= delay <= MAX_TIMEOUT_S:

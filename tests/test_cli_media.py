@@ -330,7 +330,7 @@ def test_the_complete_model_reads_a_file_and_sends_two(tmp_path):
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
 def test_the_docs_tell_0_8_0(name):
     text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
-    for said in ("@v0.43.0", "@bot.on_media", "media=True", "MediaKind.IMAGE", "MediaRefused.TOO_LARGE", "MediaError", ".quote(message)",
+    for said in ("@v0.44.0", "@bot.on_media", "media=True", "MediaKind.IMAGE", "MediaRefused.TOO_LARGE", "MediaError", ".quote(message)",
                  "message.reply_to", "message.location", "Channel.WHATSAPP", "bot.test_media(", "--media", "--reply-to",
                  "--location 6.13,1.22", "/media", "medias", "pip install technas"):
         assert said in text, f"{name}: {said}"

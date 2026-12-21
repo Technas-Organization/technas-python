@@ -479,3 +479,14 @@ def test_run_gives_ctx_technas_the_key_of_the_terminal(tmp_path, monkeypatch):
     monkeypatch.setenv("TECHNAS_SECRET", SECRET)
     run = run_local(root, message_event("sdk"))
     assert run.ok and run.response["actions"][0]["texte"] == "Technas True" and SECRET not in run.logs
+
+
+
+def test_a_longer_timeout_off_the_line_is_accepted():
+    """0.44.0: `delai_hors_appel_s`, the time of a turn where nobody waits on the line (reminders, callbacks)."""
+    from technas.functions import _manifest_defects
+
+    base = {"runtime": "python", "entree": "bot.py", "evenements": ["whatsapp.message", "call.speech"], "delai_s": 6}
+    assert not any("delai_hors_appel_s" in d for d in _manifest_defects({**base, "delai_hors_appel_s": 15}))
+    assert any("delai_hors_appel_s" in d for d in _manifest_defects({**base, "delai_hors_appel_s": 31}))
+    assert any("delai_hors_appel_s" in d for d in _manifest_defects({**base, "delai_hors_appel_s": True}))

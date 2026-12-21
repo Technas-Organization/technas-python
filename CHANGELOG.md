@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.44.0
+
+- `technas.json` accepts `delai_hors_appel_s` (1 to 30 s): the time of a turn where nobody waits on the line (a
+  reminder sent on WhatsApp, a callback, a message). A bot that answers calls keeps `delai_s` (6 s at most) for its
+  call turns, its AI steps and the reminders played during a call.
+
 ## 0.43.0
 
 - `ctx.db.graph`: a graph per bot, in the same PostgreSQL as `ctx.db.sql`, under the bot's own role (nothing else
