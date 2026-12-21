@@ -28,6 +28,7 @@ answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bon
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
 said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text to speech
 t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, FLUX on our own card
+link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # does a name match an ID document?
 ```
 
 ## Pick your package
@@ -63,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.44.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.45.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -73,6 +74,7 @@ Put it in `TECHNAS_SECRET`.
 
 | | |
 |---|---|
+| `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, name read on the document, date). In a hosted bot: `ctx.identity.start(declared_name)`, `ctx.identity.status()` |
 | `t.pay.payments` | `create`, `get`, `get_by_reference`, `cancel`, `refund`, `list` |
 | `t.pay.refunds` / `t.pay.balance` | `get` / `get`, `top_up` |
 | `t.pay.webhooks` | `verify`, `handle` (signed webhooks) |

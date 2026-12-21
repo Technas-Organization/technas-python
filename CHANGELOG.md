@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 0.45.0
+
+- `t.identity`: Technas Identity checks that a name matches an ID document. `t.identity.start(person=,
+  declared_name=, return_url=, country=)` returns an `IdentityVerification` (`.url` to send to the person,
+  `.expires_at`); `t.identity.status(person=)` an `IdentityStatus` (`.verified`, `.state` as `IdentityState`,
+  `.name` read on the document, `.since`, `.document`). Errors: `IdentityNotAvailable`, `NoCreditsForIdentity`,
+  `IdentityUnavailable`, `IdentityError`.
+- `ctx.identity` in a hosted bot: `start(declared_name)` and `status()` for the person of the turn (Technas knows
+  who writes; the code cannot ask about someone else). In tests, `bot.test_identity` (`MemoryIdentity`).
+- Verifiable documents: `Reply.card(..., verifiable=True, ui_language=)` adds a QR code to a public page that
+  confirms what the card says; the « identity verified » seal and the name read on the document are written by
+  Technas, only when Technas Identity verified the person.
+- `Reply.report(...)`: a level report as a PDF drawn by Technas. Page 1 the result, then one line per question
+  (`ReportQuestion(number, skill, correct, seconds)`: never the question, options, answer or correction), then
+  the signature, the identity line and the QR code.
+
 ## 0.44.0
 
 - `technas.json` accepts `delai_hors_appel_s` (1 to 30 s): the time of a turn where nobody waits on the line (a

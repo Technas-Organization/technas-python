@@ -10,6 +10,7 @@
     t.functions.deploy("./my_bot")                  # your own code behind the bot, hosted by Technas
     answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
     heard = t.speech.transcribe(open("note.ogg", "rb"))  # speech-to-text, text-to-speech, voice-to-voice
+    v = t.identity.start(person="wa:22890000000", declared_name="Kossi Agbeko")   # the name on an ID document
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
 adds this entry point, plus ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` (no thin package yet). A product
@@ -32,6 +33,7 @@ from .names import ImageProvider, Model, Voice
 
 if TYPE_CHECKING:
     from .functions import Functions
+    from .identity import Identity
     from .images import Images
     from .llm import Llm
     from .pay import Pay
@@ -49,7 +51,7 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech`` and ``t.images`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech``, ``t.images`` and ``t.identity`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
                  http_client: Any = None) -> None:
@@ -69,6 +71,7 @@ class Technas:
         self._llm: Any = None
         self._speech: Any = None
         self._images: Any = None
+        self._identity: Any = None
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -141,8 +144,18 @@ class Technas:
             self._images = Images(self._resolved_secret(), **self._options)
         return self._images
 
+    @property
+    def identity(self) -> "Identity":
+        """Technas Identity: ``start()`` a verification (the name on an identity document), read its ``status()``."""
+        if self._identity is None:
+            from .identity import Identity  # imported here: loads neither payments nor accounts
+
+            self._identity = Identity(self._resolved_secret(), **self._options)
+        return self._identity
+
     def close(self) -> None:
-        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech, self._images):
+        for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech, self._images,
+                        self._identity):
             if product is not None:
                 product.close()
 

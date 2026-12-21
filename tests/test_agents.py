@@ -36,7 +36,7 @@ def _appels_du_sdk():
 
 
 def test_la_garde_voit_les_six_produits_et_leurs_appels():
-    assert PRODUITS == ["accounts", "functions", "images", "llm", "pay", "speech", "whatsapp"]
+    assert PRODUITS == ["accounts", "functions", "identity", "images", "llm", "pay", "speech", "whatsapp"]
     appels = _appels_du_sdk()
     assert {"t.whatsapp.flows.put", "t.functions.deploy", "t.functions.secrets.put", "t.llm.chat", "t.speech.synthesize", "t.pay.payments.create",
             "t.accounts.users.resolve"} <= set(appels) and len(appels) > 30
