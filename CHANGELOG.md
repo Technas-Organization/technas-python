@@ -1,5 +1,36 @@
 # Journal des versions
 
+## 0.54.0
+
+- The sounds of a call, chosen by the bot. `Say("Bonjour, ici Dodokpo.").without_sounds()`, returned by
+  `@bot.on_call_start`: this call has no opening jingle and no waiting music, it starts with your sentence, about
+  1.5 seconds sooner. Without it, nothing changes.
+- A key is confirmed at once: as soon as a key is taken, Technas plays a short sound, before your code is called.
+  `Keypad(max_keys=1, sound=KeySound.SOFT)` chooses it: `KeySound.CLICK` (the default), `KeySound.SOFT`,
+  `KeySound.RISING`, `KeySound.NONE` (no sound). `Clavier(touches_max=1, son=…)` in French.
+- A `Say` keeps every choice along a chain (`.text(…)`, `.play(…)`, `.hangup()`…): each call copies the whole `Say`.
+- The menu of a call, as an object: `Menu("Bienvenue.", MenuChoice("1", "le test de niveau"), MenuChoice("3",
+  "la conversation en direct", words=("conversation",)), repeat="9", language=Language.FR)`. `MENU.say()` is the
+  `Say` that reads it and carries it; `MENU.choice(entry)` gives the choice in `@bot.on_call_keys`.
+- While the menu is the last thing the bot said, Technas guarantees every step: the reading stops as soon as a
+  choice arrives, the key sound plays, the choice is announced at once ("Choix 3 : la conversation en direct.")
+  while your code works, a waiting sentence follows if your code is still working, and a key that is no choice
+  reads the menu again without calling your code.
+- The caller may SAY the choice: its number ("trois", "three", "drei", "tres", "le trois"), its label or one of
+  its `words`. It reaches `@bot.on_call_keys` like the key, with `entry.spoken` true. Anything else said during
+  the reading is ignored and the reading goes on. It uses the transcription the call already makes: no cost is
+  added. `Menu(…, voice=False)` keeps keys only.
+- Ready sentences in French, English, German and Spanish; `phrases=MenuPhrases(option="Pour {label}, fais le
+  {key}.")` changes them. `bot.test_call_keys("3", end=KeysEnd.MAX, spoken=True)` plays a choice said aloud.
+- `CallUsage`: what the voice of a call has used SO FAR, in `CallTurn.usage`, `CallKeys.usage` (voice 0.3.13 and
+  later) and `CallEnd.usage`: `usage.tokens` by kind, `usage.total`, `usage.model`. The difference between two
+  events is what the part of the call between them cost (reading a menu, an activity).
+- `Voice.CALL` (`Voice.MARIN`), and `Voice.CEDAR`: the voice of the calls, for `t.speech.synthesize`, to record a
+  call menu that sounds like the rest of the call.
+- A recorded menu: `Menu(…, audio="https://…/menu_fr.mp3")` plays the file instead of having the voice read the
+  menu (no AI spent on it). It is played again on each reading, and a key or a choice said aloud stops it. After
+  a choice, the waiting sentence comes 0.7 seconds after the announcement if your code is still working.
+
 ## 0.53.0
 
 - A conversation report says more about the person, never about the questions: a skill may carry a short comment

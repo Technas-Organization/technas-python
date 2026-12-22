@@ -42,6 +42,10 @@ class Voice(_Name):
     NINA = "nina"
     OSCAR = "oscar"
     SOPHIE = "sophie"
+    #: The voice of the calls: record a call menu (``Menu(audio=…)``) that sounds like the rest of the call.
+    MARIN = "marin"
+    CEDAR = "cedar"
+    CALL = "marin"
 
 
 class ImageProvider(str, Enum):

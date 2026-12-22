@@ -227,6 +227,53 @@
    }
   },
   {
+   "id": "bot.call_sounds",
+   "what": "The sounds of a call: the sound that confirms a key, no jingle and no waiting music.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:KeySound",
+     "technas.bot:Say.without_sounds"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "bot.call_menu",
+   "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Menu",
+     "technas.bot:MenuChoice",
+     "technas.bot:MenuPhrases",
+     "technas.bot:Menu.say",
+     "technas.bot:Menu.choice"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "bot.call_usage",
+   "what": "What the voice of a call has used so far, in each event of the call (call.speech, call.keys, call.end).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:CallUsage",
+     "technas.bot:CallKeys.usage",
+     "technas.bot:CallTurn.usage",
+     "technas.bot:CallEnd.usage"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.on_due",
    "what": "A reminder asked with ctx.later comes due.",
    "python": {

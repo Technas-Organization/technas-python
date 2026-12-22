@@ -66,7 +66,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.53.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.54.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -709,6 +709,27 @@ Ce qui est vrai aujourd'hui, dit simplement :
   n'arrivent à personne. Avec, une saisie finit sur `#`, après 3 secondes sans touche, ou à 32
   touches. Une touche peut être un code ou un numéro de carte : ne journalisez jamais `entry.keys`
   (journalisez `len(entry.keys)`) ; Technas journalise combien, jamais lesquelles.
+- **Une touche, tout de suite.** `bot.keypad(Keypad(max_keys=1))` (`from technas.bot import Keypad,
+  KeySound`) : la saisie arrive à `@bot.on_call_keys` dès cette touche, pour un menu ou un quiz.
+- **Une touche est confirmée par un son.** Dès qu'une touche est prise, Technas joue un son court,
+  avant d'appeler votre code. `Keypad(max_keys=1, sound=KeySound.SOFT)` le choisit : `KeySound.CLICK`
+  (par défaut), `KeySound.SOFT`, `KeySound.RISING`, ou `KeySound.NONE` pour aucun son.
+- **Pas de jingle si vous le dites.** Un appel commence par un court jingle (2,5 secondes au moins),
+  et une musique douce couvre un tour de votre code qui dure. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
+  rendu par `@bot.on_call_start`, retire les deux pour cet appel : il commence par votre phrase,
+  environ 1,5 seconde plus tôt. Un tour lent est alors silencieux : dites vous-même une phrase d'attente.
+- **Un menu, en objet.** `MENU = Menu("Bienvenue.", MenuChoice("1", "le test de niveau"),
+  MenuChoice("3", "la conversation en direct", words=("conversation",)), repeat="9")`
+  (`from technas.bot import Menu, MenuChoice`). `return MENU.say()` lit le menu ; dans
+  `@bot.on_call_keys`, `MENU.choice(entry)` est le choix fait. Technas garantit alors chaque étape : la
+  lecture s'arrête dès qu'un choix arrive, le choix est annoncé aussitôt (« Choix 3 : la conversation
+  en direct. ») pendant que votre code travaille, une phrase d'attente suit s'il travaille encore, et
+  une touche hors des choix fait relire le menu sans appeler votre code.
+- **La personne peut dire son choix.** Son numéro (« trois », « three », « drei », « tres »), son
+  libellé ou un de ses `words` : il arrive à `@bot.on_call_keys` comme la touche, avec `entry.spoken`
+  vrai. Tout autre mot dit pendant la lecture est ignoré. Le choix dit utilise la transcription que
+  l'appel fait déjà : aucun coût en plus. Phrases prêtes en français, anglais, allemand, espagnol ;
+  `phrases=MenuPhrases(…)` les change ; `voice=False` garde les touches seulement.
 - Technas termine un appel qui dure trop longtemps, avec la raison `limit`.
 
 **Deux façons de répondre au téléphone.** Le bot ci-dessus répond à chaque tour dans son propre code

@@ -271,7 +271,7 @@ def test_the_docs_say_the_wire_stays_json_and_write_no_figure(name, said):
     for words in said:
         assert words in text, f"{name}: {words} is missing"
     assert "microsecond" not in text and "µs" not in text
-    assert f"@v{technas.__version__}" in text and technas.__version__ == "0.53.0"
+    assert f"@v{technas.__version__}" in text and technas.__version__ == "0.54.0"
 
 
 def test_the_guide_says_objects():
