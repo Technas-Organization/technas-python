@@ -4092,6 +4092,11 @@ class Menu:
                 return Say("C'est parti. What did you do today?").live("You chat in English…")
             ...
 
+    ``audio="https://…/menu_fr.mp3"``: the menu recorded once, played
+    as it is instead of read by the voice: no AI is spent on it. It is played again on each reading, and a key or a
+    choice said aloud stops it. Its words should match the menu: the sentences around it (the announcement, the
+    wait) are still said by the voice.
+
     ``MENU.say()`` is a ``Say`` that carries the menu. While this menu is the last thing your bot said, Technas
     guarantees, without a line of your code:
 
@@ -4109,11 +4114,11 @@ class Menu:
     ``@bot.on_call_speech`` as before. Declare ``@bot.on_call_keys``: it is where the choice arrives.
     """
 
-    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice")
+    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice", "audio")
 
     def __init__(self, intro: str = "", *choices: MenuChoice, repeat: Optional[str] = None,
                  language: Union[Language, str] = "fr", phrases: Optional[MenuPhrases] = None,
-                 voice: bool = True) -> None:
+                 voice: bool = True, audio: Optional[str] = None) -> None:
         if isinstance(intro, MenuChoice):
             intro, choices = "", (intro,) + tuple(choices)
         if not isinstance(intro, str):
@@ -4154,6 +4159,9 @@ class Menu:
         self.phrases = MenuPhrases(**{name: getattr(given, name) or getattr(ready, name, None)
                                       for name in ("option", "announce", "wait", "unknown", "repeat")})
         self.voice = voice
+        if audio is not None:
+            Play(audio)                                   # the same checks as Say.play: https, a public address
+        self.audio: Optional[str] = audio
         for choice in self.choices:                       # an announcement too long is refused here, not in a call
             _text(self.announcement(choice), f"The announcement of the choice {choice.key}", MAX_MENU_PHRASE)
 
@@ -4198,6 +4206,10 @@ class Menu:
         """
         if not isinstance(before, str):
             raise ReplyError(f"MENU.say(before) is a sentence said before the menu, a str, not {_kind(before)}.")
+        if self.audio is not None:
+            # The recorded menu: played as it is, no AI spent to read it, played again on each reading.
+            return dataclasses.replace(Say(" ".join(before.split())).play(self.audio) if before.strip()
+                                       else Say.play(self.audio), menu=self)
         return Say(" ".join(part for part in (" ".join(before.split()), self.sentence) if part), menu=self)
 
     def choice(self, entry: Any) -> Optional[MenuChoice]:

@@ -218,3 +218,19 @@ def test_two_menus_with_the_same_content_are_equal():
                  MenuChoice("3", "la conversation en direct", words=("conversation", "parler")), repeat="9")
     assert again == MENU and hash(again) == hash(MENU) and again != Menu(MenuChoice("1", "le test"))
     assert "MenuChoice" in repr(MENU)
+
+
+def test_a_recorded_menu_is_played_and_carried():
+    url = "https://media.example.org/menu_fr.mp3"
+    menu = Menu("Bienvenue.", MenuChoice("1", "le test"), repeat="9", audio=url)
+    say = menu.say()
+    assert say.sentence == "" and [play.url for play in say.plays] == [url] and say.menu is menu
+    wire = say.to_wire()
+    assert wire["menu"] == menu.to_wire() and wire["jouer"][0]["url"] == url and wire["dire"] == ""
+    before = menu.say("Test fini.")
+    assert before.sentence == "Test fini." and [play.url for play in before.plays] == [url]
+
+
+def test_a_recorded_menu_needs_a_public_https_address():
+    with pytest.raises(ReplyError):
+        Menu(MenuChoice("1", "le test"), audio="http://media.example.org/menu.mp3")
