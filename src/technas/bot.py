@@ -133,7 +133,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "TestMode", "SkillScore", "TestRun",
+    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -3042,6 +3042,10 @@ CARD_FORBIDDEN_WORDS = ("certifi", "diplome", "toeic")
 CARD_UI_LANGUAGES = ("fr", "en", "es", "de", "pt", "it")
 #: A report (``Reply.report``): 1 to 200 questions, a skill of 40 characters, a file name of 60.
 MAX_REPORT_QUESTIONS, MAX_REPORT_SKILL, MAX_REPORT_FILE_NAME = 200, 40, 60
+#: A conversation report (``ConversationReport``): its topic and skill names, its skills, its errors, and the three
+#: texts of an error.
+MAX_CONVERSATION_SKILLS, MAX_CONVERSATION_ERRORS = 8, 12
+MAX_ERROR_SAID, MAX_ERROR_BETTER, MAX_ERROR_WHY = 200, 200, 300
 _REPORT_FILE_NAME = re.compile(r"^[\w .()-]{1,56}\.pdf$")
 
 
@@ -3319,6 +3323,81 @@ class ReportQuestion:
 
 
 @dataclass(frozen=True)
+class ConversationError:
+    """One error a conversation report shows: what the person ``said``, the ``better`` way to say it, and ``why``."""
+
+    said: str
+    better: str
+    why: str
+
+    def __post_init__(self) -> None:
+        for value, what, most in ((self.said, "said", MAX_ERROR_SAID), (self.better, "better", MAX_ERROR_BETTER),
+                                  (self.why, "why", MAX_ERROR_WHY)):
+            _text(value, f"ConversationError.{what}", most, empty="write it.")
+
+    def to_wire(self) -> List[str]:
+        return [self.said, self.better, self.why]
+
+
+@dataclass(frozen=True)
+class ConversationReport:
+    """The assessment of a CONVERSATION, in place of the questions of a report: the ``topic``, each skill assessed
+    with its estimated level (``skills=[("Vocabulaire", "B1")]``), the ``strong_point``, the ``sentences`` the person
+    said, the length (``seconds``), and each error with its better form and why (``errors``). The pages after page 1
+    show them; the public page that confirms the report keeps the topic, the skills and the NUMBER of errors, never
+    what the person said. ``error_count``: the number of errors when ``errors`` lists only some of them."""
+
+    topic: Optional[str] = None
+    skills: Sequence[Tuple[str, str]] = ()
+    errors: Sequence[ConversationError] = ()
+    strong_point: Optional[str] = None
+    sentences: Optional[int] = None
+    seconds: Optional[int] = None
+    error_count: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if self.topic is not None:
+            _text(self.topic, "The topic of a conversation report", MAX_REPORT_SKILL, empty="write it, or leave it None.")
+        if self.strong_point is not None:
+            _text(self.strong_point, "The strong point of a conversation report", MAX_REPORT_SKILL,
+                  empty="write it, or leave it None.")
+        skills = tuple(tuple(pair) for pair in self.skills)
+        if len(skills) > MAX_CONVERSATION_SKILLS or any(len(pair) != 2 for pair in skills):
+            raise ReplyError(f"A conversation report has {MAX_CONVERSATION_SKILLS} skills at most, each a pair "
+                             "(\"Vocabulaire\", \"B1\").")
+        for name, level in skills:
+            _text(name, "The name of a skill", MAX_REPORT_SKILL, empty="write it, e.g. \"Grammaire\".")
+            _text(level, "The level of a skill", MAX_CARD_BIG, empty="write it, e.g. \"B1\".")
+        object.__setattr__(self, "skills", skills)
+        errors = tuple(self.errors)
+        if len(errors) > MAX_CONVERSATION_ERRORS or not all(isinstance(e, ConversationError) for e in errors):
+            raise ReplyError(f"A conversation report lists {MAX_CONVERSATION_ERRORS} errors at most, each a "
+                             "ConversationError(said, better, why).")
+        object.__setattr__(self, "errors", errors)
+        for value, what, most in ((self.sentences, "sentences", 9999), (self.seconds, "seconds", 10 * 86400),
+                                  (self.error_count, "error_count", 999)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= most):
+                raise ReplyError(f"ConversationReport.{what} is a whole number from 0 to {most}, or None, "
+                                 f"not {value!r}.")
+        for text in (self.topic or "", self.strong_point or "", *(t for pair in skills for t in pair),
+                     *(t for e in errors for t in e.to_wire())):
+            if _forbidden_word(text):
+                raise ReplyError(f"A report never says « certifié », « diplôme » or « TOEIC » (found {text!r}).")
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {}
+        for key, value in (("theme", self.topic), ("point_fort", self.strong_point), ("phrases", self.sentences),
+                           ("duree_s", self.seconds), ("nombre_d_erreurs", self.error_count)):
+            if value is not None:
+                wire[key] = value
+        if self.skills:
+            wire["criteres"] = [list(pair) for pair in self.skills]
+        if self.errors:
+            wire["erreurs"] = [e.to_wire() for e in self.errors]
+        return wire
+
+
+@dataclass(frozen=True)
 class Report:
     """A PDF Technas draws for the bot and sends as a document: a level report. Built by ``Reply.report(…)``.
 
@@ -3326,7 +3405,8 @@ class Report:
     the next pages list each question: its number, the skill measured, right or wrong, the time spent; the last
     one ends with the signature, the identity line (« Identité vérifiée par Technas Identity le … » only when
     Technas Identity verified this person, else « Identité non vérifiée ») and a QR code to the public page that
-    confirms the report (``verifiable``). Never a question, an option, an answer or a correction. It says
+    confirms the report (``verifiable``). Never a question, an option, an answer or a correction of a TEST; a
+    conversation report (``conversation``) shows its own errors, with their better form, to the person. It says
     « niveau estimé » (``estimate``) or « résultat d'entraînement », never « certifié ». Drawn after the turn."""
 
     style: str
@@ -3350,18 +3430,24 @@ class Report:
     verifiable: bool = True
     #: How the test went (``TestRun``), shown on the page that confirms the report; ``None``: nothing said.
     run: Optional[TestRun] = None
+    #: A conversation assessed (``ConversationReport``) in place of the questions, which may then be empty.
+    conversation: Optional[ConversationReport] = None
 
     def __post_init__(self) -> None:
         _run(self.run, "Reply.report(…)")
+        if self.conversation is not None and not isinstance(self.conversation, ConversationReport):
+            raise ReplyError("conversation is a ConversationReport(topic=…, skills=…, errors=…), or None.")
         if self.style not in CARD_STYLES:
             raise ReplyError(f"Unknown report style {self.style!r}: one of {', '.join(CARD_STYLES)}.")
         _text(self.name, "The name on a report", MAX_CARD_NAME, empty="write the name the person confirmed.")
         _text(self.big, "The big text of a report", MAX_CARD_BIG, empty="write the level, e.g. \"B2\".")
         _text(self.language, "The language of a report", MAX_CARD_LANGUAGE, empty="write it, e.g. \"Anglais\".")
         questions = tuple(self.questions)
-        if not 1 <= len(questions) <= MAX_REPORT_QUESTIONS or not all(isinstance(q, ReportQuestion) for q in questions):
+        least = 0 if self.conversation is not None else 1
+        if not least <= len(questions) <= MAX_REPORT_QUESTIONS or not all(isinstance(q, ReportQuestion)
+                                                                           for q in questions):
             raise ReplyError(f"A report lists 1 to {MAX_REPORT_QUESTIONS} questions, each a ReportQuestion(number, "
-                             "skill, correct, seconds).")
+                             "skill, correct, seconds) (none with a conversation=ConversationReport(…)).")
         object.__setattr__(self, "questions", questions)
         figures = tuple(tuple(pair) for pair in self.figures)
         if len(figures) > MAX_CARD_FIGURES or any(len(pair) != 2 for pair in figures):
@@ -3416,6 +3502,8 @@ class Report:
             wire["date"] = self.on.isoformat()
         if self.run is not None:
             wire["deroule"] = self.run.to_wire()
+        if self.conversation is not None:
+            wire["conversation"] = self.conversation.to_wire()
         return wire
 
 
@@ -3484,7 +3572,8 @@ class _ReportCall(typing.Protocol):
                  figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                  total_seconds: Optional[int] = None, estimate: bool = True, note: Optional[str] = None,
                  caption: Optional[str] = None, file_name: Optional[str] = None, ui_language: Optional[str] = None,
-                 verifiable: bool = True, run: Optional[TestRun] = None) -> "Reply": ...
+                 verifiable: bool = True, run: Optional[TestRun] = None,
+                 conversation: Optional[ConversationReport] = None) -> "Reply": ...
 
 
 class _QuoteCall(typing.Protocol):
@@ -3647,7 +3736,8 @@ class Reply:
                     figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                     total_seconds: Optional[int] = None, estimate: bool = True, note: Optional[str] = None,
                     caption: Optional[str] = None, file_name: Optional[str] = None, ui_language: Optional[str] = None,
-                    verifiable: bool = True, run: Optional[TestRun] = None) -> "Reply":
+                    verifiable: bool = True, run: Optional[TestRun] = None,
+                    conversation: Optional[ConversationReport] = None) -> "Reply":
         """Send a level report as a PDF Technas draws (see ``Report``): page 1 the result and the total time, then
         one line per question (number, skill, right or wrong, time), then the signature, the identity line and a QR
         code to the page that confirms it.
@@ -3657,10 +3747,15 @@ class Reply:
         file (3 at most in a reply). Never put a question, an option, an answer or a correction in it.
         ``run=TestRun(…)``: how the test went (mode, questions, total time, score per skill, read receipts), shown
         on the page that confirms the report.
+
+        A CONVERSATION assessed: ``questions=[]`` and ``conversation=ConversationReport(topic="Restaurant",
+        skills=[("Vocabulaire", "B1")], errors=[ConversationError("I am liking", "I like", "A preference")],
+        sentences=21, seconds=600)``. The pages after page 1 show the topic, the skills, the strong point, and each
+        error with its better form and why (the person's own words, sent to that person only).
         """
         return self._then(Report(style, name, big, language, tuple(questions), overline, detail, tuple(figures), on,
                                  total_seconds, estimate, note, caption, file_name, ui_language, verifiable,
-                                 run))
+                                 run, conversation))
 
     def _add_quote(self, message: Union["Message", Quoted, str]) -> "Reply":
         """Answer ONE message in particular: the first message of this reply is shown as an answer to it.
