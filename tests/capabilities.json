@@ -1,0 +1,1914 @@
+{
+ "about": "What the two Technas SDK offer, capability by capability. The same file, byte for byte, in technas-python (tests/capabilities.json) and technas-node (test/capabilities.json); each repository pins its SHA-256. state: present (exported, and the test proves it), planned (not yet in this SDK), none (has no meaning in this SDK). where: module:Export, module:Export.member (python), module:Export#member (node, on an instance), client:product.method (on the client), cli:command (in `technas --help`).",
+ "capabilities": [
+  {
+   "id": "bot.options",
+   "what": "What a bot declares when built: name, fallback, timeout, timezone, language, network, sdk, media, team, calls, settings.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.name",
+     "technas.bot:Bot.fallback",
+     "technas.bot:Bot.timeout",
+     "technas.bot:Bot.timezone",
+     "technas.bot:Bot.language",
+     "technas.bot:Bot.network",
+     "technas.bot:Bot.sdk",
+     "technas.bot:Bot.media",
+     "technas.bot:Bot.team",
+     "technas.bot:Bot.calls",
+     "technas.bot:Bot.settings",
+     "technas.bot:Team",
+     "technas.bot:Notify",
+     "technas.bot:Setting",
+     "technas.bot:Language",
+     "technas.bot:Timezone",
+     "technas.bot:Calls"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#name",
+     "bot.mjs:Bot#fallback",
+     "bot.mjs:Bot#timeout",
+     "bot.mjs:Bot#timezone",
+     "bot.mjs:Bot#language",
+     "bot.mjs:Bot#network",
+     "bot.mjs:Bot#sdk",
+     "bot.mjs:Bot#media",
+     "bot.mjs:Bot#team",
+     "bot.mjs:Bot#calls",
+     "bot.mjs:Bot#settings",
+     "bot.mjs:Bot#bubbles",
+     "bot.mjs:Bot#receivesMedia",
+     "bot.mjs:Team",
+     "bot.mjs:Notify",
+     "bot.mjs:Setting",
+     "bot.mjs:Language",
+     "bot.mjs:Timezone",
+     "bot.mjs:Calls"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_message",
+   "what": "Answer a written message.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_message",
+     "technas.bot:Message"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onMessage",
+     "bot.mjs:Message"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_media",
+   "what": "Receive a file, a quoted message, a place.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_media",
+     "technas.bot:Media",
+     "technas.bot:Location",
+     "technas.bot:Quoted"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onMedia",
+     "bot.mjs:Media",
+     "bot.mjs:Location",
+     "bot.mjs:Quoted"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_choice",
+   "what": "Answer a button or a typed choice.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_choice",
+     "technas.bot:Choice"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onChoice",
+     "bot.mjs:Choice"
+    ]
+   }
+  },
+  {
+   "id": "bot.tool",
+   "what": "Tools the AI of the bot calls.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.tool",
+     "technas.bot:Bot.tools",
+     "technas.bot:Tool",
+     "technas.bot:Parameter",
+     "technas.bot:ToolResult"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#tool",
+     "bot.mjs:Bot#tools",
+     "bot.mjs:Param",
+     "bot.mjs:t",
+     "bot.mjs:ToolResult"
+    ]
+   }
+  },
+  {
+   "id": "bot.instructions",
+   "what": "The instructions of the AI of the bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.instructions"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#instructions",
+     "bot.mjs:Bot#hasInstructions"
+    ]
+   }
+  },
+  {
+   "id": "bot.ai_hooks",
+   "what": "Code around the AI: before the answer, at a tool call, after the answer, when the AI does not answer.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.before_reply",
+     "technas.bot:Bot.on_tool_call",
+     "technas.bot:Bot.after_reply",
+     "technas.bot:Bot.on_unknown",
+     "technas.bot:Decision",
+     "technas.bot:ToolCall",
+     "technas.bot:AiReply"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#beforeReply",
+     "bot.mjs:Bot#onToolCall",
+     "bot.mjs:Bot#afterReply",
+     "bot.mjs:Bot#onUnknown",
+     "bot.mjs:Decision",
+     "bot.mjs:ToolCall",
+     "bot.mjs:AiReply"
+    ]
+   }
+  },
+  {
+   "id": "bot.calls",
+   "what": "Voice calls: start, speech, keys, end.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_call_start",
+     "technas.bot:Bot.on_call_speech",
+     "technas.bot:Bot.on_call_keys",
+     "technas.bot:Bot.on_call_end",
+     "technas.bot:CallStart",
+     "technas.bot:CallTurn",
+     "technas.bot:CallKeys",
+     "technas.bot:CallEnd",
+     "technas.bot:KeysEnd"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallStart",
+     "bot.mjs:Bot#onCallSpeech",
+     "bot.mjs:Bot#onCallKeys",
+     "bot.mjs:Bot#onCallEnd",
+     "bot.mjs:CallStart",
+     "bot.mjs:CallTurn",
+     "bot.mjs:CallKeys",
+     "bot.mjs:CallEnd",
+     "bot.mjs:KeysEnd"
+    ]
+   }
+  },
+  {
+   "id": "bot.keypad",
+   "what": "How a keypad entry ends during a call (Keypad(max_keys=1)).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.keypad",
+     "technas.bot:Bot.clavier",
+     "technas.bot:Keypad",
+     "technas.bot:Clavier"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "bot.on_due",
+   "what": "A reminder asked with ctx.later comes due.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_due",
+     "technas.bot:Context.later",
+     "technas.bot:Context.cancel",
+     "technas.bot:Later",
+     "technas.bot:Due"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onDue",
+     "bot.mjs:Context#later",
+     "bot.mjs:Context#cancel",
+     "bot.mjs:Later",
+     "bot.mjs:Due"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_callback",
+   "what": "A return address for your own server (ctx.callback).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_callback",
+     "technas.bot:Context.callback",
+     "technas.bot:Callback",
+     "technas.bot:CallbackResult",
+     "technas.bot:callback_signature"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallback",
+     "bot.mjs:Context#callback",
+     "bot.mjs:Callback",
+     "bot.mjs:CallbackResult",
+     "bot.mjs:callbackSignature"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_status",
+   "what": "What became of a tracked message: sent, delivered, read, failed.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_status",
+     "technas.bot:Status",
+     "technas.bot:StatusKind"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onStatus",
+     "bot.mjs:Bot#statusKinds",
+     "bot.mjs:Status",
+     "bot.mjs:StatusKind"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_schedule",
+   "what": "Scheduled tasks: run code on a schedule and write to people from it (Schedule, Weekday, ctx.send, `technas run --schedule`).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_schedule",
+     "technas.bot:Bot.schedules",
+     "technas.bot:Bot.test_schedule",
+     "technas.bot:Context.send",
+     "technas.bot:Schedule",
+     "technas.bot:Weekday",
+     "technas.bot:ScheduledRun",
+     "technas.bot:Send"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "bot.referral",
+   "what": "The referral programme of a bot and its rewards.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.referral",
+     "technas.bot:Bot.parrainage",
+     "technas.bot:Bot.on_referral_reward",
+     "technas.bot:Bot.on_recompense_de_parrainage",
+     "technas.bot:Context.referral",
+     "technas.referral:Referral",
+     "technas.referral:Milestone",
+     "technas.referral:PerMonth",
+     "technas.referral:ReferralReward",
+     "technas.referral:ReferralLink"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#referral",
+     "bot.mjs:Bot#onReferralReward",
+     "bot.mjs:Context#referral",
+     "bot.mjs:Referral",
+     "bot.mjs:Milestone",
+     "bot.mjs:PerMonth",
+     "bot.mjs:ReferralReward",
+     "bot.mjs:ReferralLink"
+    ]
+   }
+  },
+  {
+   "id": "bot.credits",
+   "what": "The credits a bot sells to its users: prices, packs, free uses, ctx.credits.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.credits",
+     "technas.bot:Context.credits",
+     "technas.credits:Credits",
+     "technas.credits:Pack",
+     "technas.credits:Free",
+     "technas.credits:CreditsView",
+     "technas.credits:Charge"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "bot.listing",
+   "what": "The listing of a bot in a store.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.listing",
+     "technas.bot:Bot.fiche",
+     "technas.listing:Listing",
+     "technas.listing:Texts",
+     "technas.listing:Price",
+     "technas.listing:Publisher",
+     "technas.listing:Category",
+     "technas.listing:PriceUnit",
+     "technas.listing:check"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#listing",
+     "bot.mjs:Bot#fiche",
+     "listing.mjs:Listing",
+     "listing.mjs:Texts",
+     "listing.mjs:Price",
+     "listing.mjs:Publisher",
+     "listing.mjs:Category",
+     "listing.mjs:PriceUnit",
+     "listing.mjs:check"
+    ]
+   }
+  },
+  {
+   "id": "bot.countries",
+   "what": "Which countries a bot answers, and the maximum price per message or minute.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.countries",
+     "technas.bot:Bot.pays",
+     "technas.limits:Country",
+     "technas.limits:CountryMessage",
+     "technas.limits:Allowed",
+     "technas.limits:Blocked",
+     "technas.limits:MaxPricePerMessage",
+     "technas.limits:MaxPricePerMinute"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#countries",
+     "bot.mjs:Bot#pays",
+     "limits.js:Country",
+     "limits.js:CountryMessage",
+     "limits.js:Allowed",
+     "limits.js:Blocked",
+     "limits.js:MaxPricePerMessage",
+     "limits.js:MaxPricePerMinute"
+    ]
+   }
+  },
+  {
+   "id": "bot.group_bursts",
+   "what": "Several messages sent in a row answered as one.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.group_bursts",
+     "technas.bot:Bot.regrouper",
+     "technas.limits:BurstGrouping"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#groupBursts",
+     "bot.mjs:Bot#regrouper",
+     "limits.js:BurstGrouping"
+    ]
+   }
+  },
+  {
+   "id": "bot.limits",
+   "what": "Limits per person and per bot, for messages and calls, with their messages and alerts.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.limits",
+     "technas.bot:Bot.limites",
+     "technas.bot:Bot.user_limits",
+     "technas.bot:Bot.call_limits",
+     "technas.bot:Bot.on_limit",
+     "technas.bot:Bot.on_limit_near",
+     "technas.bot:Bot.on_limite_proche",
+     "technas.limits:PerUser",
+     "technas.limits:PerBot",
+     "technas.limits:MaxCallDuration",
+     "technas.limits:LimitMessage",
+     "technas.limits:Period",
+     "technas.limits:LimitScope",
+     "technas.bot:PersonLimitReached",
+     "technas.bot:LimitNear"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#limits",
+     "bot.mjs:Bot#onLimit",
+     "bot.mjs:Bot#onLimitNear",
+     "limits.js:PerUser",
+     "limits.js:PerBot",
+     "limits.js:MaxCallDuration",
+     "limits.js:LimitMessage",
+     "limits.js:Period",
+     "limits.js:LimitScope",
+     "limits.js:LimitHit",
+     "limits.js:LimitNear"
+    ]
+   }
+  },
+  {
+   "id": "bot.on_envelope",
+   "what": "The spending envelope of the account crossed a threshold.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_envelope",
+     "technas.limits:EnvelopeAlert",
+     "technas.limits:Threshold"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onEnvelope",
+     "limits.js:Threshold"
+    ]
+   }
+  },
+  {
+   "id": "bot.manifest",
+   "what": "What deploy sends of a bot, and the entry point Technas calls.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.manifest",
+     "technas.bot:Bot.handle"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#manifest",
+     "bot.mjs:Bot#handle"
+    ]
+   }
+  },
+  {
+   "id": "bot.test_messages",
+   "what": "Play a message, a file, a tool, a reminder, a callback, a status, here.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.test_message",
+     "technas.bot:Bot.test_media",
+     "technas.bot:Bot.test_tool",
+     "technas.bot:Bot.test_due",
+     "technas.bot:Bot.test_callback",
+     "technas.bot:Bot.test_status"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#testMessage",
+     "bot.mjs:Bot#testMedia",
+     "bot.mjs:Bot#testTool",
+     "bot.mjs:Bot#testDue",
+     "bot.mjs:Bot#testCallback",
+     "bot.mjs:Bot#testStatus"
+    ]
+   }
+  },
+  {
+   "id": "bot.test_calls",
+   "what": "Play each moment of a call, here.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.test_call_start",
+     "technas.bot:Bot.test_call_speech",
+     "technas.bot:Bot.test_call_keys",
+     "technas.bot:Bot.test_call_end"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#testCallStart",
+     "bot.mjs:Bot#testCallSpeech",
+     "bot.mjs:Bot#testCallKeys",
+     "bot.mjs:Bot#testCallEnd"
+    ]
+   }
+  },
+  {
+   "id": "bot.test_ai_hooks",
+   "what": "Play the code around the AI, here.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.test_before_reply",
+     "technas.bot:Bot.test_tool_call",
+     "technas.bot:Bot.test_after_reply",
+     "technas.bot:Bot.test_unknown"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#testBeforeReply",
+     "bot.mjs:Bot#testToolCall",
+     "bot.mjs:Bot#testAfterReply",
+     "bot.mjs:Bot#testUnknown"
+    ]
+   }
+  },
+  {
+   "id": "bot.test_limits",
+   "what": "Play a message or a call past a limit, or near one, here.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.test_limit",
+     "technas.bot:Bot.test_call_limit",
+     "technas.bot:Bot.test_limit_near"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.basics",
+   "what": "The run itself: function, version, secrets, log, deadline, remaining time, timezone, local time.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.function",
+     "technas.bot:Context.version",
+     "technas.bot:Context.secrets",
+     "technas.bot:Context.secret",
+     "technas.bot:Context.log",
+     "technas.bot:Context.lines",
+     "technas.bot:Context.deadline",
+     "technas.bot:Context.remaining",
+     "technas.bot:Context.timezone",
+     "technas.bot:Context.now",
+     "technas.bot:Context.local"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#function",
+     "bot.mjs:Context#version",
+     "bot.mjs:Context#secrets",
+     "bot.mjs:Context#secret",
+     "bot.mjs:Context#log",
+     "bot.mjs:Context#deadline",
+     "bot.mjs:Context#remaining",
+     "bot.mjs:Context#timezone",
+     "bot.mjs:Context#language",
+     "bot.mjs:Context#now"
+    ]
+   }
+  },
+  {
+   "id": "ctx.state",
+   "what": "The memory of one conversation.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.state",
+     "technas.bot:StateError"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#state",
+     "bot.mjs:Context#clearState",
+     "bot.mjs:StateError"
+    ]
+   }
+  },
+  {
+   "id": "ctx.profile",
+   "what": "What a bot keeps of one person.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.profile",
+     "technas.bot:ProfileError"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#profile",
+     "bot.mjs:ProfileError"
+    ]
+   }
+  },
+  {
+   "id": "ctx.settings",
+   "what": "Values changed without deploying.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.settings",
+     "technas.bot:Settings",
+     "technas.bot:SettingError"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#settings",
+     "bot.mjs:Settings",
+     "bot.mjs:SettingError"
+    ]
+   }
+  },
+  {
+   "id": "ctx.user",
+   "what": "Who writes: number, country.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.user",
+     "technas.bot:Context.utilisateur",
+     "technas.bot:User"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#user",
+     "bot.mjs:Context#utilisateur",
+     "bot.mjs:User"
+    ]
+   }
+  },
+  {
+   "id": "ctx.technas",
+   "what": "The Technas client inside a bot (ctx.technas.llm, speech, pay...).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.technas",
+     "technas.bot:MissingSecret"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#technas",
+     "bot.mjs:MissingSecret"
+    ]
+   }
+  },
+  {
+   "id": "ctx.bubbles",
+   "what": "Separate or joined bubbles for this answer.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.bubbles",
+     "technas.bot:Bubbles",
+     "technas.bot:bubbles_sent"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#bubbles",
+     "bot.mjs:Bubbles",
+     "bot.mjs:bubblesSent"
+    ]
+   }
+  },
+  {
+   "id": "ctx.reply_window_until",
+   "what": "Until when the bot may still write to this person for free.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.reply_window_until"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#replyWindowUntil"
+    ]
+   }
+  },
+  {
+   "id": "ctx.limits",
+   "what": "Give or take back extra messages or calls to one person.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.limits",
+     "technas.bot:Limits.grant",
+     "technas.bot:Limits.revoke",
+     "technas.bot:Limits.revoke_calls",
+     "technas.bot:Limits.granted"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#limits",
+     "bot.mjs:Limits#grant",
+     "bot.mjs:Limits#revoke",
+     "bot.mjs:Limits#revokeCalls",
+     "bot.mjs:Limits#granted"
+    ]
+   }
+  },
+  {
+   "id": "ctx.limits.usage",
+   "what": "What the person used of a limit, and what is left.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Limits.usage",
+     "technas.bot:Usage"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.identity",
+   "what": "Check the name on an identity document.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.identity",
+     "technas.bot:Bot.test_identity",
+     "technas.identity:PersonIdentity",
+     "technas.identity:MemoryIdentity",
+     "technas.identity:IdentityStatus",
+     "technas.identity:IdentityVerification"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#identity",
+     "bot.mjs:Bot#testIdentity",
+     "bot.mjs:PersonIdentity",
+     "bot.mjs:MemoryIdentity",
+     "bot.mjs:IdentityStatus",
+     "bot.mjs:IdentityVerification"
+    ]
+   }
+  },
+  {
+   "id": "ctx.db.document",
+   "what": "Documents kept by Technas for the bot (collections, filters, sort).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.db",
+     "technas.bot:Bot.test_db",
+     "technas.db:Database",
+     "technas.db:Collection",
+     "technas.db:Where",
+     "technas.db:MemoryDatabase"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.db.cache",
+   "what": "A cache with expiry, counters and locks.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.db:Database.cache",
+     "technas.db:Cache"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.db.sql",
+   "what": "SQL tables of the bot, with transactions.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.db:Database.sql",
+     "technas.db:Sql",
+     "technas.db:Transaction"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.db.graph",
+   "what": "A graph of nodes and edges.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.db:Database.graph",
+     "technas.db:Graph"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.media",
+   "what": "Files the bot makes itself, kept by Technas and sent by link.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.media",
+     "technas.bot:Bot.test_files",
+     "technas.files:Files",
+     "technas.files:StoredFile",
+     "technas.files:FileType",
+     "technas.files:MemoryFiles"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "ctx.preuves",
+   "what": "Public pages of share cards.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.preuves",
+     "technas.bot:Proofs",
+     "technas.bot:ProofError"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "reply",
+   "what": "A written answer: texts, buttons, links, files, quote, handoff, tracking.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Reply.text",
+     "technas.bot:Reply.choices",
+     "technas.bot:Reply.link",
+     "technas.bot:Reply.image",
+     "technas.bot:Reply.document",
+     "technas.bot:Reply.audio",
+     "technas.bot:Reply.video",
+     "technas.bot:Reply.quote",
+     "technas.bot:Reply.handoff",
+     "technas.bot:Reply.track",
+     "technas.bot:Reply.with_bubbles",
+     "technas.bot:Link",
+     "technas.bot:Attachment"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Reply.text",
+     "bot.mjs:Reply.choices",
+     "bot.mjs:Reply.link",
+     "bot.mjs:Reply.image",
+     "bot.mjs:Reply.document",
+     "bot.mjs:Reply.audio",
+     "bot.mjs:Reply.video",
+     "bot.mjs:Reply.quote",
+     "bot.mjs:Reply.handoff",
+     "bot.mjs:Reply#track",
+     "bot.mjs:Reply#withBubbles",
+     "bot.mjs:Link",
+     "bot.mjs:Attachment"
+    ]
+   }
+  },
+  {
+   "id": "reply.report",
+   "what": "A PDF report drawn by Technas.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Reply.report",
+     "technas.bot:Report",
+     "technas.bot:ReportQuestion",
+     "technas.bot:SkillScore",
+     "technas.bot:TestRun",
+     "technas.bot:TestMode"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Reply.report",
+     "bot.mjs:Report",
+     "bot.mjs:ReportQuestion",
+     "bot.mjs:SkillScore",
+     "bot.mjs:TestRun",
+     "bot.mjs:TestMode"
+    ]
+   }
+  },
+  {
+   "id": "reply.card",
+   "what": "A share card drawn by Technas.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Reply.card",
+     "technas.bot:Card",
+     "technas.bot:card_models"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "say",
+   "what": "A spoken answer: text, sounds played, live voice, hangup, handoff, files sent beside.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Say.play",
+     "technas.bot:Say.live",
+     "technas.bot:Say.end_live",
+     "technas.bot:Say.hangup",
+     "technas.bot:Say.handoff",
+     "technas.bot:Say.text",
+     "technas.bot:Say.image",
+     "technas.bot:Say.document",
+     "technas.bot:Say.audio",
+     "technas.bot:Say.video"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Say#play",
+     "bot.mjs:Say#live",
+     "bot.mjs:Say#endLive",
+     "bot.mjs:Say#hangup",
+     "bot.mjs:Say#handoff",
+     "bot.mjs:Say#text",
+     "bot.mjs:Say#image",
+     "bot.mjs:Say#document",
+     "bot.mjs:Say#audio",
+     "bot.mjs:Say#video"
+    ]
+   }
+  },
+  {
+   "id": "say.silence",
+   "what": "Say nothing this turn and keep listening.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Say.silence"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "say.without_voice_line",
+   "what": "Run a whole call without the voice model.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Say.without_voice_line"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "functions.versions",
+   "what": "Deploy, list, read, roll back, remove, logs, run once.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.deploy",
+     "client:functions.list",
+     "client:functions.get",
+     "client:functions.rollback",
+     "client:functions.remove",
+     "client:functions.logs",
+     "client:functions.invoke",
+     "client:functions.test_mode"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.deploy",
+     "client:functions.list",
+     "client:functions.get",
+     "client:functions.rollback",
+     "client:functions.remove",
+     "client:functions.logs",
+     "client:functions.invoke",
+     "client:functions.testMode"
+    ]
+   }
+  },
+  {
+   "id": "functions.secrets",
+   "what": "The secrets of a bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.secrets.put"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.secrets.put"
+    ]
+   }
+  },
+  {
+   "id": "functions.settings",
+   "what": "The settings of a bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.settings.list",
+     "client:functions.settings.put",
+     "client:functions.settings.set",
+     "client:functions.settings.unset"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.settings.list",
+     "client:functions.settings.put",
+     "client:functions.settings.set",
+     "client:functions.settings.unset"
+    ]
+   }
+  },
+  {
+   "id": "functions.listing",
+   "what": "Write the listing without deploying.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.listing.get",
+     "client:functions.listing.put",
+     "client:functions.listing.remove"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.listing.get",
+     "client:functions.listing.put",
+     "client:functions.listing.remove"
+    ]
+   }
+  },
+  {
+   "id": "functions.profiles",
+   "what": "Read, export and erase what bots keep of one person.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.profiles.get",
+     "client:functions.profiles.delete",
+     "client:functions.profiles.export",
+     "client:functions.profiles.erase"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.profiles.get",
+     "client:functions.profiles.delete",
+     "client:functions.profiles.export",
+     "client:functions.profiles.erase"
+    ]
+   }
+  },
+  {
+   "id": "functions.handoffs",
+   "what": "Conversations handed over to the team, and giving them back.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.handoffs",
+     "client:functions.hand_back",
+     "client:functions.hand_back_all"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.handoffs",
+     "client:functions.handBack",
+     "client:functions.handBackAll"
+    ]
+   }
+  },
+  {
+   "id": "functions.envelope",
+   "what": "The spending envelope: daily cap, alerts, automatic top-up.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.envelope",
+     "client:functions.set_daily_cap",
+     "client:functions.set_alerts",
+     "client:functions.set_auto_top_up"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.envelope",
+     "client:functions.setDailyCap",
+     "client:functions.setAlerts",
+     "client:functions.setAutoTopUp"
+    ]
+   }
+  },
+  {
+   "id": "functions.countries",
+   "what": "The country rules of the account.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.countries",
+     "client:functions.set_countries"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.countries",
+     "client:functions.setCountries"
+    ]
+   }
+  },
+  {
+   "id": "functions.message_prices",
+   "what": "The price of a message by country.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.message_price",
+     "client:functions.message_prices"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.messagePrice",
+     "client:functions.messagePrices"
+    ]
+   }
+  },
+  {
+   "id": "functions.buy_pack",
+   "what": "Buy a pack of messages.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.buy_pack"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "functions.local",
+   "what": "Check, pack and play a bot on this machine.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.functions:check",
+     "technas.functions:pack",
+     "technas.functions:read_manifest",
+     "technas.functions:run_local",
+     "technas.functions:message_event",
+     "technas.functions:web_event"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "functions.js:check",
+     "functions.js:pack",
+     "functions.js:readManifest",
+     "functions.js:run",
+     "functions.js:serve",
+     "functions.js:messageEvent",
+     "functions.js:webEvent"
+    ]
+   }
+  },
+  {
+   "id": "whatsapp.lines",
+   "what": "Your WhatsApp numbers.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.lines.list",
+     "client:whatsapp.test_mode"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.lines.list",
+     "client:whatsapp.testMode"
+    ]
+   }
+  },
+  {
+   "id": "whatsapp.flows",
+   "what": "The conversation a number plays.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.flows.validate",
+     "client:whatsapp.flows.get",
+     "client:whatsapp.flows.put",
+     "client:whatsapp.flows.remove",
+     "client:whatsapp.salon_bot"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.flows.validate",
+     "client:whatsapp.flows.get",
+     "client:whatsapp.flows.put",
+     "client:whatsapp.flows.remove",
+     "client:whatsapp.salonBot"
+    ]
+   }
+  },
+  {
+   "id": "whatsapp.connectors",
+   "what": "Connectors of a number.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.connectors.catalog",
+     "client:whatsapp.connectors.list",
+     "client:whatsapp.connectors.put",
+     "client:whatsapp.connectors.remove"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.connectors.catalog",
+     "client:whatsapp.connectors.list",
+     "client:whatsapp.connectors.put",
+     "client:whatsapp.connectors.remove"
+    ]
+   }
+  },
+  {
+   "id": "whatsapp.reply_window",
+   "what": "Until when a number may be written to for free.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.reply_window"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:whatsapp.replyWindow"
+    ]
+   }
+  },
+  {
+   "id": "llm",
+   "what": "AI answers: models, balance, chat, stream.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:llm.models",
+     "client:llm.balance",
+     "client:llm.chat",
+     "client:llm.stream",
+     "client:llm.test_mode",
+     "technas.names:Model"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:llm.models",
+     "client:llm.balance",
+     "client:llm.chat",
+     "client:llm.stream",
+     "client:llm.testMode",
+     "names.js:Model"
+    ]
+   }
+  },
+  {
+   "id": "llm.catalog",
+   "what": "The catalog of models with their prices.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:llm.catalog"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "speech",
+   "what": "Voice: voices, speech to text, text to speech, voice to voice.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:speech.voices",
+     "client:speech.transcribe",
+     "client:speech.synthesize",
+     "client:speech.realtime",
+     "client:speech.realtime_endpoint",
+     "client:speech.test_mode",
+     "technas.names:Voice"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:speech.voices",
+     "client:speech.transcribe",
+     "client:speech.synthesize",
+     "client:speech.realtime",
+     "client:speech.realtimeEndpoint",
+     "client:speech.testMode",
+     "names.js:Voice"
+    ]
+   }
+  },
+  {
+   "id": "speech.parts",
+   "what": "One audio made of pieces in several languages, with fixed recordings between them.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.speech:SpokenPart",
+     "technas.speech:RecordedPart"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "images",
+   "what": "Images: generate, providers.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:images.generate",
+     "client:images.providers",
+     "technas.names:ImageProvider"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:images.generate",
+     "client:images.providers",
+     "names.js:ImageProvider"
+    ]
+   }
+  },
+  {
+   "id": "identity",
+   "what": "Technas Identity from your own server: start, status.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:identity.start",
+     "client:identity.status"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:identity.start",
+     "client:identity.status"
+    ]
+   }
+  },
+  {
+   "id": "pay",
+   "what": "Payments: create, read, cancel, refund, list, balance, webhooks.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:pay.payments.create",
+     "client:pay.payments.get",
+     "client:pay.payments.get_by_reference",
+     "client:pay.payments.cancel",
+     "client:pay.payments.refund",
+     "client:pay.payments.list",
+     "client:pay.refunds.get",
+     "client:pay.balance.get",
+     "client:pay.balance.top_up",
+     "client:pay.webhooks.verify",
+     "client:pay.webhooks.handle",
+     "client:pay.test_mode",
+     "technas.pay:Money",
+     "technas.pay:Customer",
+     "technas.pay:Currency",
+     "technas.pay:PaymentMethod"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:pay.payments.create",
+     "client:pay.payments.get",
+     "client:pay.payments.getByReference",
+     "client:pay.payments.cancel",
+     "client:pay.payments.refund",
+     "client:pay.payments.list",
+     "client:pay.refunds.get",
+     "client:pay.balance.get",
+     "client:pay.balance.topUp",
+     "client:pay.webhooks.verify",
+     "client:pay.webhooks.handle",
+     "pay.js:Money",
+     "pay.js:Customer",
+     "pay.js:Currency",
+     "pay.js:PaymentMethod"
+    ]
+   }
+  },
+  {
+   "id": "accounts",
+   "what": "The users of your app (thin package behind t.accounts).",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:accounts.users.resolve"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:accounts.users.resolve"
+    ]
+   }
+  },
+  {
+   "id": "client.close",
+   "what": "Close the HTTP connections of a client (python only: the node client holds none).",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:pay.close",
+     "client:whatsapp.close",
+     "client:functions.close",
+     "client:llm.close",
+     "client:speech.close",
+     "client:images.close",
+     "client:identity.close"
+    ]
+   },
+   "node": {
+    "state": "none"
+   }
+  },
+  {
+   "id": "web",
+   "what": "A hosted JSON web app: routes, typed requests, tests.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.web:App",
+     "technas.web:Request",
+     "technas.web:Json",
+     "technas.web:Origin",
+     "technas.web:Method",
+     "technas.web:Status"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "web.mjs:App",
+     "web.mjs:Request",
+     "web.mjs:Json",
+     "web.mjs:Origin",
+     "web.mjs:Method",
+     "web.mjs:Status"
+    ]
+   }
+  },
+  {
+   "id": "cli.guide",
+   "what": "The whole guide, offline.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:guide"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:guide"
+    ]
+   }
+  },
+  {
+   "id": "cli.init",
+   "what": "Create a bot or a web app.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:init"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:init"
+    ]
+   }
+  },
+  {
+   "id": "cli.run",
+   "what": "Play the bot once on this machine.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:run"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:run"
+    ]
+   }
+  },
+  {
+   "id": "cli.chat",
+   "what": "Talk to the bot on this machine.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:chat"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:chat"
+    ]
+   }
+  },
+  {
+   "id": "cli.check",
+   "what": "Everything deploy checks, without sending.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:check"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:check"
+    ]
+   }
+  },
+  {
+   "id": "cli.invoke",
+   "what": "Run the hosted bot once.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:invoke"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:invoke"
+    ]
+   }
+  },
+  {
+   "id": "cli.deploy",
+   "what": "Put a folder in service.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:deploy"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:deploy"
+    ]
+   }
+  },
+  {
+   "id": "cli.secrets",
+   "what": "The secrets of a bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:secrets"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:secrets"
+    ]
+   }
+  },
+  {
+   "id": "cli.settings",
+   "what": "The settings of a bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:settings"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:settings"
+    ]
+   }
+  },
+  {
+   "id": "cli.profile",
+   "what": "What bots keep of one person.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:profile"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:profile"
+    ]
+   }
+  },
+  {
+   "id": "cli.rollback",
+   "what": "Put an earlier version back.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:rollback"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:rollback"
+    ]
+   }
+  },
+  {
+   "id": "cli.remove",
+   "what": "Delete a bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:remove"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:remove"
+    ]
+   }
+  },
+  {
+   "id": "cli.list",
+   "what": "Your bots.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:list"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:list"
+    ]
+   }
+  },
+  {
+   "id": "cli.versions",
+   "what": "The versions kept.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:versions"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:versions"
+    ]
+   }
+  },
+  {
+   "id": "cli.logs",
+   "what": "The last runs.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:logs"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:logs"
+    ]
+   }
+  },
+  {
+   "id": "cli.handoffs",
+   "what": "Who was handed over.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:handoffs"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:handoffs"
+    ]
+   }
+  },
+  {
+   "id": "cli.handback",
+   "what": "Give a conversation back to the bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:handback"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:handback"
+    ]
+   }
+  },
+  {
+   "id": "cli.upgrade",
+   "what": "Install the latest version.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:upgrade"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:upgrade"
+    ]
+   }
+  },
+  {
+   "id": "cli.mcp",
+   "what": "Serve the commands to a coding agent, as an MCP server.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:mcp",
+     "technas.mcp:serve"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  }
+ ]
+}
