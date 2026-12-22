@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 0.53.0
+
+- The menu of a call, as an object: `Menu("Bienvenue.", MenuChoice("1", "le test de niveau"), MenuChoice("3",
+  "la conversation en direct", words=("conversation",)), repeat="9", language=Language.FR)`. `MENU.say()` is the
+  `Say` that reads it and carries it; `MENU.choice(entry)` gives the choice in `@bot.on_call_keys`.
+- While the menu is the last thing the bot said, Technas guarantees every step: the reading stops as soon as a
+  choice arrives, the key sound plays, the choice is announced at once ("Choix 3 : la conversation en direct.")
+  while your code works, a waiting sentence follows if your code is still working, and a key that is no choice
+  reads the menu again without calling your code.
+- The caller may SAY the choice: its number ("trois", "three", "drei", "tres", "le trois"), its label or one of
+  its `words`. It reaches `@bot.on_call_keys` like the key, with `entry.spoken` true. Anything else said during
+  the reading is ignored and the reading goes on. It uses the transcription the call already makes: no cost is
+  added. `Menu(…, voice=False)` keeps keys only.
+- Ready sentences in French, English, German and Spanish; `phrases=MenuPhrases(option="Pour {label}, fais le
+  {key}.")` changes them. `bot.test_call_keys("3", end=KeysEnd.MAX, spoken=True)` plays a choice said aloud.
+
 ## 0.52.0
 
 - The sounds of a call, chosen by the bot. `Say("Bonjour, ici Dodokpo.").without_sounds()`, returned by

@@ -134,7 +134,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "KeySound", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "KeySound", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -238,6 +238,15 @@ MAX_CALL_TOOLS = MAX_TOOLS
 MAX_CALL_TOOL_CALLS = 40
 #: Keys one entry on the keypad holds (``CallKeys.keys``): past them, the entry ends with ``KeysEnd.MAX``.
 MAX_KEYS = 32
+#: The choices of a ``Menu``, at most.
+MAX_MENU_CHOICES = 12
+#: The label of a ``MenuChoice``, in characters, at most.
+MAX_MENU_LABEL = 120
+#: The words a caller may SAY for a ``MenuChoice``, at most, and the length of each.
+MAX_MENU_WORDS = 7
+MAX_MENU_WORD = 60
+#: A sentence the voice says around a menu (the announcement of a choice, the wait, the unknown entry), at most.
+MAX_MENU_PHRASE = 200
 #: Seconds without a key that end an entry on the keypad (``KeysEnd.TIMEOUT``).
 KEYS_TIMEOUT = 3
 #: Seconds ``ctx.later(after=…)`` waits at least, and at most (24 hours).
@@ -1095,6 +1104,8 @@ class CallKeys:
     country: Optional[str] = None
     #: The language of the bot (``Bot(language=…)``).
     language: Optional[str] = None
+    #: True when the caller SAID a choice of a ``Menu`` instead of pressing its key: ``keys`` is that key.
+    spoken: bool = False
 
     @property
     def digits(self) -> str:
@@ -1107,7 +1118,7 @@ class CallKeys:
         return CallKeys(keys=str(event.get("keys") or ""), end=_constant(event.get("end") or KeysEnd.TIMEOUT.value, KeysEnd),
                         id=str(event.get("call") or ""), turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                        language=_optional(event, "language"))
+                        language=_optional(event, "language"), spoken=event.get("spoken") is True)
 
 
 @dataclass(frozen=True)
@@ -3957,6 +3968,260 @@ class Live:
         return wire
 
 
+_MENU_KEYS = tuple("0123456789*")
+#: How the keys are said in a sentence: the digit as it is, the star by its name.
+_STAR = {"fr": "étoile", "en": "star", "de": "Sterntaste", "es": "asterisco"}
+
+
+@dataclass(frozen=True)
+class MenuPhrases:
+    """The sentences the voice says around a ``Menu``. ``{label}`` and ``{key}`` are replaced.
+
+        MenuPhrases(option="Pour {label}, fais le {key}.", unknown="Je n'ai pas compris ton choix.")
+
+    A field left out keeps the ready sentence of the language of the menu (French, English, German, Spanish).
+    """
+
+    #: How one choice is read in the menu: ``"Pour {label}, faites le {key}."``.
+    option: Optional[str] = None
+    #: What the voice says AT ONCE when a choice is made: ``"Choix {key} : {label}."``.
+    announce: Optional[str] = None
+    #: What the voice says when your code is still working after the announcement: ``"Un instant."``.
+    wait: Optional[str] = None
+    #: What the voice says before it reads the menu again, on a key or a word that is no choice.
+    unknown: Optional[str] = None
+    #: How the key that reads the menu again is read: ``"Pour réécouter, faites le {key}."``.
+    repeat: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        for name in ("option", "announce", "wait", "unknown", "repeat"):
+            value = getattr(self, name)
+            if value is not None:
+                _text(value, f"MenuPhrases({name}=…)", MAX_MENU_PHRASE,
+                      empty="leave it out to keep the ready sentence of the language.")
+        for name in ("option", "announce"):
+            value = getattr(self, name)
+            if value is not None and ("{label}" not in value or (name == "option" and "{key}" not in value)):
+                raise ReplyError(f"MenuPhrases({name}=…) names the choice: write {{label}}"
+                                 + (" and {key}" if name == "option" else "") + " in it, e.g. "
+                                 + ("\"Pour {label}, fais le {key}.\"" if name == "option" else "\"Choix {key} : {label}.\""))
+        if self.repeat is not None and "{key}" not in self.repeat:
+            raise ReplyError("MenuPhrases(repeat=…) names the key: write {key} in it, e.g. \"Pour réécouter, fais le {key}.\"")
+
+
+_MENU_PHRASES = {
+    "fr": MenuPhrases("Pour {label}, faites le {key}.", "Choix {key} : {label}.", "Un instant.",
+                      "Je n'ai pas compris votre choix.", "Pour réécouter, faites le {key}."),
+    "en": MenuPhrases("For {label}, press {key}.", "Choice {key}: {label}.", "One moment.",
+                      "I did not get your choice.", "To hear this again, press {key}."),
+    "de": MenuPhrases("Für {label} drücken Sie die {key}.", "Auswahl {key}: {label}.", "Einen Moment.",
+                      "Ich habe Ihre Auswahl nicht verstanden.", "Zum Wiederholen drücken Sie die {key}."),
+    "es": MenuPhrases("Para {label}, pulse {key}.", "Opción {key}: {label}.", "Un momento.",
+                      "No he entendido su opción.", "Para volver a escuchar, pulse {key}."),
+}
+
+
+def _menu_key(key: Any, what: str) -> str:
+    plain = _plain(key)
+    if isinstance(plain, int) and not isinstance(plain, bool):
+        plain = str(plain)
+    if not isinstance(plain, str) or plain not in _MENU_KEYS:
+        raise ReplyError(f"{what}={key!r}: one key of the keypad among 0-9 and *, e.g. \"3\". The # ends an entry: "
+                         "it is never a choice.")
+    return plain
+
+
+@dataclass(frozen=True)
+class MenuChoice:
+    """One choice of a ``Menu``: a key, what it is called, and the words the caller may say for it.
+
+        MenuChoice("3", "la conversation en direct", words=("conversation", "parler"))
+
+    The caller presses ``3``, or says "trois", "three", "le trois", "la conversation en direct", "conversation".
+    """
+
+    #: The key: one of ``0-9`` and ``*``.
+    key: str
+    #: What the choice is called, as it is read in the menu and announced: ``"la conversation en direct"``.
+    label: str
+    #: More words the caller may SAY for this choice (its number and its label are always heard).
+    words: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "key", _menu_key(self.key, "MenuChoice(key)"))
+        _text(self.label, "The label of a MenuChoice", MAX_MENU_LABEL,
+              empty="write what the choice is called, e.g. MenuChoice(\"1\", \"le test de niveau\").")
+        object.__setattr__(self, "label", " ".join(self.label.split()))
+        if isinstance(self.words, str):
+            raise ReplyError(f"MenuChoice(words={self.words!r}): several words go in a tuple, "
+                             f"words=({self.words!r},).")
+        words = tuple(self.words)
+        if len(words) > MAX_MENU_WORDS:
+            raise ReplyError(f"A MenuChoice takes {MAX_MENU_WORDS} words at most; this one has {len(words)}. Keep "
+                             "the ones a caller really says.")
+        for word in words:
+            _text(word, "A word of a MenuChoice", MAX_MENU_WORD, empty="write a word the caller may say.")
+            if not re.search(r"[^\W_]", word):
+                raise ReplyError(f"MenuChoice(words=…): {word!r} has no letter and no digit, nobody can say it.")
+        object.__setattr__(self, "words", tuple(" ".join(word.split()) for word in words))
+
+    def heard(self) -> List[str]:
+        """What the caller may say for this choice, besides its number: the label, then the words."""
+        heard = [self.label] if len(self.label) <= MAX_MENU_WORD else []
+        return list(dict.fromkeys(heard + list(self.words)))
+
+
+class Menu:
+    """The menu of a call: choices the caller picks with ONE key, or by SAYING the choice.
+
+        MENU = Menu(
+            "Bienvenue chez Dodokpo.",
+            MenuChoice("1", "le test de niveau"),
+            MenuChoice("2", "la révision", words=("réviser",)),
+            MenuChoice("3", "la conversation en direct", words=("conversation",)),
+            repeat="9", language=Language.FR)
+
+        @bot.on_call_start
+        def greet(call, ctx):
+            return MENU.say()                     # reads the menu: « … Pour le test de niveau, faites le 1. … »
+
+        @bot.on_call_keys
+        def choose(entry, ctx):
+            choice = MENU.choice(entry)           # the MenuChoice, pressed or said
+            if choice.key == "3":
+                return Say("C'est parti. What did you do today?").live("You chat in English…")
+            ...
+
+    ``MENU.say()`` is a ``Say`` that carries the menu. While this menu is the last thing your bot said, Technas
+    guarantees, without a line of your code:
+
+    - the reading stops as soon as a choice arrives, and the key sound plays;
+    - the choice is ANNOUNCED at once (« Choix 3 : la conversation en direct. »), while your code works;
+    - if your code is still working after that, the voice says a waiting sentence: the call is never silent;
+    - the key of ``repeat``, a key that is no choice, or (after the reading) words that are no choice read the
+      menu again. Your code is not called for them: ``MENU.choice(entry)`` is always a choice of the menu;
+    - the caller may SAY the choice: its number ("trois", "three", "drei", "tres", "le trois"), its label or
+      one of its ``words``. Anything else said during the reading is ignored, and the reading goes on.
+
+    The menu ends with the next thing your bot says: return ``MENU.say()`` again to stay in it.
+    ``language``: ``Language.FR``, ``EN``, ``DE`` or ``ES`` have ready sentences; ``phrases=MenuPhrases(…)``
+    changes them (the informal "tu", another language). ``voice=False``: keys only, what the caller says goes to
+    ``@bot.on_call_speech`` as before. Declare ``@bot.on_call_keys``: it is where the choice arrives.
+    """
+
+    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice")
+
+    def __init__(self, intro: str = "", *choices: MenuChoice, repeat: Optional[str] = None,
+                 language: Union[Language, str] = "fr", phrases: Optional[MenuPhrases] = None,
+                 voice: bool = True) -> None:
+        if isinstance(intro, MenuChoice):
+            intro, choices = "", (intro,) + tuple(choices)
+        if not isinstance(intro, str):
+            raise ReplyError(f"Menu(intro) is the sentence said before the choices, a str, not {_kind(intro)}: "
+                             "Menu(\"Bienvenue.\", MenuChoice(\"1\", \"le test\"), …).")
+        if any(not isinstance(choice, MenuChoice) for choice in choices):
+            raise ReplyError("The choices of a Menu are MenuChoice objects: Menu(\"Bienvenue.\", "
+                             "MenuChoice(\"1\", \"le test\"), MenuChoice(\"2\", \"la révision\")).")
+        if not 1 <= len(choices) <= MAX_MENU_CHOICES:
+            raise ReplyError(f"A Menu has from 1 to {MAX_MENU_CHOICES} choices; this one has {len(choices)}.")
+        keys = [choice.key for choice in choices]
+        twice = next((key for key in keys if keys.count(key) > 1), None)
+        if twice is not None:
+            raise ReplyError(f"Two choices of this Menu have the key {twice!r}: one key, one choice.")
+        if repeat is not None:
+            repeat = _menu_key(repeat, "Menu(repeat)")
+            if repeat in keys:
+                raise ReplyError(f"Menu(repeat={repeat!r}) is already the key of a choice: take a free key, e.g. \"9\" "
+                                 "or \"*\".")
+        plain = _plain(language)
+        if not isinstance(plain, str) or not 2 <= len(plain) <= 8:
+            raise ReplyError(f"Menu(language={language!r}): a Language, e.g. Language.FR.")
+        if phrases is not None and not isinstance(phrases, MenuPhrases):
+            raise ReplyError("Menu(phrases=…) is a MenuPhrases: MenuPhrases(option=\"Pour {label}, fais le {key}.\").")
+        if not isinstance(voice, bool):
+            raise ReplyError("Menu(voice=…) is True (the caller may say the choice) or False (keys only).")
+        ready = _MENU_PHRASES.get(plain[:2].lower())
+        given = phrases or MenuPhrases()
+        needed = ("option", "announce", "wait", "unknown") + (("repeat",) if repeat is not None else ())
+        missing = [name for name in needed if getattr(given, name) is None and ready is None]
+        if missing:
+            raise ReplyError(f"Menu(language={plain!r}): the ready sentences exist in fr, en, de and es. For this "
+                             f"language, write them: phrases=MenuPhrases({', '.join(f'{name}=…' for name in missing)}).")
+        self.intro = " ".join(intro.split())
+        self.choices: Tuple[MenuChoice, ...] = tuple(choices)
+        self.repeat: Optional[str] = repeat
+        self.language: str = plain
+        self.phrases = MenuPhrases(**{name: getattr(given, name) or getattr(ready, name, None)
+                                      for name in ("option", "announce", "wait", "unknown", "repeat")})
+        self.voice = voice
+        for choice in self.choices:                       # an announcement too long is refused here, not in a call
+            _text(self.announcement(choice), f"The announcement of the choice {choice.key}", MAX_MENU_PHRASE)
+
+    def __repr__(self) -> str:
+        return f"Menu({self.intro!r}, {', '.join(repr(choice) for choice in self.choices)})"
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Menu) and self.to_wire() == other.to_wire() and self.sentence == other.sentence
+
+    def __hash__(self) -> int:
+        return hash(self.sentence)
+
+    def _said(self, key: str) -> str:
+        return _STAR.get(self.language[:2].lower(), "*") if key == "*" else key
+
+    def _fill(self, phrase: str, key: str, label: str = "") -> str:
+        if key == "*" and self.language[:2].lower() == "fr":
+            phrase = phrase.replace("le {key}", "l'{key}")       # « faites l'étoile », never « le étoile »
+        return phrase.replace("{label}", label).replace("{key}", self._said(key))
+
+    def announcement(self, choice: MenuChoice) -> str:
+        """What the voice says at once when this choice is made: « Choix 3 : la conversation en direct. »"""
+        return self._fill(self.phrases.announce or "", choice.key, choice.label)
+
+    @property
+    def sentence(self) -> str:
+        """The menu as the voice reads it: the intro, each choice, then the key that reads it again."""
+        parts = [self.intro] + [self._fill(self.phrases.option or "", choice.key, choice.label)
+                                for choice in self.choices]
+        if self.repeat is not None:
+            parts.append(self._fill(self.phrases.repeat or "", self.repeat))
+        return " ".join(part for part in parts if part)
+
+    def say(self, before: str = "") -> "Say":
+        """The ``Say`` that reads this menu, and carries it: return it from a call handler.
+
+            return MENU.say()                                   # the intro, then the choices
+            return MENU.say("Votre test est fini : 8 sur 10.")  # a sentence first, then the menu
+
+        The whole sentence holds in a ``Say`` (600 characters, 400 for the greeting): a long menu is cut in two
+        menus, never read in two turns.
+        """
+        if not isinstance(before, str):
+            raise ReplyError(f"MENU.say(before) is a sentence said before the menu, a str, not {_kind(before)}.")
+        return Say(" ".join(part for part in (" ".join(before.split()), self.sentence) if part), menu=self)
+
+    def choice(self, entry: Any) -> Optional[MenuChoice]:
+        """The choice made in ``@bot.on_call_keys``, pressed or said: ``MENU.choice(entry).key``.
+
+        ``None`` when the entry is not ONE key of this menu (an entry typed outside the menu, a code): then
+        it is not an answer to this menu.
+        """
+        keys = entry.keys if isinstance(entry, CallKeys) else entry
+        return next((choice for choice in self.choices if choice.key == keys), None)
+
+    def to_wire(self) -> Dict[str, Any]:
+        """The menu in the format Technas reads, next to ``dire``."""
+        wire: Dict[str, Any] = {
+            "choix": [{"touche": choice.key, "annonce": self.announcement(choice),
+                       **({"mots": choice.heard()} if choice.heard() else {})} for choice in self.choices],
+            "attente": self.phrases.wait, "inconnu": self.phrases.unknown, "langue": self.language[:2].lower()}
+        if self.repeat is not None:
+            wire["relire"] = self.repeat
+        if not self.voice:
+            wire["voix"] = False
+        return wire
+
+
 @dataclass(frozen=True)
 class Say:
     """What the voice says to the caller, in one turn of a call. Each call returns a new ``Say``.
@@ -3993,8 +4258,19 @@ class Say:
     #: ``None`` (nothing changes), a ``Live`` after ``.live(…)`` (the voice leads from now on) or ``False`` after
     #: ``.end_live()`` (your code leads again).
     direct: Any = None
+    #: The ``Menu`` this sentence reads, set by ``Menu.say()``: Technas announces the choice made, says a waiting
+    #: sentence, reads the menu again on an unknown entry, and hears a choice said aloud.
+    menu: Any = None
 
     def __post_init__(self) -> None:
+        if self.menu is not None:
+            if not isinstance(self.menu, Menu):
+                raise ReplyError("A Say carries a menu with MENU.say(): MENU = Menu(\"Bienvenue.\", "
+                                 "MenuChoice(\"1\", \"le test\"), …), then return MENU.say().")
+            if self.silent or self.end is not None or self.direct is not None:
+                raise ReplyError("A menu waits for a choice of the caller: MENU.say() does not go with "
+                                 "Say.silence(), .hangup(), .handoff(), .live(…) or .end_live(). Read the menu in "
+                                 "one turn, end the call or open the live talk in the turn of the choice.")
         if self.direct is not None and self.direct is not False and not isinstance(self.direct, Live):
             raise ReplyError("The voice leads a part of the call with Say(\"…\").live(\"…\"), and gives it back with "
                              "Say(\"…\").end_live().")
@@ -4244,6 +4520,8 @@ class Say:
             wire["sans_ligne"] = True
         if self.no_sounds:
             wire["sans_sons"] = True
+        if self.menu is not None:
+            wire["menu"] = self.menu.to_wire()
         if self.wait is not None:
             wire["attente_s"] = self.wait
         if self.end is not None:
@@ -7292,6 +7570,9 @@ class Bot:
         if say.no_voice_line and event != _CALL_START:
             raise ReplyError(".without_voice_line() is chosen when the call starts, in @bot.on_call_start: the "
                              "whole call then runs without the voice model. It cannot change during the call.")
+        if say.menu is not None and _CALL_KEYS not in self._hooks:
+            raise ReplyError("A Menu needs @bot.on_call_keys: it is where the choice of the caller arrives, pressed "
+                             "or said. Add the handler, and read the choice with MENU.choice(entry).")
         if say.no_sounds and event != _CALL_START:
             raise ReplyError(".without_sounds() is chosen when the call starts, in @bot.on_call_start: the whole "
                              "call then has no jingle and no waiting music. It cannot change during the call.")
@@ -7825,11 +8106,13 @@ class Bot:
     def test_call_keys(self, keys: str, *, end: Union[KeysEnd, str] = KeysEnd.TERMINATOR, turn: int = 1, elapsed: int = 0,
                        sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                        country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
-                       now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Spoken:
+                       now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
+                       spoken: bool = False) -> Spoken:
         """Play keys the caller types on the keypad, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_keys("1234")                         # typed 1234, then #
             spoken = bot.test_call_keys("1", end=KeysEnd.TIMEOUT)       # typed 1, then nothing for 3 seconds
+            spoken = bot.test_call_keys("3", end=KeysEnd.MAX, spoken=True)   # SAID the choice 3 of a Menu
 
         ``keys``: the keys among ``0-9`` and ``*``, 32 at most, without the ``#`` that ends the entry
         (``""`` is a ``#`` alone). ``end``: ``KeysEnd.TERMINATOR`` (the default), ``KeysEnd.TIMEOUT`` or ``KeysEnd.MAX``.
@@ -7842,8 +8125,11 @@ class Bot:
         given = _plain(end)
         if given not in {member.value for member in KeysEnd}:
             raise BotError(f"end={end!r}: an entry ends with KeysEnd.TERMINATOR (#), KeysEnd.TIMEOUT or KeysEnd.MAX.")
+        if not isinstance(spoken, bool) or (spoken and len(keys) != 1):
+            raise BotError("spoken=True plays a choice of a Menu the caller SAID: one key, e.g. "
+                           "bot.test_call_keys(\"3\", end=KeysEnd.MAX, spoken=True).")
         subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
-                           country=country, language=self._language)
+                           country=country, language=self._language, spoken=spoken)
         return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),

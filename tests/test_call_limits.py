@@ -443,4 +443,4 @@ def test_the_new_names_are_exported():
         assert name in technas.__all__ and getattr(technas, name) is getattr(technas.bot, name)
     for name in ("LimitNear", "LimitNearTurn"):
         assert name in technas.bot.__all__
-    assert technas.__version__ == "0.52.0"
+    assert technas.__version__ == "0.53.0"

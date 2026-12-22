@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.52.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.53.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -701,6 +701,18 @@ What is true today, said plainly:
   music covers a turn of your code that lasts. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
   returned by `@bot.on_call_start`, removes both for this call: it starts with your sentence, about
   1.5 seconds sooner. A slow turn is then silent: say a waiting sentence yourself.
+- **A menu, as an object.** `MENU = Menu("Bienvenue.", MenuChoice("1", "le test de niveau"),
+  MenuChoice("3", "la conversation en direct", words=("conversation",)), repeat="9")`
+  (`from technas.bot import Menu, MenuChoice`). `return MENU.say()` reads the menu; in
+  `@bot.on_call_keys`, `MENU.choice(entry)` is the choice. Technas then guarantees every step: the
+  reading stops as soon as a choice arrives, the choice is announced at once ("Choix 3 : la
+  conversation en direct.") while your code works, a waiting sentence follows if your code is still
+  working, and a key that is no choice reads the menu again without calling your code.
+- **The caller may say the choice.** Its number ("trois", "three", "drei", "tres"), its label or one
+  of its `words`: it reaches `@bot.on_call_keys` like the key, with `entry.spoken` true. Anything else
+  said during the reading is ignored. It uses the transcription the call already makes: no cost is
+  added. Ready sentences in French, English, German and Spanish; `phrases=MenuPhrases(…)` changes
+  them; `voice=False` keeps keys only.
 - Technas ends a call that lasts too long, with the reason `limit`.
 
 **Two ways to answer the phone.** The bot above answers each turn in its own code
