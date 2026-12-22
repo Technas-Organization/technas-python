@@ -66,7 +66,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.54.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.55.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -730,6 +730,16 @@ Ce qui est vrai aujourd'hui, dit simplement :
   vrai. Tout autre mot dit pendant la lecture est ignoré. Le choix dit utilise la transcription que
   l'appel fait déjà : aucun coût en plus. Phrases prêtes en français, anglais, allemand, espagnol ;
   `phrases=MenuPhrases(…)` les change ; `voice=False` garde les touches seulement.
+- **Personas : la personne choisit qui lui parle.** `bot.personas(Persona("camille", "Camille",
+  tone="Chaleureuse et patiente.", voice=Voice.CEDAR, pace=0.8, warmth=Warmth.WARM), Persona("max", "Max",
+  tone="Direct."), default="camille")` (`from technas.bot import Persona, Warmth`). Technas applique seul
+  la persona de chaque personne : son ton s'ajoute après les consignes de l'IA (à l'écrit, en appel, dans
+  `Say.live`), sa voix, son débit et sa chaleur font la voix de l'appel. `return bot.persona_question("Qui
+  doit te parler ?")` propose un bouton par persona ; `ctx.choose_persona(message.choice)` garde le choix
+  dans le profil. En appel : `bot.persona_menu("…").say()` et `bot.persona_for_key(entry.keys)`.
+  `ctx.persona` est l'identifiant, `bot.persona_of(ctx)` la `Persona`. La voix se fixe au décroché : un
+  choix fait pendant un appel vaut dès l'appel suivant. Aucun appel d'IA en plus : le ton est une
+  consigne, facturée avec le reste.
 - Technas termine un appel qui dure trop longtemps, avec la raison `limit`.
 
 **Deux façons de répondre au téléphone.** Le bot ci-dessus répond à chaque tour dans son propre code

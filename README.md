@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.54.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.55.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -713,6 +713,16 @@ What is true today, said plainly:
   said during the reading is ignored. It uses the transcription the call already makes: no cost is
   added. Ready sentences in French, English, German and Spanish; `phrases=MenuPhrases(…)` changes
   them; `voice=False` keeps keys only.
+- **Personas: the person picks who talks.** `bot.personas(Persona("camille", "Camille", tone="Warm and
+  patient.", voice=Voice.CEDAR, pace=0.8, warmth=Warmth.WARM), Persona("max", "Max", tone="Direct."),
+  default="camille")` (`from technas.bot import Persona, Warmth`). Technas applies the persona of each
+  person by itself: its tone is added after the instructions of the AI (in writing, on a call, in
+  `Say.live`), its voice, pace and warmth are the voice of the call. `return bot.persona_question("Who
+  should talk with you?")` offers one button per persona; `ctx.choose_persona(message.choice)` keeps the
+  pick in the profile. On a call, `bot.persona_menu("…").say()` and `bot.persona_for_key(entry.keys)`.
+  `ctx.persona` is the id, `bot.persona_of(ctx)` the `Persona`. The voice is chosen when the call is
+  answered: a pick made during a call counts from the next one. No AI call is added: the tone is an
+  instruction, billed with the rest.
 - Technas ends a call that lasts too long, with the reason `limit`.
 
 **Two ways to answer the phone.** The bot above answers each turn in its own code

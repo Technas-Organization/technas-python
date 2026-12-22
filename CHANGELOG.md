@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.55.0
+
+- Personas: the person picks who talks. `bot.personas(Persona("camille", "Camille", tone="Warm and patient.",
+  voice=Voice.CEDAR, pace=0.8, warmth=Warmth.WARM), Persona("max", "Max", tone="Direct."), default="camille")`.
+  Technas applies the persona of each person by itself: its tone is added after the instructions (in writing, on a
+  call led by our AI, in `Say.live`), its voice, pace and warmth are the voice of the call, chosen when the call is
+  answered. No AI call is added.
+- `bot.persona_question("…")` offers one button per persona (`persona_<id>`); `ctx.choose_persona(message.choice)`
+  keeps the pick in the profile (key `_persona`). On a call: `bot.persona_menu("…").say()` and
+  `bot.persona_for_key(entry.keys)`. `ctx.persona` is the id of the person's persona, `bot.persona_of(ctx)` the
+  `Persona`; `ctx.persona = None` forgets the pick.
+- Node: planned (`bot.personas` in the capability contract).
+
 ## 0.54.0
 
 - The sounds of a call, chosen by the bot. `Say("Bonjour, ici Dodokpo.").without_sounds()`, returned by

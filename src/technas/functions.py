@@ -790,7 +790,7 @@ def _path(name: Any, suffix: str = "") -> str:
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "delai_hors_appel_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
-               "planifiees", "enveloppe", "mot_de_limite", "clavier", "parrainage",
+               "planifiees", "enveloppe", "mot_de_limite", "clavier", "personas", "parrainage",
                "mot_anti_abus", "pays", "regroupement", "limites_d_appel", "fiche")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 

@@ -241,6 +241,27 @@
    }
   },
   {
+   "id": "bot.personas",
+   "what": "Personas the person picks: a tone added to the instructions, the voice, pace and warmth of a call.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Persona",
+     "technas.bot:Warmth",
+     "technas.bot:Bot.personas",
+     "technas.bot:Bot.persona_question",
+     "technas.bot:Bot.persona_menu",
+     "technas.bot:Bot.persona_for_key",
+     "technas.bot:Bot.persona_of",
+     "technas.bot:Context.persona",
+     "technas.bot:Context.choose_persona"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.call_menu",
    "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
    "python": {

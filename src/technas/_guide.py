@@ -530,6 +530,11 @@ CALLS = {
         "The caller may SAY a choice of a Menu (its number in French, English, German or Spanish, its label, or one "
         "of its words): it reaches @bot.on_call_keys like the key, with entry.spoken true. Anything else said during "
         "the reading is ignored. The menu ends with the next thing the bot says: return MENU.say() again to stay in it.",
+        "Personas: bot.personas(Persona(\"camille\", \"Camille\", tone=\"Warm.\", voice=Voice.CEDAR, pace=0.8, "
+        "warmth=Warmth.WARM), …, default=\"camille\"). Technas adds the tone of the person's persona after the "
+        "instructions and uses its voice, pace and warmth for the call, chosen when the call is answered. "
+        "bot.persona_menu(\"…\").say() offers them on a call, bot.persona_for_key(entry.keys) reads the key, "
+        "ctx.persona = persona.id keeps the pick (it counts from the next call).",
     ],
     "reasons": {"hangup": "the caller hung up", "silence": "nobody spoke for a long time", "bot": "Say(…).hangup()",
                 "handoff": "Say(…).handoff()", "limit": "the longest call was reached", "error": "the bot failed twice in a row"},

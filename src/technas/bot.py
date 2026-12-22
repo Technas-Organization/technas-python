@@ -134,7 +134,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -643,6 +643,91 @@ class Clavier(Keypad):
 
     def __init__(self, touches_max: int = MAX_KEYS, son: Optional[KeySound] = None) -> None:
         super().__init__(max_keys=touches_max, sound=son)
+
+
+class Warmth(_Constant):
+    """How warm a ``Persona`` sounds on a call: said to the voice as a way of speaking."""
+
+    CALM = "calm"
+    WARM = "warm"
+    LIVELY = "lively"
+
+
+#: The key of the profile where the pick of a person is kept (``ctx.persona``).
+PROFILE_PERSONA_KEY = "_persona"
+#: At most this many personas per bot.
+MAX_PERSONAS = 8
+#: The ``tone`` of a persona, in characters.
+MAX_PERSONA_TONE = 600
+#: The ``pace`` of a persona: 0.5 (slow) to 1.5 (fast); 0.9 by default, the pace of the calls.
+PERSONA_PACE = (0.5, 1.5)
+_PERSONA_ID_RE = re.compile(r"[a-z0-9_]{1,32}")
+#: The prefix of the ``message.choice`` a persona question sends back (``persona_<id>``).
+PERSONA_CHOICE_PREFIX = "persona_"
+
+
+class Persona:
+    """A personality of the bot that the person picks: a tone, a voice, a way of speaking::
+
+        bot.personas(
+            Persona("camille", "Camille", tone="Warm and patient, short sentences.", voice=Voice.CEDAR,
+                    pace=0.8, warmth=Warmth.WARM),
+            Persona("max", "Max", tone="Direct, a bit of humour.", pace=1.1, warmth=Warmth.LIVELY),
+            default="camille")
+
+    ``tone`` is put before the instructions of the AI, in writing and on a call (600 characters at most).
+    ``voice`` (a ``Voice``, ``Voice.CALL`` by default) and ``pace`` (0.5 to 1.5) are the voice of the call;
+    ``warmth`` (a ``Warmth``) its way of speaking. The voice is chosen when the call is answered: a pick made
+    during a call counts from the next one. ``Voice.FLORE``, ``NINA`` and ``OSCAR`` exist for synthesis only:
+    on a call they keep the voice of the calls. ``name`` is what the person reads (20 characters, a button).
+    """
+
+    __slots__ = ("id", "name", "tone", "voice", "pace", "warmth")
+
+    def __init__(self, id: str, name: str, *, tone: str = "", voice: Any = None, pace: float = 0.9,
+                 warmth: "Warmth" = None) -> None:  # type: ignore[assignment]
+        from .names import Voice
+        if not isinstance(id, str) or not _PERSONA_ID_RE.fullmatch(id):
+            raise ValueError(f"Persona(id=…) is 1 to 32 lowercase letters, digits or underscores (got {id!r}): "
+                             "e.g. Persona(\"camille\", \"Camille\").")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > MAX_CHOICE_TITLE:
+            raise ValueError(f"Persona(name=…) is what the person reads on a button: 1 to {MAX_CHOICE_TITLE} "
+                             f"characters (got {name!r}).")
+        if not isinstance(tone, str) or len(tone) > MAX_PERSONA_TONE:
+            raise ValueError(f"Persona(tone=…) is a text of {MAX_PERSONA_TONE} characters at most.")
+        voice = Voice.CALL if voice is None else voice
+        if not isinstance(voice, Voice):
+            raise ValueError(f"Persona(voice=…) is a Voice: Voice.CEDAR, Voice.MARIN… (got {voice!r}).")
+        low, high = PERSONA_PACE
+        if isinstance(pace, bool) or not isinstance(pace, (int, float)) or not low <= pace <= high:
+            raise ValueError(f"Persona(pace=…) is a number from {low} (slow) to {high} (fast) (got {pace!r}).")
+        warmth = Warmth.CALM if warmth is None else warmth
+        if not isinstance(warmth, Warmth):
+            raise ValueError("Persona(warmth=…) is a Warmth: Warmth.CALM, Warmth.WARM or Warmth.LIVELY "
+                             f"(got {warmth!r}).")
+        self.id = id
+        self.name = " ".join(name.split())
+        self.tone = " ".join(tone.split())
+        self.voice = voice
+        self.pace = float(pace)
+        self.warmth = warmth
+
+    def __repr__(self) -> str:
+        return f"Persona({self.id!r}, {self.name!r})"
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, Persona) and self.to_wire() == other.to_wire()
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+
+    def choice(self) -> "Choice":
+        """The button of this persona in a written question: ``Choice("persona_<id>", name)``."""
+        return Choice(PERSONA_CHOICE_PREFIX + self.id, self.name)
+
+    def to_wire(self) -> Dict[str, Any]:
+        return {"id": self.id, "nom": self.name, "ton": self.tone, "voix": str(self.voice.value),
+                "debit": self.pace, "chaleur": str(self.warmth.value)}
 
 
 class MediaKind(_Constant):
@@ -2096,7 +2181,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared", "_persona_given")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2121,6 +2206,8 @@ class Context:
         # What Technas keeps of this person for this bot (None: no person, e.g. a web request).
         self._profile: Optional[Dict[str, Any]] = json.loads(json.dumps(person)) if isinstance(person, dict) else None
         self._profile_before = _profile_json(self._profile)
+        given_persona = event.get("persona")
+        self._persona_given: Optional[str] = given_persona if isinstance(given_persona, str) else None
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -2554,6 +2641,35 @@ class Context:
             self._profile = {}
         self._profile.clear()
         self._profile.update(value)
+
+    @property
+    def persona(self) -> Optional[str]:
+        """The id of the persona of this person (``bot.personas``): their pick, else the default; None when
+        the bot declares none. ``ctx.persona = "max"`` (or a ``Persona``) keeps a new pick in their profile
+        (key ``_persona``); ``ctx.persona = None`` forgets it. ``bot.persona_of(ctx)`` gives the ``Persona``."""
+        picked = (self._profile or {}).get(PROFILE_PERSONA_KEY)
+        return picked if isinstance(picked, str) else self._persona_given
+
+    @persona.setter
+    def persona(self, value: Any) -> None:
+        if isinstance(value, Persona):
+            value = value.id
+        if value is None:
+            if self._profile is not None:
+                self._profile.pop(PROFILE_PERSONA_KEY, None)
+            self._persona_given = None
+            return
+        if not isinstance(value, str) or not _PERSONA_ID_RE.fullmatch(value):
+            raise ProfileError(f"ctx.persona is the id of a Persona, a Persona or None (got {value!r}).")
+        self.profile[PROFILE_PERSONA_KEY] = value
+
+    def choose_persona(self, choice: Optional[str]) -> bool:
+        """Keep the persona a person picked from ``bot.persona_question(…)``: ``ctx.choose_persona(message.choice)``
+        is True (and the pick is kept) when the choice was a persona, False otherwise."""
+        if not isinstance(choice, str) or not choice.startswith(PERSONA_CHOICE_PREFIX):
+            return False
+        self.persona = choice[len(PERSONA_CHOICE_PREFIX):]
+        return True
 
     @property
     def user(self) -> Optional["User"]:
@@ -6552,6 +6668,8 @@ class Bot:
         self._countries: Optional[dict] = None
         self._bursts: Optional[BurstGrouping] = None
         self._keypad: Optional[Keypad] = None
+        self._personas: Tuple[Persona, ...] = ()
+        self._default_persona: Optional[str] = None
         self._on_envelope: Optional[Tuple[_Handler, bool, Tuple[Threshold, ...]]] = None
         self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
@@ -7038,6 +7156,59 @@ class Bot:
         """``bot.keypad`` in French: ``bot.clavier(Clavier(touches_max=1))``."""
         self.keypad(clavier)
 
+    def personas(self, *personas: Persona, default: Any = None) -> None:
+        """The personalities a person can pick (1 to 8 ``Persona``), and the one used before any pick::
+
+            bot.personas(Persona("camille", "Camille", tone="Warm."), Persona("max", "Max"), default="camille")
+
+        Technas applies the persona of each person on its own: its tone before the instructions of the AI, its
+        voice, pace and warmth on a call. Your code reads ``ctx.persona``; ``bot.persona_question("…")`` and
+        ``bot.persona_menu("…")`` offer the list, ``ctx.choose_persona(message.choice)`` keeps the pick."""
+        if self._personas:
+            raise BotError("bot.personas(…) is called once.")
+        if not 1 <= len(personas) <= MAX_PERSONAS or any(not isinstance(p, Persona) for p in personas):
+            raise BotError(f"bot.personas(Persona(…), …): 1 to {MAX_PERSONAS} Persona.")
+        ids = [p.id for p in personas]
+        if len(set(ids)) != len(ids):
+            raise BotError("Two personas have the same id: each Persona has its own.")
+        if isinstance(default, Persona):
+            default = default.id
+        default = ids[0] if default is None else default
+        if default not in ids:
+            raise BotError(f"bot.personas(…, default=…) is the id of one of them ({', '.join(ids)}), got {default!r}.")
+        self._personas = tuple(personas)
+        self._default_persona = default
+
+    def persona_of(self, ctx: "Context") -> Optional[Persona]:
+        """The ``Persona`` of the person of ``ctx``: their pick, else the default; None without personas."""
+        if not self._personas:
+            return None
+        by_id = {p.id: p for p in self._personas}
+        return by_id.get(ctx.persona or "") or by_id[self._default_persona or self._personas[0].id]
+
+    def persona_question(self, text: str) -> "Reply":
+        """A written question with one button per persona (a list beyond 3):
+        ``return bot.persona_question("Who should talk with you?")``. Keep the pick with
+        ``ctx.choose_persona(message.choice)``."""
+        if not self._personas:
+            raise BotError("bot.persona_question(…) needs bot.personas(…) first.")
+        return Reply.choices(text, *(p.choice() for p in self._personas))
+
+    def persona_menu(self, intro: str = "") -> "Menu":
+        """The same choice on a call: a ``Menu`` with one key per persona (1, 2, 3…), said with
+        ``bot.persona_menu("Who should talk with you?").say()``. In ``@bot.on_call_keys``,
+        ``bot.persona_for_key(keys)`` gives the persona of a key. The voice changes from the next call."""
+        if not self._personas:
+            raise BotError("bot.persona_menu(…) needs bot.personas(…) first.")
+        return Menu(intro, *(MenuChoice(str(i + 1), p.name) for i, p in enumerate(self._personas)))
+
+    def persona_for_key(self, keys: Any) -> Optional[Persona]:
+        """The persona of the key typed (or said) after ``bot.persona_menu``, or None."""
+        key = str(keys or "").strip()
+        if key.isdigit() and 1 <= int(key) <= len(self._personas):
+            return self._personas[int(key) - 1]
+        return None
+
     def parrainage(self, programme: "Referral") -> "Referral":
         """``bot.referral`` in French: ``bot.parrainage(Parrainage(reward="une leçon offerte", when=Jalon("test_fini")))``."""
         return self.referral(programme)
@@ -7464,6 +7635,8 @@ class Bot:
             manifest["regroupement"] = self._bursts.to_wire()
         if self._keypad is not None:
             manifest["clavier"] = self._keypad.to_wire()
+        if self._personas:
+            manifest["personas"] = {"liste": [p.to_wire() for p in self._personas], "defaut": self._default_persona}
         if self._on_envelope is not None:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._referral_programme is not None:
