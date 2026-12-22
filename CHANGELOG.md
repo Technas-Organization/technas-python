@@ -15,6 +15,9 @@
   added. `Menu(…, voice=False)` keeps keys only.
 - Ready sentences in French, English, German and Spanish; `phrases=MenuPhrases(option="Pour {label}, fais le
   {key}.")` changes them. `bot.test_call_keys("3", end=KeysEnd.MAX, spoken=True)` plays a choice said aloud.
+- `CallUsage`: what the voice of a call has used SO FAR, in `CallTurn.usage`, `CallKeys.usage` (voice 0.3.13 and
+  later) and `CallEnd.usage`: `usage.tokens` by kind, `usage.total`, `usage.model`. The difference between two
+  events is what the part of the call between them cost (reading a menu, an activity).
 - `Voice.CALL` (`Voice.MARIN`), and `Voice.CEDAR`: the voice of the calls, for `t.speech.synthesize`, to record a
   call menu that sounds like the rest of the call.
 - A recorded menu: `Menu(…, audio="https://…/menu_fr.mp3")` plays the file instead of having the voice read the

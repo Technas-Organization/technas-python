@@ -258,6 +258,22 @@
    }
   },
   {
+   "id": "bot.call_usage",
+   "what": "What the voice of a call has used so far, in each event of the call (call.speech, call.keys, call.end).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:CallUsage",
+     "technas.bot:CallKeys.usage",
+     "technas.bot:CallTurn.usage",
+     "technas.bot:CallEnd.usage"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.on_due",
    "what": "A reminder asked with ctx.later comes due.",
    "python": {

@@ -134,7 +134,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "KeySound", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -1049,6 +1049,36 @@ class CallStart:
 
 
 @dataclass(frozen=True)
+class CallUsage:
+    """What the voice of a call has used SO FAR: the tokens the AI gateway bills, by kind (``audio_out``,
+    ``text_in``…), and the model. In ``CallTurn``, ``CallKeys`` (from voice 0.3.13) and ``CallEnd``: the difference
+    between two events is what the part of the call between them cost (reading a menu, an activity).
+
+        before = entry.usage.total if entry.usage else 0
+    """
+
+    #: Tokens by kind, as the gateway counts them.
+    tokens: Mapping[str, int] = field(default_factory=dict)
+    #: The model of the voice, when it is said.
+    model: str = ""
+
+    @property
+    def total(self) -> int:
+        """All the tokens, every kind."""
+        return sum(self.tokens.values())
+
+    @staticmethod
+    def from_event(raw: Any) -> Optional["CallUsage"]:
+        if not isinstance(raw, Mapping) or not isinstance(raw.get("tokens", raw.get("jetons")), Mapping):
+            return None
+        tokens = {str(kind): count for kind, count in raw.get("tokens", raw.get("jetons")).items()
+                  if isinstance(count, int) and not isinstance(count, bool) and count >= 0}
+        if not tokens:
+            return None
+        return CallUsage(tokens=tokens, model=str(raw.get("model") or raw.get("modele") or ""))
+
+
+@dataclass(frozen=True)
 class CallTurn:
     """What the caller just said: what ``@bot.on_call_speech`` receives."""
 
@@ -1066,13 +1096,15 @@ class CallTurn:
     country: Optional[str] = None
     #: The language of the bot (``Bot(language=…)``).
     language: Optional[str] = None
+    #: What the voice of the call has used so far, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallTurn":
         return CallTurn(text=str(event.get("text") or ""), id=str(event.get("call") or ""),
                         turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                        language=_optional(event, "language"))
+                        language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
 
 
 @dataclass(frozen=True)
@@ -1106,6 +1138,8 @@ class CallKeys:
     language: Optional[str] = None
     #: True when the caller SAID a choice of a ``Menu`` instead of pressing its key: ``keys`` is that key.
     spoken: bool = False
+    #: What the voice of the call has used so far, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
 
     @property
     def digits(self) -> str:
@@ -1118,7 +1152,8 @@ class CallKeys:
         return CallKeys(keys=str(event.get("keys") or ""), end=_constant(event.get("end") or KeysEnd.TIMEOUT.value, KeysEnd),
                         id=str(event.get("call") or ""), turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                        language=_optional(event, "language"), spoken=event.get("spoken") is True)
+                        language=_optional(event, "language"), spoken=event.get("spoken") is True,
+                        usage=CallUsage.from_event(event.get("usage")))
 
 
 @dataclass(frozen=True)
@@ -1148,6 +1183,8 @@ class CallEnd:
     transcript: Tuple[Line, ...] = ()
     #: The number of the caller, digits only.
     sender: str = ""
+    #: What the voice of the call used, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "transcript", tuple(self.transcript))
@@ -1159,7 +1196,7 @@ class CallEnd:
                       for line in (said if isinstance(said, list) else []) if isinstance(line, Mapping))
         return CallEnd(id=str(event.get("call") or ""), reason=str(event.get("reason") or "hangup"),
                        duration=_count(event, "duration"), turns=_count(event, "turns"), transcript=lines,
-                       sender=str(event.get("from") or ""))
+                       sender=str(event.get("from") or ""), usage=CallUsage.from_event(event.get("usage")))
 
 
 @dataclass(frozen=True)

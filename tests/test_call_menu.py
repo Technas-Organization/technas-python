@@ -234,3 +234,14 @@ def test_a_recorded_menu_is_played_and_carried():
 def test_a_recorded_menu_needs_a_public_https_address():
     with pytest.raises(ReplyError):
         Menu(MenuChoice("1", "le test"), audio="http://media.example.org/menu.mp3")
+
+
+def test_each_event_of_a_call_says_what_the_voice_has_used_so_far():
+    from technas.bot import CallEnd, CallTurn, CallUsage
+    raw = {"jetons": {"audio_out": 1500, "text_in": 40, "bad": -1, "flag": True}, "modele": "m"}
+    keys = CallKeys.from_event({"keys": "3", "end": "max", "usage": raw})
+    assert keys.usage == CallUsage(tokens={"audio_out": 1500, "text_in": 40}, model="m") and keys.usage.total == 1540
+    assert CallTurn.from_event({"text": "hi", "usage": raw}).usage.total == 1540
+    assert CallEnd.from_event({"usage": raw}).usage.tokens["audio_out"] == 1500
+    for nothing in (None, {}, {"jetons": {}}, {"jetons": "x"}, "x"):
+        assert CallKeys.from_event({"keys": "3", "usage": nothing}).usage is None
