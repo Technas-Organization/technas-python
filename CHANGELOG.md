@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.52.0
+
+- A CONVERSATION report in PDF: `Reply.report(…, questions=[], conversation=ConversationReport(topic="Restaurant",
+  skills=[("Vocabulaire", "B1")], errors=[ConversationError("I am liking the sun", "I like the sun", "A
+  preference")], strong_point="Vocabulaire", sentences=21, seconds=600))`. Page 1 is the result card, the next pages
+  the topic, the skills and their estimated level, the strong point, the sentences and the length, then each error
+  with its better form and why; the end has the same signature, identity line and QR code as a test report. The page
+  that confirms it keeps the topic, the skills and the number of errors, never what the person said.
+
 ## 0.51.0
 
 - `RecordedPart(wav)` (or `RecordedPart.from_file(path)`) among the `SpokenPart` of `t.speech.synthesize`: a fixed
