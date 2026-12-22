@@ -3046,6 +3046,8 @@ MAX_REPORT_QUESTIONS, MAX_REPORT_SKILL, MAX_REPORT_FILE_NAME = 200, 40, 60
 #: texts of an error.
 MAX_CONVERSATION_SKILLS, MAX_CONVERSATION_ERRORS = 8, 12
 MAX_ERROR_SAID, MAX_ERROR_BETTER, MAX_ERROR_WHY = 200, 200, 300
+#: 0.53.0: a short comment under a skill, the area to work on, one or two tips.
+MAX_SKILL_COMMENT, MAX_IMPROVE, MAX_CONVERSATION_TIPS, MAX_TIP = 160, 200, 2, 240
 _REPORT_FILE_NAME = re.compile(r"^[\w .()-]{1,56}\.pdf$")
 
 
@@ -3345,7 +3347,10 @@ class ConversationReport:
     with its estimated level (``skills=[("Vocabulaire", "B1")]``), the ``strong_point``, the ``sentences`` the person
     said, the length (``seconds``), and each error with its better form and why (``errors``). The pages after page 1
     show them; the public page that confirms the report keeps the topic, the skills and the NUMBER of errors, never
-    what the person said. ``error_count``: the number of errors when ``errors`` lists only some of them."""
+    what the person said. ``error_count``: the number of errors when ``errors`` lists only some of them.
+    A skill may carry a short comment (``("Grammaire", "A2", "The simple present is still to settle.")``);
+    ``improve`` is the area to work on and ``tips`` one or two tips. They speak of the person only, never of
+    the questions or the prompts of the bot, and the public page keeps none of them."""
 
     topic: Optional[str] = None
     skills: Sequence[Tuple[str, str]] = ()
@@ -3354,6 +3359,8 @@ class ConversationReport:
     sentences: Optional[int] = None
     seconds: Optional[int] = None
     error_count: Optional[int] = None
+    improve: Optional[str] = None
+    tips: Sequence[str] = ()
 
     def __post_init__(self) -> None:
         if self.topic is not None:
@@ -3362,12 +3369,22 @@ class ConversationReport:
             _text(self.strong_point, "The strong point of a conversation report", MAX_REPORT_SKILL,
                   empty="write it, or leave it None.")
         skills = tuple(tuple(pair) for pair in self.skills)
-        if len(skills) > MAX_CONVERSATION_SKILLS or any(len(pair) != 2 for pair in skills):
-            raise ReplyError(f"A conversation report has {MAX_CONVERSATION_SKILLS} skills at most, each a pair "
-                             "(\"Vocabulaire\", \"B1\").")
-        for name, level in skills:
+        if len(skills) > MAX_CONVERSATION_SKILLS or any(len(pair) not in (2, 3) for pair in skills):
+            raise ReplyError(f"A conversation report has {MAX_CONVERSATION_SKILLS} skills at most, each "
+                             "(\"Vocabulaire\", \"B1\") or (\"Vocabulaire\", \"B1\", \"a short comment\").")
+        for name, level, *comment in skills:
             _text(name, "The name of a skill", MAX_REPORT_SKILL, empty="write it, e.g. \"Grammaire\".")
             _text(level, "The level of a skill", MAX_CARD_BIG, empty="write it, e.g. \"B1\".")
+            for c in comment:
+                _text(c, "The comment of a skill", MAX_SKILL_COMMENT, empty="write it, or give the pair only.")
+        if self.improve is not None:
+            _text(self.improve, "The area to work on", MAX_IMPROVE, empty="write it, or leave it None.")
+        tips = tuple(self.tips) if not isinstance(self.tips, str) else None
+        if tips is None or len(tips) > MAX_CONVERSATION_TIPS:
+            raise ReplyError(f"ConversationReport.tips is a list of {MAX_CONVERSATION_TIPS} tips at most.")
+        for tip in tips:
+            _text(tip, "A tip", MAX_TIP, empty="write it.")
+        object.__setattr__(self, "tips", tips)
         object.__setattr__(self, "skills", skills)
         errors = tuple(self.errors)
         if len(errors) > MAX_CONVERSATION_ERRORS or not all(isinstance(e, ConversationError) for e in errors):
@@ -3379,7 +3396,8 @@ class ConversationReport:
             if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= most):
                 raise ReplyError(f"ConversationReport.{what} is a whole number from 0 to {most}, or None, "
                                  f"not {value!r}.")
-        for text in (self.topic or "", self.strong_point or "", *(t for pair in skills for t in pair),
+        for text in (self.topic or "", self.strong_point or "", self.improve or "", *tips,
+                     *(t for pair in skills for t in pair),
                      *(t for e in errors for t in e.to_wire())):
             if _forbidden_word(text):
                 raise ReplyError(f"A report never says « certifié », « diplôme » or « TOEIC » (found {text!r}).")
@@ -3387,13 +3405,15 @@ class ConversationReport:
     def to_wire(self) -> Dict[str, Any]:
         wire: Dict[str, Any] = {}
         for key, value in (("theme", self.topic), ("point_fort", self.strong_point), ("phrases", self.sentences),
-                           ("duree_s", self.seconds), ("nombre_d_erreurs", self.error_count)):
+                           ("duree_s", self.seconds), ("nombre_d_erreurs", self.error_count), ("axe", self.improve)):
             if value is not None:
                 wire[key] = value
         if self.skills:
             wire["criteres"] = [list(pair) for pair in self.skills]
         if self.errors:
             wire["erreurs"] = [e.to_wire() for e in self.errors]
+        if self.tips:
+            wire["conseils"] = list(self.tips)
         return wire
 
 
