@@ -1,4 +1,4 @@
-"""Le rapport PDF d'une CONVERSATION (0.52.0) : ``Reply.report(…, questions=[], conversation=ConversationReport(…))``."""
+"""Le rapport PDF d'une CONVERSATION (0.53.0) : ``Reply.report(…, questions=[], conversation=ConversationReport(…))``."""
 import pytest
 
 import technas
@@ -38,3 +38,20 @@ def test_un_bilan_de_travers_est_refuse(fabrique):
 
 def test_exportes():
     assert {"ConversationReport", "ConversationError"} <= set(technas.bot.__all__)
+
+
+def test_commentaire_axe_et_conseils():
+    conv = ConversationReport(topic="Restaurant", skills=[("Grammaire", "A2", "Le présent simple reste à fixer.")],
+                              improve="Le présent simple.", tips=["Redis chaque correction.", "Commande en anglais."])
+    wire = conv.to_wire()
+    assert wire["criteres"] == [["Grammaire", "A2", "Le présent simple reste à fixer."]]
+    assert wire["axe"] == "Le présent simple." and wire["conseils"] == ["Redis chaque correction.", "Commande en anglais."]
+
+
+@pytest.mark.parametrize("fabrique", [
+    lambda: ConversationReport(tips=["a", "b", "c"]), lambda: ConversationReport(tips="un"),
+    lambda: ConversationReport(improve="x" * 201), lambda: ConversationReport(skills=[("G", "A2", "x" * 161)]),
+    lambda: ConversationReport(tips=["Un niveau certifié."])])
+def test_conseils_de_travers(fabrique):
+    with pytest.raises(ReplyError):
+        fabrique()

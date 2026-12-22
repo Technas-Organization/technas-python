@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.53.0
+
+- A conversation report says more about the person, never about the questions: a skill may carry a short comment
+  (`skills=[("Grammaire", "A2", "The simple present is still to settle.")]`), `improve="…"` is the area to work on
+  and `tips=["…"]` one or two tips. The page that confirms the report keeps none of them.
+
 ## 0.52.0
 
 - A CONVERSATION report in PDF: `Reply.report(…, questions=[], conversation=ConversationReport(topic="Restaurant",
