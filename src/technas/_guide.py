@@ -517,6 +517,12 @@ CALLS = {
         "ctx.state is the same memory as for written messages (same person, same 4,096 bytes, one day). A call opens "
         "the 24 hours in which the bot may write to the caller on WhatsApp.",
         "Technas ends a call that lasts too long, with the reason \"limit\".",
+        "A key is confirmed by a short sound as soon as it is taken, before your code is called: "
+        "bot.keypad(Keypad(max_keys=1, sound=KeySound.SOFT)) chooses it (KeySound.CLICK by default, SOFT, RISING, "
+        "NONE for no sound). Keypad(max_keys=1): the entry reaches @bot.on_call_keys at the first key.",
+        "A call starts with a short jingle (2.5 seconds at least) and a soft music covers a slow turn. "
+        "Say(\"…\").without_sounds() in @bot.on_call_start removes both for this call: it starts with your "
+        "sentence, about 1.5 seconds sooner, and a slow turn is silent (say a waiting sentence yourself).",
     ],
     "reasons": {"hangup": "the caller hung up", "silence": "nobody spoke for a long time", "bot": "Say(…).hangup()",
                 "handoff": "Say(…).handoff()", "limit": "the longest call was reached", "error": "the bot failed twice in a row"},

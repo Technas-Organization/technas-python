@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.51.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.52.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -692,6 +692,15 @@ What is true today, said plainly:
 - **The keypad only if you ask.** Without `@bot.on_call_keys`, the keys a caller types reach nobody.
   With it, an entry ends on `#`, after 3 seconds without a key, or at 32 keys. A key may be a code or
   a card number: never log `entry.keys` (log `len(entry.keys)`); Technas logs how many, never which.
+- **One key, at once.** `bot.keypad(Keypad(max_keys=1))` (`from technas.bot import Keypad, KeySound`):
+  the entry reaches `@bot.on_call_keys` as soon as this key is typed, for a menu or a quiz.
+- **A key is confirmed by a sound.** As soon as a key is taken, Technas plays a short sound, before
+  your code is called. Choose it with `Keypad(max_keys=1, sound=KeySound.SOFT)`: `KeySound.CLICK`
+  (the default), `KeySound.SOFT`, `KeySound.RISING`, or `KeySound.NONE` for no sound.
+- **No jingle if you say so.** A call starts with a short jingle (2.5 seconds at least), and a soft
+  music covers a turn of your code that lasts. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
+  returned by `@bot.on_call_start`, removes both for this call: it starts with your sentence, about
+  1.5 seconds sooner. A slow turn is then silent: say a waiting sentence yourself.
 - Technas ends a call that lasts too long, with the reason `limit`.
 
 **Two ways to answer the phone.** The bot above answers each turn in its own code

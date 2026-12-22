@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.52.0
+
+- The sounds of a call, chosen by the bot. `Say("Bonjour, ici Dodokpo.").without_sounds()`, returned by
+  `@bot.on_call_start`: this call has no opening jingle and no waiting music, it starts with your sentence, about
+  1.5 seconds sooner. Without it, nothing changes.
+- A key is confirmed at once: as soon as a key is taken, Technas plays a short sound, before your code is called.
+  `Keypad(max_keys=1, sound=KeySound.SOFT)` chooses it: `KeySound.CLICK` (the default), `KeySound.SOFT`,
+  `KeySound.RISING`, `KeySound.NONE` (no sound). `Clavier(touches_max=1, son=…)` in French.
+- A `Say` keeps every choice along a chain (`.text(…)`, `.play(…)`, `.hangup()`…): each call copies the whole `Say`.
+
 ## 0.51.0
 
 - `RecordedPart(wav)` (or `RecordedPart.from_file(path)`) among the `SpokenPart` of `t.speech.synthesize`: a fixed

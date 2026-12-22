@@ -134,7 +134,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "KeySound", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -573,37 +573,67 @@ class KeysEnd(_Constant):
     MAX = "max"
 
 
+class KeySound(_Constant):
+    """The short sound the caller hears as soon as a key is pressed: ``Keypad(max_keys=1, sound=KeySound.SOFT)``.
+
+    Technas plays it at once, before your code is called: the caller knows the key was taken even when the
+    answer takes a second. It costs nothing.
+    """
+
+    #: A short, clear click (0.12 s). The default.
+    CLICK = "touche"
+    #: A softer, rounder note (0.14 s).
+    SOFT = "touche_douce"
+    #: Two rising notes (0.17 s).
+    RISING = "touche_montante"
+    #: No sound when a key is pressed.
+    NONE = ""
+
+
 class Keypad:
-    """How the keypad entry of a call ends, for the whole bot::
+    """How the keypad of a call behaves, for the whole bot::
 
         bot.keypad(Keypad(max_keys=1))
+        bot.keypad(Keypad(max_keys=1, sound=KeySound.SOFT))
 
     ``max_keys``: the entry reaches ``@bot.on_call_keys`` as soon as this many keys are typed, without waiting
     3 seconds (``KEYS_TIMEOUT``) or ``#``. ``Keypad(max_keys=1)`` for a menu or a quiz answered with ONE key: the
-    answer counts at once. From 1 to ``MAX_KEYS``; without this call, 32. ``Clavier(touches_max=1)`` in French.
+    answer counts at once. From 1 to ``MAX_KEYS``; without this call, 32.
+
+    ``sound``: the short sound played as soon as a key is pressed, a ``KeySound`` (``CLICK`` by default,
+    ``SOFT``, ``RISING``, or ``NONE`` for no sound). ``Clavier(touches_max=1, son=KeySound.SOFT)`` in French.
     """
 
-    __slots__ = ("max_keys",)
+    __slots__ = ("max_keys", "sound")
 
-    def __init__(self, max_keys: int = MAX_KEYS) -> None:
+    def __init__(self, max_keys: int = MAX_KEYS, sound: Optional[KeySound] = None) -> None:
         if isinstance(max_keys, bool) or not isinstance(max_keys, int) or not 1 <= max_keys <= MAX_KEYS:
             raise ValueError(f"Keypad(max_keys=…) is a whole number of keys from 1 to {MAX_KEYS} (got {max_keys!r}).")
+        if sound is not None and not isinstance(sound, KeySound):
+            raise ValueError("Keypad(sound=…) is a KeySound: KeySound.CLICK, KeySound.SOFT, KeySound.RISING or "
+                             f"KeySound.NONE (got {sound!r}).")
         self.max_keys = max_keys
+        self.sound = sound
 
     def __repr__(self) -> str:
-        return f"Keypad(max_keys={self.max_keys})"
+        if self.sound is None:
+            return f"Keypad(max_keys={self.max_keys})"
+        return f"Keypad(max_keys={self.max_keys}, sound=KeySound.{self.sound.name})"
 
     def to_wire(self) -> dict:
-        return {"saisie_max": self.max_keys}
+        wire: Dict[str, Any] = {"saisie_max": self.max_keys}
+        if self.sound is not None:
+            wire["son"] = self.sound.value
+        return wire
 
 
 class Clavier(Keypad):
-    """``Keypad`` in French: ``bot.clavier(Clavier(touches_max=1))``."""
+    """``Keypad`` in French: ``bot.clavier(Clavier(touches_max=1, son=KeySound.SOFT))``."""
 
     __slots__ = ()
 
-    def __init__(self, touches_max: int = MAX_KEYS) -> None:
-        super().__init__(max_keys=touches_max)
+    def __init__(self, touches_max: int = MAX_KEYS, son: Optional[KeySound] = None) -> None:
+        super().__init__(max_keys=touches_max, sound=son)
 
 
 class MediaKind(_Constant):
@@ -3956,6 +3986,8 @@ class Say:
     silent: bool = False
     #: True after ``.without_voice_line()`` in ``@bot.on_call_start``: the whole call runs without the voice model.
     no_voice_line: bool = False
+    #: True after ``.without_sounds()`` in ``@bot.on_call_start``: no opening jingle and no waiting music in this call.
+    no_sounds: bool = False
     #: ``Say.silence(wait=…)``: seconds the call waits for a written answer before the usual silence rule.
     wait: Optional[int] = None
     #: ``None`` (nothing changes), a ``Live`` after ``.live(…)`` (the voice leads from now on) or ``False`` after
@@ -4011,8 +4043,7 @@ class Say:
 
     def _send(self, message: Any) -> "Say":
         self._open("the messages (.text(…), .link(…), .image(…)…)")
-        return Say(self.sentence, None, self.messages + (message,), self.plays, self.silent, self.no_voice_line,
-                   self.wait, self.direct)
+        return dataclasses.replace(self, messages=self.messages + (message,))
 
     @_ClassOrInstance
     def play(self_or_cls: Any, url: str, after: Optional[str] = None) -> "Say":
@@ -4033,8 +4064,7 @@ class Say:
         say._open("the files to play (.play(…))")
         if say.silent:
             raise ReplyError("Say.silence() plays nothing: to play a file, return Say.play(url) instead.")
-        return Say(say.sentence, None, say.messages, say.plays + (Play(url, after),), False, say.no_voice_line,
-                   None, say.direct)
+        return dataclasses.replace(say, plays=say.plays + (Play(url, after),), wait=None)
 
     def text(self, text: str) -> "Say":
         """Send this WhatsApp message to the caller during the call (3 messages at most, links and files included)."""
@@ -4080,7 +4110,7 @@ class Say:
         Each message the caller sends restarts the usual silence rule; the next turn you return ends the wait.
         With the voice line, ``wait`` changes nothing.
         """
-        return Say("", None, (), (), True, False, wait)
+        return Say("", silent=True, wait=wait)
 
     def without_voice_line(self) -> "Say":
         """In ``@bot.on_call_start`` only: run this whole call WITHOUT the voice model (no realtime line).
@@ -4094,7 +4124,21 @@ class Say:
         No AI leads the call and the model never answers on its own: nothing is said unless your code returns
         it. Choose it for a test on the keypad, with files (``Say.play``) and answers spoken aloud.
         """
-        return Say(self.sentence, self.end, self.messages, self.plays, self.silent, True, None, self.direct)
+        return dataclasses.replace(self, no_voice_line=True, wait=None)
+
+    def without_sounds(self) -> "Say":
+        """In ``@bot.on_call_start`` only: this whole call has NO opening jingle and NO waiting music.
+
+            @bot.on_call_start
+            def greet(call, ctx):
+                return Say("Bonjour, ici Dodokpo. Pour le test, faites le 1.").without_sounds()
+
+        Without it, a short jingle plays when the call is picked up (2.5 seconds at least), then your greeting,
+        and a soft music covers a turn of your code that lasts. With it, the call starts with your greeting, about
+        1.5 seconds sooner, and a slow turn is silent: say a waiting sentence yourself. The short sound that
+        confirms a key (``Keypad(sound=…)``) is not changed by this.
+        """
+        return dataclasses.replace(self, no_sounds=True)
 
     def live(self, instructions: str, tools: Optional[Iterable[Any]] = None) -> "Say":
         """From this turn on, the voice leads the call ON ITS OWN: a real-time conversation, no wait.
@@ -4121,8 +4165,7 @@ class Say:
         """
         self._open("the live part (.live(…))")
         chosen = None if tools is None else tuple(tools)
-        return Say(self.sentence, None, self.messages, self.plays, self.silent, self.no_voice_line, self.wait,
-                   Live(instructions, chosen))
+        return dataclasses.replace(self, direct=Live(instructions, chosen))
 
     def end_live(self) -> "Say":
         """After ``.live(…)``: the voice says the sentence and your code leads the call again.
@@ -4132,13 +4175,12 @@ class Say:
         and end the call from ``@bot.on_due``.
         """
         self._open("the end of the live part (.end_live())")
-        return Say(self.sentence, None, self.messages, self.plays, self.silent, self.no_voice_line, self.wait, False)
+        return dataclasses.replace(self, direct=False)
 
     def hangup(self) -> "Say":
         """The voice says the sentence, then hangs up. Ends the call: nothing follows."""
         self._open("the other calls")
-        return Say(self.sentence, _HANGUP, self.messages, self.plays, False, self.no_voice_line, None,
-                   self.direct)
+        return dataclasses.replace(self, end=_HANGUP, silent=False, wait=None)
 
     def handoff(self) -> "Say":
         """The voice says the sentence, the call ends, and your team is told, as for a written hand-off.
@@ -4151,8 +4193,7 @@ class Say:
         the same person is still answered: only written messages wait for your team.
         """
         self._open("the other calls")
-        return Say(self.sentence, _HANDOFF, self.messages, self.plays, False, self.no_voice_line, None,
-                   self.direct)
+        return dataclasses.replace(self, end=_HANDOFF, silent=False, wait=None)
 
     @staticmethod
     def of(value: Any) -> "Say":
@@ -4201,6 +4242,8 @@ class Say:
             wire["silence"] = True
         if self.no_voice_line:
             wire["sans_ligne"] = True
+        if self.no_sounds:
+            wire["sans_sons"] = True
         if self.wait is not None:
             wire["attente_s"] = self.wait
         if self.end is not None:
@@ -7249,6 +7292,9 @@ class Bot:
         if say.no_voice_line and event != _CALL_START:
             raise ReplyError(".without_voice_line() is chosen when the call starts, in @bot.on_call_start: the "
                              "whole call then runs without the voice model. It cannot change during the call.")
+        if say.no_sounds and event != _CALL_START:
+            raise ReplyError(".without_sounds() is chosen when the call starts, in @bot.on_call_start: the whole "
+                             "call then has no jingle and no waiting music. It cannot change during the call.")
         if say.direct is not None and event == _CALL_START:
             raise ReplyError(".live(…) starts during the call, in @bot.on_call_speech or @bot.on_call_keys, after "
                              "your greeting. For a call the Technas AI leads from the first second, declare "
