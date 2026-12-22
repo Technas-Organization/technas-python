@@ -1,4 +1,4 @@
-"""0.52.0: a bot chooses the sounds of its calls.
+"""0.54.0: a bot chooses the sounds of its calls.
 
 ``Say("…").without_sounds()`` in ``@bot.on_call_start``: no opening jingle and no waiting music (a caller took the
 jingle for "unavailable", 22/12/2026). ``Keypad(sound=KeySound.SOFT)``: the short sound played as soon as a key is

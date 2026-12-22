@@ -1,4 +1,4 @@
-"""0.53.0: the menu of a call, as an object.
+"""0.54.0: the menu of a call, as an object.
 
 A caller (22/12/2026): "whether it is the keypad or the voice, it must announce the choice made before going on";
 one menu announced the choice, another did not and left a long silence. ``Menu`` carries the choices to Technas,

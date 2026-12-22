@@ -1,7 +1,14 @@
 # Journal des versions
 
-## 0.53.0
+## 0.54.0
 
+- The sounds of a call, chosen by the bot. `Say("Bonjour, ici Dodokpo.").without_sounds()`, returned by
+  `@bot.on_call_start`: this call has no opening jingle and no waiting music, it starts with your sentence, about
+  1.5 seconds sooner. Without it, nothing changes.
+- A key is confirmed at once: as soon as a key is taken, Technas plays a short sound, before your code is called.
+  `Keypad(max_keys=1, sound=KeySound.SOFT)` chooses it: `KeySound.CLICK` (the default), `KeySound.SOFT`,
+  `KeySound.RISING`, `KeySound.NONE` (no sound). `Clavier(touches_max=1, son=…)` in French.
+- A `Say` keeps every choice along a chain (`.text(…)`, `.play(…)`, `.hangup()`…): each call copies the whole `Say`.
 - The menu of a call, as an object: `Menu("Bienvenue.", MenuChoice("1", "le test de niveau"), MenuChoice("3",
   "la conversation en direct", words=("conversation",)), repeat="9", language=Language.FR)`. `MENU.say()` is the
   `Say` that reads it and carries it; `MENU.choice(entry)` gives the choice in `@bot.on_call_keys`.
@@ -24,15 +31,20 @@
   menu (no AI spent on it). It is played again on each reading, and a key or a choice said aloud stops it. After
   a choice, the waiting sentence comes 0.7 seconds after the announcement if your code is still working.
 
+## 0.53.0
+
+- A conversation report says more about the person, never about the questions: a skill may carry a short comment
+  (`skills=[("Grammaire", "A2", "The simple present is still to settle.")]`), `improve="…"` is the area to work on
+  and `tips=["…"]` one or two tips. The page that confirms the report keeps none of them.
+
 ## 0.52.0
 
-- The sounds of a call, chosen by the bot. `Say("Bonjour, ici Dodokpo.").without_sounds()`, returned by
-  `@bot.on_call_start`: this call has no opening jingle and no waiting music, it starts with your sentence, about
-  1.5 seconds sooner. Without it, nothing changes.
-- A key is confirmed at once: as soon as a key is taken, Technas plays a short sound, before your code is called.
-  `Keypad(max_keys=1, sound=KeySound.SOFT)` chooses it: `KeySound.CLICK` (the default), `KeySound.SOFT`,
-  `KeySound.RISING`, `KeySound.NONE` (no sound). `Clavier(touches_max=1, son=…)` in French.
-- A `Say` keeps every choice along a chain (`.text(…)`, `.play(…)`, `.hangup()`…): each call copies the whole `Say`.
+- A CONVERSATION report in PDF: `Reply.report(…, questions=[], conversation=ConversationReport(topic="Restaurant",
+  skills=[("Vocabulaire", "B1")], errors=[ConversationError("I am liking the sun", "I like the sun", "A
+  preference")], strong_point="Vocabulaire", sentences=21, seconds=600))`. Page 1 is the result card, the next pages
+  the topic, the skills and their estimated level, the strong point, the sentences and the length, then each error
+  with its better form and why; the end has the same signature, identity line and QR code as a test report. The page
+  that confirms it keeps the topic, the skills and the number of errors, never what the person said.
 
 ## 0.51.0
 
