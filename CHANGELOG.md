@@ -15,6 +15,8 @@
   added. `Menu(…, voice=False)` keeps keys only.
 - Ready sentences in French, English, German and Spanish; `phrases=MenuPhrases(option="Pour {label}, fais le
   {key}.")` changes them. `bot.test_call_keys("3", end=KeysEnd.MAX, spoken=True)` plays a choice said aloud.
+- `Voice.CALL` (`Voice.MARIN`), and `Voice.CEDAR`: the voice of the calls, for `t.speech.synthesize`, to record a
+  call menu that sounds like the rest of the call.
 - A recorded menu: `Menu(…, audio="https://…/menu_fr.mp3")` plays the file instead of having the voice read the
   menu (no AI spent on it). It is played again on each reading, and a key or a choice said aloud stops it. After
   a choice, the waiting sentence comes 0.7 seconds after the announcement if your code is still working.

@@ -185,7 +185,8 @@ def test_the_voice_constants_are_the_names_of_technas_and_are_sent_as_names():
     from technas import Voice
     from technas.speech import Voice as SameVoice
     assert Voice is SameVoice
-    assert [v.value for v in Voice] == ["alba", "eliott", "flore", "nina", "oscar", "sophie"]
+    assert [v.value for v in Voice] == ["alba", "eliott", "flore", "nina", "oscar", "sophie", "marin", "cedar"]
+    assert Voice.CALL is Voice.MARIN
     assert str(Voice.NINA) == "nina" and Voice.OSCAR == "oscar"
     seen: List[httpx.Request] = []
     t = _client(lambda _r: httpx.Response(200, content=b"x"), seen)
