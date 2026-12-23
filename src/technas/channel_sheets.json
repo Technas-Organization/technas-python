@@ -9,7 +9,7 @@
       "liste": {"mode": "liste", "max": 10, "ecrire_les_choix": false},
       "lien": {"mode": "bouton", "corps": 1024},
       "legende": {"mode": "jointe", "max": 1024},
-      "citation": true, "documents": "tous", "accuses": true, "appels": true, "fenetre_h": 24, "reponse_de_l_equipe": false
+      "citation": true, "documents": "tous", "stickers": "natifs", "accuses": true, "appels": true, "fenetre_h": 24, "reponse_de_l_equipe": false
     },
     "instagram": {
       "nom": "Instagram", "drapeau": "HUB_CANAUX_META", "boite": "https://business.facebook.com/latest/inbox", "personne": "identifiant",
@@ -18,7 +18,7 @@
       "liste": {"mode": "reponses_rapides", "max": 13, "ecrire_les_choix": true},
       "lien": {"mode": "bouton", "corps": 640},
       "legende": {"mode": "a_part", "max": 1000},
-      "citation": true, "documents": "pdf", "accuses": false, "appels": false, "fenetre_h": 24, "reponse_de_l_equipe": true
+      "citation": true, "documents": "pdf", "stickers": "image", "accuses": false, "appels": false, "fenetre_h": 24, "reponse_de_l_equipe": true
     },
     "messenger": {
       "nom": "Messenger", "drapeau": "HUB_CANAUX_META", "boite": "https://business.facebook.com/latest/inbox", "personne": "identifiant",
@@ -27,7 +27,7 @@
       "liste": {"mode": "reponses_rapides", "max": 13, "ecrire_les_choix": false},
       "lien": {"mode": "bouton", "corps": 640},
       "legende": {"mode": "a_part", "max": 2000},
-      "citation": false, "documents": "tous", "accuses": false, "appels": false, "fenetre_h": 24, "reponse_de_l_equipe": true
+      "citation": false, "documents": "tous", "stickers": "image", "accuses": false, "appels": false, "fenetre_h": 24, "reponse_de_l_equipe": true
     },
     "telegram": {
       "nom": "Telegram", "drapeau": "HUB_CANAL_TELEGRAM", "boite": null, "personne": "identifiant",
@@ -36,7 +36,7 @@
       "liste": {"mode": "boutons", "max": 10, "ecrire_les_choix": false},
       "lien": {"mode": "bouton", "corps": 4096},
       "legende": {"mode": "jointe", "max": 1024},
-      "citation": true, "documents": "tous", "accuses": false, "appels": false, "fenetre_h": null, "reponse_de_l_equipe": false
+      "citation": true, "documents": "tous", "stickers": "natifs", "accuses": false, "appels": false, "fenetre_h": null, "reponse_de_l_equipe": false
     }
   }
 }

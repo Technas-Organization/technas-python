@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.64.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.65.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -395,7 +395,9 @@ handle = bot.handle
   Technas does not keep the files people send to a bot that does not read them.
 - **Sending.** `Reply.image(url, caption=…)`, `.document(url, name=…, caption=…)`, `.audio(url)`,
   `.video(url, caption=…)`: the address is `https://`, 3 files at most in a reply, a caption of 1,000
-  characters at most (none for an audio). `Say(…)` takes the same four during a call. A file the bot
+  characters at most (none for an audio). `Say(…)` takes the same four during a call.
+  `.sticker(url)` sends a WebP file of 512 × 512 (100 KB at most, 500 KB when it moves), without caption;
+  it is opened account by account, and leaves as an image on Instagram and Messenger. A file the bot
   would build itself (bytes, not an address) cannot be sent yet: put it online first.
 - **Answering one message.** `Reply.text("…").quote(message)` shows the first message of the reply
   as an answer to that message; `quote` also takes `message.reply_to` or an id you kept. One quote per

@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.64.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.65.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -407,6 +407,8 @@ handle = bot.handle
 - **Envoyer.** `Reply.image(url, caption=…)`, `.document(url, name=…, caption=…)`, `.audio(url)`,
   `.video(url, caption=…)` : l'adresse est en `https://`, 3 fichiers au plus par réponse, une légende
   de 1 000 signes au plus (aucune pour un audio). `Say(…)` prend les quatre mêmes pendant un appel.
+  `.sticker(url)` envoie un WebP de 512 × 512 (100 Ko au plus, 500 Ko animé), sans légende ; il est ouvert
+  compte par compte, et part en image sur Instagram et Messenger.
   Un fichier que le bot fabriquerait lui-même (des octets, pas une adresse) ne s'envoie pas encore :
   mettez-le d'abord en ligne.
 - **Répondre à un message précis.** `Reply.text("…").quote(message)` montre le premier message de la

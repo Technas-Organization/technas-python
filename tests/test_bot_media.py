@@ -331,6 +331,15 @@ def test_a_reply_sends_files_chained_or_first_in_the_format_technas_reads():
     assert Reply.image(IMAGE).to_wire() == {"actions": [{"type": "media", "genre": "image", "url": IMAGE}]}   # a file alone is a reply
 
 
+def test_a_reply_sends_a_sticker():
+    url = "https://example.com/bravo.webp"
+    wire = {"type": "media", "genre": "sticker", "url": url}
+    assert Reply.sticker(url).to_wire() == {"actions": [wire]}
+    assert Reply.text("Bravo !").sticker(url).to_wire()["actions"][1] == wire
+    assert Reply.sticker(url).attachments[0].kind is MediaKind.STICKER
+    assert Reply.sticker("https://example.com/s/42?size=512")        # an address without an ending is trusted
+
+
 def test_a_reply_quotes_one_message_by_the_message_its_quote_or_an_id():
     message = Message.from_event(EVENT)
     assert Reply.text("Reçu.").quote(message).to_wire() == {"actions": [{"type": "texte", "texte": "Reçu."}], "citer": "wamid.A1"}
@@ -352,7 +361,11 @@ def test_a_reply_quotes_one_message_by_the_message_its_quote_or_an_id():
     (lambda: Attachment(MediaKind.AUDIO, IMAGE, "Écoutez"), "An audio has no caption"),
     (lambda: Attachment(MediaKind.IMAGE, IMAGE, None, "menu.jpg"), "Only a document has a name"),
     (lambda: Reply.document(PDF, name=""), "The name of a document is empty"),
-    (lambda: Attachment(MediaKind.STICKER, IMAGE), "A bot sends an image, a document, an audio or a video"),
+    (lambda: Attachment(MediaKind.STICKER, IMAGE), "A sticker is a WebP file"),
+    (lambda: Reply.sticker("https://example.com/bravo.gif?v=2"), "A sticker is a WebP file"),
+    (lambda: Attachment(MediaKind.STICKER, "https://example.com/bravo.webp", "Bravo"), "A sticker has no caption"),
+    (lambda: Attachment(MediaKind.STICKER, "https://example.com/bravo.webp", None, "bravo.webp"), "Only a document has a name"),
+    (lambda: Attachment("dessin", IMAGE), "A bot sends an image, a document, an audio, a video or a sticker"),
     (lambda: Reply.image(IMAGE).image(IMAGE).image(IMAGE).image(IMAGE), "3 files at most"),
     (lambda: Reply.text("A").quote("x").quote("y"), "A reply quotes ONE message"),
     (lambda: Reply.text("A").quote(""), "Quote a message, or its id"),

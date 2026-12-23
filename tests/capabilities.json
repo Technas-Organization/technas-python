@@ -1321,6 +1321,22 @@
    }
   },
   {
+   "id": "reply.sticker",
+   "what": "A sticker sent by its https address (WebP).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Reply.sticker"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Reply.sticker"
+    ]
+   }
+  },
+  {
    "id": "say",
    "what": "A spoken answer: text, sounds played, live voice, hangup, handoff, files sent beside.",
    "python": {

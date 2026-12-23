@@ -188,7 +188,7 @@ def test_a_photo_of_instagram_reaches_on_media(tmp_path):
 
 # ── 0.62.0: one sheet per channel, and Telegram ──────────────────────────────
 
-SHEET_SHA256 = "f291adc215485db82edd02f36e36cfbfc4dca8e45a4411a37ce09952373430b2"
+SHEET_SHA256 = "7202877349f40586c90d3199b769bd840271c280688684c1390d1cb2dfd5fab9"
 
 
 def test_the_channel_sheets_are_the_file_technas_reads():
@@ -260,3 +260,13 @@ def test_one_person_of_another_channel_is_named_by_its_id():
         for read in (_number, _profile_number):
             with pytest.raises(FunctionsError):
                 read(wrong)
+
+
+def test_a_sticker_is_an_image_where_the_channel_has_none():
+    from technas.channels import fallbacks
+
+    wire = Reply.sticker("https://example.com/bravo.webp").to_wire()
+    for channel, name in ((Channel.INSTAGRAM, "Instagram"), (Channel.MESSENGER, "Messenger")):
+        assert fallbacks(wire, channel) == (f"{name} has no sticker of your own: the file leaves as an image, or as its "
+                                            f"address when {name} does not take it.",)
+    assert fallbacks(wire, Channel.WHATSAPP) == fallbacks(wire, Channel.TELEGRAM) == ()

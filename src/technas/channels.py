@@ -91,6 +91,9 @@ def fallbacks(wire: Mapping[str, Any], channel: Any) -> Tuple[str, ...]:
             if (kind == "media" and action.get("genre") == "document" and sheet["documents"] == "pdf"
                     and not address.endswith(".pdf")):
                 say(f"{name} only takes PDF documents: the address of the file is written in a text.")
+            if kind == "media" and action.get("genre") == "sticker" and sheet["stickers"] == "image":
+                say(f"{name} has no sticker of your own: the file leaves as an image, or as its address when {name} "
+                    "does not take it.")
     if wire.get("citer") and not sheet["citation"]:
         say(f"{name} cannot quote a message: the reply leaves without the quote.")
     if wire.get("suivre") and not sheet["accuses"]:

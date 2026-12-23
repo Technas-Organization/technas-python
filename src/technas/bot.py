@@ -823,7 +823,7 @@ class MediaKind(_Constant):
     AUDIO = "audio"
     VIDEO = "video"
     DOCUMENT = "document"
-    #: Received only: a bot does not send stickers.
+    #: Received, and sent with ``Reply.sticker(…)``.
     STICKER = "sticker"
 
 
@@ -3289,16 +3289,18 @@ class _Ask:
 
 
 #: The kinds of file a bot sends, and those that take a caption under them.
-_SENT = (MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.AUDIO, MediaKind.VIDEO)
+_SENT = (MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.AUDIO, MediaKind.VIDEO, MediaKind.STICKER)
+#: The endings that are surely not a sticker: WhatsApp takes WebP only, and refuses the rest after it took the message.
+_NOT_STICKERS = (".gif", ".png", ".jpg", ".jpeg", ".mp4", ".webm", ".tgs", ".json")
 _CAPTIONED = (MediaKind.IMAGE, MediaKind.DOCUMENT, MediaKind.VIDEO)
 
 
 @dataclass(frozen=True)
 class Attachment:
-    """A file the bot sends, by its address: built by ``Reply.image(…)``, ``.document(…)``, ``.audio(…)``
-    and ``.video(…)``. Read back from ``reply.attachments``."""
+    """A file the bot sends, by its address: built by ``Reply.image(…)``, ``.document(…)``, ``.audio(…)``,
+    ``.video(…)`` and ``.sticker(…)``. Read back from ``reply.attachments``."""
 
-    #: ``MediaKind.IMAGE``, ``DOCUMENT``, ``AUDIO`` or ``VIDEO``.
+    #: ``MediaKind.IMAGE``, ``DOCUMENT``, ``AUDIO``, ``VIDEO`` or ``STICKER``.
     kind: MediaKind
     #: Where the file is: ``https://`` only, 2,000 characters at most. It is fetched when the message is sent.
     url: str
@@ -3310,8 +3312,8 @@ class Attachment:
     def __post_init__(self) -> None:
         kind = _constant(_plain(self.kind), MediaKind)
         if kind not in _SENT:
-            raise ReplyError(f"A bot sends an image, a document, an audio or a video (got {self.kind!r}): write "
-                             "Reply.image(…), .document(…), .audio(…) or .video(…).")
+            raise ReplyError(f"A bot sends an image, a document, an audio, a video or a sticker (got "
+                             f"{self.kind!r}): write Reply.image(…), .document(…), .audio(…), .video(…) or .sticker(…).")
         object.__setattr__(self, "kind", kind)
         how = f"Reply.{kind}(\"https://example.com/…\")"
         if not isinstance(self.url, str) or not _HTTPS_RE.fullmatch(self.url):
@@ -3321,7 +3323,13 @@ class Attachment:
         if len(self.url) > MAX_MEDIA_URL:
             raise ReplyError(f"The url of {_A[kind]} has {len(self.url):,} characters, {MAX_MEDIA_URL:,} at most: "
                              "give a shorter address.")
+        if kind == MediaKind.STICKER and _file_name(self.url).lower().endswith(_NOT_STICKERS):
+            raise ReplyError(f"A sticker is a WebP file, 512 × 512 (got {_file_name(self.url)!r}): give the address of a "
+                             ".webp, or send this file with Reply.image(…) or .video(…).")
         if self.caption is not None:
+            if kind == MediaKind.STICKER:
+                raise ReplyError("A sticker has no caption: write the sentence in a text before it, "
+                                 "Reply.text(\"…\").sticker(\"https://…\").")
             if kind not in _CAPTIONED:
                 raise ReplyError("An audio has no caption: write the sentence in a text before it, "
                                  "Reply.text(\"…\").audio(\"https://…\").")
@@ -3849,7 +3857,7 @@ class Report:
 
 
 _A = {MediaKind.IMAGE: "an image", MediaKind.DOCUMENT: "a document", MediaKind.AUDIO: "an audio",
-      MediaKind.VIDEO: "a video"}
+      MediaKind.VIDEO: "a video", MediaKind.STICKER: "a sticker"}
 
 
 def _bubbles(value: Any, where: str) -> "Bubbles":
@@ -3962,7 +3970,7 @@ class Reply:
         object.__setattr__(self, "actions", actions)
         if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card, Report)) for action in actions):
             raise ReplyError("Build a reply with Reply.text(…), .link(…), .image(…), .document(…), .audio(…), "
-                             ".video(…), .card(…), .report(…), .choices(…) and .handoff(…).")
+                             ".video(…), .sticker(…), .card(…), .report(…), .choices(…) and .handoff(…).")
         if self.quoted is not None:
             object.__setattr__(self, "quoted", _quote_id(self.quoted))
         if self.tracked is not None:
@@ -4047,6 +4055,15 @@ class Reply:
         """Send a video, by its address (``https://``). ``caption``: the sentence under it."""
         return self._then(Attachment(MediaKind.VIDEO, url, caption))
 
+    def _add_sticker(self, url: str) -> "Reply":
+        """Send a sticker, by its address (``https://``): a WebP file of 512 × 512, 100 KB at most, 500 KB when it moves.
+
+        ``Reply.sticker("https://example.com/bravo.webp")``. No caption: write a text before it. Counts as a file (3 at
+        most in a reply). Opened account by account: elsewhere the person reads the fallback of the bot. On Instagram
+        and Messenger it leaves as an image.
+        """
+        return self._then(Attachment(MediaKind.STICKER, url))
+
     def _add_card(self, model: str, *, family: str, name: str, big: str, language: str,
                   detail: Optional[str] = None, figures: Iterable[Tuple[str, str]] = (), on: Optional[date] = None,
                   caption: Optional[str] = None, overline: Optional[str] = None, footer: Optional[str] = None,
@@ -4116,6 +4133,7 @@ class Reply:
     document = _Starts[_DocumentCall](_add_document)
     audio = _Starts[_AudioCall](_add_audio)
     video = _Starts[_CaptionedCall](_add_video)
+    sticker = _Starts[_AudioCall](_add_sticker)
     card = _Starts[_CardCall](_add_card)
     report = _Starts[_ReportCall](_add_report)
     quote = _Starts[_QuoteCall](_add_quote)

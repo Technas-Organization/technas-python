@@ -122,7 +122,9 @@ WRITING = {
              "message.media_refused MediaRefused.TOO_LARGE (MediaRefused.UNAVAILABLE when the file could not be read "
              "or stored). To send a file, give its https:// address: Reply.image(url, caption=…), "
              ".document(url, name=…, caption=…), .audio(url), .video(url, caption=…), "
-             f"{_bot.MAX_ATTACHMENTS} at most in a reply; a Say takes the same four during a call. A file the bot would "
+             ".sticker(url) (a WebP of 512 × 512, 100 KB at most, 500 KB when it moves; no caption; opened account by "
+             "account), "
+             f"{_bot.MAX_ATTACHMENTS} at most in a reply; a Say takes the first four during a call. A file the bot would "
              "build itself (bytes, not an address) cannot be sent yet: put it online first.",
     "quote": "Reply.text(\"…\").quote(message) answers ONE message in particular: the first message of the reply is "
              "shown as an answer to it. quote takes the message received, message.reply_to, or an id you kept; one "

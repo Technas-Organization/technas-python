@@ -81,7 +81,7 @@ class ChoiceAction(_ChoiceActionBase, total=False):
 
 class _MediaActionBase(TypedDict):
     type: Literal["media"]
-    genre: Literal["image", "document", "video", "audio"]
+    genre: Literal["image", "document", "video", "audio", "sticker"]
     url: str
 
 

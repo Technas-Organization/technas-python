@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 0.65.0
+
+- `Reply.sticker(url)`: send a sticker by its `https://` address, a WebP file of 512 × 512, 100 KB at most, 500 KB when it
+  moves. No caption: `Reply.text("Bravo !").sticker(url)`. It counts as a file (3 at most in a reply) and leaves as an
+  image on Instagram and Messenger (`turn.fallbacks` says so). Opened account by account: elsewhere the person reads the
+  fallback of the bot, and `technas logs` says why.
+- The channel sheets have a `stickers` line, the same file as technas-node 0.47.0.
+
 ## 0.64.0
 
 - `technas.menus`: a menu with sub-menus, declared once, for writing and for calls. `bot.menu(MenuTree("…",
