@@ -320,7 +320,12 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Channel.Telegram",
+     "channels.js:SHEETS",
+     "channels.js:fallbacks"
+    ]
    }
   },
   {
