@@ -109,7 +109,8 @@ ENVELOPE_EVENT = "envelope.threshold"
 #: A limit of calls is nearly reached (``bot.limits(…, call_alerts=[LimitAlert.percent(80)])``): what a bot with
 #: ``@bot.on_limit_near`` receives.
 LIMIT_NEAR_EVENT = "limit.near"
-EVENTS = ("whatsapp.message", "connector.tool") + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
+MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message")
+EVENTS = MESSAGE_EVENTS + ("connector.tool",) + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
                                                                              LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
                                                                              LIMIT_NEAR_EVENT)
 #: The methods a route of a web app answers.
@@ -816,7 +817,7 @@ def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
     if not good or len({x["periode"] for x in given}) != len(given):
         return ["`limites` is a list of {\"messages\": 1 to 1000000, \"periode\": \"jour\" | \"mois\", \"reglage\"?: \"…\"}, "
                 "one per period: bot.limits(PerUser(messages=50, per=Period.DAY))"]
-    if not isinstance(events, list) or "whatsapp.message" not in events:
+    if not isinstance(events, list) or not _hears(events):
         return ["`limites` without \"whatsapp.message\" in `evenements`: a limit counts the messages of a conversation. "
                 "Add @bot.on_message above a function"]
     return []
@@ -930,6 +931,11 @@ def _schedules_defects(manifest: Mapping[str, Any]) -> List[str]:
     return defects
 
 
+def _hears(events: Any) -> bool:
+    """True when the bot answers a written message, on any channel."""
+    return any(event in events for event in MESSAGE_EVENTS)
+
+
 def _manifest_defects(manifest: Any) -> List[str]:
     if not isinstance(manifest, dict):
         return [f"{MANIFEST} is a JSON object: {{\"runtime\": …, \"entree\": …}}"]
@@ -968,13 +974,13 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
-        elif DUE_EVENT in events and "whatsapp.message" not in events:
+        elif DUE_EVENT in events and not _hears(events):
             defects.append("`evenements` lists \"task.due\" without \"whatsapp.message\": a reminder follows a "
                            "conversation, asked with ctx.later(…) in @bot.on_message. Add @bot.on_message above a function")
-        elif CALLBACK_EVENT in events and "whatsapp.message" not in events:
+        elif CALLBACK_EVENT in events and not _hears(events):
             defects.append("`evenements` lists \"task.callback\" without \"whatsapp.message\": a return address follows a "
                            "conversation, asked with ctx.callback(…) in @bot.on_message. Add @bot.on_message above a function")
-        elif LIMIT_EVENT in events and "whatsapp.message" not in events and not _for_calls(manifest):
+        elif LIMIT_EVENT in events and not _hears(events) and not _for_calls(manifest):
             defects.append("`evenements` lists \"limit.reached\" without \"whatsapp.message\": a limit counts the messages "
                            "of a conversation. Add @bot.on_message above a function")
         elif STATUS_EVENT in events and "whatsapp.message" not in events:
@@ -1671,7 +1677,8 @@ def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
 
 def message_event(text: str = "", sender: str = "22890000000", name: str = "Test", *, choice: Optional[str] = None,
                   state: Optional[Mapping[str, Any]] = None, media: Any = None, reply_to: Optional[str] = None,
-                  location: Any = None, choice_typed: Optional[str] = None) -> Dict[str, Any]:
+                  location: Any = None, choice_typed: Optional[str] = None,
+                  channel: str = "whatsapp") -> Dict[str, Any]:
     """A ``whatsapp.message`` event to give to ``invoke``, as your code receives it from a real person.
 
     ``choice``: the id of the button the person picked. ``state``: the memory of the conversation to
@@ -1681,8 +1688,14 @@ def message_event(text: str = "", sender: str = "22890000000", name: str = "Test
     ``https://`` address the hosted bot can read. ``reply_to``: the id of the message the person
     answers to. ``location``: a ``(latitude, longitude)`` pair the person shares. ``choice_typed``: with
     ``choice``, what the person wrote when Technas read it as that pick (``text`` is then the title).
+    ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER`` for a bot that declares it (``Bot(…, channels=[…])``).
     """
-    event: Dict[str, Any] = {"type": "whatsapp.message", "text": text, "from": sender, "name": name}
+    where = str(getattr(channel, "value", channel))
+    if f"{where}.message" not in MESSAGE_EVENTS:
+        raise FunctionsError("invalid_request", "channel is one of " + ", ".join(e.split(".")[0] for e in MESSAGE_EVENTS))
+    if where != "whatsapp" and sender == "22890000000":
+        sender = f"{where}-17840000000000"             # as Technas names a person who has no phone number there
+    event: Dict[str, Any] = {"type": f"{where}.message", "text": text, "from": sender, "name": name}
     if choice is not None:
         event["choice"] = choice
         if choice_typed:
@@ -1835,9 +1848,10 @@ def _attempt_and_key(attempt: Any, key: Any) -> None:
 
 def _on_channel(channel: str) -> Dict[str, Any]:
     """Where a reminder or a return address is played: written (``whatsapp``), or said during the call (``call``)."""
-    if channel not in ("whatsapp", "call"):
-        raise FunctionsError("invalid_request", f"channel is \"whatsapp\" or \"call\" (got {channel!r})")
-    return {"channel": "call", "call": "essai"} if channel == "call" else {}
+    channel = str(getattr(channel, "value", channel))
+    if channel not in ("whatsapp", "instagram", "messenger", "call"):
+        raise FunctionsError("invalid_request", f"channel is \"whatsapp\", \"instagram\", \"messenger\" or \"call\" (got {channel!r})")
+    return {"channel": "call", "call": "essai"} if channel == "call" else {"channel": channel} if channel != "whatsapp" else {}
 
 
 def callback_event(body: Any = None, data: Any = None, sender: str = "22890000000", *, expired: bool = False,
@@ -1966,14 +1980,16 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 
 
 #: What to add to the bot so that it receives an event.
-_DECORATORS = {"whatsapp.message": "@bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
+_DECORATORS = {"whatsapp.message": "@bot.on_message",
+               "instagram.message": "Channel.INSTAGRAM to Bot(…, channels=[…]) and @bot.on_message",
+               "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
                DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
-    "whatsapp.message": (("id", "local"), ("choice", None), ("channel", "whatsapp"), ("media", None), ("reply_to", None),
-                         ("location", None)),
+    **{event: (("id", "local"), ("choice", None), ("channel", event.split(".")[0]), ("media", None), ("reply_to", None),
+               ("location", None)) for event in MESSAGE_EVENTS},
     "call.start": (("call", "essai"),),
     "call.speech": (("call", "essai"), ("text", ""), ("turn", 1), ("elapsed", 0)),
     "call.keys": (("call", "essai"), ("keys", ""), ("end", "terminator"), ("turn", 1), ("elapsed", 0)),
@@ -2111,7 +2127,7 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
         played["sent_at"] = played["sent_at"] or played["at"]
         if played["status"] == "failed" and played["error"] is None:
             played["error"] = {"code": 131047, "title": "Re-engagement message"}
-    if played["type"] in ("whatsapp.message", DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT) and "reply_window_until" not in played:
+    if played["type"] in MESSAGE_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT) and "reply_window_until" not in played:
         # As Technas tells it: until when a free reply can still go (24 hours less 15 minutes), None once closed.
         remains = played.get("reply_window_s", 85500) if played["type"] in (DUE_EVENT, CALLBACK_EVENT) else 85500
         remains = remains if isinstance(remains, int) and not isinstance(remains, bool) else 0
@@ -2121,7 +2137,7 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
         if not played["expired"] and played["received"] is None:
             played["received"] = played["now"]
     if (CALLBACK_EVENT in manifest.get("evenements", [])
-            and played["type"] in ("whatsapp.message", "call.start", "call.speech", "call.keys", DUE_EVENT, CALLBACK_EVENT)
+            and played["type"] in MESSAGE_EVENTS + ("call.start", "call.speech", "call.keys", DUE_EVENT, CALLBACK_EVENT)
             and "callbacks" not in played):
         # As Technas prepares them for a bot with @bot.on_callback: two return addresses, here on example.com.
         from .bot import _local_callbacks

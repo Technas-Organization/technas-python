@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.55.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.56.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -398,8 +398,43 @@ handle = bot.handle
 - **Answering one message.** `Reply.text("…").quote(message)` shows the first message of the reply
   as an answer to that message; `quote` also takes `message.reply_to` or an id you kept. One quote per
   reply. `message.reply_to.id` is the message the person answered, when they answered one.
-- **The channel.** `message.channel` is `Channel.WHATSAPP`, the one channel today. When another
-  opens, its messages reach the same handlers with their own `message.channel`.
+- **The channel.** `message.channel` says where the person wrote: `Channel.WHATSAPP` unless the bot
+  declares others. See "Instagram and Messenger" below.
+
+#### Instagram and Messenger
+
+```python
+bot = Bot("accueil", channels=[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER])
+```
+
+That line is the whole change: the direct messages of the Instagram account and of the Facebook page reach the
+same `@bot.on_message`, `@bot.on_media` and `@bot.on_choice`, and the same `Reply` answers them. Technas opens
+these channels account by account; until then `technas deploy` refuses the manifest and says so.
+
+What a channel does not have is replaced, never dropped. `turn.fallbacks` lists it before anyone sees it:
+
+```python
+turn = bot.test_message("menu", channel=Channel.INSTAGRAM)
+print(turn.fallbacks)      # ("Instagram has no list: the 5 choices are quick replies, also written in the text…",)
+```
+
+or `technas run . --message menu --channel instagram`.
+
+| In your `Reply` | WhatsApp | Instagram | Messenger |
+|---|---|---|---|
+| a long text | one message | several, 1,000 bytes each | several, 2,000 characters each |
+| `*bold*`, `_italic_` | shown | marks removed | marks removed |
+| 1 to 3 choices | buttons | buttons | buttons |
+| 4 to 10 choices | a list | quick replies, also written in the text | quick replies |
+| a link | a button | a button | a button |
+| a caption | under the file | a message right after | a message right after |
+| a document | any | PDF; else its address in a text | any |
+| `.quote(message)` | yes | yes | sent without the quote |
+
+There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
+`None`. Not available there: voice calls, `@bot.on_status`, referral links, limits by country, and `technas
+handback` or `technas profile` for one person. As on WhatsApp, nothing leaves after the 24 hours that follow the
+last message of the person.
 
 Two common cases, with what already exists. A photo of a receipt, kept at your own API, then
 acknowledged under the person's message; a voice note, written down by our AI and answered by
@@ -1563,8 +1598,8 @@ The manifest sent by `deploy`: `nom`, `runtime`, `entree`, `evenements`, `outils
 (`nom`, `description`, `parametres`), `delai_s`, `reseau`, `repli`, `fuseau`, `langue`, `consignes`
 (what `bot.instructions(…)` adds), `medias` (`true` for a bot that reads the files people send:
 without it Technas hands over none), `equipe` (`{"email": "…"}`: who is told at each hand-off, set by
-`Bot(…, team=Team(email="…"))`). A message of another channel will come under its own type
-(`<channel>.message`) with the same shape: the bot treats every type that ends in `.message` as a message.
+`Bot(…, team=Team(email="…"))`). A message of Instagram or Messenger comes under its own type
+(`instagram.message`, `messenger.message`) with the same shape: the bot treats every type that ends in `.message` as a message.
 
 ## A JSON API, hosted for you (`technas.web`)
 

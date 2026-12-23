@@ -292,9 +292,18 @@ WRITING = {
                 "bot.test_callback(data=…, expired=True), technas run my_bot --callback '{\"ok\": true}' --data "
                 "'{\"job\": \"a1\"}'; in technas chat the address is on example.com, /callback BODY_JSON plays the "
                 "call, /callback alone its expiry.",
-    "channel": "message.channel says where a message comes from: Channel.WHATSAPP, the one channel today. When another "
-               "channel opens, its messages reach the same @bot.on_message and @bot.on_media, with their own "
-               "message.channel: nothing to rewrite. Buttons and links keep the sizes of WhatsApp for now. Channel.CALL is "
+    "channel": "A bot answers on WhatsApp. Instagram and Messenger: Bot(…, channels=[Channel.WHATSAPP, Channel.INSTAGRAM, "
+               "Channel.MESSENGER]), and nothing else changes: the same @bot.on_message, @bot.on_media and "
+               "@bot.on_choice, the same Reply. Technas opens these two channels account by account: until then, technas "
+               "deploy refuses instagram.message in evenements. message.channel says where the person wrote; message.sender "
+               "is then an id (instagram-…, messenger-…), never a phone number, and message.country is None. What the "
+               "channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its "
+               "own, *bold* plain text, a long text several messages, a file Instagram does not take its address. "
+               "bot.test_message(\"menu\", channel=Channel.INSTAGRAM).fallbacks and technas run . --message menu --channel "
+               "instagram list what changes for one reply. Not there: voice calls, @bot.on_status, referral links, "
+               "the limits by country, technas handback and technas profile for one person (the person picks "
+               "\"Continuer ici\", or the silence of the team ends). Nothing leaves after the 24 hours that follow the last "
+               "message of the person, as on WhatsApp. Channel.CALL is "
                "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
                "(result.channel) played while the person is still on the call that asked it.",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
@@ -619,7 +628,7 @@ WIRE = {
             "you only need it for a bare handle(event, ctx).",
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
-                 "evenements": ["whatsapp.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
+                 "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status"],
                  "statuts": ["delivered", "read", "failed"],
@@ -682,6 +691,12 @@ WIRE = {
                   "sent: whole title, its first words, a typo; never a long text, a negation, two options as close, "
                   "nor a payment or purchase choice unless its title is written exactly. libre: true on a choix (Reply."
                   "choices(…, free_text=True)) turns it off for that question: a conversation, a dictation."},
+        *({"event": {"type": f"{where}.message", "channel": where, "text": "42", "from": f"{where}-1784…", "name": "Awa",
+                     "country": None, "timezone": "UTC"},
+           "answer": {"actions": [{"type": "texte", "texte": "…"}]},
+           "rules": "Only for a function whose manifest lists it, on an account where Technas opened the channel. The same "
+                    "event and the same answer as whatsapp.message; from is an id, never a phone number. suivre does "
+                    "nothing here."} for where in ("instagram", "messenger")),
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},

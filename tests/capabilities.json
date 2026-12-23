@@ -262,6 +262,22 @@
    }
   },
   {
+   "id": "bot.channels",
+   "what": "Answer on Instagram and Messenger with the same code: the channels a bot declares, and what each one replaces in a reply.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.channels",
+     "technas.bot:Channel.INSTAGRAM",
+     "technas.bot:Channel.MESSENGER",
+     "technas.bot:Turn.fallbacks"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.call_menu",
    "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
    "python": {

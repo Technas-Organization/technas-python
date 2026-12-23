@@ -307,8 +307,8 @@ def answer(message: Message, ctx: Context) -> Reply:
         return Reply.text(f"Votre bilan est arrivé : {ctx.state.pop(Kept.REPORT)}").text(MENU)
     if Kept.DOCUMENT in ctx.state:                           # the same for a document (see "A server that calls back")
         return Reply.text(f"Votre document est arrivé : {ctx.state.pop(Kept.DOCUMENT)}").text(MENU)
-    # message.channel says where the message comes from: Channel.WHATSAPP today. The same function will
-    # receive the messages of the other channels when they open.
+    # message.channel says where the message comes from. Bot(…, channels=[Channel.WHATSAPP, Channel.INSTAGRAM])
+    # also answers on Instagram, here, with the same code (Technas opens it account by account).
 
     # A file that did not reach the bot: the message arrives without it (message.media is None), and
     # message.media_refused says why. A file that did arrive goes to @bot.on_media, further down.

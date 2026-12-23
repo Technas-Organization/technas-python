@@ -57,9 +57,10 @@ _PLAY: Dict[str, Any] = {
                                 "server sent, any JSON value, e.g. {\"ok\": true} (null for an empty body); its data in "
                                 "`data`"},
     "expired": {"type": "boolean", "description": "With callback (null): nobody called the address in time"},
-    "channel": {"type": "string", "enum": ["whatsapp", "call"],
-                "description": "With due or callback: whatsapp (written, default) or call (the person is still on the "
-                               "call that asked it: the voice says the answer). call: technas_run only"},
+    "channel": {"type": "string", "enum": ["whatsapp", "instagram", "messenger", "call"],
+                "description": "Where the person writes: whatsapp (default), instagram or messenger (a bot that declares "
+                               "them with Bot(…, channels=[…])). With due or callback, also call (the person is still on "
+                               "the call that asked it: the voice says the answer; technas_run only)"},
     "reason": {"type": "string", "description": "With call_end: hangup, silence, bot, handoff, limit or error. "
                                                 "With unknown: unknown, unavailable, no_credits or off"},
     "before_reply": {"type": "string", "description": "A message is about to reach the Technas AI (@bot.before_reply). No model is called"},

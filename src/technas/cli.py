@@ -381,8 +381,10 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
     if args.expired and kind != "callback":
         raise _Usage("--expired goes with --callback: --callback --expired --data '{\"job\": \"a1\"}'")
     channel = getattr(args, "channel", None)
-    if channel is not None and kind not in ("due", "callback"):
-        raise _Usage("--channel goes with --due or --callback: --due '{\"job\": \"a1\"}' --channel call")
+    if channel is not None and kind not in ("message", "due", "callback"):
+        raise _Usage("--channel goes with --message, --due or --callback: --message \"menu\" --channel instagram")
+    if channel == "call" and kind == "message":
+        raise _Usage("--channel call goes with --due or --callback. A caller speaks with --call-speech \"…\"")
     if channel == "call" and hasattr(args, "event"):
         raise _Usage("--channel call is played on this machine only: technas run . --due '{\"job\": \"a1\"}' "
                      "--channel call (a try at Technas is written, never on a call)")
@@ -467,7 +469,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
                      "--media https://example.com/photo.jpg" if hosted else
                      "with run, --media is a file of this machine: --media ./photo.jpg")
     return message_event(args.message or "", args.sender, args.sender_name, choice=args.choice, state=state,
-                         media=args.media, reply_to=args.reply_to, location=_place(args.location))
+                         media=args.media, reply_to=args.reply_to, location=_place(args.location),
+                         channel=channel or "whatsapp")
 
 
 def _place(written: Optional[str]) -> Optional[Tuple[float, float]]:
@@ -572,6 +575,15 @@ def _after_handoff(style: _tui.Style, event: Mapping[str, Any], team: Any) -> Li
     return lines + ([style.yellow(NO_TEAM)] if team is False else [])
 
 
+def _fallbacks(event: Mapping[str, Any], response: Any) -> Tuple[str, ...]:
+    """What Technas replaces to send this answer on the channel of the person: nothing on WhatsApp."""
+    from .channels import fallbacks
+
+    kind = str(event.get("type"))
+    where = kind[:-len(".message")] if kind.endswith(".message") else event.get("channel")
+    return fallbacks(response, where) if isinstance(response, Mapping) else ()
+
+
 def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run: Any, where: str,
               more: Sequence[str] = (), team: Optional[Callable[[], Any]] = None) -> int:
     """One run, as the person lives it: who spoke, what the bot answered, then the state and the logs.
@@ -587,6 +599,8 @@ def _show_run(out: _Out, args: argparse.Namespace, event: Mapping[str, Any], run
     handed = (_after_handoff(style, event, team() if team else None)
               if not out.as_json and _tui.hands_off(run.response) else [])
     lines = _tui.said(style, event) + _tui.answer(style, run.response, event, handed)
+    lines += [style.dim(f"on {event.get('channel') or str(event.get('type')).split('.')[0]}: {sentence}")
+              for sentence in _fallbacks(event, run.response)]
     if run.ok:
         # A reminder asked with ctx.later: played here with --due; during a try at Technas, it is not kept.
         # A return address asked with ctx.callback: played here with --callback; during a try, it is not kept.
@@ -1589,10 +1603,15 @@ def _one_line(text: str) -> str:
     return _tui._short(" ".join(text.split())) or "-"
 
 
+def _who(number: str) -> str:
+    """``+22890000001``, or ``instagram-1784…`` as it is: a person who has no phone number there."""
+    return "+" + number if number.isdigit() else number
+
+
 def _handoff_block(style: _tui.Style, handoff: Any) -> str:
     state = (style.yellow(style.state("with your team", f"bot silent for {_tui.span(handoff.silent_for)} more"))
              if handoff.waiting else style.dim("bot answers"))
-    head = (f"{style.bold('+' + handoff.number)}  {style.dim(_moment(handoff.at))}  "
+    head = (f"{style.bold(_who(handoff.number))}  {style.dim(_moment(handoff.at))}  "
             f"{_HANDED_BY.get(handoff.by, str(handoff.by or '-'))}  {_one_line(handoff.said)}  {state}")
     return head + "".join(f"\n    {style.dim(_moment(later.at))}  {_one_line(later.said)}" for later in handoff.since)
 
@@ -1604,8 +1623,9 @@ def _handoffs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     if not found.team:
         lines.append(style.yellow("Nobody can be told on this account, so the bot does not hand over. "
                                   "Add team=Team(email=\"…\") to your bot."))
-    if found.waiting:
-        lines.append(style.dim(f"Hand a conversation back: technas handback +{found.waiting[0].number}"))
+    waiting = next((handoff.number for handoff in found.waiting if handoff.number.isdigit()), None)
+    if waiting:
+        lines.append(style.dim(f"Hand a conversation back: technas handback +{waiting}"))
     out.say("\n".join(lines), raw)
     return 0
 
@@ -1713,9 +1733,11 @@ def _parser() -> argparse.ArgumentParser:
                               "server sends, as JSON, e.g. --callback '{\"ok\": true}'; its data with --data")
         sub.add_argument("--expired", action="store_true",
                          help="with --callback: nobody called the address in time (no body)")
-        sub.add_argument("--channel", choices=("whatsapp", "call"), default=None,
-                         help="with --due or --callback: whatsapp (written, default) or call (the person is still on "
-                              "the call that asked it: the voice says the answer). call: technas run only")
+        sub.add_argument("--channel", choices=("whatsapp", "instagram", "messenger", "call"), default=None,
+                         help="where the person writes: whatsapp (default), instagram or messenger (a bot that declares "
+                              "them: Bot(…, channels=[…])); what changes there is listed. With --due or --callback, also "
+                              "call (the person is still on the call that asked it: the voice says the answer; "
+                              "technas run only)")
         sub.add_argument("--reason", metavar="WHY",
                          help=f"with --call-end: {', '.join(CALL_REASONS)} (default hangup); "
                               f"with --unknown: {', '.join(UNKNOWN_REASONS)} (default unknown)")

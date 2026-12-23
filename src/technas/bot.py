@@ -527,14 +527,43 @@ class Channel(_Constant):
     """Where a message comes from: ``message.channel == Channel.WHATSAPP``. Where a reminder is answered:
     ``due.channel is Channel.CALL`` (or ``due.on_call``) while the person is still on the call that asked it.
 
-    One written channel today. When another one opens, its messages reach the same ``@bot.on_message``, with
-    their own ``message.channel``.
+    A bot answers on WhatsApp. ``Bot(…, channels=[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER])`` adds the
+    direct messages of an Instagram account and of a Facebook page: they reach the same ``@bot.on_message``,
+    ``@bot.on_media`` and ``@bot.on_choice``, and the same ``Reply`` answers them. Technas opens these two channels
+    account by account. ``message.sender`` is then an id (``"instagram-1784…"``), never a phone number, and
+    ``message.country`` is ``None``. No calls, no ``@bot.on_status``, no referral link there.
     """
 
     WHATSAPP = "whatsapp"
+    #: The direct messages of an Instagram professional account.
+    INSTAGRAM = "instagram"
+    #: The messages of a Facebook page.
+    MESSENGER = "messenger"
     #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
     #: Never the channel of a written message.
     CALL = "call"
+
+
+#: The channels a person writes on, in the order a manifest lists them.
+_WRITTEN = (Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER)
+
+
+def _channels(given: Any) -> Tuple[Channel, ...]:
+    """``Bot(…, channels=[…])``, checked: written channels, at least one, each once."""
+    example = "channels=[Channel.WHATSAPP, Channel.INSTAGRAM]"
+    if isinstance(given, (str, Channel)):
+        raise BotError(f"channels is a list: write {example}.")
+    named = tuple(_plain(channel) for channel in given)
+    written = {channel.value: channel for channel in _WRITTEN}
+    for channel in named:
+        if channel not in written:
+            raise BotError(f"channels: {channel!r} is not a channel people write on. Choose among "
+                           + ", ".join(f"Channel.{c.name}" for c in _WRITTEN)
+                           + (" (calls are answered with @bot.on_call_speech or calls=Calls.AI)."
+                              if channel == Channel.CALL.value else "."))
+    if not named or len(set(named)) != len(named):
+        raise BotError(f"channels has at least one channel, each once: write {example}.")
+    return tuple(channel for channel in _WRITTEN if channel.value in named)
 
 
 class Bubbles(_Constant):
@@ -4951,9 +4980,9 @@ class ToolCall:
 def _test_channel(channel: Any, method: str) -> Channel:
     """The channel a reminder is played on, in a test: ``Channel.WHATSAPP`` or ``Channel.CALL``."""
     given = _plain(channel)
-    if given not in (Channel.WHATSAPP.value, Channel.CALL.value):
-        raise BotError(f"{method}(channel={channel!r}): Channel.WHATSAPP (written, the default) or Channel.CALL (the "
-                       "person is still on the call that asked it).")
+    if given not in [c.value for c in _WRITTEN] + [Channel.CALL.value]:
+        raise BotError(f"{method}(channel={channel!r}): Channel.WHATSAPP (written, the default), Channel.INSTAGRAM, "
+                       "Channel.MESSENGER or Channel.CALL (the person is still on the call that asked it).")
     return Channel(given)
 
 
@@ -5026,6 +5055,20 @@ class Turn:
     cancelled_all: bool = False
     #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
     profile: Dict[str, Any] = field(default_factory=dict)
+    #: The channel the message was played on: ``Channel.WHATSAPP`` unless ``test_message(…, channel=…)`` says otherwise.
+    channel: Union[Channel, str] = Channel.WHATSAPP
+
+    @property
+    def fallbacks(self) -> Tuple[str, ...]:
+        """What Technas replaces to send this answer on ``channel``, one sentence each: a list that becomes quick
+        replies, a caption that becomes a message… Empty when it leaves as written, and always on WhatsApp.
+
+            turn = bot.test_message("menu", channel=Channel.INSTAGRAM)
+            assert turn.fallbacks == ()
+        """
+        from .channels import fallbacks
+
+        return fallbacks(self.wire, self.channel)
 
     @property
     def bubbles_sent(self) -> int:
@@ -6581,6 +6624,9 @@ class Bot:
     same 8 tools at most as in writing, at least one tool or instructions, no ``@bot.on_call_speech``; a
     ``@bot.on_call_keys`` stays possible). A call is paid from the AI credits of the account, as in writing.
     ``Calls.CODE``, or nothing: your code answers each turn, when it has ``@bot.on_call_speech``.
+    ``channels=[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]``: where people write to this bot. Without
+    it, WhatsApp only. Nothing else changes in the code (see ``Channel``); ``turn.fallbacks`` says what a channel
+    renders differently.
 
     End the file with ``handle = bot.handle``: that is what Technas calls.
     """
@@ -6593,7 +6639,8 @@ class Bot:
                  language: Union[Language, str, None] = Language.FR,
                  network: Iterable[str] = (), sdk: bool = False, media: bool = False,
                  team: Optional[Team] = None, calls: Optional[Calls] = None,
-                 settings: Iterable[Setting] = (), bubbles: Union[Bubbles, str, None] = None) -> None:
+                 settings: Iterable[Setting] = (), bubbles: Union[Bubbles, str, None] = None,
+                 channels: Iterable[Union[Channel, str]] = (Channel.WHATSAPP,)) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -6614,6 +6661,7 @@ class Bot:
         if len(hosts) > MAX_HOSTS:
             raise BotError(f"network has {len(hosts)} hosts, {MAX_HOSTS} at most.")
         self._name = name
+        self._channels = _channels(channels)
         #: How the texts of every reply reach the person, unless the run or the reply says otherwise (``Bubbles``).
         self._bubbles: Optional[Bubbles] = None if bubbles is None else _bubbles(bubbles, "Bot(…, bubbles=…)")
         self._fallback = fallback.strip() if fallback else None
@@ -6718,6 +6766,11 @@ class Bot:
     def team(self) -> Optional[Team]:
         """Who is told when the bot hands a conversation over (``Bot(…, team=Team(email="…"))``), or ``None``."""
         return self._team
+
+    @property
+    def channels(self) -> Tuple[Channel, ...]:
+        """Where people write to this bot (``Bot(…, channels=[…])``): ``(Channel.WHATSAPP,)`` unless you say otherwise."""
+        return self._channels
 
     @property
     def calls(self) -> Optional[Calls]:
@@ -7522,7 +7575,10 @@ class Bot:
     def manifest(self) -> Dict[str, Any]:
         """What ``technas deploy`` sends for this bot, in the format Technas reads. Nothing to write by hand."""
         hears = bool(self._on_message or self._on_choice or self._on_media)
-        events = ([_EVENT_MESSAGE] if hears else []) + ([_EVENT_TOOL] if self._tools else [])
+        if not hears and self._channels != (Channel.WHATSAPP,):
+            raise BotError(f"The bot {self._name!r} has channels=[…] and nothing that answers a written message: add "
+                           "@bot.on_message above a function.")
+        events = ([channel.value + _MESSAGE_SUFFIX for channel in self._channels] if hears else []) + ([_EVENT_TOOL] if self._tools else [])
         events += [event for event in _HOOKS if event in self._hooks]
         if self._on_due is not None:
             if not hears:
@@ -7550,6 +7606,9 @@ class Bot:
                 raise BotError(f"The bot {self._name!r} has @bot.on_status and nothing that answers a written message: "
                                "a status follows a message the bot sent with .track(key), in @bot.on_message. Add "
                                "@bot.on_message above a function.")
+            if Channel.WHATSAPP not in self._channels:
+                raise BotError(f"The bot {self._name!r} has @bot.on_status and no Channel.WHATSAPP: Instagram and "
+                               "Messenger send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
             events.append(_EVENT_STATUS)
         takes_calls = self._calls is Calls.AI or _CALL_SPEECH in self._hooks
         if self._call_wire is not None and not takes_calls:
@@ -7742,7 +7801,8 @@ class Bot:
         if context._proofs is not None:
             wire = context._proofs._to_wire(wire)
         return _profiled(Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later),
-                    tuple(context._callbacks), tuple(context._cancelled), context._cancelled_all), context)
+                    tuple(context._callbacks), tuple(context._cancelled), context._cancelled_all,
+                    channel=message.channel), context)
 
     def _later_refused(self) -> Optional[str]:
         """Why ``ctx.later`` cannot work in a handler of messages of this bot, or ``None``."""
@@ -8001,6 +8061,8 @@ class Bot:
         ``turn.reply.quoted``). For a photo, a voice note or a document: ``bot.test_media("photo.jpg")``.
         ``proofs``: ``True`` (or the tokens of the person's pages) offers ``ctx.preuves``, as on an account where
         Technas opened public card pages; what was published is in ``turn.wire["preuves"]``.
+        ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, when the bot declares it; ``turn.fallbacks`` then
+        says what the person sees differently there.
         ``after``: the turn this message answers. When it ended with buttons and ``text`` names one of them
         (« changer langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp:
         ``message.choice`` is set and ``message.choice_typed`` keeps what was written.
@@ -8024,6 +8086,13 @@ class Bot:
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
                 refused: Optional[MediaRefused] = None, typed: Optional[str] = None) -> Message:
+        where = _plain(channel)
+        if where in (Channel.INSTAGRAM.value, Channel.MESSENGER.value):
+            if where not in [c.value for c in self._channels]:
+                raise BotError(f"The bot {self._name!r} does not answer on {where.capitalize()}: declare it, "
+                               f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")
+            if sender == "22890000000":
+                sender = f"{where}-17840000000000"     # as Technas names a person who has no phone number here
         quoted = None if reply_to is None else _quote_id(reply_to)
         if reply_to is not None and quoted is None:
             raise BotError("reply_to is the id of the message the person answers to, e.g. reply_to=\"wamid.1\": "

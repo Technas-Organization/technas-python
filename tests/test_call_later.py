@@ -171,7 +171,7 @@ def test_the_events_of_a_try_on_the_call():
     assert (due_event(None, channel="call")["channel"], due_event(None, channel="call")["call"]) == ("call", "essai")
     assert "channel" not in due_event(None)
     assert callback_event(None, channel="call")["channel"] == "call"
-    with pytest.raises(FunctionsError, match='"whatsapp" or "call"'):
+    with pytest.raises(FunctionsError, match='"messenger" or "call"'):
         due_event(None, channel="sms")
 
 
@@ -184,7 +184,7 @@ def test_the_terminal_plays_the_reminder_on_the_call(tmp_path):
     assert code == 0, err
     assert "on the call" in out and "Votre commande 42 est expédiée." in out, out
     code, _, err, _ = _run(["run", str(root), "--message", "x", "--channel", "call"])
-    assert code == 2 and "--channel goes with --due or --callback" in err
+    assert code == 2 and "--channel call goes with --due or --callback" in err
     code, _, err, _ = _run(["invoke", "commandes", "--due", "{}", "--channel", "call"])
     assert code == 2 and "--channel call is played on this machine only" in err
     text, failed = _call("technas_run", {"directory": str(root), "due": {"commande": "42"}, "channel": "call", "state": {}})

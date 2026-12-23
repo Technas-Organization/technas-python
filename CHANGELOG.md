@@ -1,5 +1,20 @@
 # Journal des versions
 
+## 0.56.0
+
+- Instagram and Messenger, with the same code. `Bot("accueil", channels=[Channel.WHATSAPP, Channel.INSTAGRAM,
+  Channel.MESSENGER])`: the direct messages of an Instagram account and of a Facebook page reach the same
+  `@bot.on_message`, `@bot.on_media` and `@bot.on_choice`, and the same `Reply` answers them. Without `channels`:
+  WhatsApp only, as before. Technas opens the two channels account by account.
+- What a channel does not have is replaced, never dropped: a list becomes quick replies, a caption a message of its
+  own, `*bold*` plain text, a long text several messages, a document Instagram does not take its address.
+  `turn.fallbacks` lists what changes for one reply (`bot.test_message("menu", channel=Channel.INSTAGRAM)`), and so
+  does `technas run . --message menu --channel instagram`.
+- `message.sender` is an id there (`instagram-…`), never a phone number; `message.country` is `None`. No calls,
+  no `@bot.on_status` (refused when the bot has no `Channel.WHATSAPP`), no referral link, no `technas handback` nor
+  `technas profile` for one person.
+- `message_event("menu", channel="instagram")`. Node: planned (`bot.channels` in the capability contract).
+
 ## 0.55.0
 
 - Personas: the person picks who talks. `bot.personas(Persona("camille", "Camille", tone="Warm and patient.",
