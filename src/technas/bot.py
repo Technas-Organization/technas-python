@@ -137,6 +137,7 @@ __all__ = [
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
+    "ChannelConnected", "ChannelConnectedTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
     "Timezone", "Language", "Langue",
     "Setting", "Settings",
@@ -334,6 +335,9 @@ _EVENT_DUE = "task.due"
 _EVENT_CALLBACK = "task.callback"
 #: WhatsApp says what became of a message the bot sent with ``Reply.….track(key)``: ``@bot.on_status`` receives it.
 _EVENT_STATUS = "whatsapp.status"
+#: An Instagram account or a Facebook page was just connected to the bot with a link: ``@bot.on_channel_connected``
+#: receives it.
+_EVENT_CHANNEL_CONNECTED = "channel.connected"
 #: A person went past a limit of ``bot.limits(PerUser(…))``: ``@bot.on_limit`` receives it.
 _EVENT_LIMIT = "limit.reached"
 _EVENT_ENVELOPE = "envelope.threshold"
@@ -1600,6 +1604,33 @@ class Status:
                       error_title=_optional(error, "title"), sender=str(event.get("from") or ""),
                       country=_optional(event, "country"), language=_optional(event, "language"),
                       channel=_constant(channel, Channel) if channel else Channel.WHATSAPP)
+
+
+@dataclass(frozen=True)
+class ChannelConnected:
+    """An Instagram account or a Facebook page was just connected to the bot with a link: what
+    ``@bot.on_channel_connected`` receives.
+
+        connected.channel              # Channel.INSTAGRAM or Channel.MESSENGER
+        connected.account_id           # the id Meta gives the account or the page
+        connected.account_name         # its name there ("salon.awa")
+
+    Nobody wrote: the handler returns ``None`` and nothing is sent to anyone.
+    """
+
+    #: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
+    channel: Union[Channel, str] = Channel.INSTAGRAM
+    #: The id Meta gives the account or the page.
+    account_id: str = ""
+    #: The name of the account or of the page, ``""`` when Technas does not know it.
+    account_name: str = ""
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "ChannelConnected":
+        """The account carried by a ``channel.connected`` event."""
+        account = event.get("account") if isinstance(event.get("account"), Mapping) else {}
+        return ChannelConnected(channel=_constant(str(event.get("channel") or ""), Channel),
+                                account_id=str(account.get("id") or ""), account_name=str(account.get("name") or ""))
 
 
 def _callback_seconds(expires: Any) -> int:
@@ -5274,6 +5305,18 @@ class StatusTurn:
 
 
 @dataclass(frozen=True)
+class ChannelConnectedTurn:
+    """What ``bot.test_channel_connected`` returns: one account just connected, played as Technas would play it."""
+
+    #: What the handler kept in ``ctx.state``.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas: ``{}``, or ``{"etat": …}``. Nothing is ever sent to anyone.
+    wire: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Spoken:
     """What ``bot.test_call_start``, ``bot.test_call_speech`` and ``bot.test_call_keys`` return: one turn of a call."""
 
@@ -6771,6 +6814,7 @@ class Bot:
         self._on_referral_reward: Optional[Tuple[_Handler, bool]] = None
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
         self._on_status: Optional[Tuple[_Handler, bool]] = None
+        self._on_channel_connected: Optional[Tuple[_Handler, bool]] = None
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
         self._limits: Tuple[PerUser, ...] = ()
         self._call_limits: Tuple[Union[PerUser, PerBot], ...] = ()
@@ -7613,6 +7657,27 @@ class Bot:
         self._status_kinds = kinds
         return function
 
+    def on_channel_connected(self, function: Any = None) -> Any:
+        """Decorator: an Instagram account or a Facebook page was just connected to this bot with a link
+        (``t.functions.channels.link``, or ``technas channels connect``).
+
+            @bot.on_channel_connected
+            def connected(connected: ChannelConnected, ctx: Context) -> None:
+                ctx.log(f"connected on {connected.channel}: {connected.account_name}")
+
+        It returns ``None``: nobody wrote, nothing is sent to anyone. Needs ``Channel.INSTAGRAM`` or
+        ``Channel.MESSENGER`` in ``Bot(…, channels=[…])``. One ``@bot.on_channel_connected`` per bot.
+        """
+        if not callable(function) or isinstance(function, (str, Enum)):
+            raise BotError("@bot.on_channel_connected takes no argument: write it without parentheses, above a "
+                           "function (connected: ChannelConnected, ctx: Context) -> None.")
+        if self._on_channel_connected is not None:
+            raise BotError("A bot has ONE @bot.on_channel_connected (already "
+                           f"`{self._on_channel_connected[0].__name__}`): branch inside it on connected.channel.")
+        self._on_channel_connected = self._handler(function, "@bot.on_channel_connected",
+                                                   "connected: ChannelConnected, ctx: Context) -> None")
+        return function
+
     def on_choice(self, *ids: str) -> Callable[[F], F]:
         """Decorator: this function answers when the person picks one of these choices.
 
@@ -7695,6 +7760,12 @@ class Bot:
                 raise BotError(f"The bot {self._name!r} has @bot.on_status and no Channel.WHATSAPP: Instagram and "
                                "Messenger send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
             events.append(_EVENT_STATUS)
+        if self._on_channel_connected is not None:
+            if Channel.INSTAGRAM not in self._channels and Channel.MESSENGER not in self._channels:
+                raise BotError(f"The bot {self._name!r} has @bot.on_channel_connected and neither Channel.INSTAGRAM nor "
+                               "Channel.MESSENGER: only an Instagram account or a Facebook page is connected with a "
+                               "link. Add one of them to Bot(…, channels=[…]), or remove @bot.on_channel_connected.")
+            events.append(_EVENT_CHANNEL_CONNECTED)
         takes_calls = self._calls is Calls.AI or _CALL_SPEECH in self._hooks
         if self._call_wire is not None and not takes_calls:
             raise BotError(f"The bot {self._name!r} has limits of calls and nothing that answers a call: add "
@@ -7856,6 +7927,8 @@ class Bot:
             return self._returned(CallbackResult.from_event(event), context).wire
         if kind == _EVENT_STATUS:
             return self._status(Status.from_event(event), context).wire
+        if kind == _EVENT_CHANNEL_CONNECTED:
+            return self._channel_connected(ChannelConnected.from_event(event), context).wire
         if kind == _EVENT_SCHEDULE:
             return self._scheduled(ScheduledRun.from_event(dict(event)), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
@@ -7865,7 +7938,7 @@ class Bot:
         if kind == _AI_TOOL:
             return self._guarded(ToolCall.from_event(event), context).wire
         raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
-                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}, {_EVENT_LIMIT}, {_EVENT_SCHEDULE}. Update the technas package if Technas "
+                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}, {_EVENT_CHANNEL_CONNECTED}, {_EVENT_LIMIT}, {_EVENT_SCHEDULE}. Update the technas package if Technas "
                        "added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:
@@ -8016,6 +8089,18 @@ class Bot:
                              "None, and keep what you learn in ctx.state (the next message reads it).")
         wire, state = self._closed({}, context)
         return _profiled(StatusTurn(state, context.lines, wire), context)
+
+    def _channel_connected(self, connected: ChannelConnected, context: Context) -> ChannelConnectedTurn:
+        if self._on_channel_connected is None:
+            raise BotError(f"The bot {self._name!r} received {_EVENT_CHANNEL_CONNECTED} and has no "
+                           "@bot.on_channel_connected: add one.")
+        function, takes_context = self._on_channel_connected
+        value = _settle(function(connected, context) if takes_context else function(connected))
+        if value is not None:
+            raise ReplyError(f"@bot.on_channel_connected returned a {_kind(value)}: nobody wrote, there is nobody to "
+                             "answer. Return None.")
+        wire, state = self._closed({}, context)
+        return ChannelConnectedTurn(state, context.lines, wire)
 
     def _returned(self, result: CallbackResult, context: Context) -> CallbackTurn:
         if self._on_callback is None:
@@ -8512,6 +8597,31 @@ class Bot:
                          sent_at=when(sent_at), error_code=error_code, error_title=error_title, sender=sender,
                          country=country, language=self._language)
         return self._status(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+
+    def test_channel_connected(self, channel: Union[Channel, str] = Channel.INSTAGRAM, *,
+                               account_id: str = "17841400000000001", account_name: str = "salon.awa",
+                               state: Optional[Mapping[str, Any]] = None, secrets: Optional[Mapping[str, str]] = None,
+                               now: Optional[float] = None, technas: Any = None,
+                               settings: Optional[Mapping[str, Any]] = None) -> ChannelConnectedTurn:
+        """Play an account that was just connected with a link, here: what ``@bot.on_channel_connected`` receives.
+        Returns a ``ChannelConnectedTurn``.
+
+            turn = bot.test_channel_connected(Channel.MESSENGER, account_id="100000000000001", account_name="Salon Awa")
+            assert turn.wire == {}                             # nothing is sent to anyone
+
+        ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, one the bot declares (``Bot(…, channels=[…])``).
+        """
+        where = _plain(channel)
+        if where not in (Channel.INSTAGRAM.value, Channel.MESSENGER.value):
+            raise BotError(f"test_channel_connected({channel!r}): Channel.INSTAGRAM or Channel.MESSENGER. Only an "
+                           "Instagram account or a Facebook page is connected with a link.")
+        if where not in [c.value for c in self._channels]:
+            raise BotError(f"The bot {self._name!r} does not answer on {where.capitalize()}: declare it, "
+                           f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")
+        if not isinstance(account_id, str) or not account_id.strip():
+            raise BotError("account_id is the id Meta gives the account or the page, e.g. \"17841400000000001\".")
+        subject = ChannelConnected(channel=Channel(where), account_id=account_id, account_name=str(account_name))
+        return self._channel_connected(subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,
                   secrets: Optional[Mapping[str, str]] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, **named: Any) -> ToolResult:

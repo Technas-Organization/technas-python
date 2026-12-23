@@ -287,6 +287,28 @@
     }
   },
   {
+   "id": "bot.channel_connect",
+   "what": "Connect an Instagram account or a Facebook page to a bot with a link: ask for the link, read what the return page received, list the accounts connected, and hear in the bot that one was just connected.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.channels.link",
+     "client:functions.channels.list",
+     "technas.functions:ChannelLink",
+     "technas.functions:ConnectedAccount",
+     "technas.functions:ChannelLinkResult",
+     "technas.functions:parse_channel_return",
+     "technas.bot:Bot.on_channel_connected",
+     "technas.bot:Bot.test_channel_connected",
+     "technas.bot:ChannelConnected",
+     "cli:channels"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.call_menu",
    "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
    "python": {

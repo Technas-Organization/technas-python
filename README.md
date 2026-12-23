@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.58.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.59.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -87,7 +87,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `channels.link`, `channels.list`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
@@ -437,6 +437,56 @@ There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a pho
 `None`. Not available there: voice calls, `@bot.on_status`, referral links, limits by country, and `technas
 handback` or `technas profile` for one person. As on WhatsApp, nothing leaves after the 24 hours that follow the
 last message of the person.
+
+##### Connect an account with a link
+
+The owner of an Instagram account or of a Facebook page opens a link, accepts on the page of Meta, and the bot
+answers the messages of that account. You ask for the link, they open it:
+
+```python
+from technas.bot import Channel
+from technas.functions import ChannelLinkResult, parse_channel_return
+
+link = t.functions.channels.link("accueil", Channel.INSTAGRAM, return_url="https://example.com/connected")
+print(link.url, link.expires_in)                     # send link.url to the owner of the account
+
+channel, result = parse_channel_return(request_url)  # on your return page: ?channel=instagram&result=connected
+if result is ChannelLinkResult.CONNECTED:
+    accounts = t.functions.channels.list("accueil")  # ConnectedAccount: channel, account, name, open, connected_at…
+```
+
+or `technas channels connect accueil instagram --return-url https://example.com/connected`, then `technas channels
+list accueil`.
+
+- `return_url` is a page of yours, in `https://` (`http://` for localhost only), with no query and no fragment. It
+  must be on the list of your app in the Technas Console (app › API access › return URLs); otherwise the call
+  raises `FunctionsError` `return_url_not_allowed`. `expires_in`: 300 to 86,400 seconds.
+- The return page receives `?channel=<instagram|messenger>&result=<…>`. Anyone can open that address: it proves
+  nothing. `t.functions.channels.list(name)` says what is really connected.
+
+| `result` | What happened |
+|---|---|
+| `connected` | The account is connected: the bot answers its messages |
+| `refused` | The person said no on the page of Meta |
+| `missing_permission` | The person left out a permission the bot needs: they open a new link and leave every permission on |
+| `choose_one_page` | The person ticked several Facebook pages: they start again with a new link and tick only one |
+| `taken` | This account already answers for another customer |
+| `error` | The connection failed on the way: the person opens a new link |
+
+The bot can hear it. Nobody wrote, so the handler returns `None` and nothing is sent to anyone:
+
+```python
+@bot.on_channel_connected
+def connected(connected: ChannelConnected, ctx: Context) -> None:
+    ctx.log(f"connected on {connected.channel}: {connected.account_name} ({connected.account_id})")
+```
+
+Try it here with `bot.test_channel_connected(Channel.INSTAGRAM, account_id="17841400000000001",
+account_name="salon.awa")`, or `technas run . --channel-connected instagram`. The bot needs `Channel.INSTAGRAM` or
+`Channel.MESSENGER` in its `channels`, and one `@bot.on_channel_connected` at most.
+
+Connecting with a link opens account by account: `FunctionsError` `channel_link_unavailable` means it is not open
+yet for this channel. Until Meta has approved it, only the accounts that have a role on the app can accept the link.
 
 Two common cases, with what already exists. A photo of a receipt, kept at your own API, then
 acknowledged under the person's message; a voice note, written down by our AI and answered by
@@ -1457,6 +1507,8 @@ When a step fails, Technas decides:
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
+| `technas channels connect <name> <instagram\|messenger> --return-url URL [--expires-in N]` | A link that connects an Instagram account or a Facebook page to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
+| `technas channels list <name>` | The accounts connected: channel, name, open or not, minutes of silence after a reply of the team |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` looks every 2 seconds and prints the new runs, until Ctrl-C |
 | `technas invoke <name> --message "42"` | Runs the version in service once. Also `--choice`, `--state`, `--tool … --arg key=value`, `--raw`, `--media https://…` (an address the hosted bot reads), `--reply-to`, `--location`, the call and AI options of `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), or the event as JSON. Sends nothing to anyone |
 | `technas handoffs` | Who the bot handed over to your team, the most recent first: the number, when, what handed over (`bot`, `AI`, `call`, `failure`), what the person wrote, and whether the bot is still silent for them. `--json`: the answer of the API |
@@ -1549,6 +1601,7 @@ except FunctionsError as e:
     raise SystemExit("\n".join([e.code, *e.defects]))    # invalid_function: what to fix, one sentence each
 t.functions.secrets.put(fn.name, {"CLE_API": "…", "ANCIENNE": None})   # None removes; only the names come back
 t.functions.settings.set(fn.name, "images", "couleur")   # ctx.settings, no deploy; .unset, .list, .put
+t.functions.channels.list(fn.name)                       # the Instagram accounts and Facebook pages connected; .link
 run = t.functions.invoke(fn.name, tool_event("etat_commande", {"numero": "42"}))
 for log in t.functions.logs(fn.name, limit=20):          # Log: at, version, event, outcome, ms, lines
     print(log.outcome, log.ms, log.lines)

@@ -59,6 +59,8 @@ from .limits import LimitReached
 
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "ListingSummary", "ListingState", "ListingStatus", "qr_text", "Log", "Invocation",
+    "ChannelLink", "ChannelLinkResult", "ConnectedAccount", "parse_channel_return", "channel_connected_event",
+    "CHANNEL_CONNECTED_EVENT", "LINK_CHANNELS", "MIN_LINK_SECONDS", "MAX_LINK_SECONDS",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
@@ -109,8 +111,16 @@ ENVELOPE_EVENT = "envelope.threshold"
 #: A limit of calls is nearly reached (``bot.limits(…, call_alerts=[LimitAlert.percent(80)])``): what a bot with
 #: ``@bot.on_limit_near`` receives.
 LIMIT_NEAR_EVENT = "limit.near"
+#: An Instagram account or a Facebook page was just connected with a link (``t.functions.channels.link``): what a
+#: bot with ``@bot.on_channel_connected`` receives.
+CHANNEL_CONNECTED_EVENT = "channel.connected"
+#: The channels whose account is connected with a link.
+LINK_CHANNELS = ("instagram", "messenger")
+#: How long a link of ``t.functions.channels.link`` may stay valid, in seconds: 5 minutes to 24 hours.
+MIN_LINK_SECONDS, MAX_LINK_SECONDS = 300, 86400
 MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message")
 EVENTS = MESSAGE_EVENTS + ("connector.tool",) + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
+                                                                             CHANNEL_CONNECTED_EVENT,
                                                                              LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
                                                                              LIMIT_NEAR_EVENT)
 #: The methods a route of a web app answers.
@@ -349,6 +359,155 @@ class FunctionSetting:
                                value=raw.get("value"), choices=list(choices) if isinstance(choices, list) else None,
                                description=raw.get("description") if isinstance(raw.get("description"), str) else None,
                                is_set=raw.get("set") is True)
+
+
+class ChannelLinkResult(str, Enum):
+    """How a connection with a link ended: what your return page reads in ``?result=…``. It IS its text."""
+
+    #: The account is connected: the bot answers its messages.
+    CONNECTED = "connected"
+    #: The person said no on the page of Meta: nothing changed.
+    REFUSED = "refused"
+    #: The person left out a permission the bot needs: they open a new link and leave every permission on.
+    MISSING_PERMISSION = "missing_permission"
+    #: The person ticked several Facebook pages: they start again with a new link and tick only one.
+    CHOOSE_ONE_PAGE = "choose_one_page"
+    #: This account already answers for another customer: it cannot be connected here.
+    TAKEN = "taken"
+    #: The connection failed on the way: the person opens a new link.
+    ERROR = "error"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
+
+def _link_channel(channel: Any) -> Any:
+    """``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, refused with a sentence otherwise, before any call."""
+    from .bot import Channel  # here: the constants of the channels live with the bot
+
+    where = getattr(channel, "value", channel)
+    if where == "whatsapp":
+        raise FunctionsError("invalid_request", "a WhatsApp number is not connected with a link: Technas sets it up "
+                                                "with you. channel is Channel.INSTAGRAM or Channel.MESSENGER")
+    if where == "call":
+        raise FunctionsError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp "
+                                                "number. channel is Channel.INSTAGRAM or Channel.MESSENGER")
+    if where not in LINK_CHANNELS:
+        raise FunctionsError("invalid_request", "channel is Channel.INSTAGRAM or Channel.MESSENGER "
+                                                f"(got {str(where)[:40]!r})")
+    return Channel(where)
+
+
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+_RETURN_URL = ("return_url is the https:// address of a page of yours (http:// for localhost only), with no ? and "
+               "no #: Technas adds ?channel=…&result=… to it, e.g. https://example.com/connected")
+
+
+def _return_url(url: Any) -> str:
+    """The page the person comes back to, refused with a sentence before any call when Technas would refuse it."""
+    if not isinstance(url, str) or not url or len(url) > 2000 or url != url.strip() or re.search(r"\s", url):
+        raise FunctionsError("invalid_request", _RETURN_URL)
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        raise FunctionsError("invalid_request", _RETURN_URL) from None
+    if not host or parts.username is not None or parts.password is not None:
+        raise FunctionsError("invalid_request", _RETURN_URL)
+    if parts.scheme != "https" and not (parts.scheme == "http" and (host in _LOCAL_HOSTS or host.endswith(".localhost"))):
+        raise FunctionsError("invalid_request", _RETURN_URL)
+    if "?" in url or "#" in url:
+        raise FunctionsError("invalid_request", _RETURN_URL)
+    return url
+
+
+@dataclass(frozen=True)
+class ChannelLink:
+    """A link that connects an Instagram account or a Facebook page to a bot (``t.functions.channels.link``).
+    The owner of the account opens ``url`` and accepts on the page of Meta; they then land on your return page."""
+
+    #: The address to open. It works once, and until ``expires_in`` is over.
+    url: str
+    #: Seconds the link stays valid.
+    expires_in: int = 0
+    #: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
+    channel: Any = None
+    #: The name of the bot that will answer.
+    function: str = ""
+
+    @staticmethod
+    def parse(raw: Any) -> "ChannelLink":
+        from .bot import Channel, _constant
+
+        raw = raw if isinstance(raw, Mapping) else {}
+        return ChannelLink(url=str(raw.get("url") or ""), expires_in=_natural(raw.get("expires_in")),
+                           channel=_constant(str(raw.get("channel") or ""), Channel), function=str(raw.get("function") or ""))
+
+
+@dataclass(frozen=True)
+class ConnectedAccount:
+    """One Instagram account or Facebook page connected to a bot (``t.functions.channels.list``)."""
+
+    #: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
+    channel: Any
+    #: The id Meta gives the account or the page.
+    account: str
+    #: Its name there (``salon.awa``), or ``None``.
+    name: Optional[str] = None
+    #: The name of the bot that answers.
+    function: str = ""
+    #: True when the account is open: the bot answers its messages. False: nothing is answered there yet.
+    open: bool = False
+    #: When it was connected, in seconds since 1970, or ``None``.
+    connected_at: Optional[int] = None
+    #: Minutes the bot stays silent in a conversation after someone of the team answered there, or ``None``.
+    quiet_after_team_reply_min: Optional[int] = None
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "ConnectedAccount":
+        from .bot import Channel, _constant
+
+        at, quiet = raw.get("connected_at"), raw.get("quiet_after_team_reply_min")
+        whole = lambda value: int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        return ConnectedAccount(channel=_constant(str(raw.get("channel") or ""), Channel),
+                                account=str(raw.get("account") or ""),
+                                name=raw.get("name") if isinstance(raw.get("name"), str) and raw.get("name") else None,
+                                function=str(raw.get("function") or ""), open=raw.get("open") is True,
+                                connected_at=whole(at), quiet_after_team_reply_min=whole(quiet))
+
+
+def parse_channel_return(url_or_query: Any) -> Tuple[Any, ChannelLinkResult]:
+    """What your return page received, as constants: ``(Channel.INSTAGRAM, ChannelLinkResult.CONNECTED)``.
+
+        channel, result = parse_channel_return(request.url)      # …/connected?channel=instagram&result=connected
+        if result is ChannelLinkResult.CHOOSE_ONE_PAGE: …        # ask the person to start again, with one page
+
+    Give the address of the page, its query (``"channel=instagram&result=connected"``) or the query as a dict.
+    A value this version does not know raises ``FunctionsError`` (``invalid_request``): never guess a result.
+    Nothing here proves who opened the page: ``t.functions.channels.list(name)`` says what is really connected.
+    """
+    from .bot import Channel
+
+    if isinstance(url_or_query, Mapping):
+        first = lambda value: value[0] if isinstance(value, (list, tuple)) and value else value
+        given = {str(key): first(value) for key, value in url_or_query.items()}
+    elif isinstance(url_or_query, str):
+        query = url_or_query.split("#", 1)[0]
+        query = query.split("?", 1)[1] if "?" in query else ("" if "://" in query else query)
+        given = {key: values[0] for key, values in urllib.parse.parse_qs(query, keep_blank_values=True).items()}
+    else:
+        raise FunctionsError("invalid_request", "parse_channel_return takes the address of your return page, its "
+                                                "query (\"channel=instagram&result=connected\") or the query as a dict")
+    shown = lambda value: "nothing" if value in (None, "") else repr(str(value)[:40])
+    channel, result = given.get("channel"), given.get("result")
+    if channel not in LINK_CHANNELS:
+        raise FunctionsError("invalid_request", f"the return page received channel={shown(channel)}: Technas sends "
+                                                f"{' or '.join(LINK_CHANNELS)}. Read the address Technas opened, with its query")
+    known = [member.value for member in ChannelLinkResult]
+    if result not in known:
+        raise FunctionsError("invalid_request", f"the return page received result={shown(result)}: Technas sends "
+                                                f"{', '.join(known)}. Update the technas package if Technas added one")
+    return Channel(channel), ChannelLinkResult(result)
 
 
 @dataclass(frozen=True)
@@ -986,6 +1145,10 @@ def _manifest_defects(manifest: Any) -> List[str]:
         elif STATUS_EVENT in events and "whatsapp.message" not in events:
             defects.append("`evenements` lists \"whatsapp.status\" without \"whatsapp.message\": a status follows a "
                            "message your bot sent with .track(key) in @bot.on_message. Add @bot.on_message above a function")
+        elif CHANNEL_CONNECTED_EVENT in events and not any(f"{channel}.message" in events for channel in LINK_CHANNELS):
+            defects.append(f"`evenements` lists \"{CHANNEL_CONNECTED_EVENT}\" without \"instagram.message\" nor "
+                           "\"messenger.message\": only an Instagram account or a Facebook page is connected with a "
+                           "link. Add Channel.INSTAGRAM or Channel.MESSENGER to Bot(…, channels=[…])")
         elif not by_ai and not wrong_calls and "call.speech" not in events and "call.keys" in events:
             defects.append("`evenements` lists \"call.keys\" without \"call.speech\": nobody would answer what the "
                            "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
@@ -1838,6 +2001,24 @@ def status_event(status: Any = "read", sender: str = "22890000000", *, key: Opti
     return _with_state(event, state)
 
 
+def channel_connected_event(channel: Any = "instagram", account_id: str = "17841400000000001",
+                            account_name: str = "salon.awa") -> Dict[str, Any]:
+    """A ``channel.connected`` event to give to ``run_local``: an Instagram account or a Facebook page was just
+    connected to the bot with a link (``@bot.on_channel_connected``).
+
+    ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``. ``account_id``: the id Meta gives the account or the
+    page. ``account_name``: its name there. Nobody wrote: the bot sends nothing back.
+    """
+    where = _link_channel(channel).value
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 200:
+        raise FunctionsError("invalid_request", "account_id is the id Meta gives the account or the page, 1 to 200 "
+                                                "characters")
+    if not isinstance(account_name, str) or len(account_name) > 200:
+        raise FunctionsError("invalid_request", "account_name is the name of the account or the page, 200 characters "
+                                                "at most")
+    return {"type": CHANNEL_CONNECTED_EVENT, "channel": where, "account": {"id": account_id, "name": account_name}}
+
+
 def _attempt_and_key(attempt: Any, key: Any) -> None:
     """The place in a chain (1 to 100) and the key (1 to 64 characters among A-Z a-z 0-9 _ . : -, or None)."""
     if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 100:
@@ -1985,7 +2166,7 @@ _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     **{event: (("id", "local"), ("choice", None), ("channel", event.split(".")[0]), ("media", None), ("reply_to", None),
@@ -2013,6 +2194,8 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     # As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
     STATUS_EVENT: (("channel", "whatsapp"), ("id", "wamid.essai"), ("key", None), ("status", "read"), ("at", 0),
                    ("sent_at", 0), ("error", None), ("name", "Test")),
+    # As Technas tells it: which account was just connected, and on which channel. Nobody wrote.
+    CHANNEL_CONNECTED_EVENT: (("channel", "instagram"), ("account", {"id": "17841400000000001", "name": "salon.awa"})),
     # As Technas plays a task on time: the first try, not late (the time and the run id follow `now` below).
     SCHEDULE_EVENT: (("schedule", None), ("run", None), ("scheduled", 0), ("cron", ""), ("late", 0), ("retry", 0)),
     WEB_EVENT: (("id", "local"), ("query", {}), ("headers", {}), ("body", None), ("visitor", "v_local"), ("origin", None)),
@@ -2100,7 +2283,7 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     played = dict(event)
     # As Technas sends them with EVERY event: each setting the bot declares, its default unless `settings` says otherwise.
     played["settings"] = local_settings(manifest, settings)
-    if played["type"] not in (WEB_EVENT, SCHEDULE_EVENT):
+    if played["type"] not in (WEB_EVENT, SCHEDULE_EVENT, CHANNEL_CONNECTED_EVENT):
         # As Technas sends it with every event that has a person: what the bot keeps of them (``ctx.profile``).
         if profile is not None and not isinstance(profile, Mapping):
             raise FunctionsError("invalid_request", "profile is an object, e.g. {\"level\": \"B1\"}")
@@ -2256,6 +2439,64 @@ class _Settings:
         return self.put(name, {setting: None})
 
 
+#: What Technas refuses about a link, said so that the next step is clear.
+_LINK_ERRORS = {
+    "return_url_not_allowed": "this return URL is not on the list of your app: add this return URL in the Technas "
+                              "Console: app › API access › return URLs",
+    "channel_link_unavailable": "connecting an account with a link is not open yet for this channel: Technas opens it "
+                                "account by account",
+}
+
+
+class _Channels:
+    """Connect an Instagram account or a Facebook page to a bot with a link, and list the accounts connected.
+
+    Technas opens this account by account. Until Meta has approved it, only the accounts that have a role on the
+    app can accept the link.
+    """
+
+    def __init__(self, send: Callable[[_Call[Any]], Any]) -> None:
+        self._send = send
+
+    def _ask(self, call: _Call[Any]) -> Any:
+        try:
+            return self._send(call)
+        except FunctionsError as error:
+            said = _LINK_ERRORS.get(error.code)
+            if said is None:
+                raise
+            raise FunctionsError(error.code, said, error.status, error.errors, error.defects) from None
+
+    def link(self, name: str, channel: Any, *, return_url: str, expires_in: Optional[int] = None) -> ChannelLink:
+        """A link the owner of an Instagram account or of a Facebook page opens to connect it to the bot ``name``.
+
+            link = t.functions.channels.link("accueil", Channel.INSTAGRAM, return_url="https://example.com/connected")
+            link.url                                         # send it to the owner of the account: they open it
+
+        ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER`` (a WhatsApp number is not connected with a
+        link). ``return_url``: the page of yours the person lands on afterwards, in ``https://`` (``http://`` for
+        localhost only), with no query and no fragment; Technas adds ``?channel=…&result=…`` to it
+        (``parse_channel_return`` reads them). It must be on the list of your app in the Technas Console
+        (``return_url_not_allowed`` otherwise). ``expires_in``: seconds the link stays valid, 300 to 86,400.
+        ``channel_link_unavailable``: connecting with a link is not open yet for this channel.
+        """
+        path = _path(name, f"/channels/{_link_channel(channel).value}/link")
+        body: Dict[str, Any] = {"return_url": _return_url(return_url)}
+        if expires_in is not None:
+            if isinstance(expires_in, bool) or not isinstance(expires_in, int) \
+                    or not MIN_LINK_SECONDS <= expires_in <= MAX_LINK_SECONDS:
+                raise FunctionsError("invalid_request", f"expires_in is a whole number of seconds from {MIN_LINK_SECONDS} "
+                                                        f"to {MAX_LINK_SECONDS:,} (got {expires_in!r})")
+            body["expires_in"] = expires_in
+        return self._ask(_Call("POST", path, ChannelLink.parse, body))
+
+    def list(self, name: str) -> List[ConnectedAccount]:
+        """The Instagram accounts and Facebook pages connected to the bot ``name``."""
+        return self._ask(_Call("GET", _path(name, "/channels"),
+                               lambda raw: [ConnectedAccount.parse(x) for x in raw.get("accounts") or []
+                                            if isinstance(x, Mapping)]))
+
+
 class _Listings:
     """The listing of a bot (``technas.listing``): what a store shows of it. Written here without deploying."""
 
@@ -2336,6 +2577,7 @@ class Functions:
         self._owns_http = http_client is None
         self.secrets = _Secrets(self._send)
         self.settings = _Settings(self._send)
+        self.channels = _Channels(self._send)
         self.listing = _Listings(self._send)
         self.profiles = _Profiles(self._send)
 

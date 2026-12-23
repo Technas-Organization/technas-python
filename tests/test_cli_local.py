@@ -309,7 +309,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
                           "tool_parameters", "flow", "calls", "ai", "server", "limits", "errors", "outcomes", "wire", "web", "update", "mcp"]
     assert data["version"] == technas.__version__
     assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback",
-                                                     "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list",
+                                                     "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list",
                                                      "profile get", "profile delete", "profile export", "profile erase",
                                                      "logs", "invoke", "handoffs", "handback",
                                                      "remove", "upgrade", "mcp"]

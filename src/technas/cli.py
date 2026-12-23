@@ -45,7 +45,7 @@ from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, qr_text, after_reply_event,
-                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, due_event, message_event, status_event,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, channel_connected_event, due_event, message_event, status_event,
                         run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 
@@ -299,14 +299,14 @@ _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --loca
            "--tool name --arg key=value, --call-start, "
            "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
-           "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1], --schedule morning; for a web app --get /path (or --post /path --data '{…}', "
+           "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1], --channel-connected instagram, --schedule morning; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
 _BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
-              "expired", "channel", "key", "status", "schedule")
+              "expired", "channel", "key", "status", "schedule", "channel_connected")
 
 
 def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, Any]]:
@@ -361,13 +361,14 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
         ("due", args.due is not None), ("callback", args.callback is not None),
         ("status", getattr(args, "status", None) is not None),
-        ("schedule", getattr(args, "schedule", None) is not None)) if there]
+        ("schedule", getattr(args, "schedule", None) is not None),
+        ("channel_connected", getattr(args, "channel_connected", None) is not None)) if there]
     if len(given) != 1:
         raise _Usage(f"say what to play, {_PLAYED}" + (", or the event as JSON" if hasattr(args, "event") else ""))
     kind = given[0]
     if args.arg and kind not in ("tool", "tool_call"):
         raise _Usage("--arg goes with --tool or --tool-call: --tool etat_commande --arg numero=42")
-    if args.state is not None and kind in ("event", "tool"):
+    if args.state is not None and kind in ("event", "tool", "channel_connected"):
         raise _Usage("--state goes with a message, a call or a step into the AI: it is the memory of a conversation")
     for flag, value in (("--media", args.media), ("--reply-to", args.reply_to), ("--location", args.location)):
         if value is not None and kind != "message":
@@ -453,6 +454,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             return status_event(args.status, args.sender, key=args.key, state=state)
         except FunctionsError as error:
             raise _Usage(f"--status: {error.message}") from None
+    if kind == "channel_connected":
+        return channel_connected_event(args.channel_connected)
     if kind == "before_reply":
         return before_reply_event(args.before_reply, args.sender, args.sender_name, state=state)
     if kind == "tool_call":
@@ -1345,6 +1348,9 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("settings set <name> <setting> <value>", "change a setting of the bot (ctx.settings), without deploying"),
         ("settings unset <name> <setting>", "give a setting back its default"),
         ("settings list <name>", "the settings of the bot: type, choices, default, value now"),
+        ("channels connect <name> <instagram|messenger> --return-url URL",
+         "a link that connects an Instagram account or a Facebook page to the bot"),
+        ("channels list <name>", "the Instagram accounts and Facebook pages connected to the bot"),
         ("profile get <name> <number>", "what a bot keeps of one person (ctx.profile)"),
         ("profile delete <name> <number>", "forget what a bot keeps of one person"),
         ("profile export <number>", "what each bot of the app keeps of one person"),
@@ -1508,6 +1514,53 @@ def _settings(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     said = f" = {json.dumps(now.value, ensure_ascii=False)}" if now is not None else ""
     out.say(f"{args.setting} {verb} on {args.name}{said}. The next event of the bot carries it, no deploy needed.",
             {"settings": _settings_wire(found)})
+    return 0
+
+
+_CHANNEL_NAMES = {"instagram": ("Instagram", "Instagram account"), "messenger": ("Messenger", "Facebook page")}
+
+
+def _lasts(seconds: int) -> str:
+    """How long a link stays valid, in the largest whole unit: ``30 minutes``, ``2 hours``, ``90 seconds``."""
+    for size, unit in ((3600, "hour"), (60, "minute")):
+        if seconds >= size and seconds % size == 0:
+            return f"{seconds // size} {unit}" + ("" if seconds == size else "s")
+    return f"{seconds} seconds"
+
+
+def _account_wire(account: Any) -> Dict[str, Any]:
+    return {"channel": str(account.channel), "account": account.account, "name": account.name,
+            "function": account.function, "open": account.open, "connected_at": account.connected_at,
+            "quiet_after_team_reply_min": account.quiet_after_team_reply_min}
+
+
+def _show_accounts(name: str, accounts: Sequence[Any]) -> str:
+    if not accounts:
+        return (f"{name} has no account connected. Ask for a link: technas channels connect {name} instagram "
+                "--return-url https://example.com/connected")
+    lines = []
+    for x in accounts:
+        quiet = ("" if x.quiet_after_team_reply_min is None
+                 else f"  silent {x.quiet_after_team_reply_min} min after a reply of the team")
+        lines.append(f"{str(x.channel):<10} {x.name or '-'} ({x.account})  {'open' if x.open else 'not open'}{quiet}")
+    return "\n".join(lines)
+
+
+def _channels(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    if args.action == "list":
+        found = functions.channels.list(args.name)
+        out.say(_show_accounts(args.name, found), {"accounts": [_account_wire(x) for x in found]})
+        return 0
+    if args.return_url is None:
+        raise _Usage("--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels "
+                     f"connect {args.name} {args.channel} --return-url https://example.com/connected")
+    link = functions.channels.link(args.name, args.channel, return_url=args.return_url, expires_in=args.expires_in)
+    where, account = _CHANNEL_NAMES[args.channel]
+    results = ", ".join(member.value for member in _functions.ChannelLinkResult)
+    out.say(f"Send this link to the owner of the {account}: they open this link to connect it to {args.name} on "
+            f"{where}. It is valid for {_lasts(link.expires_in)}.\n{link.url}\n"
+            f"Your return page then receives ?channel={args.channel}&result=… ({results}).",
+            {"url": link.url, "expires_in": link.expires_in, "channel": str(link.channel), "function": link.function})
     return 0
 
 
@@ -1728,6 +1781,9 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--status", choices=("sent", "delivered", "read", "failed"), default=None,
                          help="Meta says how a message sent with .track(key) went (@bot.on_status), e.g. --status read "
                               "--key q1. read may never come: never wait for it")
+        sub.add_argument("--channel-connected", choices=("instagram", "messenger"), default=None,
+                         help="an Instagram account or a Facebook page was just connected to the bot with a link "
+                              "(@bot.on_channel_connected), e.g. --channel-connected instagram. Nothing is connected")
         sub.add_argument("--callback", metavar="BODY_JSON", nargs="?", const="null",
                          help="a return address asked with ctx.callback was called (@bot.on_callback): the body your "
                               "server sends, as JSON, e.g. --callback '{\"ok\": true}'; its data with --data")
@@ -1892,6 +1948,28 @@ def _parser() -> argparse.ArgumentParser:
         if action == "set":
             sub.add_argument("value", nargs="?", help="the value: a text, a number, true or false")
 
+    channels = commands.add_parser("channels", help="connect an Instagram account or a Facebook page to a bot with a link",
+                                   description="connect an Instagram account or a Facebook page to a bot with a link",
+                                   parents=[common])
+    actions = channels.add_subparsers(dest="action", metavar="connect|list", parser_class=_Parser)
+    for action, help_, examples in (
+            ("connect", "a link the owner of the account opens: the bot then answers its messages. Technas opens this "
+                        "account by account",
+             ["technas channels connect my_bot instagram --return-url https://example.com/connected",
+              "technas channels connect my_bot messenger --return-url https://example.com/connected --expires-in 3600"]),
+            ("list", "the accounts connected: channel, name, open or not, minutes of silence after a reply of the team",
+             ["technas channels list my_bot", "technas channels list my_bot --json"])):
+        sub = add(actions, action, help_, examples)
+        sub.add_argument("name", help="the name of the bot")
+        if action == "connect":
+            sub.add_argument("channel", choices=("instagram", "messenger"),
+                             help="instagram (an Instagram professional account) or messenger (a Facebook page)")
+            sub.add_argument("--return-url", metavar="URL", default=None,
+                             help="the page of yours the person lands on afterwards, in https:// and on the list of "
+                                  "your app in the Technas Console; it receives ?channel=…&result=…")
+            sub.add_argument("--expires-in", metavar="SECONDS", type=int, default=None,
+                             help="how long the link stays valid, 300 to 86400 seconds")
+
     profile = commands.add_parser("profile", help="what a bot keeps of one person (ctx.profile), by phone number",
                                   description="what a bot keeps of one person (ctx.profile), by phone number. Never a list "
                                               "of everyone", parents=[common])
@@ -2029,7 +2107,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         if [a for a in arguments if a not in ("--json", "--no-color")] in (["--help"], ["-h"]):
             return _help(out)
         args = parser.parse_args(arguments)
-        if args.command is None or (args.command in ("secrets", "settings", "profile") and args.action is None):
+        if args.command is None or (args.command in ("secrets", "settings", "channels", "profile") and args.action is None):
             raise _Usage("a command is missing. Try: technas --help (or: technas guide)")
         if args.command in _LOCAL:
             return _LOCAL[args.command](args, out)
@@ -2043,6 +2121,8 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
                 return _secrets(args, out, client, stdin or sys.stdin, ask)
             if args.command == "settings":
                 return _settings(args, out, client)
+            if args.command == "channels":
+                return _channels(args, out, client)
             if args.command == "profile":
                 return _profile(args, out, client)
             return _REMOTE[args.command](args, out, client)
@@ -2051,7 +2131,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
                 client.close()
     except _Usage as usage:
         command = next((a for a in arguments if not a.startswith("-")), None)
-        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "profile": 0, "mcp": 0} else None
+        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         if not arguments:
             # `technas` alone: the help follows, where the error went.

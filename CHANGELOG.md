@@ -1,5 +1,25 @@
 # Journal des versions
 
+## 0.59.0
+
+- Connect an Instagram account or a Facebook page to a bot with a link. `t.functions.channels.link("accueil",
+  Channel.INSTAGRAM, return_url="https://example.com/connected")` gives a `ChannelLink` (`url`, `expires_in`): the
+  owner of the account opens it and accepts on the page of Meta. `t.functions.channels.list("accueil")` lists the
+  accounts connected (`ConnectedAccount`). From a terminal: `technas channels connect` and `technas channels list`.
+- The return page receives `?channel=…&result=…`: `parse_channel_return(url)` gives `(Channel, ChannelLinkResult)`
+  (`CONNECTED`, `REFUSED`, `MISSING_PERMISSION`, `CHOOSE_ONE_PAGE`, `TAKEN`, `ERROR`) and raises on a value it does
+  not know.
+- Refused before any call: `Channel.WHATSAPP` and `Channel.CALL`, a `return_url` that is not `https://` (`http://`
+  for localhost only) or that carries a query or a fragment, an `expires_in` out of 300 to 86,400 seconds. Two errors
+  of the server say what to do: `return_url_not_allowed` (add the URL in the Technas Console) and
+  `channel_link_unavailable` (not open yet for this channel).
+- `@bot.on_channel_connected`: the bot hears that an account was just connected (`ChannelConnected`: `channel`,
+  `account_id`, `account_name`). One per bot, it needs `Channel.INSTAGRAM` or `Channel.MESSENGER`, it returns `None`
+  and nothing is sent to anyone. `bot.test_channel_connected(…)`, `channel_connected_event(…)` and `technas run .
+  --channel-connected instagram` play it here.
+- Connecting with a link opens account by account. Until Meta has approved it, only the accounts that
+  have a role on the app can accept the link. Node: planned (`bot.channel_connect` in the capability contract).
+
 ## 0.58.0
 
 - `t.social`: a person's own Instagram account, read with their agreement. `t.social.account("user-42")` has

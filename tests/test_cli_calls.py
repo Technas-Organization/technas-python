@@ -548,7 +548,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
     assert _play(root, "--after-reply", "Bonjour !")["response"] == {"passer": True}
     assert _play(root, "--unknown", "Vous livrez sur Mars ?")["response"]["actions"][-1]["type"] == "humain"
     manifest = json.loads(_run(["check", str(root), "--json"])[1])["manifest"]
-    assert manifest["evenements"] == [e for e in module.EVENTS if e not in module.MESSAGE_EVENTS[1:] + (module.LIMIT_EVENT, module.SCHEDULE_EVENT, module.ENVELOPE_EVENT, module.LIMIT_NEAR_EVENT)] and manifest["consignes"].startswith("Vouvoie toujours.")
+    assert manifest["evenements"] == [e for e in module.EVENTS if e not in module.MESSAGE_EVENTS[1:] + (module.LIMIT_EVENT, module.SCHEDULE_EVENT, module.ENVELOPE_EVENT, module.LIMIT_NEAR_EVENT, module.CHANNEL_CONNECTED_EVENT)] and manifest["consignes"].startswith("Vouvoie toujours.")
 
 
 # ── The guide, the help, the MCP server ──────────────────────────────────────────────────────
@@ -569,7 +569,7 @@ def test_the_guide_says_how_a_call_and_a_step_are_drawn_and_that_replace_keeps_t
                  "what you give is laid over the arguments the AI chose", "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE",
                  "The same 6 holds for a bot that answers voice calls or steps into the AI"):
         assert said in out, said
-    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.58.0"
+    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.59.0"
 
 def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails():
     code, text, err, seen = _run(["guide"])
@@ -605,7 +605,7 @@ def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails(
 
 def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.58.0"
+    assert data["version"] == technas.__version__ == "0.59.0"
     names = [c["name"] for c in data["classes"]]
     assert names[16:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn",

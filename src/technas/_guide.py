@@ -635,7 +635,7 @@ WIRE = {
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
-                                "task.callback", "whatsapp.status"],
+                                "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
@@ -790,6 +790,13 @@ WIRE = {
                   "off: never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. "
                   "reply_window_until (also in whatsapp.message, task.due and task.callback): until when a free message "
                   "may still go, in seconds since 1970, null once closed."},
+        {"event": {"type": "channel.connected", "channel": "instagram | messenger",
+                   "account": {"id": "17841400000000001", "name": "salon.awa"}},
+         "answer": {},
+         "rules": "Only for a function whose manifest lists channel.connected (with instagram.message or "
+                  "messenger.message): an Instagram account or a Facebook page was just connected to it with a link "
+                  "(POST /v1/functions/{name}/channels/{channel}/link gives the link, its owner opens it). Nobody "
+                  "wrote: the answer sends nothing to anyone."},
         {"event": {"type": "limit.reached", "text": "one more question", "choice": None,
                    "limit": {"messages": 3, "period": "day"}, "count": 3, "resets_at": 1797033600, "first": True,
                    "name": "Awa", **_COMMON},
@@ -1180,6 +1187,12 @@ ERRORS = [
      "meaning": "Hosted bots are a pilot and this account is not in it yet; with status 0, Technas could not be reached.",
      "fix": "Ask Technas for access to the pilot; if the network failed, run the same command again"},
     {"code": "invalid_request", "where": "server, SDK", "meaning": "An argument is wrong.", "fix": "Fix the field named in the message"},
+    {"code": "return_url_not_allowed", "where": "server",
+     "meaning": "The return URL of a link that connects an account is not on the list of the app.",
+     "fix": "Add this return URL in the Technas Console: app › API access › return URLs, then run the same command again"},
+    {"code": "channel_link_unavailable", "where": "server",
+     "meaning": "Connecting an account with a link is not open yet for this channel: Technas opens it account by account.",
+     "fix": "Nothing to change in the command: ask Technas to open it for your account"},
     {"code": "rate_limited", "where": "server", "meaning": "Too many calls.", "fix": "Wait a minute, then run the same command again"},
     {"code": "io", "where": "command", "meaning": "A file or a folder could not be read or written.", "fix": "Check the path and its permissions"},
 ]

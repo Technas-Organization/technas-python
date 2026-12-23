@@ -390,6 +390,10 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         return says(style, who, text) + says(style, AI, f"does not know ({event.get('reason') or 'unknown'})")
     if kind == "task.due":
         return [due(style, event)]
+    if kind == "channel.connected":
+        account = event.get("account") if isinstance(event.get("account"), Mapping) else {}
+        return [style.state(style.bold("Account connected"), str(event.get("channel") or ""),
+                            str(account.get("name") or account.get("id") or ""))]
     if kind == "task.callback":
         return [returned(style, event)]
     picked = f"[ {event['choice']} ]" if event.get("choice") is not None else ""
