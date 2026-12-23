@@ -30,6 +30,7 @@ entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # d
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # du texte à la voix
 t.images.generate("A red bicycle against a blue wall").save("velo.png")      # une image, FLUX sur notre carte
 link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # un nom correspond-il à une pièce d'identité ?
+insta = t.social.account("user-42").connect(return_url="https://example.com/profil")   # son Instagram, avec son accord
 ```
 
 ## Choisir son paquet
@@ -66,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.57.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.58.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -76,6 +77,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 
 | | |
 |---|---|
+| `t.social` | `account(nom)` : `connect` (un lien où la personne accepte sur Instagram), `status`, `profile` (bio et publications), `disconnect`. Lecture seule. |
 | `t.identity` | `start` (un lien où la personne montre une pièce d'identité), `status` (`IdentityStatus` : vérifiée, nom lu sur la pièce, date). Dans un bot hébergé : `ctx.identity.start(declared_name)`, `ctx.identity.status()` |
 | Documents vérifiables (bots) | `Reply.card(…, verifiable=True)`, `Reply.report(…)` (un PDF de niveau). `run=TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10)], read_receipts=True)` y joint le déroulé du test : la page de vérification montre le mode, le nombre de questions, le temps total, le score par compétence et si les confirmations de lecture WhatsApp étaient activées (temps compté depuis la lecture si oui, depuis l'envoi sinon). Jamais l'énoncé ni la réponse |
 | `t.pay.payments` | `create`, `get`, `get_by_reference`, `cancel`, `refund`, `list` |
