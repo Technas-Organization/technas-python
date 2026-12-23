@@ -427,7 +427,20 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onSchedule",
+     "bot.mjs:Bot#schedules",
+     "bot.mjs:Bot#testSchedule",
+     "bot.mjs:Context#send",
+     "bot.mjs:Schedule",
+     "bot.mjs:TimeOfDay",
+     "bot.mjs:Weekday",
+     "bot.mjs:ScheduledRun",
+     "bot.mjs:Send",
+     "bot.mjs:ScheduleResult",
+     "bot.mjs:ScheduleError"
+    ]
    }
   },
   {
