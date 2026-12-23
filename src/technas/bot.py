@@ -5180,6 +5180,14 @@ class ToolCall:
                        "call.replace(…). Returning nothing allows the call.")
 
 
+def _person_on(channel: Any, sender: str) -> str:
+    """The person of a test, as Technas names them: no phone number outside WhatsApp, an id (``telegram-…``)."""
+    where = _plain(channel)
+    if sender == "22890000000" and where in [c.value for c in _WRITTEN if c is not Channel.WHATSAPP]:
+        return f"{where}-17840000000000"
+    return sender
+
+
 def _test_channel(channel: Any, method: str) -> Channel:
     """The channel a reminder is played on, in a test: ``Channel.WHATSAPP`` or ``Channel.CALL``."""
     given = _plain(channel)
@@ -5278,6 +5286,23 @@ class Turn:
         """How many WhatsApp bubbles this answer makes, as Technas sends them (each one is billed by Meta).
         Compare ``Bubbles.SEPARATE`` and ``Bubbles.JOINED`` on the same exchange."""
         return bubbles_sent(self.wire)
+
+
+#: The pages where people pay. The same list as Technas and technas-node: a link to one never leaves on Telegram.
+PAYMENT_PAGES = (r"pay-api\.technas\.fr/checkout", r"pay\.technas\.fr", r"checkout\.stripe\.com", r"buy\.stripe\.com",
+                 r"(?:[a-z0-9-]+\.)*saspay\.me", r"(?:www\.)?paypal\.me")
+_PAYMENT_LINK = re.compile(r"(?<![\w.-])(?:" + "|".join(PAYMENT_PAGES) + r")(?![\w-])", re.I)
+
+
+def _no_payment_on_telegram(turn: Turn) -> Turn:
+    """A test refuses the reply Technas would have to mask: the developer learns it before anyone writes."""
+    if _plain(turn.channel) == Channel.TELEGRAM.value and _PAYMENT_LINK.search(
+            json.dumps(turn.wire.get("actions") or [], ensure_ascii=False)):
+        raise ReplyError(
+            "This reply has a payment link, and Telegram only allows its own Stars for digital goods: it closes a bot that "
+            "takes another payment. Technas hides the link there, and the bot can no longer join Telegram with this "
+            "version. When message.channel is Channel.TELEGRAM, send no price and no payment link.")
+    return turn
 
 
 #: The body of a bubble that takes the texts with ``Bubbles.JOINED`` (WhatsApp allows 1,024; Technas keeps a margin).
@@ -8402,11 +8427,12 @@ class Bot:
             found = match(text, [Option(c.id, c.title) for c in after.reply.offered])
             if found is not None:
                 choice, typed, text = found.option.id, text, found.option.title
-        context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender)
+        context = self._local(state, secrets, now, technas, settings=settings, profile=profile,
+                              person=_person_on(channel, sender))
         if proofs is not False:
             context._proofs = Proofs(_local_proofs(() if proofs is True else list(proofs)))
-        return self._answer(self._played(text, None, choice, sender, name, country, id, reply_to, location, channel,
-                                         typed=typed), context)
+        return _no_payment_on_telegram(self._answer(self._played(
+            text, None, choice, sender, name, country, id, reply_to, location, channel, typed=typed), context))
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
@@ -8416,8 +8442,7 @@ class Bot:
             if where not in [c.value for c in self._channels]:
                 raise BotError(f"The bot {self._name!r} does not answer on {where.capitalize()}: declare it, "
                                f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")
-            if sender == "22890000000":
-                sender = f"{where}-17840000000000"     # as Technas names a person who has no phone number here
+            sender = _person_on(channel, sender)
         quoted = None if reply_to is None else _quote_id(reply_to)
         if reply_to is not None and quoted is None:
             raise BotError("reply_to is the id of the message the person answers to, e.g. reply_to=\"wamid.1\": "
@@ -8454,9 +8479,10 @@ class Bot:
         refused = None
         if media is not None and media.size > MAX_MEDIA_BYTES:
             media, refused = None, MediaRefused.TOO_LARGE
-        return self._answer(self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
-                            self._local(state, secrets, now, technas, settings=settings, profile=profile,
-                                        person=sender))
+        return _no_payment_on_telegram(self._answer(
+            self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
+            self._local(state, secrets, now, technas, settings=settings, profile=profile,
+                        person=_person_on(channel, sender))))
 
     def test_schedule(self, name: Optional[str] = None, *, at: Optional[datetime] = None, retry: int = 0,
                       late: Union[timedelta, int] = 0, secrets: Optional[Mapping[str, str]] = None,

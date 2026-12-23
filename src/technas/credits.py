@@ -333,6 +333,11 @@ def _country(ctx: Any) -> Optional[str]:
     return str(getattr(country, "value", country)).upper()
 
 
+def _on_telegram(ctx: Any) -> bool:
+    """Is this person on Telegram? Their id says so (``telegram-…``), on every event."""
+    return str(getattr(getattr(ctx, "user", None), "phone", "") or "").startswith("telegram-")
+
+
 def _free_used(value: Any, stamp: str) -> int:
     """The free uses already taken in the period ``stamp``. Stored as the stamp alone for one use (what every
     profile written before ``uses`` holds), then ``"<stamp>#<n>"``."""
@@ -525,7 +530,10 @@ class CreditsView:
 
     # ── buying ──
     def packs(self) -> List[Tuple[Pack, float, str]]:
-        """The packs sold in this person's country: (pack, amount, currency)."""
+        """The packs sold in this person's country: (pack, amount, currency). None on Telegram, which only allows
+        its own Stars for digital goods: a bot that sells there another way gets closed."""
+        if _on_telegram(self._ctx):
+            return []
         country = _country(self._ctx)
         return [(p, *price) for p in self._declared.packs if (price := p.price_in(country))]
 
@@ -556,6 +564,10 @@ class CreditsView:
         ``settle``. Mobile money in the CFA zone, card elsewhere. ``reference``: yours, unique per purchase (Technas Pay
         answers the same payment to the same reference); without it, one is drawn."""
         from .bot import Reply
+        if _on_telegram(self._ctx):
+            raise CreditsError("Nothing can be sold on Telegram: it only allows its own Stars for digital goods, and "
+                               "closes a bot that takes another payment. ctx.credits.packs() is empty there: show no "
+                               "pack, no price and no payment link when message.channel is Channel.TELEGRAM.")
         price = pack.price_in(_country(self._ctx))
         if price is None:
             raise CreditsError(f"The pack of {pack.credits} credits is not sold in this country.")

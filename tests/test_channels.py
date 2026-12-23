@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from technas.bot import Bot, BotError, Channel, Choice, MediaKind, Reply, StatusKind
+from technas.bot import Bot, BotError, Channel, Choice, MediaKind, Reply, ReplyError, StatusKind
 from technas.channels import fallbacks
 from technas.cli import main
 from technas.functions import EVENTS, FunctionsError, _manifest_defects, callback_event, due_event, message_event, run_local
@@ -270,3 +270,28 @@ def test_a_sticker_is_an_image_where_the_channel_has_none():
         assert fallbacks(wire, channel) == (f"{name} has no sticker of your own: the file leaves as an image, or as its "
                                             f"address when {name} does not take it.",)
     assert fallbacks(wire, Channel.WHATSAPP) == fallbacks(wire, Channel.TELEGRAM) == ()
+
+
+# ── 0.67.0: nothing is sold on Telegram ──────────────────────────────────────
+
+PAY_PAGE = "https://pay-api.technas.fr/checkout/0b1c-2d3e?lang=fr"
+
+
+def _seller(reply):
+    bot = Bot("seller", channels=[Channel.WHATSAPP, Channel.TELEGRAM])
+    bot.on_message(lambda message: reply)
+    return bot
+
+
+@pytest.mark.parametrize("reply", [
+    Reply.text(f"Paie ici : {PAY_PAGE}"), Reply.text("100 crédits").link("Régler", button="Payer", url=PAY_PAGE),
+    Reply.text("https://buy.stripe.com/x"), Reply.image("https://x.fr/a.jpg", caption="paypal.me/awa")])
+def test_a_payment_link_is_refused_on_telegram_only(reply):
+    with pytest.raises(ReplyError, match="Telegram only allows its own Stars"):
+        _seller(reply).test_message("acheter", channel=Channel.TELEGRAM)
+    assert _seller(reply).test_message("acheter").reply == reply
+
+
+def test_another_link_and_a_price_in_a_lesson_leave_on_telegram():
+    reply = Reply.text("This shirt costs $20.").link("La leçon", button="Ouvrir", url="https://technas.fr/lecon")
+    assert _seller(reply).test_message("x", channel=Channel.TELEGRAM).reply == reply

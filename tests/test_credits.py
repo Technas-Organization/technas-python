@@ -299,3 +299,26 @@ def test_deux_achats_dans_la_meme_seconde_ont_deux_references():
     assert all(r.startswith(f"cr-{int(JOUR.timestamp())}-") for r in en_attente)      # même seconde, vraiment
     v.checkout(v.packs()[0][0], pay=pay, customer=None, reference="commande-7")
     assert Paiements.references[-1] == "commande-7"
+
+
+def test_nothing_is_sold_on_telegram():
+    """Telegram only allows its own Stars: no pack, no button to buy, and no payment created."""
+    from technas.bot import Channel
+
+    bot, vu = Bot("essai_telegram", channels=[Channel.WHATSAPP, Channel.TELEGRAM]), {}
+    bot.credits(Credits(prices={"examen": 60}, packs=PAQUETS))
+
+    @bot.on_message
+    def answer(message, ctx):
+        vu["ctx"] = ctx
+        return ctx.credits.charge("examen").reply
+
+    for country in ("TG", "FR", None):
+        turn = bot.test_message("x", channel=Channel.TELEGRAM, country=country)
+        assert [c.id for c in turn.reply.offered] == [MENU_CHOICE]
+        credits = vu["ctx"].credits
+        assert credits.packs() == [] and credits.pack_of(PAQUETS[1].id) is None and not credits.packs_reply().offered
+        with pytest.raises(CreditsError, match="Nothing can be sold on Telegram"):
+            credits.checkout(PAQUETS[1], pay=None, customer=None)          # refused before any payment
+        assert credits.pending() == {}
+    assert BUY_CHOICE in [c.id for c in bot.test_message("x", sender=NUMEROS["TG"]).reply.offered]
