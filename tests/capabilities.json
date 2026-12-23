@@ -362,7 +362,14 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Menu",
+     "bot.mjs:MenuChoice",
+     "bot.mjs:MenuPhrases",
+     "bot.mjs:Menu#say",
+     "bot.mjs:Menu#choice"
+    ]
    }
   },
   {
@@ -379,7 +386,14 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#menu",
+     "menus.mjs:MenuTree",
+     "menus.mjs:Option",
+     "menus.mjs:Pick",
+     "menus.mjs:CallSettings"
+    ]
    }
   },
   {
@@ -393,7 +407,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "menus.mjs:Recordings.load",
+     "cli:menus"
+    ]
    }
   },
   {
