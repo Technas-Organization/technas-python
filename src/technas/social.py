@@ -1,4 +1,4 @@
-"""``t.social``: read a person's own Instagram profile and posts, once they agreed. Read only.
+"""``t.social``: read a person's own Instagram or TikTok profile and posts, once they agreed. Read only.
 
 One link per person of your app, under YOUR identifier. The access token never leaves Technas::
 
@@ -19,6 +19,10 @@ One link per person of your app, under YOUR identifier. The access token never l
             print(post.caption, post.cover_url)               # copy the image: Instagram's address expires
 
     awa.disconnect()                                          # forget the access
+
+    awa_tiktok = t.social.account("user-42", SocialProvider.TIKTOK)    # the same four gestures
+
+On TikTok, a post is a video and ``post.cover_url`` its cover: TikTok never gives the video file.
 
 ``return_url`` is declared first in the Technas Console (app, API access, return URLs), and the ``social`` service is
 switched on there. Errors are the ``AIError`` of every product; one has its own class because your code acts on
@@ -48,7 +52,10 @@ class _Constant(str, Enum):
 
 
 class SocialProvider(_Constant):
+    #: A professional account (business or creator).
     INSTAGRAM = "instagram"
+    #: Any account. Covers and captions, never the video file.
+    TIKTOK = "tiktok"
 
 
 class MediaType(_Constant):
@@ -78,7 +85,7 @@ class SocialOutcome(_Constant):
 
 
 class NotLinked(AIError):
-    """No usable access under this name. ``expired``: there was one, removed on Instagram or out of date."""
+    """No usable access under this name. ``expired``: there was one, removed on the network or out of date."""
 
     @property
     def expired(self) -> bool:
@@ -128,7 +135,7 @@ class SocialPost:
 
     @property
     def cover_url(self) -> Optional[str]:
-        """The first image of the post. It expires within days: copy it, do not store the address."""
+        """The first image of the post. It expires (hours on TikTok, days on Instagram): copy it, do not store the address."""
         return next((m.still_url for m in self.media if m.still_url), None)
 
 

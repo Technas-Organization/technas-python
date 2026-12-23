@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 0.61.0
+
+- `t.social` reads TikTok too: `t.social.account("user-42", SocialProvider.TIKTOK)` has the same four gestures
+  (`connect`, `status`, `profile`, `disconnect`). Any TikTok account works, professional or not. A post is a video:
+  `post.cover_url` is its cover, `post.caption` its text; TikTok never gives the video file.
+- A cover from TikTok expires within hours: copy the image as soon as the profile is read.
+- Until TikTok has approved the connection, only the accounts that Technas has declared can connect.
+
 ## 0.60.0
 
 - The free trial of a paid bot: `Free.first("message", 20)` makes the first 20 uses of an activity free for each

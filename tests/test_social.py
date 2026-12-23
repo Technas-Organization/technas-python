@@ -80,3 +80,13 @@ def test_a_mistake_is_said_before_the_network(call):
 def test_the_return_page_reads_how_the_person_came_back():
     assert SocialOutcome.of({"social": "linked"}) is SocialOutcome.LINKED
     assert SocialOutcome.of({"social": "x"}) is None and SocialOutcome.of({}) is None
+
+
+def test_tiktok_has_the_same_gestures():
+    seen = []
+    raw = {"provider": "tiktok", "username": "awa", "posts": [
+        {"id": "7", "type": "video", "caption": "Before / after", "url": "https://www.tiktok.com/@awa/video/7",
+         "published_at": "2026-12-20T10:00:00+0000", "media": [{"type": "image", "url": "https://p16.tiktokcdn.com/7.jpg"}]}]}
+    profile = _social((200, raw), seen).account("user-42", SocialProvider.TIKTOK).profile(limit=3)
+    assert seen[0].url.path == "/v1/social/links/tiktok/user-42/profile" and profile.provider is SocialProvider.TIKTOK
+    assert profile.posts[0].type is MediaType.VIDEO and profile.posts[0].cover_url == "https://p16.tiktokcdn.com/7.jpg"

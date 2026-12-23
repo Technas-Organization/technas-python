@@ -1640,7 +1640,7 @@
   },
   {
    "id": "social",
-   "what": "A person's own social account (Instagram), read with their agreement.",
+   "what": "A person's own social account (Instagram, TikTok), read with their agreement.",
    "python": {
     "state": "present",
     "where": [

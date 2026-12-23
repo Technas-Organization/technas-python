@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.60.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.61.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -75,7 +75,7 @@ Put it in `TECHNAS_SECRET`.
 
 | | |
 |---|---|
-| `t.social` | `account(name)`: `connect` (a link where the person agrees on Instagram), `status`, `profile` (bio and posts), `disconnect`. Read only. |
+| `t.social` | `account(name)`: `connect` (a link where the person agrees on Instagram or TikTok), `status`, `profile` (bio and posts), `disconnect`. Read only. |
 | `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, name read on the document, date). In a hosted bot: `ctx.identity.start(declared_name)`, `ctx.identity.status()` |
 | Verifiable documents (bots) | `Reply.card(…, verifiable=True)`, `Reply.report(…)` (a level PDF). `run=TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10)], read_receipts=True)` joins how the test went: the verification page shows the mode, the number of questions, the total time, the score per skill and whether WhatsApp read receipts were on (time counted from reading when they are, from sending otherwise). Never a question or an answer |
 | `t.pay.payments` | `create`, `get`, `get_by_reference`, `cancel`, `refund`, `list` |

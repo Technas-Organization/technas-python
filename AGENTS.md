@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.60.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.61.0"`.
 
 ```python
 # technas_client.py
@@ -37,7 +37,7 @@ t = Technas()   # lit TECHNAS_SECRET
 | Faire répondre l'IA (résumer, classer, rédiger…) | `t.llm.chat(messages=[...], model=Model.FAST)`, `t.llm.stream(...)` | [IA](#ia--tllm) |
 | Lire les modèles et leur prix en crédits IA, le solde | `t.llm.catalog()`, `t.llm.models()`, `t.llm.balance()` | [IA](#ia--tllm) |
 | Générer une image | `t.images.generate(...)`, `t.images.providers()` | [Images](#images--timages) |
-| Lire le compte Instagram d'une personne, avec son accord | `t.social.account(...).connect(...)`, `.profile(...)` | [Comptes sociaux](#comptes-sociaux--tsocial) |
+| Lire le compte Instagram ou TikTok d'une personne, avec son accord | `t.social.account(...).connect(...)`, `.profile(...)` | [Comptes sociaux](#comptes-sociaux--tsocial) |
 | Vérifier qu'un nom correspond à une pièce d'identité | `t.identity.start(...)`, `t.identity.status(...)`, `ctx.identity` | [Identité](#identité--tidentity) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
 
@@ -930,6 +930,7 @@ Lire le profil et les publications Instagram d'une personne, avec son accord. Le
 | Besoin | Appel |
 |---|---|
 | Relier son compte | `t.social.account("user-42").connect(return_url="https://…")` → `SocialLink` : `.url` (y envoyer la personne, sert une fois), `.expires_in` |
+| Relier son TikTok | `t.social.account("user-42", SocialProvider.TIKTOK).connect(return_url="https://…")` ; les mêmes gestes ensuite. `.cover_url` est la couverture : TikTok ne rend jamais le fichier d'une vidéo |
 | Savoir où elle en est | `t.social.account("user-42").status()` → `SocialStatus` : `.linked`, `.available`, `.username`, `.since`, `.needs_relink` |
 | Lire son profil | `t.social.account("user-42").profile(limit=12)` → `SocialProfile` : `.username`, `.name`, `.bio`, `.website`, `.posts` (`SocialPost` : `.caption`, `.type`, `.cover_url`, `.media`) |
 | Oublier l'accès | `t.social.account("user-42").disconnect()` |

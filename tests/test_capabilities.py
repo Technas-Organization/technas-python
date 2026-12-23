@@ -23,7 +23,7 @@ FILE = Path(__file__).resolve().parent / "capabilities.json"
 RAW = FILE.read_bytes()
 CAPABILITIES = json.loads(RAW.decode("utf-8"))["capabilities"]
 #: The same file in technas-node. A capability added or caught up changes the two files, and this.
-CONTRACT_SHA256 = "f7dbca01784674159e58bf3a3ba1f2784b6e7db0fd17b8b3771a303d5ca91d4d"
+CONTRACT_SHA256 = "a510cd9cf6e6dd9dd57013a1402485a29378633c750f99028b6f5357887bce16"
 SECRET = "tps_test_pk_x.whsec_y"
 STATES = ("present", "planned", "none")
 #: The products whose methods must each be named. ``accounts`` and ``pay.client`` belong to the thin packages.

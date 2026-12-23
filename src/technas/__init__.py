@@ -166,7 +166,7 @@ class Technas:
 
     @property
     def social(self) -> "Social":
-        """Social accounts: ``account(name)`` connects a person's Instagram and reads their profile and posts."""
+        """Social accounts: ``account(name)`` connects a person's Instagram or TikTok and reads their profile and posts."""
         if self._social is None:
             from .social import Social  # imported here: loads neither payments nor accounts
 
