@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.63.0
+
+- `t.functions.hand_back`, `t.functions.profiles` and the commands `technas handback` and `technas profile` take the id of
+  a person on another channel (`instagram-1784…`, `messenger-…`, `telegram-…`), as `technas handoffs` lists it.
+
 ## 0.62.0
 
 - One sheet per channel. `technas.channels.SHEETS` is the file Technas reads when it sends (`channel_sheets.json`):

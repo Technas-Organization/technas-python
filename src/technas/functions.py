@@ -158,6 +158,8 @@ DEPLOY_TIMEOUT = 60.0
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 #: The number of a person, once its spaces are removed: its digits, with or without the "+".
 _NUMBER_RE = re.compile(r"\+?([0-9]{6,15})")
+#: A person who writes on another channel has no number there: Technas gives them an id (``instagram-1784…``).
+_CHANNEL_PERSON = re.compile(r"(?:instagram|messenger|telegram)-[0-9]{5,30}")
 #: The address of a team: one address, nothing around it (the same rule as ``technas.bot.Team``).
 _EMAIL_RE = re.compile(r"[^@\s,;<>\"()]+@[^@\s,;<>\"()]+\.[^@\s,;<>\"().]+")
 MAX_TEAM_EMAIL = 254
@@ -851,10 +853,13 @@ class Handoffs(Sequence[Handoff]):
 
 def _number(number: Any) -> str:
     """The digits of a number, for a URL. Refused before any call when it is not one."""
+    if isinstance(number, str) and _CHANNEL_PERSON.fullmatch(number):
+        return number
     found = _NUMBER_RE.fullmatch(re.sub(r"[\s.\-()]", "", number)) if isinstance(number, str) else None
     if found is None:
         raise FunctionsError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without "
-                                                "the +: +22890000001")
+                                                "the +: +22890000001 (or the id of a person on another channel: "
+                                                "instagram-17841400000000000)")
     return found.group(1)
 
 
@@ -2528,9 +2533,12 @@ _PROFILE_NUMBER = re.compile(r"^\+?[0-9]{6,15}$")
 
 
 def _profile_number(number: Any) -> str:
+    if isinstance(number, str) and _CHANNEL_PERSON.fullmatch(number):
+        return number
     written = re.sub(r"[\s().-]", "", str(number or ""))
     if not _PROFILE_NUMBER.match(written):
-        raise FunctionsError("invalid_request", "number is a phone number with its country code, e.g. +22890000000")
+        raise FunctionsError("invalid_request", "number is a phone number with its country code, e.g. +22890000000, or "
+                                                "the id of a person on another channel, e.g. instagram-17841400000000000")
     return written.lstrip("+")
 
 

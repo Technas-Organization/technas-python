@@ -305,7 +305,17 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "client:functions.channels.link",
+     "client:functions.channels.list",
+     "functions.js:ChannelLinkResult",
+     "functions.js:parseChannelReturn",
+     "bot.mjs:Bot#onChannelConnected",
+     "bot.mjs:Bot#testChannelConnected",
+     "bot.mjs:ChannelConnected",
+     "cli:channels"
+    ]
    }
   },
   {

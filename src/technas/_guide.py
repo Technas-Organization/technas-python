@@ -301,8 +301,7 @@ WRITING = {
                "own, *bold* plain text, a long text several messages, a file Instagram does not take its address. "
                "bot.test_message(\"menu\", channel=Channel.INSTAGRAM).fallbacks and technas run . --message menu --channel "
                "instagram list what changes for one reply. Not there: voice calls, @bot.on_status, referral links, "
-               "the limits by country, technas handback and technas profile for one person (the person picks "
-               "\"Continuer ici\", or the silence of the team ends). Nothing leaves after the 24 hours that follow the last "
+               "the limits by country. technas handback and technas profile take that id. Nothing leaves after the 24 hours that follow the last "
                "message of the person, as on WhatsApp. Channel.CALL is "
                "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
                "(result.channel) played while the person is still on the call that asked it.",

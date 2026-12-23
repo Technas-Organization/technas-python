@@ -250,3 +250,13 @@ def test_a_sheet_decides_not_the_name_of_the_channel(monkeypatch):
     assert fallbacks(wire, Channel.MESSENGER) == (
         "Messenger only takes PDF documents: the address of the file is written in a text.",)
     assert fallbacks(wire, "signal") == () == fallbacks(wire, Channel.WHATSAPP)
+
+
+def test_one_person_of_another_channel_is_named_by_its_id():
+    from technas.functions import _number, _profile_number
+    for who in ("instagram-17841400000000000", "messenger-24010000000000009", "telegram-5550001234"):
+        assert _number(who) == _profile_number(who) == who
+    for wrong in ("signal-17841400000000000", "instagram-", "instagram-12/../x", "instagram-178414000\n", "instagram"):
+        for read in (_number, _profile_number):
+            with pytest.raises(FunctionsError):
+                read(wrong)

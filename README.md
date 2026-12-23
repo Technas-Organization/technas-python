@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.62.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.63.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -434,8 +434,8 @@ or `technas run . --message menu --channel instagram`.
 | `.quote(message)` | yes | yes | sent without the quote | yes |
 
 There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
-`None`. Not available there: voice calls, `@bot.on_status`, referral links, limits by country, and `technas
-handback` or `technas profile` for one person. As on WhatsApp, nothing leaves after the 24 hours that follow the
+`None`. Not available there: voice calls, `@bot.on_status`, referral links and limits by country.
+`technas handback` and `technas profile` take that id. As on WhatsApp, nothing leaves after the 24 hours that follow the
 last message of the person.
 
 ##### Connect an account with a link
