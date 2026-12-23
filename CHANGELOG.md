@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.63.1
+
+- Fix: `ctx.credits.checkout` draws a different payment reference for each purchase. Two people buying the same pack in
+  the same second received the same payment link. A `reference=` you pass yourself is kept as is.
+
 ## 0.63.0
 
 - `t.functions.hand_back`, `t.functions.profiles` and the commands `technas handback` and `technas profile` take the id of

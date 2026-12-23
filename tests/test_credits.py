@@ -274,3 +274,28 @@ def test_free_left_refuse_une_activite_inconnue():
             ctx.credits.free_left("autre")
         return Reply.text("vu")
     assert _tour(bot, "x").reply.texts[0] == "vu"
+
+
+def test_deux_achats_dans_la_meme_seconde_ont_deux_references():
+    """Technas Pay rend le même paiement pour la même référence : deux clients ne doivent jamais la partager."""
+    class Paiements:
+        references = []
+
+        def create(self, *, reference, **_):
+            self.references.append(reference)
+            return type("P", (), {"checkout_url": f"https://pay.exemple/{reference}"})()
+
+    pay = type("Pay", (), {"payments": Paiements()})()
+    en_attente = []
+    for _ in range(2):
+        bot, vu = _bot()
+        _tour(bot, "examen")
+        v = vu["ctx"].credits
+        reponse = v.checkout(v.packs()[0][0], pay=pay, customer=None)
+        (reference,) = v.pending()
+        assert reference in reponse.texts[0]
+        en_attente.append(reference)
+    assert en_attente == Paiements.references and len(set(en_attente)) == 2
+    assert all(r.startswith(f"cr-{int(JOUR.timestamp())}-") for r in en_attente)      # même seconde, vraiment
+    v.checkout(v.packs()[0][0], pay=pay, customer=None, reference="commande-7")
+    assert Paiements.references[-1] == "commande-7"

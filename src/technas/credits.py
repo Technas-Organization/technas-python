@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import math
 import re
+import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -552,7 +553,8 @@ class CreditsView:
                  language: Optional[str] = None, **options: Any) -> Any:
         """Ask Technas Pay for a payment link for ``pack`` (``pay``: ``ctx.technas.pay``, ``customer``: a
         ``technas.pay.Customer``), note it as pending, and return the answer with the link. Credited only by
-        ``settle``. Mobile money in the CFA zone, card elsewhere."""
+        ``settle``. Mobile money in the CFA zone, card elsewhere. ``reference``: yours, unique per purchase (Technas Pay
+        answers the same payment to the same reference); without it, one is drawn."""
         from .bot import Reply
         price = pack.price_in(_country(self._ctx))
         if price is None:
@@ -560,7 +562,8 @@ class CreditsView:
         from .pay import Currency, Money, PaymentMethod
         amount, currency = price
         method = PaymentMethod.CARD if currency == "EUR" else PaymentMethod.MOBILE_MONEY
-        reference = reference or f"cr-{_now(self._ctx)}-{pack.credits}"
+        # One reference is one payment for Technas Pay: two people buying the same pack in the same second need two.
+        reference = reference or f"cr-{_now(self._ctx)}-{pack.credits}-{secrets.token_hex(4)}"
         payment = pay.payments.create(amount=Money(amount if currency == "EUR" else int(amount), Currency(currency)),
                                       reference=reference, customer=customer, method=method, **options)
         c = self._read()
