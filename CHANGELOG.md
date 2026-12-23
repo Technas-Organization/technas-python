@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.60.0
+
+- The free trial of a paid bot: `Free.first("message", 20)` makes the first 20 uses of an activity free for each
+  person, for good; after them the price applies, and `charge.reply` offers the packs as usual. `Free.daily` and
+  `Free.monthly` take `uses=` (`Free.daily("lesson", uses=3)`).
+- `ctx.credits.free_left("message")` says how many free uses the person still has, so a bot can announce the end of
+  the trial before it comes. `charge.refund()` gives back one free use, as it gives back credits.
+- Profiles written before this version keep the free uses they already took.
+- Python only: technas-node has no credits module yet.
+
 ## 0.59.0
 
 - Connect an Instagram account or a Facebook page to a bot with a link. `t.functions.channels.link("accueil",

@@ -103,6 +103,9 @@ MESSAGE_PRICES: Dict[str, float] = {k: float(v) for k, v in (p.split(":") for p 
 DEAREST_MESSAGE = max(MESSAGE_PRICES.values())
 
 
+FREE_USES_MAX = 10_000
+
+
 class CreditsError(Exception):
     """A declaration that cannot work, said on your machine with what to write instead."""
 
@@ -117,24 +120,37 @@ class Period(str, Enum):
 
 @dataclass(frozen=True)
 class Free:
-    """A free use of an activity: ``Free.once("exam")``, ``Free.once("test", per="language")`` (once per value of
-    ``charge(…, key=…)``), ``Free.daily("lesson")``, ``Free.monthly("review")``."""
+    """Free uses of an activity: ``Free.once("exam")``, ``Free.once("test", per="language")`` (once per value of
+    ``charge(…, key=…)``), ``Free.daily("lesson")``, ``Free.monthly("review")``, and the free trial
+    ``Free.first("message", 20)``: the first 20 uses are free for each person, then the price applies.
+    ``uses``: how many free uses per period (``Free.daily("lesson", uses=3)``)."""
 
     activity: str
     period: Period = Period.EVER
     per: Optional[str] = None
+    uses: int = 1
+
+    def __post_init__(self) -> None:
+        if isinstance(self.uses, bool) or not isinstance(self.uses, int) or not 1 <= self.uses <= FREE_USES_MAX:
+            raise CreditsError(f"Free(…, uses=…): a whole number of free uses from 1 to {FREE_USES_MAX:,}, "
+                               "e.g. Free.first(\"message\", 20).")
 
     @staticmethod
     def once(activity: str, per: Optional[str] = None) -> "Free":
         return Free(activity, Period.EVER, per)
 
     @staticmethod
-    def daily(activity: str) -> "Free":
-        return Free(activity, Period.DAY)
+    def first(activity: str, uses: int, per: Optional[str] = None) -> "Free":
+        """The free trial: the first ``uses`` uses of ``activity`` are free for each person, for good."""
+        return Free(activity, Period.EVER, per, uses)
 
     @staticmethod
-    def monthly(activity: str) -> "Free":
-        return Free(activity, Period.MONTH)
+    def daily(activity: str, uses: int = 1) -> "Free":
+        return Free(activity, Period.DAY, uses=uses)
+
+    @staticmethod
+    def monthly(activity: str, uses: int = 1) -> "Free":
+        return Free(activity, Period.MONTH, uses=uses)
 
 
 @dataclass(frozen=True)
@@ -316,6 +332,21 @@ def _country(ctx: Any) -> Optional[str]:
     return str(getattr(country, "value", country)).upper()
 
 
+def _free_used(value: Any, stamp: str) -> int:
+    """The free uses already taken in the period ``stamp``. Stored as the stamp alone for one use (what every
+    profile written before ``uses`` holds), then ``"<stamp>#<n>"``."""
+    if not isinstance(value, str):
+        return 0
+    seen, _, n = value.partition("#")
+    if seen != stamp:
+        return 0
+    return int(n) if n.isdigit() and int(n) > 0 else 1
+
+
+def _free_mark(stamp: str, used: int) -> str:
+    return stamp if used <= 1 else f"{stamp}#{used}"
+
+
 class CreditsView:
     """``ctx.credits``: the credits of the person of this turn."""
 
@@ -421,8 +452,9 @@ class CreditsView:
             if f.activity != activity:
                 continue
             stamp, slot = self._free_slot(f, key, now)
-            if c["f"].get(slot) != stamp:
-                c["f"][slot] = stamp
+            used = _free_used(c["f"].get(slot), stamp)
+            if used < f.uses:
+                c["f"][slot] = _free_mark(stamp, used + 1)
                 self._write(c)
                 return Charge(True, activity, 0, Reason.FREE, c["s"], reference=reference, _view=self, _free_key=slot)
         if price == 0:
@@ -441,6 +473,19 @@ class CreditsView:
         slot = f"{f.activity}:{f.period.value}" + (f":{str(key)[:24]}" if f.per and key is not None else "")
         return stamp, slot
 
+    def free_left(self, activity: str, *, key: Optional[str] = None) -> int:
+        """How many free uses of ``activity`` this person still has now (all the ``Free`` of the activity added
+        up): what a bot says before the trial ends (« il te reste 3 messages offerts »)."""
+        if activity not in self._declared.prices:
+            raise CreditsError(f"{activity!r} is not an activity of Credits(prices=…): "
+                               f"{', '.join(self._declared.prices)}.")
+        c, now, left = self._read(), _now(self._ctx), 0
+        for f in self._declared.free:
+            if f.activity == activity:
+                stamp, slot = self._free_slot(f, key, now)
+                left += max(0, f.uses - _free_used(c["f"].get(slot), stamp))
+        return left
+
     def _refund(self, charge: Charge) -> bool:
         if not charge.ok or not charge.reference:
             return False
@@ -450,7 +495,12 @@ class CreditsView:
         if charge.price > 0:
             c["s"] += charge.price
         elif charge._free_key and charge._free_key in c["f"]:
-            del c["f"][charge._free_key]
+            stamp, _, _ = str(c["f"][charge._free_key]).partition("#")
+            left = _free_used(c["f"][charge._free_key], stamp) - 1
+            if left > 0:
+                c["f"][charge._free_key] = _free_mark(stamp, left)
+            else:
+                del c["f"][charge._free_key]
         else:
             return False
         self._move(c, charge.price, "refund", charge.reference)

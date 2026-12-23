@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.59.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.60.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -593,6 +593,10 @@ def answer(message: Message, ctx: Context) -> Reply:
                                               return_url="https://example.com/merci")
     return Reply.text("Voici votre lien de paiement.").link(f"Payer {price}", button="Payer", url=payment.checkout_url)
 ```
+
+**Essai gratuit d'un bot payant** (0.60.0, `technas.credits`) : `free=[Free.first("message", 20)]` offre les 20
+premières utilisations d'une activité à chaque personne ; ensuite le prix s'applique et `charge.reply` propose les
+paquets. `ctx.credits.free_left("message")` dit ce qu'il reste.
 
 `technas deploy` pose alors la clé du déploiement en secret `TECHNAS_SECRET` du bot et le dit en une
 ligne (`--no-key` vous le laisse ; la valeur n'est jamais affichée). Chaque appel d'un service

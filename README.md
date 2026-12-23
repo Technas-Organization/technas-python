@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.59.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.60.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -875,6 +875,8 @@ With `Calls.AI`:
   then `charge = ctx.credits.charge("exam")` before the activity: `charge.ok` false means nothing was taken and
   `charge.reply` is ready to send; `charge.refund()` gives back once. With `messages=` the price is raised in the
   person's country to cover its WhatsApp messages. Packs in CFA francs or euros, `checkout(…)` then `settle(…)`.
+  A free trial (0.60.0): `free=[Free.first("message", 20)]` makes the first 20 uses free for each person, then
+  the price applies; `ctx.credits.free_left("message")` says how many are left.
 - **A live part in a call led by your code** (0.39.0): return
   `Say("C'est parti.").live("You chat in English with a B1 learner…", tools=[topics])` from
   `@bot.on_call_speech` or `@bot.on_call_keys`, and the voice leads from there on its own: it answers

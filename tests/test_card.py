@@ -68,7 +68,7 @@ def test_a_bot_returns_a_card():
     turn = bot.test_message("carte")
     assert turn.reply.cards[0].model == "kente-royal-vertical"
     assert turn.wire["actions"][1]["type"] == "carte"
-    assert technas.__version__ == "0.59.0"
+    assert technas.__version__ == "0.60.0"
 
 
 # 0.22.0: family="resultat", with its own overline, footer and note; never « certifié », « diplôme », « TOEIC ».

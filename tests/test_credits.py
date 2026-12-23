@@ -181,3 +181,96 @@ def test_les_compteurs_du_mois_pour_la_console():
     assert m == {"k": JOUR.strftime("%Y-%m"), "o": 200, "u": {"examen": 60, "lecon": 5}}
     t = _tour(bot, "lecon", t.profile, now=JOUR + timedelta(days=40))   # un autre mois repart de zéro
     assert t.profile[PROFILE_KEY]["m"] == {"k": (JOUR + timedelta(days=40)).strftime("%Y-%m"), "u": {"lecon": 5}}
+
+
+# ── L'essai gratuit : N utilisations offertes par personne (0.60.0) ──────────────────────
+
+def _bot_d_essai(free):
+    bot = Bot("essai_gratuit")
+    bot.credits(Credits(prices={"message": 2, "lecon": 5}, packs=PAQUETS, free=free))
+
+    @bot.on_message
+    def answer(message, ctx):
+        if message.text == "reste":
+            return Reply.text(str(ctx.credits.free_left("message")))
+        if message.text == "rend":
+            c = ctx.credits.charge("message")
+            c.refund()
+            return Reply.text(f"{c.reason.value} {ctx.credits.free_left('message')}")
+        if message.text.startswith("donne"):
+            ctx.credits.grant(int(message.text.split()[1]), "essai", message.text)
+            return Reply.text("ok")
+        c = ctx.credits.charge(message.text)
+        return c.reply if not c.ok else Reply.text(f"{c.reason.value} {c.price} {ctx.credits.free_left(message.text)}")
+
+    return bot
+
+
+def test_les_n_premieres_utilisations_sont_gratuites_puis_le_prix_s_applique():
+    bot = _bot_d_essai([Free.first("message", 3)])
+    profil = _tour(bot, "donne 10").profile
+    vus = []
+    for _ in range(5):
+        t = _tour(bot, "message", profil)
+        profil = t.profile
+        vus.append(t.reply.texts[0])
+    assert vus == ["free 0 2", "free 0 1", "free 0 0", "paid 2 0", "paid 2 0"]
+    assert profil[PROFILE_KEY]["s"] == 6
+    t = _tour(bot, "message", profil, now=JOUR + timedelta(days=400))
+    assert t.reply.texts[0].startswith("paid") or "crédits" in t.reply.texts[0]      # pour de bon : jamais de retour
+
+
+def test_l_essai_fini_sans_credits_propose_d_acheter_et_ne_prend_rien():
+    bot = _bot_d_essai([Free.first("message", 1)])
+    t = _tour(bot, "message")
+    t = _tour(bot, "message", t.profile)
+    assert "2 crédits" in t.reply.texts[0] and [o.id for o in t.reply.offered] == [BUY_CHOICE, MENU_CHOICE]
+
+
+def test_free_left_dit_ce_qui_reste_et_une_utilisation_rendue_revient():
+    bot = _bot_d_essai([Free.first("message", 3)])
+    assert _tour(bot, "reste").reply.texts[0] == "3"
+    t = _tour(bot, "message")
+    t = _tour(bot, "message", t.profile)
+    assert _tour(bot, "reste", t.profile).reply.texts[0] == "1"
+    t = _tour(bot, "rend", t.profile)
+    assert t.reply.texts[0] == "free 1"                    # prise puis rendue : il en reste toujours une
+    t = _tour(bot, "message", t.profile)
+    assert t.reply.texts[0] == "free 0 0"
+
+
+def test_plusieurs_gratuites_par_jour_et_par_mois():
+    bot = _bot_d_essai([Free.daily("message", uses=2)])
+    t = _tour(bot, "message")
+    t = _tour(bot, "message", t.profile)
+    assert t.reply.texts[0] == "free 0 0"
+    assert "2 crédits" in _tour(bot, "message", t.profile).reply.texts[0]
+    assert _tour(bot, "message", t.profile, now=JOUR + timedelta(days=1)).reply.texts[0] == "free 0 1"
+    assert Free.monthly("lecon", uses=4).uses == 4 and Free.daily("lecon").uses == 1 and Free.once("lecon").uses == 1
+
+
+def test_un_profil_ecrit_avant_l_essai_garde_sa_gratuite_prise():
+    """Avant 0.60.0 une gratuité prise est rangée comme le tampon seul : elle compte pour une."""
+    bot = _bot_d_essai([Free.first("message", 2)])
+    ancien = {PROFILE_KEY: {"s": 0, "f": {"message:ever": "1"}}}
+    t = _tour(bot, "message", ancien)
+    assert t.reply.texts[0] == "free 0 0" and t.profile[PROFILE_KEY]["f"]["message:ever"] == "1#2"
+    assert "2 crédits" in _tour(bot, "message", t.profile).reply.texts[0]
+
+
+@pytest.mark.parametrize("uses", [0, -1, 10_001, True, 2.5, "3", None])
+def test_un_nombre_d_utilisations_faux_est_dit_sur_la_machine(uses):
+    with pytest.raises(CreditsError, match="Free.first"):
+        Free.first("message", uses)
+
+
+def test_free_left_refuse_une_activite_inconnue():
+    bot = Bot("essai_inconnu")
+    bot.credits(Credits(prices={"message": 2}))
+
+    @bot.on_message
+    def answer(message, ctx):
+        with pytest.raises(CreditsError):
+            ctx.credits.free_left("autre")
+        return Reply.text("vu")
+    assert _tour(bot, "x").reply.texts[0] == "vu"

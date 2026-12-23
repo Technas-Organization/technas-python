@@ -484,4 +484,4 @@ def test_the_docs_tell_the_callback(name):
         assert gone not in text, f"{name}: {gone}"
     for gone in ("—", "AWS", "Lambda", "Amazon", "Claude", "Anthropic"):
         assert gone not in text, f"{name}: {gone}"
-    assert technas.__version__ == "0.59.0"
+    assert technas.__version__ == "0.60.0"
