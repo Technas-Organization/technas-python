@@ -66,7 +66,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.56.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.57.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -774,7 +774,14 @@ Ce qui est vrai aujourd'hui, dit simplement :
   dans le profil. En appel : `bot.persona_menu("…").say()` et `bot.persona_for_key(entry.keys)`.
   `ctx.persona` est l'identifiant, `bot.persona_of(ctx)` la `Persona`. La voix se fixe au décroché : un
   choix fait pendant un appel vaut dès l'appel suivant. Aucun appel d'IA en plus : le ton est une
-  consigne, facturée avec le reste.
+  consigne, facturée avec le reste. `Persona(…, manner="Glacial et courtois. Une pause avant chaque chute.")`
+  écrit la manière de parler avec vos mots, à la place de `warmth`. `bot.personas(…, live=True)` : un choix
+  fait pendant un appel change la manière de parler tout de suite (la voix et le débit restent).
+- **La mémoire du bot, lue pendant que l'appel s'ouvre.** `bot.preload(Preload("memoire", by="eleve"))`
+  (`by` : le champ qui porte le numéro de la personne). Dans un gestionnaire d'appel, `ctx.preloaded("memoire")`
+  rend les documents de l'appelant, ou None (lisez alors `ctx.db` comme avant) : une requête de moins en appel.
+- **Une seconde écoute pour un mot court.** `Menu(…, second_listen=True)` : un mot court qui n'est aucun choix
+  est transcrit une seconde fois, dans la langue du menu. Une transcription de plus pour ces mots-là seulement.
 - Technas termine un appel qui dure trop longtemps, avec la raison `limit`.
 
 **Deux façons de répondre au téléphone.** Le bot ci-dessus répond à chaque tour dans son propre code

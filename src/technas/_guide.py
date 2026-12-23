@@ -543,7 +543,12 @@ CALLS = {
         "warmth=Warmth.WARM), …, default=\"camille\"). Technas adds the tone of the person's persona after the "
         "instructions and uses its voice, pace and warmth for the call, chosen when the call is answered. "
         "bot.persona_menu(\"…\").say() offers them on a call, bot.persona_for_key(entry.keys) reads the key, "
-        "ctx.persona = persona.id keeps the pick (it counts from the next call).",
+        "ctx.persona = persona.id keeps the pick (it counts from the next call; bot.personas(…, live=True) changes "
+        "the way of speaking at once). Persona(…, manner=\"…\") writes the way of speaking in your words.",
+        "bot.preload(Preload(\"memory\", by=\"student\")): Technas reads the caller's documents while the call "
+        "opens; ctx.preloaded(\"memory\") gives them in a call handler, or None (then read ctx.db).",
+        "Menu(…, second_listen=True): a short word that matched no choice is heard once more, in the language of "
+        "the menu.",
     ],
     "reasons": {"hangup": "the caller hung up", "silence": "nobody spoke for a long time", "bot": "Say(…).hangup()",
                 "handoff": "Say(…).handoff()", "limit": "the longest call was reached", "error": "the bot failed twice in a row"},

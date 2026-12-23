@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.57.0
+
+- `Persona(…, manner="Icy and polite. A pause before each punchline.")`: the way of speaking on a call, in your own
+  words (300 characters), in place of the ready sentence of `warmth`.
+- `bot.personas(…, live=True)`: a pick made during a call changes the way of speaking at once. The voice and the
+  pace stay those of the start of the call. Off by default: a pick counts from the next call.
+- `bot.preload(Preload("memory", by="student"))`: Technas reads the documents of the caller as soon as it answers
+  the call (5 at most, 8 KB per collection) and gives them to `@bot.on_call_speech` and `@bot.on_call_keys`.
+  `ctx.preloaded("memory")` is the list of `Document`, or None: then read `ctx.db` as before.
+- `Menu(…, second_listen=True)`: a short word that matched no choice is transcribed once more, in the language of
+  the menu. One more transcription for those words only. Off by default.
+- Node: planned.
+
 ## 0.56.0
 
 - Instagram and Messenger, with the same code. `Bot("accueil", channels=[Channel.WHATSAPP, Channel.INSTAGRAM,

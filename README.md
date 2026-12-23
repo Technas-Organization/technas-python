@@ -64,7 +64,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.56.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.57.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -757,7 +757,14 @@ What is true today, said plainly:
   pick in the profile. On a call, `bot.persona_menu("…").say()` and `bot.persona_for_key(entry.keys)`.
   `ctx.persona` is the id, `bot.persona_of(ctx)` the `Persona`. The voice is chosen when the call is
   answered: a pick made during a call counts from the next one. No AI call is added: the tone is an
-  instruction, billed with the rest.
+  instruction, billed with the rest. `Persona(…, manner="Icy and polite. A pause before each punchline.")`
+  writes the way of speaking in your own words, in place of `warmth`. `bot.personas(…, live=True)`: a pick
+  made during a call changes the way of speaking at once (the voice and the pace stay).
+- **The memory of the bot, read while the call opens.** `bot.preload(Preload("memory", by="student"))`
+  (`by`: the field that holds the phone of the person). In a call handler, `ctx.preloaded("memory")` is the
+  list of the caller's documents, or None (then read `ctx.db` as before): one request less during the call.
+- **A second listen for a short word.** `Menu(…, second_listen=True)`: a short word that matched no choice
+  is transcribed once more, in the language of the menu. One more transcription for those words only.
 - Technas ends a call that lasts too long, with the reason `limit`.
 
 **Two ways to answer the phone.** The bot above answers each turn in its own code

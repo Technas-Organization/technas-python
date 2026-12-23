@@ -254,7 +254,10 @@
      "technas.bot:Bot.persona_for_key",
      "technas.bot:Bot.persona_of",
      "technas.bot:Context.persona",
-     "technas.bot:Context.choose_persona"
+     "technas.bot:Context.choose_persona",
+     "technas.bot:Preload",
+     "technas.bot:Bot.preload",
+     "technas.bot:Context.preloaded"
     ]
    },
    "node": {

@@ -136,3 +136,67 @@ def test_check_and_deploy_accept_the_personas(tmp_path):
     (root / "bot.py").write_text(PERSONA_BOT, encoding="utf-8")
     manifest = check(root).manifest
     assert [p["id"] for p in manifest["personas"]["liste"]] == ["camille", "max"] and manifest == read_manifest(root)
+
+
+# ── 0.57.0: a manner in your own words, a pick that counts during the call, preload, second listen ─────────────
+
+def test_the_manner_of_a_persona_goes_in_the_manifest_only_when_given():
+    tome = Persona("tome", "Tome", voice=Voice.CEDAR, manner="Icy and polite.  A pause before each punchline.")
+    assert tome.to_wire()["maniere"] == "Icy and polite. A pause before each punchline."
+    assert "maniere" not in CAMILLE.to_wire()
+    with pytest.raises(ValueError):
+        Persona("tome", "Tome", manner="x" * 301)
+    with pytest.raises(ValueError):
+        Persona("tome", "Tome", manner=3)
+
+
+def test_live_is_a_switch_off_by_default():
+    assert "en_appel" not in _bot().manifest()["personas"]
+    assert _bot(live=True).manifest()["personas"]["en_appel"] is True
+    with pytest.raises(BotError):
+        _bot("other_bot", live="yes")
+
+
+def test_preload_goes_in_the_manifest_and_is_checked():
+    from technas.bot import MAX_PRELOADS, Preload
+    bot = _bot()
+    bot.preload(Preload("memory", by="student"))
+    assert bot.manifest()["precharge"] == [{"collection": "memory", "champ": "student"}]
+    assert "precharge" not in _bot("other_bot").manifest()
+    with pytest.raises(BotError):
+        bot.preload(Preload("notes", by="student"))                       # once
+    for wrong in ((), (Preload("a", by="x"), Preload("a", by="y")), ("memory",),
+                  tuple(Preload(f"c{i}", by="x") for i in range(MAX_PRELOADS + 1))):
+        with pytest.raises(BotError):
+            _bot("third_bot").preload(*wrong)
+    for collection, by in (("Memory", "student"), ("memory", "$where"), ("memory", "")):
+        with pytest.raises(ValueError):
+            Preload(collection, by=by)
+
+
+def test_ctx_preloaded_gives_documents_or_none():
+    ctx = Context(event={"preloaded": {"memory": [{"id": "d1", "document": {"p": "Likes football."}}], "empty": []}})
+    (doc,) = ctx.preloaded("memory")
+    assert doc.id == "d1" and doc["p"] == "Likes football."
+    assert ctx.preloaded("empty") == [] and ctx.preloaded("other") is None
+    assert Context(event={}).preloaded("memory") is None and Context(event={"preloaded": "x"}).preloaded("m") is None
+
+
+def test_a_menu_asks_for_a_second_listen_only_when_told():
+    from technas.bot import MenuChoice, ReplyError
+    assert Menu("Bienvenue.", MenuChoice("1", "le test"), second_listen=True).to_wire()["seconde_ecoute"] is True
+    assert "seconde_ecoute" not in Menu("Bienvenue.", MenuChoice("1", "le test")).to_wire()
+    with pytest.raises(ReplyError):
+        Menu("Bienvenue.", MenuChoice("1", "le test"), second_listen="yes")
+
+
+def test_check_accepts_a_bot_with_preload_and_live_personas(tmp_path):
+    from technas.functions import check, read_manifest
+    root = tmp_path / "bot"
+    root.mkdir()
+    (root / "technas.json").write_text('{"runtime": "python", "entree": "bot.py"}', encoding="utf-8")
+    source = PERSONA_BOT.replace('default="camille")', 'default="camille", live=True)\n'
+                                 'from technas.bot import Preload\nbot.preload(Preload("memory", by="student"))')
+    (root / "bot.py").write_text(source, encoding="utf-8")
+    manifest = check(root).manifest
+    assert manifest["precharge"] and manifest["personas"]["en_appel"] is True and manifest == read_manifest(root)

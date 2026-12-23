@@ -134,7 +134,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
     "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
@@ -674,6 +674,42 @@ class Clavier(Keypad):
         super().__init__(max_keys=touches_max, sound=son)
 
 
+#: At most this many collections preloaded when a call is answered.
+MAX_PRELOADS = 3
+_PRELOAD_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+_PRELOAD_FIELD_RE = re.compile(r"[a-z_][a-z0-9_]{0,39}")
+
+
+class Preload:
+    """A collection of ``ctx.db`` that Technas reads as soon as it answers a call, for the caller::
+
+        bot.preload(Preload("memory", by="student"))
+
+    ``by`` is the field of your documents that holds the phone of the person (what you wrote from
+    ``ctx.user.phone``). Technas reads the documents of the caller (5 at most, 8 KB) while the call opens, next to
+    the database, and gives them to ``@bot.on_call_speech`` and ``@bot.on_call_keys``: ``ctx.preloaded("memory")``
+    is the list of ``Document``, or None when it is not there (not read yet, too big, the database did not
+    answer): then read as before. Your code saves a request during the call (up to 550 ms measured).
+    """
+
+    __slots__ = ("collection", "by")
+
+    def __init__(self, collection: str, *, by: str) -> None:
+        if not isinstance(collection, str) or not _PRELOAD_RE.fullmatch(collection):
+            raise ValueError(f"Preload(collection) is the name of a collection of ctx.db (got {collection!r}).")
+        if not isinstance(by, str) or not _PRELOAD_FIELD_RE.fullmatch(by):
+            raise ValueError("Preload(…, by=…) is the field that holds the phone of the person, e.g. by=\"student\" "
+                             f"(got {by!r}).")
+        self.collection = collection
+        self.by = by
+
+    def __repr__(self) -> str:
+        return f"Preload({self.collection!r}, by={self.by!r})"
+
+    def to_wire(self) -> Dict[str, str]:
+        return {"collection": self.collection, "champ": self.by}
+
+
 class Warmth(_Constant):
     """How warm a ``Persona`` sounds on a call: said to the voice as a way of speaking."""
 
@@ -688,6 +724,8 @@ PROFILE_PERSONA_KEY = "_persona"
 MAX_PERSONAS = 8
 #: The ``tone`` of a persona, in characters.
 MAX_PERSONA_TONE = 600
+#: The ``manner`` of a persona, in characters: how it speaks on a call, in your own words.
+MAX_PERSONA_MANNER = 300
 #: The ``pace`` of a persona: 0.5 (slow) to 1.5 (fast); 0.9 by default, the pace of the calls.
 PERSONA_PACE = (0.5, 1.5)
 _PERSONA_ID_RE = re.compile(r"[a-z0-9_]{1,32}")
@@ -706,15 +744,16 @@ class Persona:
 
     ``tone`` is put before the instructions of the AI, in writing and on a call (600 characters at most).
     ``voice`` (a ``Voice``, ``Voice.CALL`` by default) and ``pace`` (0.5 to 1.5) are the voice of the call;
-    ``warmth`` (a ``Warmth``) its way of speaking. The voice is chosen when the call is answered: a pick made
+    ``warmth`` (a ``Warmth``) its way of speaking, or ``manner``, your own words for it ("Icy and polite. A
+    pause before each punchline.", 300 characters). The voice is chosen when the call is answered: a pick made
     during a call counts from the next one. ``Voice.FLORE``, ``NINA`` and ``OSCAR`` exist for synthesis only:
     on a call they keep the voice of the calls. ``name`` is what the person reads (20 characters, a button).
     """
 
-    __slots__ = ("id", "name", "tone", "voice", "pace", "warmth")
+    __slots__ = ("id", "name", "tone", "voice", "pace", "warmth", "manner")
 
     def __init__(self, id: str, name: str, *, tone: str = "", voice: Any = None, pace: float = 0.9,
-                 warmth: "Warmth" = None) -> None:  # type: ignore[assignment]
+                 warmth: "Warmth" = None, manner: str = "") -> None:  # type: ignore[assignment]
         from .names import Voice
         if not isinstance(id, str) or not _PERSONA_ID_RE.fullmatch(id):
             raise ValueError(f"Persona(id=…) is 1 to 32 lowercase letters, digits or underscores (got {id!r}): "
@@ -734,9 +773,14 @@ class Persona:
         if not isinstance(warmth, Warmth):
             raise ValueError("Persona(warmth=…) is a Warmth: Warmth.CALM, Warmth.WARM or Warmth.LIVELY "
                              f"(got {warmth!r}).")
+        if not isinstance(manner, str) or len(manner) > MAX_PERSONA_MANNER:
+            raise ValueError(f"Persona(manner=…) is how it speaks on a call, in your words, {MAX_PERSONA_MANNER} "
+                             "characters at most: e.g. \"Icy and polite. A pause before each punchline.\"")
         self.id = id
         self.name = " ".join(name.split())
         self.tone = " ".join(tone.split())
+        #: How the voice speaks on a call, in your words, in place of the ready sentence of ``warmth``.
+        self.manner = " ".join(manner.split())
         self.voice = voice
         self.pace = float(pace)
         self.warmth = warmth
@@ -756,7 +800,8 @@ class Persona:
 
     def to_wire(self) -> Dict[str, Any]:
         return {"id": self.id, "nom": self.name, "ton": self.tone, "voix": str(self.voice.value),
-                "debit": self.pace, "chaleur": str(self.warmth.value)}
+                "debit": self.pace, "chaleur": str(self.warmth.value),
+                **({"maniere": self.manner} if self.manner else {})}
 
 
 class MediaKind(_Constant):
@@ -2210,7 +2255,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared", "_persona_given")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared", "_persona_given", "_preloaded")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2237,6 +2282,8 @@ class Context:
         self._profile_before = _profile_json(self._profile)
         given_persona = event.get("persona")
         self._persona_given: Optional[str] = given_persona if isinstance(given_persona, str) else None
+        preloaded = event.get("preloaded")
+        self._preloaded: Dict[str, Any] = preloaded if isinstance(preloaded, dict) else {}
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -2691,6 +2738,16 @@ class Context:
         if not isinstance(value, str) or not _PERSONA_ID_RE.fullmatch(value):
             raise ProfileError(f"ctx.persona is the id of a Persona, a Persona or None (got {value!r}).")
         self.profile[PROFILE_PERSONA_KEY] = value
+
+    def preloaded(self, collection: str) -> Optional[List[Any]]:
+        """The documents of the caller that Technas read when it answered the call (``bot.preload``): a list of
+        ``Document`` (maybe empty: this person has none), or None when they are not there (not a call, not read
+        yet, too big, the database did not answer). On None, read ``ctx.db`` as before."""
+        found = self._preloaded.get(collection)
+        if not isinstance(found, list):
+            return None
+        from .db import Document
+        return [Document._from_wire(d) for d in found if isinstance(d, dict) and "id" in d]
 
     def choose_persona(self, choice: Optional[str]) -> bool:
         """Keep the persona a person picked from ``bot.persona_question(…)``: ``ctx.choose_persona(message.choice)``
@@ -4411,11 +4468,11 @@ class Menu:
     ``@bot.on_call_speech`` as before. Declare ``@bot.on_call_keys``: it is where the choice arrives.
     """
 
-    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice", "audio")
+    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice", "audio", "second_listen")
 
     def __init__(self, intro: str = "", *choices: MenuChoice, repeat: Optional[str] = None,
                  language: Union[Language, str] = "fr", phrases: Optional[MenuPhrases] = None,
-                 voice: bool = True, audio: Optional[str] = None) -> None:
+                 voice: bool = True, audio: Optional[str] = None, second_listen: bool = False) -> None:
         if isinstance(intro, MenuChoice):
             intro, choices = "", (intro,) + tuple(choices)
         if not isinstance(intro, str):
@@ -4456,6 +4513,12 @@ class Menu:
         self.phrases = MenuPhrases(**{name: getattr(given, name) or getattr(ready, name, None)
                                       for name in ("option", "announce", "wait", "unknown", "repeat")})
         self.voice = voice
+        if not isinstance(second_listen, bool):
+            raise ReplyError("Menu(second_listen=…) is True (a short word that is no choice is heard a second time, in "
+                             "the language of the menu) or False.")
+        #: True: a short word that matched no choice is transcribed once more, in the language of the menu
+        #: ("dos" first heard as "Totally"). One more transcription for those words only. Off by default.
+        self.second_listen = second_listen
         if audio is not None:
             Play(audio)                                   # the same checks as Say.play: https, a public address
         self.audio: Optional[str] = audio
@@ -4528,6 +4591,8 @@ class Menu:
             wire["relire"] = self.repeat
         if not self.voice:
             wire["voix"] = False
+        if self.second_listen:
+            wire["seconde_ecoute"] = True
         return wire
 
 
@@ -6718,6 +6783,8 @@ class Bot:
         self._keypad: Optional[Keypad] = None
         self._personas: Tuple[Persona, ...] = ()
         self._default_persona: Optional[str] = None
+        self._personas_live = False
+        self._preloads: Tuple[Preload, ...] = ()
         self._on_envelope: Optional[Tuple[_Handler, bool, Tuple[Threshold, ...]]] = None
         self._schedules: Dict[str, Tuple[Schedule, _Handler, bool]] = {}
         self._status_kinds: Tuple[StatusKind, ...] = ()
@@ -7209,14 +7276,29 @@ class Bot:
         """``bot.keypad`` in French: ``bot.clavier(Clavier(touches_max=1))``."""
         self.keypad(clavier)
 
-    def personas(self, *personas: Persona, default: Any = None) -> None:
+    def preload(self, *preloads: Preload) -> None:
+        """What Technas reads from ``ctx.db`` as soon as it answers a call (1 to 3 ``Preload``):
+        ``bot.preload(Preload("memory", by="student"))``, then ``ctx.preloaded("memory")`` in a call handler."""
+        if self._preloads:
+            raise BotError("bot.preload(…) is called once.")
+        if not 1 <= len(preloads) <= MAX_PRELOADS or any(not isinstance(p, Preload) for p in preloads):
+            raise BotError(f"bot.preload(Preload(\"memory\", by=\"student\"), …): 1 to {MAX_PRELOADS} Preload.")
+        if len({p.collection for p in preloads}) != len(preloads):
+            raise BotError("bot.preload(…): each collection once.")
+        self._preloads = tuple(preloads)
+
+    def personas(self, *personas: Persona, default: Any = None, live: bool = False) -> None:
         """The personalities a person can pick (1 to 8 ``Persona``), and the one used before any pick::
 
             bot.personas(Persona("camille", "Camille", tone="Warm."), Persona("max", "Max"), default="camille")
 
         Technas applies the persona of each person on its own: its tone before the instructions of the AI, its
         voice, pace and warmth on a call. Your code reads ``ctx.persona``; ``bot.persona_question("…")`` and
-        ``bot.persona_menu("…")`` offer the list, ``ctx.choose_persona(message.choice)`` keeps the pick."""
+        ``bot.persona_menu("…")`` offer the list, ``ctx.choose_persona(message.choice)`` keeps the pick.
+
+        ``live=True``: a pick made DURING a call changes the way of speaking at once (the ``manner`` or
+        ``warmth`` of the new persona; in ``Say.live``, its tone at the next ``.live(…)``). The voice and the
+        pace stay those of the start of the call. Without it, a pick counts from the next call."""
         if self._personas:
             raise BotError("bot.personas(…) is called once.")
         if not 1 <= len(personas) <= MAX_PERSONAS or any(not isinstance(p, Persona) for p in personas):
@@ -7229,8 +7311,11 @@ class Bot:
         default = ids[0] if default is None else default
         if default not in ids:
             raise BotError(f"bot.personas(…, default=…) is the id of one of them ({', '.join(ids)}), got {default!r}.")
+        if not isinstance(live, bool):
+            raise BotError("bot.personas(…, live=…) is True or False.")
         self._personas = tuple(personas)
         self._default_persona = default
+        self._personas_live = live
 
     def persona_of(self, ctx: "Context") -> Optional[Persona]:
         """The ``Persona`` of the person of ``ctx``: their pick, else the default; None without personas."""
@@ -7695,7 +7780,10 @@ class Bot:
         if self._keypad is not None:
             manifest["clavier"] = self._keypad.to_wire()
         if self._personas:
-            manifest["personas"] = {"liste": [p.to_wire() for p in self._personas], "defaut": self._default_persona}
+            manifest["personas"] = {"liste": [p.to_wire() for p in self._personas], "defaut": self._default_persona,
+                                    **({"en_appel": True} if self._personas_live else {})}
+        if self._preloads:
+            manifest["precharge"] = [p.to_wire() for p in self._preloads]
         if self._on_envelope is not None:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._referral_programme is not None:
