@@ -276,9 +276,15 @@
      "technas.bot:Turn.fallbacks"
     ]
    },
-   "node": {
-    "state": "planned"
-   }
+    "node": {
+     "state": "present",
+     "where": [
+      "bot.mjs:Bot#channels",
+      "bot.mjs:Channel.Instagram",
+      "bot.mjs:Channel.Messenger",
+      "bot.mjs:MessageResult#fallbacks"
+     ]
+    }
   },
   {
    "id": "bot.call_menu",
