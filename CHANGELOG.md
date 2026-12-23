@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.65.1
+
+- Fix: a person who writes on Instagram, Messenger or Telegram no longer gets an invented country. Their id
+  (`telegram-22890…`) was read as a phone number. `ctx.user.country` and `Country.from_phone` are now `None` for them;
+  `ctx.user.phone` holds the id, stable for this person, usable as a key.
+
 ## 0.65.0
 
 - `Reply.sticker(url)`: send a sticker by its `https://` address, a WebP file of 512 × 512, 100 KB at most, 500 KB when it

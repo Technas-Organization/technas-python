@@ -2229,6 +2229,8 @@ class User:
 
     ``phone``: their number as Technas received it (``"22890000000"``); ``country``: ``Country.TG``, read on the
     calling code with the same table as the prices (``Country.from_phone``), ``None`` when no country has it.
+    On Instagram, Messenger and Telegram, ``phone`` is the id of the person (``"telegram-123…"``) and ``country`` is
+    ``None``: ask for the number or the country when you need it.
     ``ctx.user.country.name_in(Language.FR)``, ``ctx.user.country.timezones``. ``pays`` in French."""
 
     __slots__ = ("phone", "country")
