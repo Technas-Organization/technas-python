@@ -1596,6 +1596,34 @@
    }
   },
   {
+   "id": "social",
+   "what": "A person's own social account (Instagram), read with their agreement.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:social.account",
+     "technas.social:SocialAccount.connect",
+     "technas.social:SocialAccount.status",
+     "technas.social:SocialAccount.profile",
+     "technas.social:SocialAccount.disconnect",
+     "technas.social:SocialOutcome",
+     "technas.social:NotLinked"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:social.account",
+     "social.js:SocialAccount#connect",
+     "social.js:SocialAccount#status",
+     "social.js:SocialAccount#profile",
+     "social.js:SocialAccount#disconnect",
+     "social.js:SocialOutcome",
+     "social.js:NotLinked"
+    ]
+   }
+  },
+  {
    "id": "pay",
    "what": "Payments: create, read, cancel, refund, list, balance, webhooks.",
    "python": {

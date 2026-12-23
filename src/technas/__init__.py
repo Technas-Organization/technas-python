@@ -11,6 +11,7 @@
     answer = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
     heard = t.speech.transcribe(open("note.ogg", "rb"))  # speech-to-text, text-to-speech, voice-to-voice
     v = t.identity.start(person="wa:22890000000", declared_name="Kossi Agbeko")   # the name on an ID document
+    link = t.social.account("user-42").connect(return_url="https://example.com/profile")   # their Instagram
 
 This is the FULL package: it depends on the thin ones (``technas-pay``, ``technas-accounts``) and
 adds this entry point, plus ``t.whatsapp``, ``t.functions``, ``t.llm`` and ``t.speech`` (no thin package yet). A product
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from .images import Images
     from .llm import Llm
     from .pay import Pay
+    from .social import Social
     from .speech import Speech
     from .whatsapp import WhatsApp
 
@@ -59,7 +61,7 @@ _SECRET_ENVS = ("TECHNAS_SECRET", "TECHNAS_PAY_SECRET")
 
 
 class Technas:
-    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech``, ``t.images`` and ``t.identity`` are created on first use."""
+    """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech``, ``t.images``, ``t.identity`` and ``t.social`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
                  http_client: Any = None) -> None:
@@ -80,6 +82,7 @@ class Technas:
         self._speech: Any = None
         self._images: Any = None
         self._identity: Any = None
+        self._social: Any = None
 
     def __repr__(self) -> str:
         return "Technas()"
@@ -161,9 +164,18 @@ class Technas:
             self._identity = Identity(self._resolved_secret(), **self._options)
         return self._identity
 
+    @property
+    def social(self) -> "Social":
+        """Social accounts: ``account(name)`` connects a person's Instagram and reads their profile and posts."""
+        if self._social is None:
+            from .social import Social  # imported here: loads neither payments nor accounts
+
+            self._social = Social(self._resolved_secret(), **self._options)
+        return self._social
+
     def close(self) -> None:
         for product in (self._pay, self._accounts, self._whatsapp, self._functions, self._llm, self._speech, self._images,
-                        self._identity):
+                        self._identity, self._social):
             if product is not None:
                 product.close()
 
