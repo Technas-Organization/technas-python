@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.61.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.62.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -422,16 +422,16 @@ print(turn.fallbacks)      # ("Instagram has no list: the 5 choices are quick re
 
 or `technas run . --message menu --channel instagram`.
 
-| In your `Reply` | WhatsApp | Instagram | Messenger |
-|---|---|---|---|
-| a long text | one message | several, 1,000 bytes each | several, 2,000 characters each |
-| `*bold*`, `_italic_` | shown | marks removed | marks removed |
-| 1 to 3 choices | buttons | buttons | buttons |
-| 4 to 10 choices | a list | quick replies, also written in the text | quick replies |
-| a link | a button | a button | a button |
-| a caption | under the file | a message right after | a message right after |
-| a document | any | PDF; else its address in a text | any |
-| `.quote(message)` | yes | yes | sent without the quote |
+| In your `Reply` | WhatsApp | Instagram | Messenger | Telegram (not open yet) |
+|---|---|---|---| --- |
+| a long text | one message | several, 1,000 bytes each | several, 2,000 characters each | several, 4,096 characters each |
+| `*bold*`, `_italic_` | shown | marks removed | marks removed | shown |
+| 1 to 3 choices | buttons | buttons | buttons | buttons |
+| 4 to 10 choices | a list | quick replies, also written in the text | quick replies | buttons, one a line |
+| a link | a button | a button | a button | a button |
+| a caption | under the file | a message right after | a message right after | under the file up to 1,024 characters |
+| a document | any | PDF; else its address in a text | any | any |
+| `.quote(message)` | yes | yes | sent without the quote | yes |
 
 There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a phone number, and `message.country` is
 `None`. Not available there: voice calls, `@bot.on_status`, referral links, limits by country, and `technas

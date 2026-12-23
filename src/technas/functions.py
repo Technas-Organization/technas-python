@@ -118,7 +118,7 @@ CHANNEL_CONNECTED_EVENT = "channel.connected"
 LINK_CHANNELS = ("instagram", "messenger")
 #: How long a link of ``t.functions.channels.link`` may stay valid, in seconds: 5 minutes to 24 hours.
 MIN_LINK_SECONDS, MAX_LINK_SECONDS = 300, 86400
-MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message")
+MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message", "telegram.message")
 EVENTS = MESSAGE_EVENTS + ("connector.tool",) + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
                                                                              CHANNEL_CONNECTED_EVENT,
                                                                              LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
@@ -2030,8 +2030,8 @@ def _attempt_and_key(attempt: Any, key: Any) -> None:
 def _on_channel(channel: str) -> Dict[str, Any]:
     """Where a reminder or a return address is played: written (``whatsapp``), or said during the call (``call``)."""
     channel = str(getattr(channel, "value", channel))
-    if channel not in ("whatsapp", "instagram", "messenger", "call"):
-        raise FunctionsError("invalid_request", f"channel is \"whatsapp\", \"instagram\", \"messenger\" or \"call\" (got {channel!r})")
+    if channel not in ("whatsapp", "instagram", "messenger", "telegram", "call"):
+        raise FunctionsError("invalid_request", f"channel is \"whatsapp\", \"instagram\", \"messenger\", \"telegram\" or \"call\" (got {channel!r})")
     return {"channel": "call", "call": "essai"} if channel == "call" else {"channel": channel} if channel != "whatsapp" else {}
 
 
@@ -2163,7 +2163,8 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 #: What to add to the bot so that it receives an event.
 _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "instagram.message": "Channel.INSTAGRAM to Bot(…, channels=[…]) and @bot.on_message",
-               "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
+               "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message",
+               "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
                DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}

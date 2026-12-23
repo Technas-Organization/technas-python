@@ -309,6 +309,21 @@
    }
   },
   {
+   "id": "bot.channels.telegram",
+   "what": "Telegram next to Instagram and Messenger, and one sheet per channel: what each channel takes, read from the file Technas sends with.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Channel.TELEGRAM",
+     "technas.channels:SHEETS",
+     "technas.channels:fallbacks"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.call_menu",
    "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
    "python": {

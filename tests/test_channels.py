@@ -36,7 +36,7 @@ def test_the_manifest_lists_one_event_per_channel_and_is_accepted():
 
 
 @pytest.mark.parametrize("channels, said", [([], "at least one"), (Channel.INSTAGRAM, "a list"), ("instagram", "a list"),
-                                            (["telegram"], "'telegram'"), ([Channel.CALL], "on_call_speech"),
+                                            (["signal"], "'signal'"), ([Channel.CALL], "on_call_speech"),
                                             ([Channel.INSTAGRAM, "instagram"], "each once")])
 def test_wrong_channels_are_refused_with_what_to_write(channels, said):
     with pytest.raises(BotError, match=said):
@@ -175,7 +175,7 @@ def test_the_events_to_play_by_hand(folder):
     assert due_event(None, channel="messenger")["channel"] == callback_event(None, None, channel="messenger")["channel"] == "messenger"
     assert "channel" not in due_event(None)
     with pytest.raises(FunctionsError, match="channel is"):
-        message_event("menu", channel="telegram")
+        message_event("menu", channel="signal")
 
 
 def test_a_photo_of_instagram_reaches_on_media(tmp_path):
@@ -184,3 +184,69 @@ def test_a_photo_of_instagram_reaches_on_media(tmp_path):
     bot = _bot()
     bot.on_media(lambda message: Reply.text(message.media.kind))
     assert bot.test_media(str(photo), channel=Channel.INSTAGRAM).reply.texts == (MediaKind.IMAGE.value,)
+
+
+# ── 0.62.0: one sheet per channel, and Telegram ──────────────────────────────
+
+SHEET_SHA256 = "f291adc215485db82edd02f36e36cfbfc4dca8e45a4411a37ce09952373430b2"
+
+
+def test_the_channel_sheets_are_the_file_technas_reads():
+    """The same bytes as the sheet Technas sends with, and as technas-node (src/channel_sheets.json): changing one
+    is changing the three."""
+    import hashlib
+    from pathlib import Path
+
+    import technas.channels as module
+
+    raw = Path(module.__file__).with_name("channel_sheets.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == SHEET_SHA256
+    assert list(module.SHEETS) == ["whatsapp", "instagram", "messenger", "telegram"]
+    assert [c.value for c in Channel if c.value in module.SHEETS] == list(module.SHEETS)
+    assert (module.MAX_BUTTON_BODY, module.MAX_INSTAGRAM_BYTES, module.MAX_MESSENGER_TEXT) == (640, 1000, 2000)
+
+
+def test_the_sheet_travels_in_the_package():
+    from importlib import resources
+
+    assert resources.files("technas").joinpath("channel_sheets.json").is_file()
+
+
+def test_a_bot_declares_telegram_like_the_others():
+    bot = _bot([Channel.WHATSAPP, Channel.TELEGRAM])
+    assert bot.manifest()["evenements"][:2] == ["whatsapp.message", "telegram.message"]
+    assert "telegram.message" in EVENTS
+    turn = bot.test_message("menu", channel=Channel.TELEGRAM)
+    assert turn.reply.texts and turn.fallbacks == ()
+    with pytest.raises(BotError, match="does not answer on Telegram"):
+        _bot([Channel.WHATSAPP]).test_message("menu", channel=Channel.TELEGRAM)
+    assert message_event("menu", channel=Channel.TELEGRAM)["from"].startswith("telegram-")
+
+
+@pytest.mark.parametrize("wire, said", [
+    ({"actions": [{"type": "texte", "texte": "*gras* et _italique_"}]}, ()),
+    ({"actions": [{"type": "choix", "texte": "Choisis", "options": [{"id": str(i), "titre": str(i)} for i in range(5)]}]},
+     ("Telegram has no list: the 5 choices are buttons under the message, one a line.",)),
+    ({"actions": [{"type": "choix", "texte": "x" * 700, "options": [{"id": "a", "titre": "A"}]}]}, ()),
+    ({"actions": [{"type": "texte", "texte": "😀" * 2100}]},
+     ("Telegram takes 4,096 characters a message: the text leaves in several messages, cut between paragraphs.",)),
+    ({"actions": [{"type": "media", "genre": "document", "url": "https://x.fr/a.docx", "legende": "Le devis"}]}, ()),
+    ({"actions": [{"type": "media", "genre": "image", "url": "https://x.fr/a.jpg", "legende": "L" * 1100}]},
+     ("Telegram takes 1,024 characters in a caption: a longer one is a message of its own, right after the file.",)),
+    ({"actions": [{"type": "texte", "texte": "ok"}], "citer": "m-1"}, ()),
+    ({"actions": [{"type": "texte", "texte": "ok"}], "suivre": "k"},
+     ("Telegram sends no status: @bot.on_status is not called for this reply.",))])
+def test_what_telegram_replaces(wire, said):
+    assert fallbacks(wire, Channel.TELEGRAM) == said
+
+
+def test_a_sheet_decides_not_the_name_of_the_channel(monkeypatch):
+    """Nothing about a channel is written in the code: change the sheet, the sentences follow."""
+    import technas.channels as module
+
+    monkeypatch.setitem(module.SHEETS["messenger"], "citation", True)
+    monkeypatch.setitem(module.SHEETS["messenger"], "documents", "pdf")
+    wire = {"actions": [{"type": "media", "genre": "document", "url": "https://x.fr/a.docx"}], "citer": "m-1"}
+    assert fallbacks(wire, Channel.MESSENGER) == (
+        "Messenger only takes PDF documents: the address of the file is written in a text.",)
+    assert fallbacks(wire, "signal") == () == fallbacks(wire, Channel.WHATSAPP)

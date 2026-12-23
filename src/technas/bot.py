@@ -536,6 +536,9 @@ class Channel(_Constant):
     ``@bot.on_media`` and ``@bot.on_choice``, and the same ``Reply`` answers them. Technas opens these two channels
     account by account. ``message.sender`` is then an id (``"instagram-1784…"``), never a phone number, and
     ``message.country`` is ``None``. No calls, no ``@bot.on_status``, no referral link there.
+
+    ``Channel.TELEGRAM``: the private messages of a Telegram bot, same code again. Not open yet on Technas: a deploy
+    that declares it is refused until it is. ``technas.channels.SHEETS`` says what each channel takes.
     """
 
     WHATSAPP = "whatsapp"
@@ -543,13 +546,15 @@ class Channel(_Constant):
     INSTAGRAM = "instagram"
     #: The messages of a Facebook page.
     MESSENGER = "messenger"
+    #: The private messages of a Telegram bot (groups and broadcast channels are not read). Not open yet.
+    TELEGRAM = "telegram"
     #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
     #: Never the channel of a written message.
     CALL = "call"
 
 
 #: The channels a person writes on, in the order a manifest lists them.
-_WRITTEN = (Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER)
+_WRITTEN = (Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM)
 
 
 def _channels(given: Any) -> Tuple[Channel, ...]:
@@ -5078,7 +5083,7 @@ def _test_channel(channel: Any, method: str) -> Channel:
     given = _plain(channel)
     if given not in [c.value for c in _WRITTEN] + [Channel.CALL.value]:
         raise BotError(f"{method}(channel={channel!r}): Channel.WHATSAPP (written, the default), Channel.INSTAGRAM, "
-                       "Channel.MESSENGER or Channel.CALL (the person is still on the call that asked it).")
+                       "Channel.MESSENGER, Channel.TELEGRAM or Channel.CALL (the person is still on the call that asked it).")
     return Channel(given)
 
 
@@ -7757,8 +7762,8 @@ class Bot:
                                "a status follows a message the bot sent with .track(key), in @bot.on_message. Add "
                                "@bot.on_message above a function.")
             if Channel.WHATSAPP not in self._channels:
-                raise BotError(f"The bot {self._name!r} has @bot.on_status and no Channel.WHATSAPP: Instagram and "
-                               "Messenger send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
+                raise BotError(f"The bot {self._name!r} has @bot.on_status and no Channel.WHATSAPP: Instagram, "
+                               "Messenger and Telegram send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
             events.append(_EVENT_STATUS)
         if self._on_channel_connected is not None:
             if Channel.INSTAGRAM not in self._channels and Channel.MESSENGER not in self._channels:
@@ -8260,7 +8265,7 @@ class Bot:
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,
                 refused: Optional[MediaRefused] = None, typed: Optional[str] = None) -> Message:
         where = _plain(channel)
-        if where in (Channel.INSTAGRAM.value, Channel.MESSENGER.value):
+        if where in [c.value for c in _WRITTEN if c is not Channel.WHATSAPP]:
             if where not in [c.value for c in self._channels]:
                 raise BotError(f"The bot {self._name!r} does not answer on {where.capitalize()}: declare it, "
                                f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")

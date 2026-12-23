@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.61.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.62.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -435,16 +435,16 @@ print(turn.fallbacks)
 
 ou `technas run . --message menu --channel instagram`.
 
-| Dans votre `Reply` | WhatsApp | Instagram | Messenger |
-|---|---|---|---|
-| un long texte | un message | plusieurs, 1 000 octets chacun | plusieurs, 2 000 signes chacun |
-| `*gras*`, `_italique_` | affichés | marques retirées | marques retirées |
-| 1 à 3 choix | boutons | boutons | boutons |
-| 4 à 10 choix | une liste | réponses rapides, aussi écrites dans le texte | réponses rapides |
-| un lien | un bouton | un bouton | un bouton |
-| une légende | sous le fichier | un message juste après | un message juste après |
-| un document | tous | PDF ; sinon son adresse dans un texte | tous |
-| `.quote(message)` | oui | oui | envoyé sans la citation |
+| Dans votre `Reply` | WhatsApp | Instagram | Messenger | Telegram (pas encore ouvert) |
+|---|---|---|---| --- |
+| un long texte | un message | plusieurs, 1 000 octets chacun | plusieurs, 2 000 signes chacun | plusieurs, 4 096 signes chacun |
+| `*gras*`, `_italique_` | affichés | marques retirées | marques retirées | affichés |
+| 1 à 3 choix | boutons | boutons | boutons | boutons |
+| 4 à 10 choix | une liste | réponses rapides, aussi écrites dans le texte | réponses rapides | boutons, un par ligne |
+| un lien | un bouton | un bouton | un bouton | un bouton |
+| une légende | sous le fichier | un message juste après | un message juste après | sous le fichier jusqu'à 1 024 signes |
+| un document | tous | PDF ; sinon son adresse dans un texte | tous | tous |
+| `.quote(message)` | oui | oui | envoyé sans la citation | oui |
 
 Là, `message.sender` est un identifiant (`instagram-…`, `messenger-…`), jamais un numéro, et `message.country` vaut
 `None`. N'existent pas là : les appels, `@bot.on_status`, les liens de parrainage, les limites par pays, et `technas

@@ -633,7 +633,7 @@ WIRE = {
             "you only need it for a bare handle(event, ctx).",
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
-                 "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
+                 "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
@@ -701,7 +701,7 @@ WIRE = {
            "answer": {"actions": [{"type": "texte", "texte": "…"}]},
            "rules": "Only for a function whose manifest lists it, on an account where Technas opened the channel. The same "
                     "event and the same answer as whatsapp.message; from is an id, never a phone number. suivre does "
-                    "nothing here."} for where in ("instagram", "messenger")),
+                    "nothing here."} for where in ("instagram", "messenger", "telegram")),
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},

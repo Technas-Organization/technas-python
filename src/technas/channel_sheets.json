@@ -1,0 +1,42 @@
+{
+  "_": "UNE fiche par canal ecrit. Le hub (adaptateurs), technas-python et technas-node (fallbacks) lisent ce meme fichier : le changer ici = le recopier tel quel dans les trois depots (test de l'empreinte). Ajouter un canal = une fiche ici + un adaptateur.",
+  "version": 1,
+  "canaux": {
+    "whatsapp": {
+      "nom": "WhatsApp", "drapeau": null, "boite": null, "personne": "numero",
+      "texte": {"max": 4096, "unite": "signes"}, "marques": "gardees",
+      "boutons": {"max": 3, "titre": 20, "corps": 1024},
+      "liste": {"mode": "liste", "max": 10, "ecrire_les_choix": false},
+      "lien": {"mode": "bouton", "corps": 1024},
+      "legende": {"mode": "jointe", "max": 1024},
+      "citation": true, "documents": "tous", "accuses": true, "appels": true, "fenetre_h": 24, "reponse_de_l_equipe": false
+    },
+    "instagram": {
+      "nom": "Instagram", "drapeau": "HUB_CANAUX_META", "boite": "https://business.facebook.com/latest/inbox", "personne": "identifiant",
+      "texte": {"max": 1000, "unite": "octets"}, "marques": "retirees",
+      "boutons": {"max": 3, "titre": 20, "corps": 640},
+      "liste": {"mode": "reponses_rapides", "max": 13, "ecrire_les_choix": true},
+      "lien": {"mode": "bouton", "corps": 640},
+      "legende": {"mode": "a_part", "max": 1000},
+      "citation": true, "documents": "pdf", "accuses": false, "appels": false, "fenetre_h": 24, "reponse_de_l_equipe": true
+    },
+    "messenger": {
+      "nom": "Messenger", "drapeau": "HUB_CANAUX_META", "boite": "https://business.facebook.com/latest/inbox", "personne": "identifiant",
+      "texte": {"max": 2000, "unite": "signes"}, "marques": "retirees",
+      "boutons": {"max": 3, "titre": 20, "corps": 640},
+      "liste": {"mode": "reponses_rapides", "max": 13, "ecrire_les_choix": false},
+      "lien": {"mode": "bouton", "corps": 640},
+      "legende": {"mode": "a_part", "max": 2000},
+      "citation": false, "documents": "tous", "accuses": false, "appels": false, "fenetre_h": 24, "reponse_de_l_equipe": true
+    },
+    "telegram": {
+      "nom": "Telegram", "drapeau": "HUB_CANAL_TELEGRAM", "boite": null, "personne": "identifiant",
+      "texte": {"max": 4096, "unite": "utf16"}, "marques": "traduites",
+      "boutons": {"max": 3, "titre": 64, "corps": 4096},
+      "liste": {"mode": "boutons", "max": 10, "ecrire_les_choix": false},
+      "lien": {"mode": "bouton", "corps": 4096},
+      "legende": {"mode": "jointe", "max": 1024},
+      "citation": true, "documents": "tous", "accuses": false, "appels": false, "fenetre_h": null, "reponse_de_l_equipe": false
+    }
+  }
+}

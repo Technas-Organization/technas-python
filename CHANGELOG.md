@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.62.0
+
+- One sheet per channel. `technas.channels.SHEETS` is the file Technas reads when it sends (`channel_sheets.json`):
+  the size of a text, buttons, lists, captions, quotes, documents, for WhatsApp, Instagram, Messenger and Telegram.
+  `turn.fallbacks` is computed from it; its sentences for Instagram and Messenger do not change.
+- `Channel.TELEGRAM`: the private messages of a Telegram bot reach the same `@bot.on_message`, `@bot.on_media` and
+  `@bot.on_choice`. `bot.test_message("menu", channel=Channel.TELEGRAM)` and `technas run . --message menu --channel
+  telegram` play it here. There: bold and italic are kept, up to 10 choices are buttons under the message, a caption
+  stays under the file up to 1,024 characters, no 24-hour window, no `@bot.on_status`, no calls.
+- Telegram is not open yet on Technas: a deploy that declares it is refused until it is. Node: planned
+  (`bot.channels.telegram` in the capability contract).
+
 ## 0.61.0
 
 - `t.social` reads TikTok too: `t.social.account("user-42", SocialProvider.TIKTOK)` has the same four gestures

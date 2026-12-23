@@ -299,7 +299,7 @@ def test_the_helpers_play_a_quote_a_place_an_id_and_a_channel():
     assert bot.test_message("Celle-ci", reply_to=Quoted("wamid.Z8")).reply.quoted == "wamid.Z8"
     assert bot.test_message(location=(6.13, 1.22)).reply.texts == ("6.13, 1.22",)
     assert bot.test_message(location=Location(6.0, 1.0)).reply.texts == ("6.0, 1.0",)
-    assert bot.test_message("x", channel="telegram").reply.texts == ("telegram None",)
+    assert bot.test_message("x", channel="signal").reply.texts == ("signal None",)
     for wrong in ((6.13,), (91, 1.22), ("6.13", "1.22"), 6.13, (6.13, 181)):
         with pytest.raises(BotError) as caught:
             bot.test_message(location=wrong)
