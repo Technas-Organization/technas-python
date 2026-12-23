@@ -1245,7 +1245,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#track",
+     "bot.mjs:Track"
+    ]
    }
   },
   {
@@ -1461,7 +1465,12 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "client:functions.tracks",
+     "client:functions.promote",
+     "client:functions.addTesters"
+    ]
    }
   },
   {
@@ -2191,7 +2200,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "cli:promote"
+    ]
    }
   },
   {
@@ -2204,7 +2216,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "cli:tracks"
+    ]
    }
   },
   {
