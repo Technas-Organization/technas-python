@@ -1393,7 +1393,7 @@ def _help(out: _Out) -> int:
 def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     style = out.style
     watch = _watch(out, args.directory)
-    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, watch)
+    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, watch, args.note)
     watch.shown()
     rows = ([("events", ", ".join(fn.events))] if fn.events else []) + ([("tools", ", ".join(fn.tools))] if fn.tools else [])
     if fn.timeout_s is not None:
@@ -1449,6 +1449,7 @@ def _list(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 def _versions(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     fn = functions.get(args.name)
     lines = [f"v{v.version}  {_when(v.created_at)}  {(v.digest or '-')[:12]}{'  ' + out.style.green('in service') if v.active else ''}"
+             f"{'  ' + ' '.join(v.note.split()) if v.note else ''}"
              for v in fn.versions]
     out.say("\n".join(lines) or f"{fn.name} has no version", fn.versions)
     return 0
@@ -1904,11 +1905,14 @@ def _parser() -> argparse.ArgumentParser:
     checked.add_argument("--no-cache", action="store_true", help="install the packages of requirements.txt again")
 
     deploy = add(commands, "deploy", "put the bot of a folder in service, as a new version",
-                 ["technas deploy my_bot", "technas deploy my_bot --no-cache"])
+                 ["technas deploy my_bot", "technas deploy my_bot --note \"Fixes the price on Mondays\"",
+                  "technas deploy my_bot --no-cache"])
     deploy.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     deploy.add_argument("--no-cache", action="store_true", help="install the packages of requirements.txt again")
     deploy.add_argument("--no-key", action="store_true",
                         help="for a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot")
+    deploy.add_argument("--note", metavar="TEXT",
+                        help="what this version changes, for you and your team (500 characters at most)")
 
     add(commands, "list", "your bots in service", ["technas list", "technas list --json"])
     add(commands, "versions", "the versions kept for a bot, and the one in service",

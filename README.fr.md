@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.65.1"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.66.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1539,7 +1539,7 @@ Quand une reprise échoue, c'est Technas qui décide :
 | `technas run [dossier] --message "42"` | Joue le bot sur votre machine : ni clé, ni déploiement. Aussi `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. Un fichier qu'une personne envoie : `--media ./photo.jpg` (`--message` porte alors sa légende) ; un message auquel elle répond : `--reply-to ID` ; une position : `--location 6.13,1.22`. Un appel : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]` (les touches tapées, sans le `#` final), `--call-end [--reason silence]`. Un point de reprise : `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]`. Aucun appel n'est passé, aucun modèle n'est appelé. La mémoire de la conversation est gardée entre deux lancements dans `.technas/state.json`. `--raw` : la réponse du code seule, en JSON |
 | `technas chat [dossier]` | Converse avec le bot sur votre machine, dans un terminal : vous écrivez, vous choisissez un bouton aux flèches, la mémoire et le journal paraissent dans la marge, jusqu'à Ctrl-C. `/media ./photo.jpg légende` envoie un fichier, `/reset` oublie la conversation. Après un passage de main le bot se tait, comme en production : `/handback` lui rend la conversation. Hors terminal : une erreur qui renvoie à `run` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie (le bot se charge, manifeste, limites, paquets, archive), et rien n'est envoyé |
-| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
+| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change) |
 | `technas list` | Vos bots ; sous un bot qui a une fiche : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |

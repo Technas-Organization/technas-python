@@ -35,7 +35,7 @@ def _bot():
 
 
 def test_the_version():
-    assert technas.__version__ == "0.65.1"
+    assert technas.__version__ == "0.66.0"
 
 
 def test_publish_returns_the_offered_url_at_once_and_the_answer_claims_it():

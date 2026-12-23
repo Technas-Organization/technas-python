@@ -172,6 +172,18 @@ T = TypeVar("T")
 
 # ── What the API returns. Unknown fields are ignored: a newer server never breaks you. ───────
 
+#: The longest note of a version.
+NOTE_MAX = 500
+
+
+def _version_note(note: Any) -> str:
+    if note is None:
+        return ""
+    if not isinstance(note, str) or len(note) > NOTE_MAX or any(ord(c) < 32 and c not in "\n\t" for c in note):
+        raise FunctionsError("invalid_request", f"note is a text of {NOTE_MAX} characters at most: what this version changes")
+    return note.strip()
+
+
 @dataclass(frozen=True)
 class FunctionVersion:
     version: int
@@ -180,11 +192,14 @@ class FunctionVersion:
     created_at: Optional[int] = None
     #: The one in service.
     active: bool = False
+    #: What this version changes, as written with ``deploy(note=…)`` or in the Console. Never sent to a person.
+    note: Optional[str] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "FunctionVersion":
         return FunctionVersion(version=int(raw["version"]), digest=raw.get("digest"), created_at=raw.get("created_at"),
-                               active=bool(raw.get("active")))
+                               active=bool(raw.get("active")),
+                               note=raw.get("note") if isinstance(raw.get("note"), str) and raw.get("note") else None)
 
 
 @dataclass(frozen=True)
@@ -2628,7 +2643,7 @@ class Functions:
         return call.parse(_result(response.status_code, response.text, response.json))
 
     def deploy(self, directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True,
-               store_key: bool = True) -> Function:
+               store_key: bool = True, note: Optional[str] = None) -> Function:
         """Put the code of this folder in service, as a new version of the bot it holds.
 
         The bot is loaded, its manifest and the limits (10 MB, 5,000 files) are checked, and the
@@ -2640,18 +2655,23 @@ class Functions:
         For a bot created with ``Bot(…, sdk=True)``, the secret used for this deploy is then stored as
         the secret ``TECHNAS_SECRET`` of the bot, so that ``ctx.technas`` connects (``store_key=False``
         leaves it to you).
+
+        ``note`` says what this version changes (500 characters at most), for you and your team:
+        ``FunctionVersion.note`` gives it back, and the Console shows it.
         """
-        return self._deploy(directory, cache, store_key)[0]
+        return self._deploy(directory, cache, store_key, note=note)[0]
 
     def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool,
-                watch: Optional[_Watch] = None) -> Tuple[Function, bool]:
+                watch: Optional[_Watch] = None, note: Optional[str] = None) -> Tuple[Function, bool]:
         """(the function in service, whether the bot asks for the SDK key)."""
+        note = _version_note(note)                      # before the packages are installed: a long note costs nothing
         watch = watch or _Watch()
         folder, packed = _build(directory, cache, watch)
         archive = base64.b64encode(packed).decode("ascii")
         with watch.step("send"):
             function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
-                                        {"manifest": folder.manifest, "archive": archive}, DEPLOY_TIMEOUT))
+                                        {"manifest": folder.manifest, "archive": archive,
+                                         **({"note": note} if note else {})}, DEPLOY_TIMEOUT))
             watch.detail(_size(len(packed)))
         with watch.step("serve"):
             watch.detail(f"v{function.version}" if function.version is not None else "")

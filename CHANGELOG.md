@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.66.0
+
+- `technas deploy --note "Fixes the price on Mondays"`, `t.functions.deploy(note=…)` and `note` on the `technas_deploy`
+  tool: what this version changes, 500 characters at most, for you and your team. `technas versions` and
+  `FunctionVersion.note` show it, and so does the Console. A note that is too long is refused before anything is sent.
+
 ## 0.65.1
 
 - Fix: a person who writes on Instagram, Messenger or Telegram no longer gets an invented country. Their id

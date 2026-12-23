@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.65.1"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.66.0"`.
 
 ```python
 # technas_client.py
@@ -697,7 +697,7 @@ Les événements à donner à `invoke` (et à `run_local`) se construisent, jama
 | `technas run [dossier] --message "42"` | Joue le bot sur la machine, sans clé. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--secret CLE=valeur`, `--raw` (la réponse du code seule). Un fichier envoyé par la personne : `--media ./photo.jpg` (`--message` porte la légende) ; un message auquel elle répond : `--reply-to ID` ; une position : `--location 6.13,1.22`. Un appel : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Une reprise sur l'IA : `--before-reply "…"`, `--tool-call nom --arg cle=valeur`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]` |
 | `technas chat [dossier]` | Conversation avec le bot sur la machine, pour une personne dans un terminal (boutons aux flèches, `/media chemin légende` pour envoyer un fichier, `/handback` pour rendre la main au bot après un passage de main (il se tait, comme en production), mémoire et journal dans la marge, Ctrl-C pour sortir). Pas pour un agent |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer |
-| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key` |
+| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change) |
 | `technas list` | Les bots du compte ; sous un bot qui a une fiche (`bot.listing(…)`) : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |

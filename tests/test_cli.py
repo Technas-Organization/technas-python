@@ -144,6 +144,21 @@ def test_deploy_sends_the_folder_and_says_what_is_in_service(tmp_path):
     assert "✓ Put in service · v3" in out.splitlines() and "  tools     etat_commande" in out.splitlines()
 
 
+def test_deploy_takes_a_note_and_the_mcp_tool_too(tmp_path):
+    from technas import mcp
+
+    _run(["init", str(tmp_path / NAME)])
+    code, _, err, seen = _run(["deploy", str(tmp_path / NAME), "--note", "Fixes the price on Mondays"])
+    assert (code, err) == (0, "") and _body(seen[0])["note"] == "Fixes the price on Mondays"
+    code, _, err, seen = _run(["deploy", str(tmp_path / NAME), "--note", "x" * 501])
+    assert code != 0 and "500 characters" in err and not seen
+    tool = next(x for x in mcp.TOOLS if x.name == "technas_deploy")
+    assert tool.argv({"directory": "bot", "note": "--no-key"}) == ["deploy", "bot", "--note=--no-key"]
+    assert tool.argv({"directory": "bot"}) == ["deploy", "bot"]
+    with pytest.raises(mcp._Refused):
+        tool.argv({"directory": "bot", "note": 5})
+
+
 def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
     root = tmp_path / "bot"
     root.mkdir()

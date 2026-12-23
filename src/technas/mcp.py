@@ -214,8 +214,10 @@ TOOLS: List[Tool] = [
     Tool("technas_deploy",
          "Put the bot of a folder in service, as a new version (needs TECHNAS_SECRET). Run technas_check first.",
          {"directory": _DIRECTORY,
-          "no_key": {"type": "boolean", "description": "For a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot"}},
-         lambda a: ["deploy", _word(a, "directory") or "."] + (["--no-key"] if a.get("no_key") is True else []),
+          "no_key": {"type": "boolean", "description": "For a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot"},
+          "note": {"type": "string", "maxLength": 500, "description": "What this version changes, for the person and their team"}},
+         lambda a: ["deploy", _word(a, "directory") or "."] + (["--no-key"] if a.get("no_key") is True else [])
+         + _note(a),
          required=("directory",)),
     Tool("technas_list", "The bots in service on this account.", {}, lambda a: ["list"], read_only=True),
     Tool("technas_versions", "The versions kept for a bot, and the one in service.", {"name": _NAME},
@@ -245,6 +247,16 @@ TOOLS: List[Tool] = [
          "`technas secrets set <name> <KEY>` in their own terminal: no tool does it.",
          {"name": _NAME}, lambda a: ["secrets", "list", _word(a, "name") or ""], required=("name",), read_only=True),
 ]
+
+
+def _note(arguments: Mapping[str, Any]) -> List[str]:
+    """`--note=<text>`, in one word: a note may start with a dash."""
+    note = arguments.get("note")
+    if note is None:
+        return []
+    if not isinstance(note, str):
+        raise _Refused("`note` is a string.")
+    return [f"--note={note}"] if note.strip() else []
 
 
 def _whole(arguments: Mapping[str, Any], key: str) -> int:

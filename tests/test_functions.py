@@ -385,3 +385,27 @@ def test_functions_alone_loads_no_other_product():
 def test_the_two_flow_actions():
     assert reply_with_function(NAME) == {"type": "ia", "fonction": NAME}
     assert ai_with_functions(NAME, "stock") == {"type": "ia", "fonctions": [NAME, "stock"]}
+
+
+# ── the note of a version ────────────────────────────────────────────────────────────────────
+
+def test_deploy_sends_the_note_and_a_version_gives_it_back(tmp_path):
+    noted = {**FUNCTION, "versions": [{**FUNCTION["versions"][0], "note": "Fixes the price."}, *FUNCTION["versions"][1:]]}
+    seen: List[httpx.Request] = []
+    fn = _client(_ok(noted), seen).functions.deploy(_folder(tmp_path), note="  Fixes the price. ")
+    assert _body(seen[0])["note"] == "Fixes the price."
+    assert [v.note for v in fn.versions] == ["Fixes the price.", None]
+
+
+@pytest.mark.parametrize("note", ["x" * 501, 5, "a\x00b"])
+def test_a_wrong_note_is_refused_before_anything_is_sent(tmp_path, note):
+    seen: List[httpx.Request] = []
+    with pytest.raises(FunctionsError) as refused:
+        _client(_ok(FUNCTION), seen).functions.deploy(_folder(tmp_path), note=note)
+    assert refused.value.code == "invalid_request" and "500" in str(refused.value) and not seen
+
+
+def test_a_blank_note_is_not_sent(tmp_path):
+    seen: List[httpx.Request] = []
+    _client(_ok(FUNCTION), seen).functions.deploy(_folder(tmp_path), note="   ")
+    assert "note" not in _body(seen[0])
