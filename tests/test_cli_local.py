@@ -308,7 +308,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
     assert list(data) == ["version", "summary", "steps", "example", "writing", "commands", "exit_codes", "classes", "exceptions",
                           "tool_parameters", "flow", "calls", "ai", "server", "limits", "errors", "outcomes", "wire", "web", "update", "mcp"]
     assert data["version"] == technas.__version__
-    assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "rollback",
+    assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "promote", "tracks", "rollback",
                                                      "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list",
                                                      "profile get", "profile delete", "profile export", "profile erase", "menus record",
                                                      "logs", "invoke", "handoffs", "handback",
@@ -396,7 +396,7 @@ def test_mcp_initialize_ping_and_notifications():
 def test_mcp_lists_twelve_tools_and_none_sets_a_secret():
     tools = _mcp([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])[0]["result"]["tools"]
     assert [t["name"] for t in tools] == ["technas_guide", "technas_init", "technas_check", "technas_run", "technas_deploy",
-                                          "technas_list", "technas_versions", "technas_rollback", "technas_logs", "technas_invoke",
+                                          "technas_list", "technas_versions", "technas_rollback", "technas_tracks", "technas_promote", "technas_logs", "technas_invoke",
                                           "technas_remove", "technas_secrets_list"]
     for tool in tools:
         schema = tool["inputSchema"]

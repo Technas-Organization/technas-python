@@ -215,9 +215,11 @@ TOOLS: List[Tool] = [
          "Put the bot of a folder in service, as a new version (needs TECHNAS_SECRET). Run technas_check first.",
          {"directory": _DIRECTORY,
           "no_key": {"type": "boolean", "description": "For a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot"},
-          "note": {"type": "string", "maxLength": 500, "description": "What this version changes, for the person and their team"}},
+          "note": {"type": "string", "maxLength": 500, "description": "What this version changes, for the person and their team"},
+          "track": {"type": "string", "enum": ["internal", "external", "production"],
+                    "description": "Give the version to a test only: internal (the team) or external (invited people). Default: production"}},
          lambda a: ["deploy", _word(a, "directory") or "."] + (["--no-key"] if a.get("no_key") is True else [])
-         + _note(a),
+         + _note(a) + _track_option(a, "track", "--track"),
          required=("directory",)),
     Tool("technas_list", "The bots in service on this account.", {}, lambda a: ["list"], read_only=True),
     Tool("technas_versions", "The versions kept for a bot, and the one in service.", {"name": _NAME},
@@ -226,6 +228,16 @@ TOOLS: List[Tool] = [
          {"name": _NAME, "version": {"type": "integer", "minimum": 1, "description": "The version to go back to"}},
          lambda a: ["rollback", _word(a, "name") or ""] + ([str(_whole(a, "version"))] if a.get("version") is not None else []),
          required=("name",)),
+    Tool("technas_tracks", "The tests of a bot and its production: the version, the testers and the last 30 days of each, "
+         "the link to share, and what the testers wrote.", {"name": _NAME},
+         lambda a: ["tracks", _word(a, "name") or ""], required=("name",), read_only=True),
+    Tool("technas_promote",
+         "Move the version of a test up, as it was tested, without a new deploy. To production, everyone gets it: ask the "
+         "person first.",
+         {"name": _NAME, "from": {"type": "string", "enum": ["internal", "external"], "description": "The test it comes from"},
+          "to": {"type": "string", "enum": ["external", "production"], "description": "Where it goes"}},
+         lambda a: ["promote", _word(a, "name") or ""] + _track_option(a, "from", "--from") + _track_option(a, "to", "--to"),
+         required=("name", "from", "to")),
     Tool("technas_logs", "The last runs of a bot: outcome, duration, what ctx.log wrote.",
          {"name": _NAME, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many runs (default 20)"}},
          lambda a: ["logs", _word(a, "name") or ""] + (["-n", str(_whole(a, "limit"))] if a.get("limit") is not None else []),
@@ -247,6 +259,15 @@ TOOLS: List[Tool] = [
          "`technas secrets set <name> <KEY>` in their own terminal: no tool does it.",
          {"name": _NAME}, lambda a: ["secrets", "list", _word(a, "name") or ""], required=("name",), read_only=True),
 ]
+
+
+def _track_option(arguments: Mapping[str, Any], key: str, option: str) -> List[str]:
+    value = arguments.get(key)
+    if value is None:
+        return []
+    if value not in ("internal", "external", "production"):
+        raise _Refused(f"`{key}` is internal, external or production.")
+    return [f"{option}={value}"]
 
 
 def _note(arguments: Mapping[str, Any]) -> List[str]:

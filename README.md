@@ -87,7 +87,7 @@ Put it in `TECHNAS_SECRET`.
 | `t.accounts.config()` | What your app plugs in to sign users in |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (the conversation each WhatsApp number plays) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (what the AI step can read elsewhere) / a ready-made salon bot |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `channels.link`, `channels.list`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
+| `t.functions` | `deploy`, `list`, `get`, `tracks`, `promote`, `add_testers`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `channels.link`, `channels.list`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (the code of your WhatsApp bot, hosted by Technas; also the `technas` command) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method`: a small JSON API hosted by Technas ([below](#a-json-api-hosted-for-you-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (the AI of Technas, paid in AI credits) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (speech to text, text to speech, voice to voice) |
@@ -292,6 +292,7 @@ Watch it, and go back when a version misbehaves:
 technas logs suivi_commande -n 20   # the last runs: outcome, duration, what ctx.log wrote
 technas versions suivi_commande
 technas rollback suivi_commande     # the previous version (or: rollback suivi_commande 2)
+technas deploy --track internal     # a version for your team only; then: technas promote suivi_commande --from internal
 ```
 
 ### The objects
@@ -1528,9 +1529,11 @@ When a step fails, Technas decides:
 | `technas run [directory] --message "42"` | Plays the bot on your machine: no key, no deploy. Also `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. A file a person sends: `--media ./photo.jpg` (`--message` is then its caption); a message answered: `--reply-to ID`; a place: `--location 6.13,1.22`. A call: `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]` (the keys typed, without the ending `#`), `--call-end [--reason silence]`. A step into the AI: `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason no_credits]`. No call is placed and no model is called. The memory of the conversation is kept between two runs in `.technas/state.json`. `--raw`: the answer of the code alone, as JSON |
 | `technas chat [directory]` | Talks with the bot on your machine, in a terminal: you write, you pick a button with the arrows, the memory and the logs show in the margin, until Ctrl-C. `/media ./photo.jpg caption` sends a file, `/reset` forgets the conversation. After a hand-off the bot is silent, as in production: `/handback` gives the conversation back to it. Out of a terminal: an error that says to use `run` |
 | `technas check [directory]` | Everything `deploy` verifies (the bot loads, manifest, limits, packages, archive), and nothing is sent |
-| `technas deploy [directory]` | Checks, installs the packages, puts a new version in service. `--no-cache`, `--no-key`, `--note "…"` (what this version changes) |
+| `technas deploy [directory]` | Checks, installs the packages, puts a new version in service. `--no-cache`, `--no-key`, `--note "…"` (what this version changes), `--track internal` or `external` (this version for the people of a test only) |
 | `technas list` | Your bots; under a bot with a listing: its listing, its `wa.me` link and the QR code of the link |
 | `technas versions <name>` | The versions kept, and the one in service |
+| `technas tracks <name> [--add NUMBER]` | The tests of a bot and its production: versions, testers, the link to share, what the testers wrote |
+| `technas promote <name> --from internal\|external [--to production]` | Moves a tested version up, without a new deploy. Default: one step up |
 | `technas rollback <name> [version]` | Back to the previous version, or to the one you name |
 | `technas secrets set <name> <KEY>` | Sets a secret. The value is read on standard input, or asked without echo on a terminal. **Never an argument** |
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
@@ -1604,7 +1607,7 @@ For an agent, add the server to its MCP configuration:
 ```
 
 Its tools are `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
-`technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
+`technas_list`, `technas_versions`, `technas_tracks`, `technas_promote`, `technas_rollback`, `technas_logs`, `technas_invoke`,
 `technas_remove` and `technas_secrets_list`. No tool sets a secret: its value must never pass
 through an agent, so the agent gives you the command `technas secrets set <name> <KEY>` to run.
 `technas_run` and `technas_invoke` also play a call (`call_start`, `call_speech`, `call_keys` with
@@ -1635,6 +1638,15 @@ run = t.functions.invoke(fn.name, tool_event("etat_commande", {"numero": "42"}))
 for log in t.functions.logs(fn.name, limit=20):          # Log: at, version, event, outcome, ms, lines
     print(log.outcome, log.ms, log.lines)
 t.functions.rollback(fn.name)                            # or rollback(fn.name, 2)
+
+# Test before production (opened bot by bot): your team, then the people you invite, then everyone
+from technas.bot import Track
+
+t.functions.deploy("suivi_commande", track=Track.INTERNAL)
+t.functions.add_testers(fn.name, ["22890000000"])
+tests = t.functions.promote(fn.name, Track.INTERNAL, Track.EXTERNAL)
+print(tests.external.link, tests.feedback)               # the link to share, what the testers wrote
+t.functions.promote(fn.name, Track.EXTERNAL, Track.PRODUCTION)
 t.functions.list(); t.functions.get(fn.name); t.functions.remove(fn.name)
 t.functions.handoffs()                                   # who is with your team; hand_back(number), hand_back_all()
 t.functions.envelope()                                   # messages left today and this month (Envelope); set_daily_cap(n); set_alerts(Threshold.percent(20)); set_auto_top_up(AutoTopUp(…)); message_price(country="TG")

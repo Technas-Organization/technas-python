@@ -44,9 +44,9 @@ from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
-                        WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, qr_text, after_reply_event,
+                        WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, TestTrack, Tracks, qr_text, after_reply_event,
                         before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, channel_connected_event, due_event, message_event, status_event,
-                        run_local,
+                        _track, run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
@@ -1357,11 +1357,13 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("profile delete <name> <number>", "forget what a bot keeps of one person"),
         ("profile export <number>", "what each bot of the app keeps of one person"),
         ("profile erase <number>", "forget one person in every bot of the app"),
+        ("promote <name> --from internal|external", "move a tested version up: internal, external, then production"),
         ("rollback <name> [version]", "put an earlier version back in service (default: the previous one)"),
         ("remove <name>", "delete a bot, its versions and its secrets"))),
     ("Watch", f"at Technas, with {SECRET_ENVS[0]}", (
         ("list", "your bots"),
         ("versions <name>", "the versions kept for a bot"),
+        ("tracks <name> [--add NUMBER]", "the tests of a bot: versions, testers, link, what the testers wrote"),
         ("logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"),
         ("handoffs", "who the bot handed over to your team, and whether it is silent for them"),
         ("handback <number> | --all", "give a conversation back to the bot: it answers this person again"),
@@ -1393,7 +1395,7 @@ def _help(out: _Out) -> int:
 def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     style = out.style
     watch = _watch(out, args.directory)
-    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, watch, args.note)
+    fn, sdk = functions._deploy(args.directory, not args.no_cache, not args.no_key, watch, args.note, args.track)
     watch.shown()
     rows = ([("events", ", ".join(fn.events))] if fn.events else []) + ([("tools", ", ".join(fn.tools))] if fn.tools else [])
     if fn.timeout_s is not None:
@@ -1426,13 +1428,18 @@ def _deploy(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         rows += _calls_row(watch.manifest)                   # from the folder too: who answers the phone
         rows += _later_row(watch.manifest, deployed=True)
         rows.append(_team_row(style, watch.manifest))        # from the folder: Technas never gives the address back
+    if args.track in ("internal", "external"):
+        rows.append(("track", f"{args.track} test: production has not moved"))
     lines = ["", f"{style.done()} Deployed {deployed}"] + (_tui.table(style, rows) if rows else [])
     if sdk and KEY_SECRET in fn.secrets:
         lines.append(f"{KEY_SECRET} stored as a secret of this bot, so ctx.technas works")
     elif sdk:
         lines.append(f"{style.warning()} {KEY_SECRET} is not a secret of this bot yet, and ctx.technas needs it: "
                      f"technas secrets set {fn.name} {KEY_SECRET}")
-    lines.append("Try it: " + style.bold(f"technas invoke {fn.name} --message \"42\""))
+    lines.append("Try it: " + style.bold(f"technas invoke {fn.name} --message \"42\""
+                                         + (f" --track {args.track}" if args.track in ("internal", "external") else "")))
+    if args.track in ("internal", "external"):
+        lines.append("When it is good: " + style.bold(f"technas promote {fn.name} --from {args.track}"))
     closing = _tui.closing(style, _CLOSING)
     if closing:
         lines.append(closing)
@@ -1458,6 +1465,39 @@ def _versions(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 def _rollback(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     fn = functions.rollback(args.name, args.version)
     out.say(f"{out.style.bold(fn.name)} is back on v{fn.version}", fn)
+    return 0
+
+
+def _tracks_text(name: str, tracks: Tracks, style: _tui.Style) -> str:
+    def test(track: TestTrack) -> str:
+        if track.version is None:
+            return "no version"
+        said = f"v{track.version}  {len(track.testers)}/{track.max_testers} testers  {track.stats.messages} messages in 30 days"
+        return said + ("  ended" if track.ended else f"  until {_when(track.ends_at)}" if track.ends_at else "")
+    rows = [("internal", test(tracks.internal)), ("external", test(tracks.external)),
+            ("production", f"v{tracks.production}" if tracks.production is not None else "no version: testers only")]
+    if tracks.external.link:
+        rows.append(("link", tracks.external.link))
+    elif tracks.external.code:
+        rows.append(("to join", f"write « test {tracks.external.code} » to the bot"))
+    lines = [style.bold(name)] + _tui.table(style, rows)
+    lines += [f"v{said.version}  {_when(said.at)}  {' '.join(said.text.split())}" for said in tracks.feedback]
+    return "\n".join(lines)
+
+
+def _tracks(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    tracks = functions.add_testers(args.name, args.add) if args.add else functions.tracks(args.name)
+    out.say(_tracks_text(args.name, tracks, out.style), tracks)
+    return 0
+
+
+def _promote(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
+    # Without --to: one step up, never straight from the internal test to everyone.
+    target = args.to or ("external" if args.source == "internal" else "production")
+    tracks = functions.promote(args.name, args.source, target)
+    version = tracks.production if target == "production" else tracks.external.version
+    who = "in production, for everyone" if target == "production" else "in the external test"
+    out.say(f"{out.style.bold(args.name)} v{version} is now {who}", tracks)
     return 0
 
 
@@ -1705,7 +1745,7 @@ def _handback(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
 def _invoke(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     event = _event(args)
     try:
-        run = functions.invoke(args.name, event)
+        run = functions.invoke(args.name, event, track=args.track)
     except FunctionsError as error:
         # A turn of a call Technas refuses to play: say what is played instead when our AI leads the calls.
         if event.get("type") != "call.speech" or not 400 <= error.status < 500 or error.status in (401, 403, 404):
@@ -1722,6 +1762,16 @@ class _Parser(argparse.ArgumentParser):
             # Not echoed: it may be the value of a secret typed as an argument by mistake.
             message = "too many arguments (the value of a secret is never an argument: it is read on standard input)"
         raise _Usage(message)
+
+
+def _track_word(*allowed: str) -> Callable[[str], str]:
+    """`internal`, `external`, `production`, or the French words."""
+    def read(text: str) -> str:
+        try:
+            return _track(text.strip().lower(), *allowed)
+        except FunctionsError as error:
+            raise argparse.ArgumentTypeError(error.message) from None
+    return read
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1745,6 +1795,9 @@ def _parser() -> argparse.ArgumentParser:
                                epilog="examples:\n" + "\n".join(f"  {example}" for example in examples))
         sub.examples = list(examples)
         return sub
+
+    def track(sub: argparse.ArgumentParser, help_: str) -> None:
+        sub.add_argument("--track", metavar="TRACK", type=_track_word("internal", "external", "production"), help=help_)
 
     def playable(sub: argparse.ArgumentParser, state_help: str, media_help: str) -> None:
         sub.add_argument("--message", metavar="TEXT", help="a person writes this text (with --tool-call and "
@@ -1906,17 +1959,33 @@ def _parser() -> argparse.ArgumentParser:
 
     deploy = add(commands, "deploy", "put the bot of a folder in service, as a new version",
                  ["technas deploy my_bot", "technas deploy my_bot --note \"Fixes the price on Mondays\"",
-                  "technas deploy my_bot --no-cache"])
+                  "technas deploy my_bot --track internal", "technas deploy my_bot --no-cache"])
     deploy.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: here)")
     deploy.add_argument("--no-cache", action="store_true", help="install the packages of requirements.txt again")
     deploy.add_argument("--no-key", action="store_true",
                         help="for a bot with sdk=True: do not store TECHNAS_SECRET as a secret of the bot")
     deploy.add_argument("--note", metavar="TEXT",
                         help="what this version changes, for you and your team (500 characters at most)")
+    track(deploy, "give this version to the people of a test only: internal (you and your team) or external (the people "
+                  "you invite). Default: production")
 
     add(commands, "list", "your bots in service", ["technas list", "technas list --json"])
     add(commands, "versions", "the versions kept for a bot, and the one in service",
         ["technas versions my_bot"]).add_argument("name", help="the name of the bot")
+
+    promote = add(commands, "promote", "move the version of a test up, as it was tested, without a new deploy",
+                  ["technas promote my_bot --from internal", "technas promote my_bot --from external --to production"])
+    promote.add_argument("name", help="the name of the bot")
+    promote.add_argument("--from", dest="source", required=True, metavar="TRACK", type=_track_word("internal", "external"),
+                         help="the test the version comes from: internal or external")
+    promote.add_argument("--to", metavar="TRACK", type=_track_word("external", "production"),
+                         help="external or production (default: one step up)")
+
+    tracks = add(commands, "tracks", "the tests of a bot and its production: versions, testers, link, what the testers wrote",
+                 ["technas tracks my_bot", "technas tracks my_bot --add 22890000000"])
+    tracks.add_argument("name", help="the name of the bot")
+    tracks.add_argument("--add", metavar="NUMBER", action="append",
+                        help="give the internal test to this number, with its country code (repeat it)")
 
     rollback = add(commands, "rollback", "put an earlier version back in service (default: the previous one)",
                    ["technas rollback my_bot", "technas rollback my_bot 2"])
@@ -2034,6 +2103,7 @@ def _parser() -> argparse.ArgumentParser:
     playable(invoke, "the memory of the conversation to start from, as JSON (default: the one the server keeps for the sender)",
              "a person sends the file at this https:// address (@bot.on_media): the hosted bot reads it from there. "
              "--message is then its caption")
+    track(invoke, "run the version of a test (internal or external) instead of production")
 
     add(commands, "handoffs", "who the bot handed over to your team, the most recent first: the number, when, what handed "
                               "over (bot, AI, call, failure), what the person wrote, and whether the bot is still silent "
@@ -2126,7 +2196,7 @@ def _menus(args: argparse.Namespace, out: _Out, speech: Any = None) -> int:
 
 
 _LOCAL = {"init": _init, "run": _run, "chat": _chat, "check": _check, "guide": _guide_command, "upgrade": _upgrade, "menus": _menus}
-_REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
+_REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "promote": _promote, "tracks": _tracks, "remove": _remove,
            "logs": _logs, "invoke": _invoke, "handoffs": _handoffs, "handback": _handback}
 
 

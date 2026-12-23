@@ -89,7 +89,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 | `t.accounts.config()` | Ce que votre app branche pour connecter ses utilisateurs |
 | `t.whatsapp.lines` / `t.whatsapp.flows` | `list` / `validate`, `get`, `put`, `remove` (la conversation que joue chaque numéro WhatsApp) |
 | `t.whatsapp.connectors` / `t.whatsapp.salon_bot` | `catalog`, `list`, `put`, `remove` (ce que l'étape IA peut lire ailleurs) / un bot de salon tout prêt |
-| `t.functions` | `deploy`, `list`, `get`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `channels.link`, `channels.list`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
+| `t.functions` | `deploy`, `list`, `get`, `tracks`, `promote`, `add_testers`, `rollback`, `remove`, `logs`, `invoke`, `secrets.put`, `settings.set`, `channels.link`, `channels.list`, `handoffs`, `hand_back`, `hand_back_all`, `envelope`, `countries`, `set_countries`, `set_daily_cap`, `set_alerts`, `set_auto_top_up`, `message_price`, `message_prices`, `buy_pack` (le code de votre bot WhatsApp, hébergé par Technas ; aussi la commande `technas`) |
 | `technas.web` | `App`, `Request`, `Json`, `Origin`, `Status`, `Method` : une petite API JSON hébergée par Technas ([plus bas](#une-api-json-hébergée-pour-vous-technasweb)) |
 | `t.llm` | `chat`, `stream`, `models`, `catalog`, `balance` (l'IA de Technas, payée en crédits IA) |
 | `t.speech` | `transcribe`, `synthesize`, `voices`, `realtime`, `realtime_endpoint` (de la voix au texte, du texte à la voix, voix à voix) |
@@ -297,6 +297,7 @@ Suivez-le, et revenez en arrière quand une version se comporte mal :
 technas logs suivi_commande -n 20   # les dernières exécutions : issue, durée, ce que ctx.log a écrit
 technas versions suivi_commande
 technas rollback suivi_commande     # la version précédente (ou : rollback suivi_commande 2)
+technas deploy --track internal     # une version pour votre équipe seulement ; puis : technas promote suivi_commande --from internal
 ```
 
 ### Les objets
@@ -1539,9 +1540,11 @@ Quand une reprise échoue, c'est Technas qui décide :
 | `technas run [dossier] --message "42"` | Joue le bot sur votre machine : ni clé, ni déploiement. Aussi `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. Un fichier qu'une personne envoie : `--media ./photo.jpg` (`--message` porte alors sa légende) ; un message auquel elle répond : `--reply-to ID` ; une position : `--location 6.13,1.22`. Un appel : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]` (les touches tapées, sans le `#` final), `--call-end [--reason silence]`. Un point de reprise : `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]`. Aucun appel n'est passé, aucun modèle n'est appelé. La mémoire de la conversation est gardée entre deux lancements dans `.technas/state.json`. `--raw` : la réponse du code seule, en JSON |
 | `technas chat [dossier]` | Converse avec le bot sur votre machine, dans un terminal : vous écrivez, vous choisissez un bouton aux flèches, la mémoire et le journal paraissent dans la marge, jusqu'à Ctrl-C. `/media ./photo.jpg légende` envoie un fichier, `/reset` oublie la conversation. Après un passage de main le bot se tait, comme en production : `/handback` lui rend la conversation. Hors terminal : une erreur qui renvoie à `run` |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie (le bot se charge, manifeste, limites, paquets, archive), et rien n'est envoyé |
-| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change) |
+| `technas deploy [dossier]` | Vérifie, installe les paquets, met une nouvelle version en service. `--no-cache`, `--no-key`, `--note "…"` (ce que cette version change), `--track internal` ou `external` (cette version pour les personnes d'un test seulement) |
 | `technas list` | Vos bots ; sous un bot qui a une fiche : sa fiche, son lien `wa.me` et le QR code du lien |
 | `technas versions <nom>` | Les versions gardées, et celle en service |
+| `technas tracks <nom> [--add NUMERO]` | Les tests d'un bot et sa production : versions, testeurs, lien à partager, avis des testeurs |
+| `technas promote <nom> --from internal\|external [--to production]` | Fait monter une version testée, sans nouveau déploiement. Par défaut : d'un cran |
 | `technas rollback <nom> [version]` | Retour à la version précédente, ou à celle que vous nommez |
 | `technas secrets set <nom> <CLE>` | Pose un secret. La valeur est lue sur l'entrée standard, ou demandée sans écho dans un terminal. **Jamais en argument** |
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
@@ -1619,7 +1622,7 @@ Pour un agent, ajoutez le serveur à sa configuration MCP :
 ```
 
 Ses outils sont `technas_guide`, `technas_init`, `technas_check`, `technas_run`, `technas_deploy`,
-`technas_list`, `technas_versions`, `technas_rollback`, `technas_logs`, `technas_invoke`,
+`technas_list`, `technas_versions`, `technas_tracks`, `technas_promote`, `technas_rollback`, `technas_logs`, `technas_invoke`,
 `technas_remove` et `technas_secrets_list`. Aucun outil ne pose un secret : sa valeur ne doit jamais
 passer par un agent, qui vous donne donc la commande `technas secrets set <nom> <CLE>` à lancer.
 `technas_run` et `technas_invoke` jouent aussi un appel (`call_start`, `call_speech`, `call_keys` avec
@@ -1650,6 +1653,15 @@ run = t.functions.invoke(fn.name, tool_event("etat_commande", {"numero": "42"}))
 for log in t.functions.logs(fn.name, limit=20):          # Log : at, version, event, outcome, ms, lines
     print(log.outcome, log.ms, log.lines)
 t.functions.rollback(fn.name)                            # ou rollback(fn.name, 2)
+
+# Tester avant la production (ouvert bot par bot) : l'équipe, puis des personnes invitées, puis tout le monde
+from technas.bot import Track
+
+t.functions.deploy("suivi_commande", track=Track.INTERNAL)
+t.functions.add_testers(fn.name, ["22890000000"])
+tests = t.functions.promote(fn.name, Track.INTERNAL, Track.EXTERNAL)
+print(tests.external.link, tests.feedback)               # le lien à partager, les avis reçus
+t.functions.promote(fn.name, Track.EXTERNAL, Track.PRODUCTION)
 t.functions.list(); t.functions.get(fn.name); t.functions.remove(fn.name)
 t.functions.handoffs()                                   # qui est avec votre équipe ; hand_back(numéro), hand_back_all()
 t.functions.envelope()                                   # messages restants (Envelope) ; set_daily_cap(n) ; set_alerts(Seuil.pourcentage(20)) ; set_auto_top_up(RechargeAuto(…)) ; message_price(country="TG")

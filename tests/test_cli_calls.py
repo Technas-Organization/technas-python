@@ -673,7 +673,7 @@ def test_the_help_of_run_and_invoke_shows_the_new_options_with_examples():
 def test_mcp_run_and_invoke_take_the_new_cases(tmp_path):
     root = _folder(tmp_path)
     tools = {tool.name: tool for tool in mcp.TOOLS}
-    assert len(mcp.TOOLS) == 12
+    assert len(mcp.TOOLS) == 14
     for name in ("technas_run", "technas_invoke"):
         assert {"call_start", "call_speech", "call_end", "reason", "before_reply", "tool_call", "after_reply", "unknown"} \
             <= set(tools[name].properties)

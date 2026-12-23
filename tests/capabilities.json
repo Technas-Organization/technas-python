@@ -1235,6 +1235,20 @@
    }
   },
   {
+   "id": "context.track",
+   "what": "Which track this run serves: internal test, external test or production.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.track",
+     "technas.bot:Track"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "reply",
    "what": "A written answer: texts, buttons, links, files, quote, handoff, tracking.",
    "python": {
@@ -1430,6 +1444,24 @@
      "client:functions.invoke",
      "client:functions.testMode"
     ]
+   }
+  },
+  {
+   "id": "functions.tracks",
+   "what": "The tests of a bot before production: internal, external, move a version up, add testers.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.tracks",
+     "client:functions.promote",
+     "client:functions.add_testers",
+     "technas.functions:Tracks",
+     "technas.functions:TestTrack",
+     "technas.functions:FunctionTracks"
+    ]
+   },
+   "node": {
+    "state": "planned"
    }
   },
   {
@@ -2147,6 +2179,32 @@
     "where": [
      "cli:rollback"
     ]
+   }
+  },
+  {
+   "id": "cli.promote",
+   "what": "Move the version of a test up.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:promote"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "cli.tracks",
+   "what": "The tests of a bot: versions, testers, link, feedback.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:tracks"
+    ]
+   },
+   "node": {
+    "state": "planned"
    }
   },
   {

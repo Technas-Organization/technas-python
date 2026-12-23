@@ -48,7 +48,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, ClassVar, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
+from typing import Any, Callable, ClassVar, Dict, Generic, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
 
 
 import httpx
@@ -58,7 +58,8 @@ from . import limits as _limits
 from .limits import LimitReached
 
 __all__ = [
-    "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionSetting", "ListingSummary", "ListingState", "ListingStatus", "qr_text", "Log", "Invocation",
+    "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionTracks", "Tracks", "TestTrack", "TrackStats", "Tester",
+    "Feedback", "MAX_TESTERS_PER_CALL", "FunctionSetting", "ListingSummary", "ListingState", "ListingStatus", "qr_text", "Log", "Invocation",
     "ChannelLink", "ChannelLinkResult", "ConnectedAccount", "parse_channel_return", "channel_connected_event",
     "CHANNEL_CONNECTED_EVENT", "LINK_CHANNELS", "MIN_LINK_SECONDS", "MAX_LINK_SECONDS",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
@@ -184,6 +185,123 @@ def _version_note(note: Any) -> str:
     return note.strip()
 
 
+#: The tracks, and the French words read too (`technas deploy --track interne`).
+_TRACKS = {"internal": "internal", "external": "external", "production": "production",
+           "interne": "internal", "externe": "external"}
+#: The numbers one call adds to the internal test, at most.
+MAX_TESTERS_PER_CALL = 100
+
+
+def _track(value: Any, *allowed: str) -> str:
+    named = _TRACKS.get(str(getattr(value, "value", value)))
+    if named is None or (allowed and named not in allowed):
+        raise FunctionsError("invalid_request", "track is " + " or ".join(allowed or ("internal", "external", "production")))
+    return named
+
+
+@dataclass(frozen=True)
+class FunctionTracks:
+    """The version each track serves. ``None``: no version there."""
+
+    internal: Optional[int] = None
+    external: Optional[int] = None
+    production: Optional[int] = None
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "FunctionTracks":
+        return FunctionTracks(**{t: raw.get(t) if isinstance(raw.get(t), int) else None
+                                 for t in ("internal", "external", "production")})
+
+
+@dataclass(frozen=True)
+class Tester:
+    """A person of a test. ``number``: only for the internal test, whose numbers you wrote. A person who came by the
+    link shows the last two digits (``ends_with``)."""
+
+    id: str
+    number: Optional[str] = None
+    ends_with: Optional[str] = None
+    #: Epoch seconds.
+    since: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class TrackStats:
+    """The last 30 days of a test."""
+
+    messages: int = 0
+    replies: int = 0
+    failures: int = 0
+    credits: int = 0
+    active_testers: int = 0
+
+
+@dataclass(frozen=True)
+class TestTrack:
+    """A test, internal or external: its version, its testers and its limits."""
+
+    __test__ = False                                    # not a test class for pytest
+
+    version: Optional[int] = None
+    testers: List[Tester] = field(default_factory=list)
+    max_testers: Optional[int] = None
+    credits_per_day: Optional[int] = None
+    stats: TrackStats = field(default_factory=TrackStats)
+    #: External only: whether the link still takes new people, and when the test ends (epoch seconds).
+    open: Optional[bool] = None
+    ends_at: Optional[int] = None
+    ended: bool = False
+    #: External only: the link to share, or ``None`` when the bot has none; a person may also write ``test <code>``.
+    link: Optional[str] = None
+    code: Optional[str] = None
+
+    @staticmethod
+    def parse(raw: Any) -> "TestTrack":
+        raw = raw if isinstance(raw, Mapping) else {}
+        stats = raw.get("stats") if isinstance(raw.get("stats"), Mapping) else {}
+        return TestTrack(version=raw.get("version"), max_testers=raw.get("max_testers"),
+                         testers=[Tester(id=str(x.get("id")), number=x.get("number"), ends_with=x.get("ends_with"),
+                                         since=x.get("since")) for x in raw.get("testers") or [] if isinstance(x, Mapping)],
+                         credits_per_day=raw.get("credits_per_day"),
+                         stats=TrackStats(**{f.name: _natural(stats.get(f.name)) for f in dataclasses.fields(TrackStats)}),
+                         open=raw.get("open"), ends_at=raw.get("ends_at"), ended=raw.get("ended") is True,
+                         link=raw.get("link"), code=raw.get("code"))
+
+
+@dataclass(frozen=True)
+class Feedback:
+    """What a tester wrote to you with « feedback: … ». Never says who."""
+
+    text: str
+    #: ``Track.INTERNAL`` or ``Track.EXTERNAL``.
+    track: Any = None
+    version: Optional[int] = None
+    #: Epoch seconds.
+    at: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class Tracks:
+    """The tests of a bot and its production (``t.functions.tracks(name)``)."""
+
+    internal: TestTrack = field(default_factory=TestTrack)
+    external: TestTrack = field(default_factory=TestTrack)
+    #: The version everyone else gets. ``None``: only testers can use the bot.
+    production: Optional[int] = None
+    feedback: List[Feedback] = field(default_factory=list)
+
+    @staticmethod
+    def parse(raw: Mapping[str, Any]) -> "Tracks":
+        from .bot import Track
+        known = {t.value: t for t in Track}
+        production = raw.get("production")
+        return Tracks(internal=TestTrack.parse(raw.get("internal")), external=TestTrack.parse(raw.get("external")),
+                      production=production.get("version") if isinstance(production, Mapping) else None,
+                      feedback=[Feedback(text=str(x.get("text") or ""), track=known.get(str(x.get("track"))),
+                                         version=x.get("version"), at=x.get("at"))
+                                for x in raw.get("feedback") or [] if isinstance(x, Mapping)])
+
+
 @dataclass(frozen=True)
 class FunctionVersion:
     version: int
@@ -254,6 +372,8 @@ class Function:
     #: The listing of the bot in short (``technas list``): its public name, its status, its link and the QR code of
     #: the link. ``None`` without a listing.
     listing: Optional["ListingSummary"] = None
+    #: The version of each track (``FunctionTracks``), or ``None`` while the tests are not open for this bot.
+    tracks: Optional[FunctionTracks] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "Function":
@@ -268,7 +388,8 @@ class Function:
                         calls="ia" if (raw.get("calls") or raw.get("appels")) == "ia" else None,
                         settings=[FunctionSetting.parse(x) for x in raw["settings"] if isinstance(x, Mapping)]
                         if isinstance(raw.get("settings"), list) else None,
-                        listing=ListingSummary.parse(raw["listing"]) if isinstance(raw.get("listing"), Mapping) else None)
+                        listing=ListingSummary.parse(raw["listing"]) if isinstance(raw.get("listing"), Mapping) else None,
+                        tracks=FunctionTracks.parse(raw["tracks"]) if isinstance(raw.get("tracks"), Mapping) else None)
 
 
 class ListingStatus(str, Enum):
@@ -2643,7 +2764,7 @@ class Functions:
         return call.parse(_result(response.status_code, response.text, response.json))
 
     def deploy(self, directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True,
-               store_key: bool = True, note: Optional[str] = None) -> Function:
+               store_key: bool = True, note: Optional[str] = None, track: Any = None) -> Function:
         """Put the code of this folder in service, as a new version of the bot it holds.
 
         The bot is loaded, its manifest and the limits (10 MB, 5,000 files) are checked, and the
@@ -2658,20 +2779,26 @@ class Functions:
 
         ``note`` says what this version changes (500 characters at most), for you and your team:
         ``FunctionVersion.note`` gives it back, and the Console shows it.
+
+        ``track=Track.INTERNAL`` or ``Track.EXTERNAL`` gives the version to the people of that test only: production
+        does not move. ``promote`` then moves the same version up. Without ``track``: production.
         """
-        return self._deploy(directory, cache, store_key, note=note)[0]
+        return self._deploy(directory, cache, store_key, note=note, track=track)[0]
 
     def _deploy(self, directory: Union[str, "os.PathLike[str]"], cache: bool, store_key: bool,
-                watch: Optional[_Watch] = None, note: Optional[str] = None) -> Tuple[Function, bool]:
+                watch: Optional[_Watch] = None, note: Optional[str] = None,
+                track: Any = None) -> Tuple[Function, bool]:
         """(the function in service, whether the bot asks for the SDK key)."""
         note = _version_note(note)                      # before the packages are installed: a long note costs nothing
+        track = None if track is None else _track(track)
         watch = watch or _Watch()
         folder, packed = _build(directory, cache, watch)
         archive = base64.b64encode(packed).decode("ascii")
         with watch.step("send"):
             function = self._send(_Call("PUT", _path(folder.manifest["nom"]), Function.parse,
                                         {"manifest": folder.manifest, "archive": archive,
-                                         **({"note": note} if note else {})}, DEPLOY_TIMEOUT))
+                                         **({"note": note} if note else {}),
+                                         **({"track": track} if track else {})}, DEPLOY_TIMEOUT))
             watch.detail(_size(len(packed)))
         with watch.step("serve"):
             watch.detail(f"v{function.version}" if function.version is not None else "")
@@ -2703,6 +2830,31 @@ class Functions:
             body["version"] = version
         return self._send(_Call("POST", path, Function.parse, body))
 
+    def tracks(self, name: str) -> Tracks:
+        """The tests of a bot (``Tracks``): the version, the testers and the last 30 days of each, the link to share,
+        and what the testers wrote. ``FunctionsError`` ``tracks_closed`` while Technas has not opened them for it."""
+        return self._send(_Call("GET", _path(name, "/tracks"), Tracks.parse))
+
+    def promote(self, name: str, source: Any, target: Any) -> Tracks:
+        """Move the version of a test up, as it was tested: ``promote("my_bot", Track.INTERNAL, Track.EXTERNAL)``,
+        then ``promote("my_bot", Track.EXTERNAL, Track.PRODUCTION)``. No new deploy; ``rollback`` still goes back."""
+        path = _path(name, "/promote")
+        start, end = _track(source, "internal", "external"), _track(target, "external", "production")
+        if start == end:
+            raise FunctionsError("invalid_request", "a version moves up: internal, external, production")
+        return self._send(_Call("POST", path, Tracks.parse, {"from": start, "to": end}, DEPLOY_TIMEOUT))
+
+    def add_testers(self, name: str, numbers: Iterable[str]) -> Tracks:
+        """Give the internal test to these people, by phone number with the country code (100 per call)."""
+        path = _path(name, "/tracks/internal/testers")
+        given = [numbers] if isinstance(numbers, str) else list(numbers)
+        if not 1 <= len(given) <= MAX_TESTERS_PER_CALL or not all(isinstance(n, str) and re.fullmatch(r"\+?[0-9][0-9 ().-]{5,24}", n)
+                                                                  for n in given):
+            # The numbers are not echoed: they are people's.
+            raise FunctionsError("invalid_request", f"numbers is a list of 1 to {MAX_TESTERS_PER_CALL} phone numbers with their "
+                                                    "country code, e.g. [\"22890000000\"]")
+        return self._send(_Call("POST", path, Tracks.parse, {"numbers": given}))
+
     def remove(self, name: str) -> bool:
         """Delete the function, its versions and its secrets. A flow that still names it sends its fallback."""
         return self._send(_Call("DELETE", _path(name), lambda raw: bool((raw or {}).get("removed"))))
@@ -2714,7 +2866,7 @@ class Functions:
             raise FunctionsError("invalid_request", "limit is a whole number, 1 or more")
         return self._send(_Call("GET", f"{path}?limit={limit}", lambda raw: [Log.parse(x) for x in raw.get("logs") or []]))
 
-    def invoke(self, name: str, event: Mapping[str, Any]) -> Invocation:
+    def invoke(self, name: str, event: Mapping[str, Any], *, track: Any = None) -> Invocation:
         """Run the function once with this event, as WhatsApp would, and read its answer. Sends nothing to anyone.
 
         ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``;
@@ -2724,13 +2876,15 @@ class Functions:
         ``callback_event({"ok": True}, data={"job": "a1"})``. The server completes the country, the time
         zone, the language and the memory of the conversation as for a real person, and keeps the memory
         the code returns. No call is placed and no model is called. A code that crashes does not raise:
-        read ``ok`` and ``outcome``.
+        read ``ok`` and ``outcome``. ``track``: run the version of a test (``Track.INTERNAL``), not production.
         """
         path = _path(name, "/invoke")
+        track = None if track is None else _track(track)
         if not isinstance(event, Mapping) or not isinstance(event.get("type"), str):
             raise FunctionsError("invalid_request", "event is a JSON object with a `type`: build it with "
                                                     "message_event(\"42\") or tool_event(\"my_tool\", {…})")
-        return self._send(_Call("POST", path, Invocation.parse, {"event": dict(event)}))
+        return self._send(_Call("POST", path, Invocation.parse,
+                                {"event": dict(event), **({"track": track} if track else {})}))
 
     def handoffs(self) -> Handoffs:
         """Who the bots of this account handed over to your team: one per person, the most recent first.

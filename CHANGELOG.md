@@ -5,6 +5,14 @@
 - `technas deploy --note "Fixes the price on Mondays"`, `t.functions.deploy(note=…)` and `note` on the `technas_deploy`
   tool: what this version changes, 500 characters at most, for you and your team. `technas versions` and
   `FunctionVersion.note` show it, and so does the Console. A note that is too long is refused before anything is sent.
+- Tests before production. `technas deploy --track internal` gives a version to you and your team, `--track external` to
+  the people you invite with a link, and production does not move. `technas promote my_bot --from internal` moves the
+  same version up, one step at a time. `technas tracks my_bot` shows each version, its testers, the link to share and
+  what the testers wrote; `--add NUMBER` adds a tester. Technas opens it bot by bot: until then, `tracks_closed`.
+- `ctx.track is Track.INTERNAL`: the code knows which version a person is on. `Context.local(track=…)` for your tests.
+- A live Technas key is never given to the code of a test: set the secret `TECHNAS_SECRET_TEST` for `ctx.technas` there.
+- `t.functions.tracks`, `promote`, `add_testers`, `deploy(track=…)`, `invoke(track=…)`, `Function.tracks`, and the
+  `technas_tracks` and `technas_promote` tools.
 
 ## 0.65.1
 

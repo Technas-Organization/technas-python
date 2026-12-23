@@ -134,7 +134,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
-    "Channel", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
+    "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -554,6 +554,18 @@ class Channel(_Constant):
     #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
     #: Never the channel of a written message.
     CALL = "call"
+
+
+class Track(_Constant):
+    """Which version of your bot a person gets: ``ctx.track is Track.PRODUCTION``, ``t.functions.deploy(track=Track.INTERNAL)``.
+
+    ``INTERNAL``: you and your team, by phone number. ``EXTERNAL``: the people you invite with a link. ``PRODUCTION``:
+    everyone else. Each track serves its own version. A tester has a memory, a profile and documents apart from
+    production, and a live payment key is never given to the code of a test."""
+
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+    PRODUCTION = "production"
 
 
 #: The channels a person writes on, in the order a manifest lists them.
@@ -2298,7 +2310,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared", "_persona_given", "_preloaded")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared", "_persona_given", "_preloaded", "_track")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2327,6 +2339,7 @@ class Context:
         self._persona_given: Optional[str] = given_persona if isinstance(given_persona, str) else None
         preloaded = event.get("preloaded")
         self._preloaded: Dict[str, Any] = preloaded if isinstance(preloaded, dict) else {}
+        self._track = _constant(str(event.get("track") or ""), Track) or Track.PRODUCTION
         before = event.get("state")
         #: The memory of this conversation: a dict you change in place. What it holds when your
         #: handler returns is kept for the next message of the same person (one day, 4,096 bytes
@@ -2370,6 +2383,11 @@ class Context:
         return self._referral
 
     @property
+    def track(self) -> Track:
+        """The track this run serves: ``Track.PRODUCTION``, or ``Track.INTERNAL`` / ``Track.EXTERNAL`` for a tester."""
+        return self._track
+
+    @property
     def credits(self) -> "CreditsView":
         """The credits of the person of this turn (``technas.credits``): ``ctx.credits.charge("exam")``,
         ``ctx.credits.balance``, ``ctx.credits.packs_reply()``. Declare them first: ``bot.credits(Credits(…))``."""
@@ -2396,8 +2414,9 @@ class Context:
               reply_window_until: Optional[float] = None,
               settings: Optional[Mapping[str, Any]] = None,
               profile: Optional[Mapping[str, Any]] = None, db: Any = None,
-              proofs: Union[bool, Iterable[str]] = False, files: Any = None, identity: Any = None) -> "Context":
-        """A context for a test on your machine: no key, no network. ``reply_window_until``: an epoch, or ``None``
+              proofs: Union[bool, Iterable[str]] = False, files: Any = None, identity: Any = None,
+              track: Union[Track, str] = Track.PRODUCTION) -> "Context":
+        """A context for a test on your machine: no key, no network. ``track``: what ``ctx.track`` gives. ``reply_window_until``: an epoch, or ``None``
         (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``).
         ``files``: what ``ctx.media`` gives (default: a new ``MemoryFiles``).
         ``identity``: what ``ctx.identity`` gives (default: a new ``MemoryIdentity``, nobody verified).
@@ -2414,6 +2433,7 @@ class Context:
         if settings is not None:
             event["settings"] = dict(settings)
         event["profile"] = json.loads(json.dumps(dict(profile or {})))
+        event["track"] = Track(track).value
         if proofs is not False:
             event["proofs"] = _local_proofs(() if proofs is True else list(proofs))
         context = cls(raw, event, sdk=sdk, technas=technas)

@@ -346,6 +346,8 @@ STEPS = [
     {"do": "Put the bot in a WhatsApp flow, in a step that waits for free text: reply_with_function(\"suivi_commande\") "
            "(your code answers) or ai_with_functions(\"suivi_commande\") (the AI calls your tools)", "command": None},
     {"do": "Watch the last runs (--follow: as they come, a look every 2 seconds)", "command": "technas logs suivi_commande -n 20"},
+    {"do": "Give a version to your team first, production not moving (then: technas promote suivi_commande --from internal)",
+     "command": "technas deploy suivi_commande --track internal"},
     {"do": "Go back when a version misbehaves", "command": "technas rollback suivi_commande"},
     {"do": "See who the bot handed over to your team (then give a conversation back: technas handback <number>)",
      "command": "technas handoffs"},
