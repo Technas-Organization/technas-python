@@ -1757,6 +1757,8 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
             if _uses_module(root, "credits"):                           # Credits, standard library only
                 contents["technas/credits.py"] = (here / "credits.py").read_bytes()
+            if _uses_module(root, "menus"):                             # MenuTree, standard library only
+                contents["technas/menus.py"] = (here / "menus.py").read_bytes()
             if _uses_module(root, "listing"):                           # Listing, standard library only
                 contents["technas/listing.py"] = (here / "listing.py").read_bytes()
     return contents, packages
