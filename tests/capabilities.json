@@ -260,7 +260,6 @@
      "technas.bot:Warmth",
      "technas.bot:Bot.personas",
      "technas.bot:Bot.persona_question",
-     "technas.bot:Bot.persona_menu",
      "technas.bot:Bot.persona_for_key",
      "technas.bot:Bot.persona_of",
      "technas.bot:Context.persona",
@@ -271,7 +270,36 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Persona",
+     "bot.mjs:Warmth",
+     "bot.mjs:Bot#personas",
+     "bot.mjs:Bot#personaQuestion",
+     "bot.mjs:Bot#personaForKey",
+     "bot.mjs:Bot#personaOf",
+     "bot.mjs:Context#persona",
+     "bot.mjs:Context#choosePersona",
+     "bot.mjs:Preload",
+     "bot.mjs:Bot#preload",
+     "bot.mjs:Context#preloaded"
+    ]
+   }
+  },
+  {
+   "id": "bot.persona_menu",
+   "what": "The personas offered on a call as a menu, one key each.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.persona_menu"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#personaMenu"
+    ]
    }
   },
   {
@@ -836,7 +864,12 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#testLimit",
+     "bot.mjs:Bot#testCallLimit",
+     "bot.mjs:Bot#testLimitNear"
+    ]
    }
   },
   {
@@ -1040,7 +1073,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Limits#usage",
+     "bot.mjs:Usage"
+    ]
    }
   },
   {
@@ -1547,7 +1584,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "client:functions.buyPack"
+    ]
    }
   },
   {
@@ -1693,7 +1733,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "client:llm.catalog"
+    ]
    }
   },
   {
@@ -1735,7 +1778,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "speech.js:SpokenPart",
+     "speech.js:RecordedPart"
+    ]
    }
   },
   {
@@ -2209,7 +2256,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "cli:mcp",
+     "mcp.js:serve"
+    ]
    }
   }
  ]
