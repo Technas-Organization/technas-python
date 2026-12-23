@@ -521,7 +521,16 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#credits",
+     "bot.mjs:Context#credits",
+     "credits.mjs:Credits",
+     "credits.mjs:Pack",
+     "credits.mjs:Free",
+     "credits.mjs:CreditsView",
+     "credits.mjs:Charge"
+    ]
    }
   },
   {
@@ -1095,7 +1104,15 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#media",
+     "bot.mjs:Bot#testFiles",
+     "files.mjs:Files",
+     "files.mjs:StoredFile",
+     "files.mjs:FileType",
+     "files.mjs:MemoryFiles"
+    ]
    }
   },
   {
