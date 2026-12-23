@@ -948,7 +948,15 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#db",
+     "bot.mjs:Bot#testDb",
+     "db.mjs:Database",
+     "db.mjs:Collection",
+     "db.mjs:Where",
+     "db.mjs:MemoryDatabase"
+    ]
    }
   },
   {
@@ -962,7 +970,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "db.mjs:Database#cache",
+     "db.mjs:Cache"
+    ]
    }
   },
   {
@@ -977,7 +989,12 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "db.mjs:Database#sql",
+     "db.mjs:Sql",
+     "db.mjs:Transaction"
+    ]
    }
   },
   {
@@ -991,7 +1008,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "db.mjs:Database#graph",
+     "db.mjs:Graph"
+    ]
    }
   },
   {
