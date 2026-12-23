@@ -36,6 +36,8 @@ try {
   }
   if (request.mode === "manifest") {
     answer = { ok: true, manifest: bot ? bot.manifest() : null, sdk: bot?.sdk === true };
+  } else if (request.mode === "menus") {
+    answer = { ok: true, sentences: bot?._tree?.sentences?.() ?? null };
   } else {
     const ctx = { function: request.function, version: "local", deadline: Date.now() / 1000 + request.timeout, log: keep };
     Object.defineProperty(ctx, "secrets", { value: request.secrets ?? {}, enumerable: false });
@@ -105,6 +107,15 @@ def describe(entry: str, error: Mapping[str, Any], runtime: str) -> str:
     if runtime == "python" and error.get("type") == "ModuleNotFoundError":
         message += ". Install it for local runs (pip install …) and list it in requirements.txt: `technas deploy` then puts it in the archive."
     return f"{entry} could not be loaded: {message}"
+
+
+def menus(root: Path, runtime: str, entry: str) -> Optional[List[Tuple[str, str]]]:
+    """(language, words) of each menu of ``bot.menu(…, calls=…)``, or ``None`` when the bot has no such menu."""
+    answer = spawn(root, runtime, entry, {"mode": "menus"}, LOAD_TIMEOUT)
+    if not answer.get("ok"):
+        raise ValueError(describe(entry, answer.get("error") or {}, runtime))
+    found = answer.get("sentences")
+    return None if found is None else [(str(language), str(words)) for language, words in found]
 
 
 def manifest(root: Path, runtime: str, entry: str) -> Tuple[Optional[Dict[str, Any]], bool]:

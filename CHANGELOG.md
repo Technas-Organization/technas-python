@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 0.64.0
+
+- `technas.menus`: a menu with sub-menus, declared once, for writing and for calls. `bot.menu(MenuTree("…",
+  Option("Nos horaires", hours), Option("Mes commandes", MenuTree("…", …))), calls=True)`: buttons or a list on every
+  channel, keys on a call, the way back, the choice announced, a goodbye when nobody answers. An `Option` leads to a
+  function of yours or to a sub-menu; `after_silence=4` makes it the choice when nobody answers.
+- `CallSettings`: every rule of the call can be changed or turned off (`spoken`, `second_listen`, `silence`,
+  `readings`, `repeat`, `back`, `phrases`, `recordings`, `sounds`, `voice_line`). Saying the choice is off by default.
+- `technas menus record`: says each menu once in a voice, listens to the file again, and writes `menus.json`, read by
+  `Recordings.load(…)`. A menu whose words changed is read by the voice until it is recorded again.
+- `Menu(…, silence=20)`, `Menu(…, silence=4, default="1")`, `goodbye=…`, `max_readings=3`, and `CallKeys.silent`:
+  counted by Technas from the end of the last reading.
+- `MenuPhrases` has `goodbye`, `back` and `back_title`.
+
 ## 0.63.1
 
 - Fix: `ctx.credits.checkout` draws a different payment reference for each purchase. Two people buying the same pack in

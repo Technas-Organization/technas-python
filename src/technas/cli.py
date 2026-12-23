@@ -1335,6 +1335,8 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
                              "see its memory and its journal; a reminder plays after its delay, /due plays it now;\n"
                              "/callback BODY_JSON plays the call of your server to ctx.callback, /callback its expiry"),
         ("check [directory]", "everything deploy checks, without sending"),
+        ("menus record [directory] --dry-run",
+         "the menus of calls to record, then --voice marin --base-url https://…: record them (AI credits)"),
         ("invoke <name> --message \"42\"",
          "run the hosted bot once (also --choice ID, --tool NAME --arg KEY=VALUE, --raw, or '<json>',\n"
          "--media https://… for a file, and the same --reply-to, --location, --call-*, --due, --callback and AI\n"
@@ -1987,6 +1989,20 @@ def _parser() -> argparse.ArgumentParser:
         else:
             sub.add_argument("name", metavar="number", help="the phone number of the person, with its country code")
 
+    menus = commands.add_parser("menus", help="record the menus of calls once, so that no AI is spent to read them",
+                                description="record the menus of calls once, so that no AI is spent to read them",
+                                parents=[common])
+    actions = menus.add_subparsers(dest="action", metavar="record", parser_class=_Parser)
+    record = add(actions, "record", "say each menu of bot.menu(…, calls=…) in a voice, check it, keep the file (AI credits)",
+                 ["technas menus record my_bot --dry-run",
+                  "technas menus record my_bot --voice marin --base-url https://media.example.com/menus"])
+    record.add_argument("directory", nargs="?", default=".", help="the folder of the bot (default: this one)")
+    record.add_argument("--voice", default="marin", help="the voice, the one of your calls (default: marin)")
+    record.add_argument("--base-url", metavar="URL", help="the public https address where you put the files")
+    record.add_argument("--out", metavar="FOLDER", default="menus_audio", help="where the files are written (default: menus_audio)")
+    record.add_argument("--max-credits", metavar="N", type=int, default=200, help="stop at this many AI credits (default 200)")
+    record.add_argument("--dry-run", action="store_true", help="what is missing, nothing recorded, nothing spent")
+
     logs = add(commands, "logs", "the last runs of a bot: outcome, duration, what ctx.log wrote",
                ["technas logs my_bot", "technas logs my_bot -n 5 --json", "technas logs my_bot --follow"])
     logs.add_argument("name", help="the name of the bot")
@@ -2067,7 +2083,45 @@ def _upgrade(args: argparse.Namespace, out: _Out) -> int:
     return 0
 
 
-_LOCAL = {"init": _init, "run": _run, "chat": _chat, "check": _check, "guide": _guide_command, "upgrade": _upgrade}
+def _menus(args: argparse.Namespace, out: _Out, speech: Any = None) -> int:
+    from . import _local, _menus_record
+
+    root = Path(args.directory)
+    manifest = _functions._check(args.directory, True, _functions._Watch()).manifest
+    try:
+        sentences = _local.menus(root, manifest["runtime"], manifest["entree"])
+    except _local.LocalError as error:
+        raise FunctionsError(error.code, error.message) from None
+    except ValueError as error:
+        raise FunctionsError("invalid_function", str(error)) from None
+    if not sentences:
+        raise FunctionsError("invalid_request", "this bot has no menu on calls: declare it with bot.menu(TREE, calls=True)")
+    registry, folder = root / "menus.json", Path(args.out)
+    left = _menus_record.missing(sentences, registry, folder, args.voice)
+    signs = sum(len(words) for _, words in left)
+    if args.dry_run or not left:
+        out.say("\n".join([f"{len(sentences)} menu(s), {len(left)} to record ({signs} characters)"]
+                          + [f"  {language}  {words}" for language, words in left]),
+                {"menus": len(sentences), "missing": [{"language": x, "text": y} for x, y in left], "characters": signs})
+        return 0
+    if not (args.base_url or "").startswith("https://"):
+        raise _Usage("--base-url is missing: the public https address of the folder where you put the files, e.g. "
+                     "--base-url https://media.example.com/menus")
+    if speech is None:
+        from .speech import Speech
+        speech = Speech()
+    from .llm import AIError
+    try:
+        done = _menus_record.record(sentences, speech, registry=registry, out=folder, base_url=args.base_url.rstrip("/"),
+                                    voice=args.voice, max_credits=args.max_credits, tell=lambda line: out.show(line + "\n"))
+    except AIError as error:
+        raise FunctionsError(error.code, f"{error.message}. What was recorded is kept: run the command again") from None
+    out.say(f"{len(done['recorded'])} menu(s) recorded in {folder} for {done['credits']} AI credits. Now put these files at "
+            f"{args.base_url}, then `technas deploy {args.directory}`.", {**done, "registry": str(registry)})
+    return 0
+
+
+_LOCAL = {"init": _init, "run": _run, "chat": _chat, "check": _check, "guide": _guide_command, "upgrade": _upgrade, "menus": _menus}
 _REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": _rollback, "remove": _remove,
            "logs": _logs, "invoke": _invoke, "handoffs": _handoffs, "handback": _handback}
 
@@ -2107,7 +2161,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         if [a for a in arguments if a not in ("--json", "--no-color")] in (["--help"], ["-h"]):
             return _help(out)
         args = parser.parse_args(arguments)
-        if args.command is None or (args.command in ("secrets", "settings", "channels", "profile") and args.action is None):
+        if args.command is None or (args.command in ("secrets", "settings", "channels", "profile", "menus") and args.action is None):
             raise _Usage("a command is missing. Try: technas --help (or: technas guide)")
         if args.command in _LOCAL:
             return _LOCAL[args.command](args, out)
@@ -2131,7 +2185,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
                 client.close()
     except _Usage as usage:
         command = next((a for a in arguments if not a.startswith("-")), None)
-        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "mcp": 0} else None
+        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "menus": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         if not arguments:
             # `technas` alone: the help follows, where the error went.

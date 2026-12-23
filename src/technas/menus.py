@@ -599,8 +599,6 @@ class Navigation:
 
     def speak(self, event: str, subject: Any, ctx: Context) -> Any:
         """What this turn of a call says: the menu, your function, or the handler you declared."""
-        if event == _bot._CALL_START:
-            ctx.state.pop(_STATE, None)
         at = ctx.state.get(_STATE) if self.calls is not None else None
         at = at if isinstance(at, Mapping) else None
         if event == _bot._CALL_KEYS and at is not None:

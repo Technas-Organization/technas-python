@@ -366,6 +366,37 @@
    }
   },
   {
+   "id": "bot.menu_tree",
+   "what": "A menu with sub-menus declared once, for writing and for calls: options, sub-menus, the way back, a choice when nobody answers, every rule a setting.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.menu",
+     "technas.menus:MenuTree",
+     "technas.menus:Option",
+     "technas.menus:Pick",
+     "technas.menus:CallSettings"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
+   "id": "bot.menu_recordings",
+   "what": "The menus of calls recorded once in a voice, each file listened to again, then played instead of read.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.menus:Recordings.load",
+     "cli:menus"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.call_usage",
    "what": "What the voice of a call has used so far, in each event of the call (call.speech, call.keys, call.end).",
    "python": {

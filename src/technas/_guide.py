@@ -531,6 +531,10 @@ CALLS = {
         "A call starts with a short jingle (2.5 seconds at least) and a soft music covers a slow turn. "
         "Say(\"…\").without_sounds() in @bot.on_call_start removes both for this call: it starts with your "
         "sentence, about 1.5 seconds sooner, and a slow turn is silent (say a waiting sentence yourself).",
+        "A menu with sub-menus is declared once, for writing and for calls: from technas.menus import MenuTree, Option; "
+        "bot.menu(MenuTree(\"Que faire ?\", Option(\"Nos horaires\", hours), Option(\"Mes commandes\", MenuTree(\"Laquelle ?\", "
+        "Option(\"La dernière\", last, after_silence=5), Option(\"Une autre\", other)))), calls=True). Settings: "
+        "calls=CallSettings(spoken=True, silence=15). Record the menus in a voice: technas menus record . --dry-run.",
         "A menu is an object: MENU = Menu(\"Bienvenue.\", MenuChoice(\"1\", \"le test\"), MenuChoice(\"3\", "
         "\"la conversation\", words=(\"parler\",)), repeat=\"9\"). Return MENU.say(); read the choice with "
         "MENU.choice(entry) in @bot.on_call_keys. Technas announces the choice at once, says a waiting sentence if "

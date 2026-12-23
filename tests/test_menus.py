@@ -102,6 +102,16 @@ def test_your_own_handlers_keep_their_messages_and_the_word_menu_opens_it():
     assert bot.test_message("aide").reply.texts == ("Que voulez-vous faire ?",)
 
 
+def test_your_own_choice_is_yours_even_when_the_menu_answers_everything_else():
+    bot = shop()
+
+    @bot.on_choice("oui")
+    def yes(message, ctx):
+        return "Oui !"
+
+    assert bot.test_message("oui", choice="oui").reply.texts == ("Oui !",)
+
+
 def test_an_old_button_whose_option_is_gone_opens_the_first_menu():
     assert shop().test_message("Ancien", choice="menu_0123456789ab").reply.texts == ("Que voulez-vous faire ?",)
 
@@ -146,6 +156,15 @@ def test_keys_go_down_and_back_and_a_silence_takes_the_default_option():
                                  "Pour réécouter, faites l'étoile.")
     assert done.wire["menu"]["silence_s"] == 20 and "defaut" not in done.wire["menu"]
     assert press(bot, "0", done.state).say.sentence.startswith("Quelle commande ?")
+
+
+def test_the_event_of_technas_says_that_nobody_answered():
+    bot = shop()
+    at = press(bot, "2", bot.test_call_start().state).state
+    bot.handle({"type": "call.keys", "keys": "1", "end": "max", "from": "22890000000", "silent": True, "state": at})
+    assert SEEN[-1].silent and SEEN[-1].sender == "22890000000"
+    bot.handle({"type": "call.keys", "keys": "1", "end": "max", "from": "22890000000", "state": at})
+    assert not SEEN[-1].silent
 
 
 def test_a_say_leaves_the_menu_and_nothing_reads_it_again():
@@ -308,3 +327,20 @@ def test_a_menu_counts_its_silence_and_its_readings():
             Menu("Bonjour.", one, **wrong)
     with pytest.raises(ReplyError, match="goodbye"):
         Menu("Woezɔ.", one, language="ee", silence=20, phrases=MenuPhrases("{label} {key}", "{label}", "…", "?"))
+
+
+# ── The guides ───────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["AGENTS.md", "README.md", "README.fr.md"])
+def test_the_ten_lines_of_the_guides_are_a_whole_bot(name):
+    import re
+    import textwrap
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / name).read_text(encoding="utf-8")
+    code = next(block for block in re.findall(r"^ *```python\n(.*?)^ *```", text, flags=re.S | re.M) if "bot.menu(" in block)
+    made = {}
+    exec(textwrap.dedent(code), made)                                             # noqa: S102 - our own guide
+    bot = made["bot"]
+    assert titles(bot.test_message("bonjour")) == ["Nos horaires", "Mes commandes"]
+    sub = press(bot, "2", bot.test_call_start().state)
+    assert sub.wire["menu"]["defaut"] == "1" and press(bot, "2", sub.state).say.sentence.startswith("Elle est livrée.")

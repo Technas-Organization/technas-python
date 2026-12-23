@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.63.1"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.64.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -788,6 +788,31 @@ What is true today, said plainly:
   music covers a turn of your code that lasts. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
   returned by `@bot.on_call_start`, removes both for this call: it starts with your sentence, about
   1.5 seconds sooner. A slow turn is then silent: say a waiting sentence yourself.
+- **A menu with sub-menus, written once.** You write the tree and what each choice does; the same tree
+  answers messages (buttons, or a list beyond 3 choices, on every channel) and calls:
+
+  ```python
+  from technas.bot import Bot
+  from technas.menus import MenuTree, Option
+
+  bot = Bot("boutique", language="fr")
+  bot.menu(MenuTree("Que voulez-vous faire ?",
+      Option("Nos horaires", lambda pick: "Nous ouvrons de 8 h à 18 h."),
+      Option("Mes commandes", MenuTree("Laquelle ?",
+          Option("La dernière", lambda pick: "Elle part demain.", after_silence=5),
+          Option("La précédente", lambda pick: "Elle est livrée.")))), calls=True)
+  handle = bot.handle
+  ```
+
+  On a call: each choice announced as soon as the key is pressed, `*` to hear the menu again, `0` to go
+  back, a key stops the voice, a goodbye when nobody answers. `after_silence=5`: that option is chosen by
+  itself after 5 seconds. Your function returns a `str` (then the way back to the menu), nothing (the same
+  menu), a `MenuTree`, a `Reply` or a `Say`. Every rule is a setting: `calls=CallSettings(spoken=True,
+  silence=15, readings=3, repeat="*", back="0", phrases=MenuPhrases(…))`; `None` turns a rule off, and
+  saying the choice (`spoken`) is off until you ask. Texts per language, options per person
+  (`MenuTree("…", options=themes)`), your own handlers beside it. `technas menus record . --voice marin
+  --base-url https://media.example.com/menus` records the menus once, listens to each file again, and
+  writes `menus.json` for `Recordings.load(…)`: no AI is spent to read them.
 - **A menu, as an object.** `MENU = Menu("Bienvenue.", MenuChoice("1", "le test de niveau"),
   MenuChoice("3", "la conversation en direct", words=("conversation",)), repeat="9")`
   (`from technas.bot import Menu, MenuChoice`). `return MENU.say()` reads the menu; in

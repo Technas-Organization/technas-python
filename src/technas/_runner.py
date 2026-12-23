@@ -68,6 +68,9 @@ def _serve(request):
     if request["mode"] == "manifest":
         return {"ok": True, "manifest": bot.manifest() if bot is not None else None,
                 "sdk": bool(getattr(bot, "sdk", False))}
+    if request["mode"] == "menus":           # what `technas menus record` records: [language, words]
+        tree = getattr(bot, "_tree", None)
+        return {"ok": True, "sentences": None if tree is None else [list(one) for one in tree.sentences()]}
     start = time.monotonic()
     response = handle(request["event"], _Context(request))
     ms = int((time.monotonic() - start) * 1000)
