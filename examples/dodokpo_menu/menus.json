@@ -1,0 +1,9 @@
+{
+ "base_url": "https://raw.githubusercontent.com/Technas-Organization/technas-python/main/examples/dodokpo_menu/menus",
+ "voice": "marin",
+ "files": {
+  "6853b742a76d836f529a": "menu-fr-6853b742a76d836f529a-marin.mp3",
+  "e57c19fedeeb7bf1b94c": "menu-fr-e57c19fedeeb7bf1b94c-marin.mp3",
+  "f14f86416b15b20c00e8": "menu-fr-f14f86416b15b20c00e8-marin.mp3"
+ }
+}
