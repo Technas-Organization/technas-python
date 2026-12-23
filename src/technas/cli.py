@@ -117,9 +117,9 @@ class _Out:
         return 1
 
 
-#: What only a web app has, and what only a bot whose calls are led by our AI has. Left out of the JSON of the
+#: What only a web app has, what only a bot whose calls are led by our AI has, and the tests of a bot. Left out of the JSON of the
 #: others, which stays what it was.
-_WEB_ONLY = {Function: ("web", "calls", "settings", "listing"), Log: ("method", "path", "status")}
+_WEB_ONLY = {Function: ("web", "calls", "settings", "listing", "tracks"), Log: ("method", "path", "status")}
 
 
 def _plain(value: Any) -> Any:
