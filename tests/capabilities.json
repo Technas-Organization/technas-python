@@ -223,7 +223,13 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#keypad",
+     "bot.mjs:Bot#clavier",
+     "bot.mjs:Keypad",
+     "bot.mjs:Clavier"
+    ]
    }
   },
   {
@@ -237,7 +243,11 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:KeySound",
+     "bot.mjs:Say#withoutSounds"
+    ]
    }
   },
   {
@@ -368,7 +378,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:CallUsage"
+    ]
    }
   },
   {
@@ -1127,7 +1140,12 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#preuves",
+     "bot.mjs:Proofs",
+     "bot.mjs:ProofError"
+    ]
    }
   },
   {
@@ -1208,7 +1226,12 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Reply.card",
+     "bot.mjs:Card",
+     "bot.mjs:cardModels"
+    ]
    }
   },
   {
@@ -1255,7 +1278,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Say.silence"
+    ]
    }
   },
   {
@@ -1268,7 +1294,10 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Say#withoutVoiceLine"
+    ]
    }
   },
   {
