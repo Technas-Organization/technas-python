@@ -810,7 +810,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
   et une musique douce couvre un tour de votre code qui dure. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
   rendu par `@bot.on_call_start`, retire les deux pour cet appel : il commence par votre phrase,
   environ 1,5 seconde plus tôt. Un tour lent est alors silencieux : dites vous-même une phrase d'attente.
-- **Un menu avec des sous-menus, écrit une fois.** Vous écrivez l'arbre et ce que fait chaque choix ; le
+- **Un menu avec des sous-menus, écrit une fois** ([le guide en 10 lignes](https://github.com/Technas-Organization/technas-python/blob/main/docs/un-menu-en-10-lignes.md), [l'exemple](https://github.com/Technas-Organization/technas-python/tree/main/examples/dodokpo_menu)). Vous écrivez l'arbre et ce que fait chaque choix ; le
   même arbre répond aux messages (boutons, ou liste au-delà de 3 choix, sur chaque canal) et aux appels :
 
   ```python

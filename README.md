@@ -788,7 +788,7 @@ What is true today, said plainly:
   music covers a turn of your code that lasts. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
   returned by `@bot.on_call_start`, removes both for this call: it starts with your sentence, about
   1.5 seconds sooner. A slow turn is then silent: say a waiting sentence yourself.
-- **A menu with sub-menus, written once.** You write the tree and what each choice does; the same tree
+- **A menu with sub-menus, written once** ([guide in French](https://github.com/Technas-Organization/technas-python/blob/main/docs/un-menu-en-10-lignes.md), [example](https://github.com/Technas-Organization/technas-python/tree/main/examples/dodokpo_menu)). You write the tree and what each choice does; the same tree
   answers messages (buttons, or a list beyond 3 choices, on every channel) and calls:
 
   ```python

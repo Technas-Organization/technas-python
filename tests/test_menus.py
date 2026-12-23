@@ -1,6 +1,7 @@
 """``technas.menus``: a menu with sub-menus, declared once, for writing and for calls."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -344,3 +345,35 @@ def test_the_ten_lines_of_the_guides_are_a_whole_bot(name):
     assert titles(bot.test_message("bonjour")) == ["Nos horaires", "Mes commandes"]
     sub = press(bot, "2", bot.test_call_start().state)
     assert sub.wire["menu"]["defaut"] == "1" and press(bot, "2", sub.state).say.sentence.startswith("Elle est livrée.")
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _play(bot):
+    opened = bot.test_message("bonjour")
+    assert [c.title for c in opened.reply.actions[0].choices] == ["Test de niveau", "Conversation"]
+    start = bot.test_call_start()
+    themes = bot.test_call_keys("2", end=KeysEnd.MAX, state=start.state)
+    assert themes.wire["menu"]["defaut"] == "1" and themes.wire["menu"]["silence_s"] == 5
+    chosen = bot.test_call_keys("1", end=KeysEnd.MAX, state=themes.state, silent=True)
+    assert "où est la gare" in chosen.wire["dire"]
+    return start, themes
+
+
+def test_the_guide_in_ten_lines_is_a_whole_bot():
+    text = (ROOT / "docs/un-menu-en-10-lignes.md").read_text(encoding="utf-8")
+    scope = {}
+    exec(text.split("```python\n")[1].split("```")[0], scope)
+    start, themes = _play(scope["bot"])
+    assert start.wire["dire"].startswith("Que veux-tu faire ? Pour Test de niveau, faites le 1. Pour Conversation, faites le 2.")
+
+
+def test_the_example_plays_its_own_recordings():
+    folder = ROOT / "examples/dodokpo_menu"
+    scope = {"__file__": str(folder / "bot.py")}
+    exec((folder / "bot.py").read_text(encoding="utf-8"), scope)
+    start, themes = _play(scope["bot"])
+    for turn in (start, themes):
+        name = turn.wire["jouer"][0]["url"].rsplit("/", 1)[1]
+        assert turn.wire["dire"] == "" and (folder / "menus" / name).stat().st_size > 50_000
