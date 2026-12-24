@@ -196,7 +196,10 @@ def _checked(options: Iterable[Any]) -> Tuple[Option, ...]:
     if any(not isinstance(option, Option) for option in options):
         raise BotError("The options of a MenuTree are Option objects: MenuTree(\"…\", Option(\"Nos horaires\", "
                        "opening_hours)).")
-    if not 1 <= len(options) <= MAX_OPTIONS:
+    if not options:
+        raise BotError("A MenuTree needs at least one option, and this one has none. When options=… finds nothing to offer, "
+                       "return one Option that says so, e.g. [Option(\"Tell me when\", notify)].")
+    if len(options) > MAX_OPTIONS:
         raise BotError(f"A MenuTree has 1 to {MAX_OPTIONS} options (the keys of a phone); this one has {len(options)}. "
                        "Put some of them in a sub-menu.")
     for name in ("id", "key"):

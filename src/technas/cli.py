@@ -43,7 +43,7 @@ from . import _guide, _serve, _templates, _tui, _typed_choice, _update
 from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
-from .functions import (CACHE_DIR, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
+from .functions import (CACHE_DIR, DB_FILE, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, TestTrack, Tracks, qr_text, after_reply_event,
                         before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, callback_event, channel_connected_event, due_event, message_event, status_event,
                         _track, run_local,
@@ -503,6 +503,12 @@ def _profiles(root: Path) -> Dict[str, Any]:
     return kept if isinstance(kept, dict) else {}
 
 
+def _database_marks(root: Path) -> List[Tuple[str, int, int]]:
+    """The files of ``ctx.db`` on this machine, as they are now: compared before and after a run."""
+    found = [path for path in (root / CACHE_DIR / DB_FILE, root / CACHE_DIR / "db.sqlite") if path.exists()]
+    return [(path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in found]
+
+
 def _keep_profile(root: Path, sender: str, profile: Optional[Mapping[str, Any]]) -> None:
     kept = _profiles(root)
     if profile:
@@ -724,8 +730,12 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
             _keep_profile(root, sender, profile)
         else:
             profile = _profiles(root).get(sender) or {}
+    before = _database_marks(root)
     run = run_local(root, event, secrets=secrets, settings=settings, profile=profile)
     more = []
+    if _database_marks(root) != before:
+        more.append(out.style.dim(f"database kept in {root / CACHE_DIR / DB_FILE} for the next run (start over: "
+                                  f"rm {root / CACHE_DIR}/db.*)"))
     if conversation and run.ok and isinstance(run.response, dict) and "etat" in run.response:
         kept = run.response["etat"]
         _remember(root, sender, kept)
@@ -837,6 +847,8 @@ def _chat(args: argparse.Namespace, out: _Out) -> int:
     out.show("\n".join([style.state(style.bold("Technas chat"), style.bold(manifest["nom"]), "on this machine, nothing is sent"),
                         style.dim("Write a message and press enter. /media FILE sends a file, /reset forgets the memory, "
                                   "Ctrl-C leaves."),
+                        *([style.dim(f"ctx.db starts with what the last tries left (start over: rm {root / CACHE_DIR}/db.*).")]
+                          if _database_marks(root) else []),
                         *([style.dim(f"A reminder (ctx.later) plays after its delay; {_DUE} plays it now.")]
                           if _DUE_EVENT in (manifest.get("evenements") or []) else []),
                         *([style.dim(f"A return address (ctx.callback) is on example.com: {_CALLBACK} BODY_JSON plays the call "

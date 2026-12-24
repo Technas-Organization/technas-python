@@ -1,5 +1,12 @@
 # Journal des versions
 
+## Unreleased
+
+- `ctx.db` works in `technas run` and `technas chat`: a database of this machine, kept in `.technas/` from one run to the next
+  (`rm .technas/db.*` starts over). Before, a bot that used it crashed there. technas-node shares the same files.
+- `technas check` no longer warns about `technas.menus`, `technas.limits`, `technas.credits` and `technas.referral`: they do travel with the bot.
+- A `MenuTree` whose `options=…` returns nothing now says what to return.
+
 ## 0.70.0
 
 - Account linking, all of it. `ctx.account.manage()` opens the screen of Technas in one line: the linked channels, link another, unlink each.

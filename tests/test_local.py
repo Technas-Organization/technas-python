@@ -490,3 +490,65 @@ def test_a_longer_timeout_off_the_line_is_accepted():
     assert not any("delai_hors_appel_s" in d for d in _manifest_defects({**base, "delai_hors_appel_s": 15}))
     assert any("delai_hors_appel_s" in d for d in _manifest_defects({**base, "delai_hors_appel_s": 31}))
     assert any("delai_hors_appel_s" in d for d in _manifest_defects({**base, "delai_hors_appel_s": True}))
+
+
+# ── ctx.db on this machine, and the light modules ────────────────────────────
+
+NOTES = '''
+from technas.bot import Bot
+from technas.db import Where
+from technas.menus import MenuTree, Option
+
+bot = Bot("notes", fallback="Un instant.")
+
+@bot.on_message
+def keep(message, ctx):
+    notes = ctx.db.collection("notes")
+    if message.text == "oublie":
+        return str(ctx.db.forget_person())
+    if message.text == "tout":
+        ctx.db.cache.set("vu", {"n": 1})
+        ctx.db.graph.merge_edge(("Eleve", "awa"), "SUIT", ("Cours", "b1"), since=2026)
+        ctx.db.sql.execute("create table if not exists t (a int)")
+        ctx.db.sql.execute("insert into t values (:a)", a=1)
+        return "ok"
+    if message.text == "relis":
+        return f"{ctx.db.cache.get('vu')} {ctx.db.graph.neighbors(('Eleve', 'awa'))} {ctx.db.sql.query('select a from t').scalar()}"
+    kept = notes.insert({"text": message.text})
+    if message.text == "boum":
+        raise RuntimeError("tombé")
+    return f"{notes.count(Where())} {kept.id[8:].lstrip('0')}"
+
+handle = bot.handle
+'''
+
+
+def _said(run: Any) -> str:
+    assert run.ok, run.logs
+    return run.response["actions"][0]["texte"]
+
+
+def test_ctx_db_works_in_a_local_run_and_is_kept_for_the_next_one(tmp_path):
+    root = _folder(tmp_path, **{"bot.py": NOTES})
+    assert _said(run_local(root, message_event("un"))) == "1 1"
+    assert not run_local(root, message_event("boum")).ok            # what was kept before the crash stays, as on Technas
+    assert _said(run_local(root, message_event("trois"))) == "3 3"  # and the ids keep growing
+    assert _said(run_local(root, message_event("quatre", sender="33600000000"))) == "4 4"
+    assert _said(run_local(root, message_event("oublie"))) == "3"   # only the documents of this person
+    assert (root / ".technas" / ".gitignore").read_text() == "*\n" and not (root / ".technas" / "db.sqlite").exists()
+
+
+def test_the_cache_the_graph_and_the_sql_are_kept_too_and_a_broken_file_starts_empty(tmp_path):
+    root = _folder(tmp_path, **{"bot.py": NOTES})
+    assert _said(run_local(root, message_event("tout"))) == "ok"
+    assert _said(run_local(root, message_event("relis"))) == "{'n': 1} [Node('Cours', 'b1', {})] 1"
+    (root / ".technas" / "db.json").write_text("{")
+    assert _said(run_local(root, message_event("un"))) == "1 1"
+
+
+def test_a_light_module_travels_so_check_does_not_warn_and_the_archive_runs(tmp_path):
+    root = _folder(tmp_path, **{"bot.py": "from datetime import timedelta\nimport json\n" + NOTES + "\nfrom technas.limits import PerUser\nfrom technas.credits import Credits\n"})
+    assert check(root).warnings == []
+    names = _names(pack(root))
+    assert {"technas/menus.py", "technas/limits.py", "technas/credits.py"} <= set(names)
+    assert "technas/_local_db.py" not in names

@@ -948,7 +948,10 @@ def _over_http(url: str, token: str) -> Callable[[Dict[str, Any]], Dict[str, Any
 
 
 def _from_context(access: Any) -> Database:
-    """The database of a run, from what the hosted function received (``ctx.documents``), or one that says why not."""
+    """The database of a run, from what the hosted function received (``ctx.documents``), or one that says why not.
+    ``technas run`` and ``technas chat`` give the database of this machine as it is."""
+    if isinstance(access, Database):
+        return access
     if isinstance(access, Mapping) and isinstance(access.get("url"), str) and isinstance(access.get("jeton"), str):
         j = access["jeton"]
         more = [_over_http(access.get(k), j) if isinstance(access.get(k), str) else None for k in ("cache", "sql", "graph")]

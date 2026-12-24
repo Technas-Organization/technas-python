@@ -63,6 +63,17 @@ def _load(request):
     return handle, bot
 
 
+def _database(request):
+    """``ctx.db`` on this machine, or ``None`` when the bot runs with an older ``technas`` of its own."""
+    if not request.get("db"):
+        return None
+    try:
+        from technas._local_db import LocalDatabase
+    except ImportError:
+        return None
+    return LocalDatabase(request["db"], str(request["event"].get("from") or request["event"].get("schedule") or ""))
+
+
 def _serve(request):
     handle, bot = _load(request)
     if request["mode"] == "manifest":
@@ -71,8 +82,15 @@ def _serve(request):
     if request["mode"] == "menus":           # what `technas menus record` records: [language, words]
         tree = getattr(bot, "_tree", None)
         return {"ok": True, "sentences": None if tree is None else [list(one) for one in tree.sentences()]}
+    context, database = _Context(request), _database(request)
+    if database is not None:
+        context.documents = database.view
     start = time.monotonic()
-    response = handle(request["event"], _Context(request))
+    try:
+        response = handle(request["event"], context)
+    finally:
+        if database is not None:
+            database.keep()
     ms = int((time.monotonic() - start) * 1000)
     response = {} if response is None else response
     try:

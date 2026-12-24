@@ -153,6 +153,8 @@ MAX_FALLBACK = 300
 REQUIREMENTS = "requirements.txt"
 #: Where the command keeps what it may rebuild (installed packages, the memory of local runs). Never in the archive.
 CACHE_DIR = ".technas"
+#: What ``ctx.db`` keeps between two runs on this machine, in ``CACHE_DIR``.
+DB_FILE = "db.json"
 #: The server: Linux x86_64, Python 3.13. Ready-made wheels only: nothing is compiled on your machine.
 _PIP_TARGET = ("--platform", "manylinux2014_x86_64", "--python-version", "3.13", "--implementation", "cp",
                "--only-binary=:all:", "--upgrade")
@@ -1492,6 +1494,10 @@ def _invalid(defects: List[str]) -> FunctionsError:
     return FunctionsError("invalid_function", "Function refused before any call: " + defects[0], 0, None, defects)
 
 
+#: The other light modules: they travel with the bot (see ``_contents``), an import of them works once deployed.
+_TRAVELS = ("credits", "limits", "listing", "menus", "referral", "sales")
+
+
 def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
     """(whether the python code of the folder imports ``technas.bot``, what else it imports from ``technas``)."""
     uses_bot, others = False, []
@@ -1512,7 +1518,7 @@ def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
                 if (name == "technas" or name in ("technas.bot", "technas.web", "technas.db", "technas.files")
                         or name.startswith(("technas.bot.", "technas.web.", "technas.db.", "technas.files."))):
                     uses_bot = True      # technas.web travels with technas.bot, which it imports
-                elif name in ("technas.listing", "technas.sales") or name.startswith(("technas.listing.", "technas.sales.")):
+                elif name.startswith("technas.") and name.split(".")[1] in _TRAVELS:
                     pass                 # travels when imported (see _contents), standard library only
                 elif name.startswith("technas."):
                     others.append(f"{relative} imports {name}")
@@ -2515,7 +2521,8 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     try:
         answer = _local.spawn(root, manifest["runtime"], manifest["entree"],
                               {"mode": "run", "event": played, "secrets": given, "timeout": timeout,
-                               "function": manifest["nom"]}, timeout + _local.LOAD_TIMEOUT)
+                               "function": manifest["nom"], "db": str(root.resolve() / CACHE_DIR / DB_FILE)},
+                              timeout + _local.LOAD_TIMEOUT)
     except _local.LocalError as error:
         if error.code != "timeout":
             raise FunctionsError(error.code, error.message) from None

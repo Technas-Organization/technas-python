@@ -962,7 +962,8 @@ Ce qui est vrai aujourd'hui, dit simplement :
   En appel : chaque choix annoncé dès la touche, `*` pour réécouter, `0` pour revenir, une touche coupe la
   voix, un au revoir quand personne ne répond. `after_silence=5` : ce choix part tout seul après 5 secondes.
   Votre fonction rend un `str` (suivi du retour au menu), rien (le même menu), un `MenuTree`, un `Reply` ou
-  un `Say`. Chaque règle est un réglage : `calls=CallSettings(spoken=True, silence=15, readings=3,
+  un `Say`. Dans un test, on choisit un bouton par son titre : `tour = bot.test_message("Mes commandes",
+  state=tour.state, after=tour)`. Chaque règle est un réglage : `calls=CallSettings(spoken=True, silence=15, readings=3,
   repeat="*", back="0", phrases=MenuPhrases(…))` ; `None` éteint une règle, et dire son choix (`spoken`)
   est éteint tant que vous ne le demandez pas. Textes par langue, choix par personne (`MenuTree("…",
   options=themes)`), vos propres fonctions à côté. `technas menus record . --voice marin --base-url
@@ -1414,7 +1415,8 @@ def repondre(message: Message, ctx: Context) -> Reply:
   documents. Chaque document écrit pendant le tour d'une personne lui est rattaché : `ctx.db.forget_person()`
   efface tout ce qu'elle a laissé dans le bot, en un appel. Retirer le bot retire ses documents.
 
-Essai sans réseau : tous les `bot.test_…` partagent `bot.test_db`, une base en mémoire aux mêmes règles
+`technas run` et `technas chat` donnent au bot une base sur cette machine, gardée d'un essai à l'autre dans
+`.technas/` (`rm .technas/db.*` repart de zéro). Dans vos tests : tous les `bot.test_…` partagent `bot.test_db`, une base en mémoire aux mêmes règles
 (`bot.test_db.collection("seances").count()`, `bot.test_db.clear()`, `bot.test_db.now` avance son horloge). Un bot
 déployé avant 0.20.0 se redéploie pour se servir de `ctx.db`.
 

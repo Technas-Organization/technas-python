@@ -41,8 +41,20 @@ try {
   } else {
     const ctx = { function: request.function, version: "local", deadline: Date.now() / 1000 + request.timeout, log: keep };
     Object.defineProperty(ctx, "secrets", { value: request.secrets ?? {}, enumerable: false });
+    // `ctx.db` of this machine, when the technas of the folder has it (technas-node 0.54.0 and later).
+    let localDatabase;
+    try {
+      ({ localDatabase } = await import(new URL("./local_db.mjs", import.meta.resolve("technas/db")).href));
+    } catch { /* no technas in the folder, or an older one: the bot runs without it */ }
+    const database = localDatabase?.(request.db, String(request.event.from ?? request.event.schedule ?? ""));
+    if (database) ctx.db = database.view;
     const start = Date.now();
-    const response = (await handle(request.event, ctx)) ?? {};
+    let response;
+    try {
+      response = (await handle(request.event, ctx)) ?? {};
+    } finally {
+      database?.keep();
+    }
     answer = { ok: true, response, ms: Date.now() - start };
   }
 } catch (error) {

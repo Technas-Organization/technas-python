@@ -938,7 +938,8 @@ What is true today, said plainly:
   On a call: each choice announced as soon as the key is pressed, `*` to hear the menu again, `0` to go
   back, a key stops the voice, a goodbye when nobody answers. `after_silence=5`: that option is chosen by
   itself after 5 seconds. Your function returns a `str` (then the way back to the menu), nothing (the same
-  menu), a `MenuTree`, a `Reply` or a `Say`. Every rule is a setting: `calls=CallSettings(spoken=True,
+  menu), a `MenuTree`, a `Reply` or a `Say`. In a test, pick a button by its title:
+  `turn = bot.test_message("Mes commandes", state=turn.state, after=turn)`. Every rule is a setting: `calls=CallSettings(spoken=True,
   silence=15, readings=3, repeat="*", back="0", phrases=MenuPhrases(…))`; `None` turns a rule off, and
   saying the choice (`spoken`) is off until you ask. Texts per language, options per person
   (`MenuTree("…", options=themes)`), your own handlers beside it. `technas menus record . --voice marin
@@ -1418,7 +1419,8 @@ def answer(message: Message, ctx: Context) -> Reply:
   documents. Every document written during the turn of a person is tied to them: `ctx.db.forget_person()` deletes
   everything they left in the bot, in one call. Removing the bot removes its documents.
 
-Try it with no network: every `bot.test_…` shares `bot.test_db`, a database in memory with the same rules
+`technas run` and `technas chat` give the bot a database of this machine, kept from one run to the next in
+`.technas/` (`rm .technas/db.*` starts over). In your tests: every `bot.test_…` shares `bot.test_db`, a database in memory with the same rules
 (`bot.test_db.collection("sessions").count()`, `bot.test_db.clear()`, `bot.test_db.now` moves its clock). A bot
 deployed before 0.20.0 must be deployed again to use `ctx.db`.
 
