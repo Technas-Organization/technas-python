@@ -224,6 +224,8 @@ MAX_PLAYS = 3
 MAX_WAIT = 900
 #: The longest instructions of ``Say(…).live(…)``: what the voice follows while it leads a part of a call.
 MAX_LIVE_INSTRUCTIONS = 4000
+#: Seconds of ``Say(…).live(…, max_seconds=…)``: the shortest and the longest live part.
+MIN_LIVE_SECONDS, MAX_LIVE_SECONDS = 15, 3600
 #: Seconds of one played file: Technas cuts it there.
 MAX_PLAY_SECONDS = 180
 #: Bytes of one played file: a bigger one is not played (the call goes on).
@@ -4576,10 +4578,25 @@ class Live:
     instructions: str
     #: The names of the tools of the bot the voice may call; ``None``: all of them.
     tools: Optional[Tuple[str, ...]] = None
+    #: Seconds from the start of the live part after which the voice hangs up by itself; ``None``: no limit of its own.
+    max_seconds: Optional[int] = None
+    #: What the voice says just before it hangs up at ``max_seconds``; ``None``: nothing.
+    goodbye: Optional[str] = None
 
     def __post_init__(self) -> None:
         _text(self.instructions, "Say(…).live(instructions)", MAX_LIVE_INSTRUCTIONS,
               empty="write what the voice does in this part of the call: its role, the language, the subject.")
+        if self.max_seconds is not None and (
+                isinstance(self.max_seconds, bool) or not isinstance(self.max_seconds, int)
+                or not MIN_LIVE_SECONDS <= self.max_seconds <= MAX_LIVE_SECONDS):
+            raise ReplyError(f"Say(…).live(…, max_seconds=…) is a whole number of seconds from {MIN_LIVE_SECONDS} to "
+                             f"{MAX_LIVE_SECONDS}, counted from the start of the live part, e.g. max_seconds=120.")
+        if self.goodbye is not None:
+            if self.max_seconds is None:
+                raise ReplyError("Say(…).live(…, goodbye=…) is said when max_seconds is reached: give max_seconds too, "
+                                 "e.g. max_seconds=120.")
+            _text(self.goodbye, "Say(…).live(…, goodbye=…)", MAX_SAY,
+                  empty="write what the voice says before it hangs up, or leave goodbye out.")
         if self.tools is not None:
             names = tuple(getattr(tool, "__name__", tool) for tool in self.tools)
             if any(not isinstance(name, str) or not name.strip() for name in names):
@@ -4593,6 +4610,10 @@ class Live:
         wire: Dict[str, Any] = {"consignes": self.instructions}
         if self.tools is not None:
             wire["outils"] = list(self.tools)
+        if self.max_seconds is not None:
+            wire["max_s"] = self.max_seconds
+        if self.goodbye is not None:
+            wire["fin_dite"] = self.goodbye
         return wire
 
 
@@ -5137,7 +5158,8 @@ class Say:
         """
         return dataclasses.replace(self, no_sounds=True)
 
-    def live(self, instructions: str, tools: Optional[Iterable[Any]] = None) -> "Say":
+    def live(self, instructions: str, tools: Optional[Iterable[Any]] = None, *,
+             max_seconds: Optional[int] = None, goodbye: Optional[str] = None) -> "Say":
         """From this turn on, the voice leads the call ON ITS OWN: a real-time conversation, no wait.
 
             @bot.on_call_keys
@@ -5155,6 +5177,13 @@ class Say:
         your data, e.g. the topics or the weak points of the person; leave it out for all the tools of the bot.
         Keep each tool fast: the caller waits while it runs.
 
+        ``max_seconds`` (15 to 3600, from the start of the live part) is the longest it lasts: the voice then says
+        ``goodbye`` if you give one, and hangs up BY ITSELF, without asking your code. Use it when time costs you
+        money: a reminder that ends the call can be late or lost, this cannot. Another ``.live(…)`` or
+        ``.end_live()`` cancels the count::
+
+            Say("C'est parti.").live("You chat in English…", max_seconds=120, goodbye="Ton temps est fini.")
+
         The keypad still reaches ``@bot.on_call_keys``: return ``Say("…").end_live()`` there to lead again, or
         ``Say("…").hangup()``. ``@bot.on_call_end`` receives the whole conversation in ``transcript``. If the
         account cannot pay for the voice, the request is ignored and ``@bot.on_call_speech`` is called as before:
@@ -5162,14 +5191,13 @@ class Say:
         """
         self._open("the live part (.live(…))")
         chosen = None if tools is None else tuple(tools)
-        return dataclasses.replace(self, direct=Live(instructions, chosen))
+        return dataclasses.replace(self, direct=Live(instructions, chosen, max_seconds, goodbye))
 
     def end_live(self) -> "Say":
         """After ``.live(…)``: the voice says the sentence and your code leads the call again.
 
         Return it from ``@bot.on_call_keys`` (the caller pressed a key): ``@bot.on_call_speech`` is called again
-        for what the caller says next. To stop a live part after some time, ask ``ctx.later(…)`` when it starts
-        and end the call from ``@bot.on_due``.
+        for what the caller says next. To stop a live part after some time: ``.live(…, max_seconds=…)``.
         """
         self._open("the end of the live part (.end_live())")
         return dataclasses.replace(self, direct=False)

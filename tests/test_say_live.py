@@ -38,6 +38,12 @@ def test_live_rend_direct_avec_les_consignes_et_les_outils_choisis():
     assert "direct" not in Say("Bonjour.").to_wire()
 
 
+def test_la_duree_maximale_et_sa_phrase_partent_avec_le_direct():
+    assert Say("Go.").live(CONSIGNE, max_seconds=120, goodbye="Ton temps est fini.").to_wire()["direct"] == {
+        "consignes": CONSIGNE, "max_s": 120, "fin_dite": "Ton temps est fini."}
+    assert Say("Go.").live(CONSIGNE, max_seconds=15).to_wire()["direct"] == {"consignes": CONSIGNE, "max_s": 15}
+
+
 def test_end_live_rend_direct_false():
     assert Say("Merci pour cette conversation.").end_live().to_wire() == {
         "dire": "Merci pour cette conversation.", "direct": False}
@@ -54,6 +60,13 @@ def test_le_direct_se_garde_le_long_de_la_chaine():
     lambda: Say("Go.").live(""),
     lambda: Say("Go.").live("x" * (MAX_LIVE_INSTRUCTIONS + 1)),
     lambda: Say("Go.").live(CONSIGNE, tools=[3]),
+    lambda: Say("Go.").live(CONSIGNE, max_seconds=14),
+    lambda: Say("Go.").live(CONSIGNE, max_seconds=3601),
+    lambda: Say("Go.").live(CONSIGNE, max_seconds=60.5),
+    lambda: Say("Go.").live(CONSIGNE, max_seconds=True),
+    lambda: Say("Go.").live(CONSIGNE, goodbye="Au revoir."),
+    lambda: Say("Go.").live(CONSIGNE, max_seconds=60, goodbye=" "),
+    lambda: Say("Go.").live(CONSIGNE, max_seconds=60, goodbye="x" * 601),
     lambda: Say("Go.").live(CONSIGNE, tools=[f"t{i}" for i in range(9)]),
     lambda: Say("Au revoir.").hangup().live(CONSIGNE),
     lambda: Say("Au revoir.").live(CONSIGNE).hangup(),

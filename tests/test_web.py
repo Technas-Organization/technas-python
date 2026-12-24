@@ -897,7 +897,7 @@ def test_check_says_routes_origins_and_limits_and_says_when_no_site_may_read(tmp
 def test_the_guide_tells_the_web_app_as_text_and_as_data():
     guide = _run(["guide"])[1]
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.73.0" and "—" not in guide
+    assert data["version"] == technas.__version__ == "0.74.0" and "—" not in guide
     web = data["web"]
     assert [cls["name"] for cls in web["classes"]] == ["App", "Route", "Request", "Json", "Served", "Origin", "Status", "Method"]
     assert web["manifest"]["web"]["origines"] == ["https://example.com"] and web["event"]["type"] == "web.request"
@@ -919,7 +919,7 @@ def test_the_guide_tells_the_web_app_as_text_and_as_data():
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
 def test_the_docs_tell_0_11_0(name):
     text = (ROOT / name).read_text(encoding="utf-8")
-    for said in ("@v0.73.0", "technas.web", "App(", "Json(", "Origin(", "Origin.ANY", "Origin.local(", "Status.NOT_FOUND",
+    for said in ("@v0.74.0", "technas.web", "App(", "Json(", "Origin(", "Origin.ANY", "Origin.local(", "Status.NOT_FOUND",
                  "Method.", "Request", "@app.get(", "@app.post(", "body=", "request.query_as(", "Json.error(", "handle = app.handle",
                  "app.test_get(", "technas init", "--web", "--port", "--get /api/tarifs", "--post /api/rendez-vous", "--data",
                  "web.request", "web_event(", "422", "16 K", "64 K", "example.com"):
