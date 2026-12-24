@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.70.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.71.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -996,6 +996,13 @@ Ce qui est vrai aujourd'hui, dit simplement :
 - **La mémoire du bot, lue pendant que l'appel s'ouvre.** `bot.preload(Preload("memoire", by="eleve"))`
   (`by` : le champ qui porte le numéro de la personne). Dans un gestionnaire d'appel, `ctx.preloaded("memoire")`
   rend les documents de l'appelant, ou None (lisez alors `ctx.db` comme avant) : une requête de moins en appel.
+- **Inviter à dire le nom du choix.** `Menu(…, say_labels=True)` lit « Dites « le bilan », ou faites le 2. »
+  au lieu de « Pour le bilan, faites le 2. ». Au téléphone, un mot d'une syllabe (« un ») s'entend souvent
+  mal ; un nom, rarement. Les touches et les numéros restent acceptés. Mettez dans `words` ce que la
+  personne dit vraiment : `MenuChoice("1", "le test à l'oreille", words=("à l'oreille",))`,
+  `MenuChoice("3", "les deux", words=("les deux ensemble",))`. `MenuPhrases(say_option="Dis « {label} », ou
+  tape {key}.")` écrit l'invitation à votre façon. Avec un `MenuTree` : `CallSettings(spoken=True,
+  say_labels=True)`. Éteint par défaut.
 - **Une seconde écoute pour un mot court.** `Menu(…, second_listen=True)` : un mot court qui n'est aucun choix
   est transcrit une seconde fois, dans la langue du menu. Une transcription de plus pour ces mots-là seulement.
 - Technas termine un appel qui dure trop longtemps, avec la raison `limit`.

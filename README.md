@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.70.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.71.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -972,6 +972,13 @@ What is true today, said plainly:
 - **The memory of the bot, read while the call opens.** `bot.preload(Preload("memory", by="student"))`
   (`by`: the field that holds the phone of the person). In a call handler, `ctx.preloaded("memory")` is the
   list of the caller's documents, or None (then read `ctx.db` as before): one request less during the call.
+- **Invite the caller to say the name of a choice.** `Menu(…, say_labels=True)` reads « Dites « le bilan », ou
+  faites le 2. » instead of « Pour le bilan, faites le 2. ». On the phone a word of one syllable ("un") is
+  often misheard; a name rarely is. Keys and numbers are accepted as before. Put in `words` what a caller
+  really says: `MenuChoice("1", "le test à l'oreille", words=("à l'oreille",))`,
+  `MenuChoice("3", "les deux", words=("les deux ensemble",))`. `MenuPhrases(say_option="Dis « {label} », ou
+  tape {key}.")` writes the invitation your way. With a `MenuTree`: `CallSettings(spoken=True,
+  say_labels=True)`. Off by default.
 - **A second listen for a short word.** `Menu(…, second_listen=True)`: a short word that matched no choice
   is transcribed once more, in the language of the menu. One more transcription for those words only.
 - Technas ends a call that lasts too long, with the reason `limit`.

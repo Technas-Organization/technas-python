@@ -4601,7 +4601,7 @@ _MENU_KEYS = tuple("0123456789*")
 _STAR = {"fr": "étoile", "en": "star", "de": "Sterntaste", "es": "asterisco"}
 
 
-_MENU_PHRASE_NAMES = ("option", "announce", "wait", "unknown", "repeat", "goodbye", "back", "back_title")
+_MENU_PHRASE_NAMES = ("option", "announce", "wait", "unknown", "repeat", "goodbye", "back", "back_title", "say_option")
 
 
 @dataclass(frozen=True)
@@ -4629,6 +4629,8 @@ class MenuPhrases:
     back: Optional[str] = None
     #: The same choice in writing, on a button (20 characters at most): ``"Menu précédent"`` (``MenuTree``).
     back_title: Optional[str] = None
+    #: How one choice is read with ``Menu(say_labels=True)``: ``"Dites « {label} », ou faites le {key}."``.
+    say_option: Optional[str] = None
 
     def __post_init__(self) -> None:
         for name in _MENU_PHRASE_NAMES:
@@ -4636,12 +4638,12 @@ class MenuPhrases:
             if value is not None:
                 _text(value, f"MenuPhrases({name}=…)", MAX_MENU_PHRASE,
                       empty="leave it out to keep the ready sentence of the language.")
-        for name in ("option", "announce"):
+        for name in ("option", "announce", "say_option"):
             value = getattr(self, name)
-            if value is not None and ("{label}" not in value or (name == "option" and "{key}" not in value)):
+            if value is not None and ("{label}" not in value or (name != "announce" and "{key}" not in value)):
                 raise ReplyError(f"MenuPhrases({name}=…) names the choice: write {{label}}"
-                                 + (" and {key}" if name == "option" else "") + " in it, e.g. "
-                                 + ("\"Pour {label}, fais le {key}.\"" if name == "option" else "\"Choix {key} : {label}.\""))
+                                 + (" and {key}" if name != "announce" else "") + " in it, e.g. "
+                                 + ("\"Pour {label}, fais le {key}.\"" if name != "announce" else "\"Choix {key} : {label}.\""))
         if self.repeat is not None and "{key}" not in self.repeat:
             raise ReplyError("MenuPhrases(repeat=…) names the key: write {key} in it, e.g. \"Pour réécouter, fais le {key}.\"")
 
@@ -4649,16 +4651,20 @@ class MenuPhrases:
 _MENU_PHRASES = {
     "fr": MenuPhrases("Pour {label}, faites le {key}.", "Choix {key} : {label}.", "Un instant.",
                       "Je n'ai pas compris votre choix.", "Pour réécouter, faites le {key}.",
-                      "Je n'ai pas eu de réponse. À bientôt.", "le menu précédent", "Menu précédent"),
+                      "Je n'ai pas eu de réponse. À bientôt.", "le menu précédent", "Menu précédent",
+                      "Dites « {label} », ou faites le {key}."),
     "en": MenuPhrases("For {label}, press {key}.", "Choice {key}: {label}.", "One moment.",
                       "I did not get your choice.", "To hear this again, press {key}.",
-                      "I did not get an answer. Goodbye.", "the previous menu", "Previous menu"),
+                      "I did not get an answer. Goodbye.", "the previous menu", "Previous menu",
+                      "Say \"{label}\", or press {key}."),
     "de": MenuPhrases("Für {label} drücken Sie die {key}.", "Auswahl {key}: {label}.", "Einen Moment.",
                       "Ich habe Ihre Auswahl nicht verstanden.", "Zum Wiederholen drücken Sie die {key}.",
-                      "Ich habe keine Antwort erhalten. Auf Wiederhören.", "das vorherige Menü", "Vorheriges Menü"),
+                      "Ich habe keine Antwort erhalten. Auf Wiederhören.", "das vorherige Menü", "Vorheriges Menü",
+                      "Sagen Sie „{label}“ oder drücken Sie die {key}."),
     "es": MenuPhrases("Para {label}, pulse {key}.", "Opción {key}: {label}.", "Un momento.",
                       "No he entendido su opción.", "Para volver a escuchar, pulse {key}.",
-                      "No he recibido respuesta. Hasta pronto.", "el menú anterior", "Menú anterior"),
+                      "No he recibido respuesta. Hasta pronto.", "el menú anterior", "Menú anterior",
+                      "Diga «{label}» o pulse {key}."),
 }
 
 
@@ -4760,17 +4766,21 @@ class Menu:
     - ``silence=4, default="1"``: the choice 1 is made, announced, and reaches your code with ``entry.silent``;
     - ``max_readings=3``: after three readings of the menu, ``goodbye`` and the call ends.
 
+    ``say_labels=True``: the menu invites the caller to SAY the name of a choice (« Dites « la révision », ou faites
+    le 2. »). On the phone a short word such as "un" is often misheard, a name rarely is. The keys and the numbers are
+    accepted as before. Put in ``words`` the short ways to say it: ``words=("réviser",)``. Off by default.
+
     Menus and sub-menus declared once, for calls and for writing: ``technas.menus.MenuTree``.
     """
 
-    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice", "audio", "second_listen",
+    __slots__ = ("intro", "choices", "repeat", "language", "phrases", "voice", "audio", "second_listen", "say_labels",
                  "silence", "default", "goodbye", "max_readings")
 
     def __init__(self, intro: str = "", *choices: MenuChoice, repeat: Optional[str] = None,
                  language: Union[Language, str] = "fr", phrases: Optional[MenuPhrases] = None,
                  voice: bool = True, audio: Optional[str] = None, second_listen: bool = False,
                  silence: Optional[int] = None, default: Optional[str] = None, goodbye: Optional[str] = None,
-                 max_readings: Optional[int] = None) -> None:
+                 max_readings: Optional[int] = None, say_labels: bool = False) -> None:
         if isinstance(intro, MenuChoice):
             intro, choices = "", (intro,) + tuple(choices)
         if not isinstance(intro, str):
@@ -4797,6 +4807,11 @@ class Menu:
             raise ReplyError("Menu(phrases=…) is a MenuPhrases: MenuPhrases(option=\"Pour {label}, fais le {key}.\").")
         if not isinstance(voice, bool):
             raise ReplyError("Menu(voice=…) is True (the caller may say the choice) or False (keys only).")
+        if not isinstance(say_labels, bool):
+            raise ReplyError("Menu(say_labels=…) is True (the menu invites the caller to say the name of a choice) or False.")
+        if say_labels and not voice:
+            raise ReplyError("Menu(say_labels=True) invites the caller to SAY a choice: leave voice=False out.")
+        self.say_labels = say_labels
         ready = _MENU_PHRASES.get(plain[:2].lower())
         given = phrases or MenuPhrases()
         if silence is not None and (isinstance(silence, bool) or not isinstance(silence, int)
@@ -4817,7 +4832,7 @@ class Menu:
         if goodbye is not None:
             _text(goodbye, "Menu(goodbye=…)", MAX_MENU_PHRASE, empty="leave it out to keep the ready sentence.")
         leaves = max_readings is not None or (silence is not None and default is None)
-        needed = (("option", "announce", "wait", "unknown") + (("repeat",) if repeat is not None else ())
+        needed = (("say_option" if say_labels else "option", "announce", "wait", "unknown") + (("repeat",) if repeat is not None else ())
                   + (("goodbye",) if leaves and goodbye is None else ()))
         missing = [name for name in needed if getattr(given, name) is None and ready is None]
         if missing:
@@ -4872,7 +4887,8 @@ class Menu:
     @property
     def sentence(self) -> str:
         """The menu as the voice reads it: the intro, each choice, then the key that reads it again."""
-        parts = [self.intro] + [self._fill(self.phrases.option or "", choice.key, choice.label)
+        option = (self.phrases.say_option if self.say_labels else self.phrases.option) or ""
+        parts = [self.intro] + [self._fill(option, choice.key, choice.label)
                                 for choice in self.choices]
         if self.repeat is not None:
             parts.append(self._fill(self.phrases.repeat or "", self.repeat))

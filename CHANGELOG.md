@@ -1,7 +1,11 @@
 # Journal des versions
 
-## Unreleased
+## 0.71.0
 
+- `Menu(…, say_labels=True)` and `CallSettings(spoken=True, say_labels=True)`: the menu of a call invites the caller to SAY the name of a choice
+  (« Dites « le bilan », ou faites le 2. »). On the phone "un" is often misheard, a name rarely is. Off by default; the keys and the numbers are
+  accepted as before. `MenuPhrases(say_option=…)` writes the invitation your way; ready in French, English, German and Spanish.
+- `words` of a choice: « les deux » for the choice 3 no longer collides with the number 2 (corrected by Technas, no redeploy).
 - `ctx.db` works in `technas run` and `technas chat`: a database of this machine, kept in `.technas/` from one run to the next
   (`rm .technas/db.*` starts over). Before, a bot that used it crashed there. technas-node shares the same files.
 - `technas check` no longer warns about `technas.menus`, `technas.limits`, `technas.credits` and `technas.referral`: they do travel with the bot.

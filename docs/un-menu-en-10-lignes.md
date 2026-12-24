@@ -70,6 +70,7 @@ ou par le silence (`pick.silent`).
 | `readings` | 3 | Lectures du menu avant l'au revoir (1 à 10) |
 | `repeat`, `back` | `"*"`, `"0"` | Les touches pour réécouter et pour revenir |
 | `spoken` | éteint | La personne peut aussi DIRE son choix : « deux », « la conversation » |
+| `say_labels` (`sayLabels`) | éteint | Avec `spoken` : le menu invite à dire le nom du choix, « Dites « mes commandes », ou faites le 2. » |
 | `second_listen` (`secondListen`) | éteint | Avec `spoken` : un mot court mal compris est réécouté dans la langue du menu |
 | `phrases` | selon la langue | Les phrases autour du menu, par exemple `MenuPhrases(option="Pour {label}, tape {key}.")` |
 | `recordings` | aucun | Vos menus enregistrés une fois, joués tels quels |
@@ -81,6 +82,23 @@ Nous avons mesuré 20 phrases en français, anglais, allemand et espagnol (16 ch
 synthèse : 12 choix sur 16 reconnus, 13 avec `second_listen`, et aucun choix fait à tort. Les ratés sont surtout des mots
 très courts. Une phrase entendue coûte 1 crédit IA, une réécoute 1 de plus. Quand un mot n'est pas reconnu, le menu est relu
 et les touches marchent toujours : gardez-les dans la phrase du menu.
+
+Au téléphone, un mot d'une syllabe comme « un » s'entend souvent mal, et un nom rarement. `say_labels` (`sayLabels` en Node)
+invite donc à dire le nom du choix. Les touches et les numéros restent acceptés.
+
+**Déclarez les mots que la personne dira.** Le nom lu est toujours compris ; ajoutez dans `words` ses façons courtes :
+
+```python
+Option("Le test", start, said="le test à l'oreille", words=("à l'oreille",))
+Option("Les deux", both, said="les deux", words=("les deux ensemble", "tous les deux"))
+```
+
+```js
+new Option("Le test", start, { said: "le test à l'oreille", words: ["à l'oreille"] })
+new Option("Les deux", both, { said: "les deux", words: ["les deux ensemble", "tous les deux"] })
+```
+
+Un mot qui n'est déclaré nulle part n'est pas un choix : le menu est relu. Ne donnez pas le même mot à deux choix.
 
 ## Enregistrer les menus
 

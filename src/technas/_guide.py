@@ -575,6 +575,9 @@ CALLS = {
         "the way of speaking at once). Persona(…, manner=\"…\") writes the way of speaking in your words.",
         "bot.preload(Preload(\"memory\", by=\"student\")): Technas reads the caller's documents while the call "
         "opens; ctx.preloaded(\"memory\") gives them in a call handler, or None (then read ctx.db).",
+        "Menu(…, say_labels=True): the menu invites the caller to SAY the name of a choice (« Dites « le bilan », ou "
+        "faites le 2. »), better heard on the phone than \"un\". Put the short ways to say it in "
+        "MenuChoice(…, words=(\"bilan\",)). Keys and numbers are accepted as before. Off by default.",
         "Menu(…, second_listen=True): a short word that matched no choice is heard once more, in the language of "
         "the menu.",
     ],

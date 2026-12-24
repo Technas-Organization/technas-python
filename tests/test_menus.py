@@ -377,3 +377,46 @@ def test_the_example_plays_its_own_recordings():
     for turn in (start, themes):
         name = turn.wire["jouer"][0]["url"].rsplit("/", 1)[1]
         assert turn.wire["dire"] == "" and (folder / "menus" / name).stat().st_size > 50_000
+
+
+# ── The menu that invites the caller to say the name of a choice (0.71.0) ─────
+
+
+def test_a_menu_invites_the_caller_to_say_the_name_only_when_told():
+    choices = (MenuChoice("1", "le test"), MenuChoice("2", "le bilan"))
+    off, on = Menu("Bienvenue.", *choices, repeat="9"), Menu("Bienvenue.", *choices, repeat="9", say_labels=True)
+    assert off.sentence == "Bienvenue. Pour le test, faites le 1. Pour le bilan, faites le 2. Pour réécouter, faites le 9."
+    assert on.sentence == ("Bienvenue. Dites « le test », ou faites le 1. Dites « le bilan », ou faites le 2. "
+                           "Pour réécouter, faites le 9.")
+    assert off.to_wire() == on.to_wire()          # only the sentence changes: keys, numbers and words are the same
+
+
+@pytest.mark.parametrize("language, sentence", [
+    ("en", "Say \"the test\", or press 1."), ("de", "Sagen Sie „the test“ oder drücken Sie die 1."),
+    ("es", "Diga «the test» o pulse 1.")])
+def test_the_invitation_is_ready_in_the_four_languages(language, sentence):
+    assert Menu("", MenuChoice("1", "the test"), language=language, say_labels=True).sentence == sentence
+
+
+def test_the_invitation_is_yours_to_write():
+    phrases = MenuPhrases(say_option="Dis « {label} », ou tape {key}.")
+    assert Menu("", MenuChoice("*", "le test"), phrases=phrases, say_labels=True).sentence == "Dis « le test », ou tape étoile."
+    with pytest.raises(ReplyError, match="say_option"):
+        MenuPhrases(say_option="Dis « {label} ».")
+    with pytest.raises(ReplyError, match="say_option"):
+        Menu("", MenuChoice("1", "o teste"), language="pt", say_labels=True,
+             phrases=MenuPhrases(option="{label}: {key}.", announce="{label}.", wait="…a", unknown="Não."))
+
+
+@pytest.mark.parametrize("wrong", [{"say_labels": "yes"}, {"say_labels": True, "voice": False}])
+def test_an_invitation_to_say_needs_a_menu_that_listens(wrong):
+    with pytest.raises(ReplyError, match="say_labels"):
+        Menu("", MenuChoice("1", "le test"), **wrong)
+
+
+def test_the_tree_invites_too_and_only_with_spoken():
+    said = shop(calls=CallSettings(spoken=True, say_labels=True)).test_call_start().say.sentence
+    assert "Dites « nos horaires », ou faites le 1." in said and "Pour nos horaires" not in said
+    assert "Dites «" not in shop(calls=CallSettings(spoken=True)).test_call_start().say.sentence
+    with pytest.raises(BotError, match="spoken=True"):
+        CallSettings(say_labels=True)

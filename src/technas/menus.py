@@ -302,6 +302,9 @@ class CallSettings:
     spoken: bool = False
     #: With ``spoken``: a short word that is no choice is heard a second time, in the language of the menu.
     second_listen: bool = False
+    #: With ``spoken``: the menu invites the caller to say the NAME of an option (« Dites « mes commandes », ou faites
+    #: le 2. »), better heard on the phone than "deux". The keys and the numbers are accepted as before.
+    say_labels: bool = False
     #: Seconds without an answer, after the end of the reading, before a goodbye and the end of the call (3 to 120).
     #: ``None``: the menu never ends the call. An option with ``after_silence`` replaces it in its menu.
     silence: Optional[int] = 20
@@ -321,11 +324,13 @@ class CallSettings:
     voice_line: bool = True
 
     def __post_init__(self) -> None:
-        for name in ("spoken", "second_listen", "sounds", "voice_line"):
+        for name in ("spoken", "second_listen", "say_labels", "sounds", "voice_line"):
             if not isinstance(getattr(self, name), bool):
                 raise BotError(f"CallSettings({name}=…) is True or False.")
         if self.second_listen and not self.spoken:
             raise BotError("CallSettings(second_listen=True) listens again to a choice SAID: add spoken=True.")
+        if self.say_labels and not self.spoken:
+            raise BotError("CallSettings(say_labels=True) invites the caller to SAY an option: add spoken=True.")
         for name, allowed in (("repeat", "0*"), ("back", "0*")):
             if getattr(self, name) is not None and getattr(self, name) not in tuple(allowed):
                 raise BotError(f"CallSettings({name}=…) is \"0\", \"*\" or None: 1 to 9 are the options.")
@@ -562,7 +567,7 @@ class Navigation:
         settings = self.calls or CallSettings()
         return {"silence": silence, "default": default, "max_readings": settings.readings, "repeat": settings.repeat,
                 "language": language, "phrases": settings.phrases_in(language), "voice": settings.spoken,
-                "second_listen": settings.second_listen}
+                "second_listen": settings.second_listen, "say_labels": settings.say_labels}
 
     def _menu(self, place: _Place, options: Tuple[Option, ...], language: str, welcome: bool = False) -> Menu:
         """The ``Menu`` of a call for this place: its options on 1 to 9, the way back on 0."""
