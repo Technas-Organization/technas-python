@@ -5,7 +5,7 @@ Les paiements, les comptes de vos utilisateurs, les parcours WhatsApp, le code d
 [technas.fr/sdk](https://technas.fr/sdk).
 
 ```python
-from technas import Technas, Model, Voice
+from technas import Role, Technas, Model, Voice
 from technas.pay import Currency, Customer, Money
 
 t = Technas()                                    # lit TECHNAS_SECRET
@@ -25,7 +25,7 @@ t.whatsapp.flows.put(t.whatsapp.lines.list().lines[0].phone_number_id, parcours)
 
 t.functions.deploy("./suivi_commande")           # votre propre code derrière le bot, hébergé par Technas (pilote)
 
-reponse = t.llm.chat(model=Model.FAST, messages=[{"role": "user", "content": "Bonjour"}])
+reponse = t.llm.chat(model=Model.FAST, messages=[{"role": Role.USER, "content": "Bonjour"}])
 entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # de la voix au texte
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # du texte à la voix
 t.images.generate("A red bicycle against a blue wall").save("velo.png")      # une image, FLUX sur notre carte
@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.75.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.76.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -129,6 +129,39 @@ les décimales de sa devise (`Currency.EUR.decimals` vaut 2, `Currency.XOF.decim
 `str(Money(5000, Currency.XOF))` se lit `5 000 FCFA` (`Currency.XOF.label` ; le code reste dans `.currency`). Un nombre nu (`amount=5000`, la même chose que
 `Money.cfa(5000)`) et un client en `dict` restent acceptés.
 
+## Des constantes, pas des chaînes
+
+Quand le SDK attend une valeur d'une liste fermée, il existe une constante : votre éditeur la complète, et une faute de
+frappe se voit tout de suite. Les noms sont les mêmes en Python et en Node.
+
+```python
+from technas import ErrorCode, Model, ResponseFormat, Role, Technas
+from technas.llm import AIError
+
+t = Technas()
+try:
+    order = t.llm.chat(model=Model.FAST, response_format=ResponseFormat.JSON,
+                       messages=[{"role": Role.USER, "content": "Rends du JSON avec article et quantite : deux pains"}]).content
+except AIError as error:
+    if error.code == ErrorCode.INSUFFICIENT_CREDITS:
+        order = None
+```
+
+| À importer de | Constantes |
+|---|---|
+| `technas` | `ResponseFormat.JSON`, `Role.USER`, `FinishReason.LENGTH`, `AudioFormat.MP3`, `ErrorCode.INSUFFICIENT_CREDITS`, `Model`, `Voice`, `ImageProvider`, `Limit`, `Period` |
+| `technas.bot` | `Language`, `Timezone`, `Channel`, `Calls`, `Bubbles`, `Track`, `Notify`, `Weekday`, `MediaKind`, `MediaRefused`, `StatusKind`, `Blocked`, `KeysEnd`, `KeySound`, `Warmth`, `TestMode`, `CallEndReason`, `UnknownReason`, `Speaker`, `DecisionKind`, `CardModel`, `CardStyle`, `CardFormat`, `CardFamily`, `AccountChangeKind` |
+| `technas.functions` | `EventType`, `FunctionOutcome`, `Runtime`, `SettingType`, `MessageCategory`, `HandoffBy`, `ChannelLinkResult`, `ListingStatus`, `ListingSource`, `AlertSource`, `StarSaleStatus`, `StarSaleHolder` |
+| `technas.pay` | `Currency`, `Country`, `PaymentMethod`, `PaymentStatus` |
+| `technas.whatsapp` | `ActionType` |
+| `technas.db` | `Direction` |
+| `technas.web` | `Method`, `Status` |
+
+- Une constante **est** son texte : `Role.USER == "user"`. Les chaînes que vous avez déjà écrites marchent toujours.
+- Technas peut répondre par une valeur plus récente que votre SDK (`error.code`, `finish_reason`, `outcome`…) : elle reste un
+  texte et ne casse rien. Gardez toujours un dernier cas pour ce que vous ne connaissez pas.
+- Restent des chaînes : ce que les personnes lisent, les noms et identifiants que vous choisissez, les adresses et les types de fichier.
+
 ## WhatsApp : la conversation que joue votre numéro
 
 Un parcours est du JSON simple (clés en français, le même document que la console modifie) :
@@ -139,7 +172,7 @@ elle ne sait pas, une personne prend le relais). Écrire `menu` ramène au débu
 
 ```python
 from technas import Technas
-from technas.whatsapp import Flow, WhatsAppError
+from technas.whatsapp import ActionType, Flow, WhatsAppError
 
 t = Technas()                                    # lit TECHNAS_SECRET
 
@@ -148,14 +181,14 @@ accueil: Flow = {
     "mots": {"menu": "accueil"},
     "etapes": {
         "accueil": {
-            "actions": [{"type": "choix", "texte": "Bonjour {prenom} ! Que voulez-vous ?",
+            "actions": [{"type": ActionType.CHOICE, "texte": "Bonjour {prenom} ! Que voulez-vous ?",
                          "choix": [{"id": "horaires", "titre": "Nos horaires"},
                                    {"id": "question", "titre": "Une autre question"}]}],
             "suite": {"horaires": "horaires", "question": "poser", "*": "reponse_ia"},
         },
-        "horaires": {"actions": [{"type": "texte", "texte": "Lun-sam, 8 h - 19 h."}], "puis": "accueil"},
-        "poser": {"actions": [{"type": "texte", "texte": "Posez votre question."}], "suite": {"*": "reponse_ia"}},
-        "reponse_ia": {"actions": [{"type": "ia"}], "suite": {"*": "reponse_ia"}},
+        "horaires": {"actions": [{"type": ActionType.TEXT, "texte": "Lun-sam, 8 h - 19 h."}], "puis": "accueil"},
+        "poser": {"actions": [{"type": ActionType.TEXT, "texte": "Posez votre question."}], "suite": {"*": "reponse_ia"}},
+        "reponse_ia": {"actions": [{"type": ActionType.AI}], "suite": {"*": "reponse_ia"}},
     },
 }
 
@@ -273,7 +306,7 @@ Posez ensuite le bot dans un parcours, dans une étape qui attend un texte libre
 
 ```python
 from technas import Technas
-from technas.whatsapp import reply_with_function
+from technas.whatsapp import ActionType, reply_with_function
 
 from bot import bot                                       # ou son nom : reply_with_function("suivi_commande")
 
@@ -281,7 +314,7 @@ t = Technas()
 flow = {
     "depart": "accueil",
     "etapes": {
-        "accueil": {"actions": [{"type": "texte", "texte": "Bonjour ! Quel est votre numéro de commande ?"}],
+        "accueil": {"actions": [{"type": ActionType.TEXT, "texte": "Bonjour ! Quel est votre numéro de commande ?"}],
                     "suite": {"*": "suivi"}},
         "suivi": {"actions": [reply_with_function(bot)], "suite": {"*": "suivi"}},
     },
@@ -339,7 +372,7 @@ Cinq choses à savoir avant d'écrire :
   avec vos propres mots : les étapes de la mémoire, les identifiants des boutons, les noms des
   secrets, `Model.FAST` pour le modèle d'IA et, avec les appels et l'IA, la raison de fin d'un appel
   (`call.reason`), la raison pour laquelle l'IA n'a pas répondu (`message.reason`) et les noms des
-  outils gardés : `technas init --more` les écrit `CallReason.SILENCE`, `NoAnswer.UNKNOWN`,
+  outils gardés : `technas init --more` les écrit `CallEndReason.SILENCE`, `UnknownReason.UNKNOWN`,
   `Tools.ORDER_STATE`.
 - **Chaque `.text(…)` est un message séparé**, envoyés dans l'ordre écrit :
   `Reply.text("A").text("B")` envoie deux messages. Pour un seul message sur deux lignes, écrivez un
@@ -610,7 +643,7 @@ def paid(sale: Sale, ctx: Context) -> Reply:
 
 ```python
 def order(ctx: Context, customer) -> Reply:
-    payment = ctx.technas.pay.payments.create(amount=5000, currency="XOF", reference="order-42", customer=customer)
+    payment = ctx.technas.pay.payments.create(amount=5000, currency=Currency.XOF, reference="order-42", customer=customer)
     return ctx.sales.request("book", payment=payment, button="Pay").reply
 ```
 
@@ -678,6 +711,7 @@ machine :
 
 ```python
 from technas.linking import LinkAnswer
+from technas.bot import Channel
 
 play = bot.test_linking()
 code = play.write("link my accounts", on=Channel.WHATSAPP).code
@@ -907,14 +941,14 @@ handle = bot.handle
 
 ```python
 from bot import bot
-from technas.bot import KeysEnd
+from technas.bot import Speaker, CallEndReason, KeysEnd
 
 assert bot.test_call_start().say.sentence.startswith("Bonjour")                      # .say, .state, .logs
 spoken = bot.test_call_speech("au revoir", turn=2, elapsed=30)
 assert spoken.say.hangs_up and spoken.say.sentence == "Merci, à bientôt."
 assert bot.test_call_keys("42").say.sentence == "La commande 42 part demain."        # 4, 2, puis #
 assert bot.test_call_keys("", end=KeysEnd.TIMEOUT).say.sentence.startswith("Pour une commande")
-after = bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?"), ("bot", "Bonjour.")])
+after = bot.test_call_end(reason=CallEndReason.SILENCE, duration=95, transcript=[(Speaker.CALLER, "Allô ?"), (Speaker.BOT, "Bonjour.")])
 assert after.reply.texts == ("Merci pour votre appel (95 s).",)                      # .reply vaut None quand rien n'est envoyé
 ```
 
@@ -951,10 +985,10 @@ Ce qui est vrai aujourd'hui, dit simplement :
   même arbre répond aux messages (boutons, ou liste au-delà de 3 choix, sur chaque canal) et aux appels :
 
   ```python
-  from technas.bot import Bot
+  from technas.bot import Language, Bot
   from technas.menus import MenuTree, Option
 
-  bot = Bot("boutique", language="fr")
+  bot = Bot("boutique", language=Language.FR)
   bot.menu(MenuTree("Que voulez-vous faire ?",
       Option("Nos horaires", lambda pick: "Nous ouvrons de 8 h à 18 h."),
       Option("Mes commandes", MenuTree("Laquelle ?",
@@ -1628,13 +1662,14 @@ Essayez les quatre reprises sans appeler de modèle :
 
 ```python
 from bot import bot
+from technas.bot import UnknownReason
 
 assert bot.test_before_reply("horaires").reply.texts == ("Ouvert de 8 h à 18 h.",)
 assert bot.test_before_reply("Où est ma commande ?").passed                          # l'IA répond
 decision = bot.test_tool_call("rembourser", montant=150).decision                    # l'outil n'est pas lancé
 assert decision.denied and decision.reason.startswith("Un remboursement")
 assert bot.test_after_reply("Elle part demain.", question="Où est ma commande ?").reply.texts[0].endswith("Boutique Awa")
-assert bot.test_unknown("Vous livrez sur Mars ?", reason="unknown").reply.hands_off
+assert bot.test_unknown("Vous livrez sur Mars ?", reason=UnknownReason.UNKNOWN).reply.hands_off
 ```
 
 Quand une reprise échoue, c'est Technas qui décide :
@@ -1776,7 +1811,7 @@ passer par un agent, qui vous donne donc la commande `technas secrets set <nom> 
 
 ```python
 from technas import Technas
-from technas.functions import (FunctionsError, call_speech_event, check, message_event, run_local, tool_call_event,
+from technas.functions import (Country, FunctionsError, call_speech_event, check, message_event, run_local, tool_call_event,
                                tool_event)
 
 run = run_local("./suivi_commande", message_event("42"))     # sur cette machine : Invocation(ok, outcome, ms, response, logs)
@@ -1807,7 +1842,7 @@ print(tests.external.link, tests.feedback)               # le lien à partager, 
 t.functions.promote(fn.name, Track.EXTERNAL, Track.PRODUCTION)
 t.functions.list(); t.functions.get(fn.name); t.functions.remove(fn.name)
 t.functions.handoffs()                                   # qui est avec votre équipe ; hand_back(numéro), hand_back_all()
-t.functions.envelope()                                   # messages restants (Envelope) ; set_daily_cap(n) ; set_alerts(Seuil.pourcentage(20)) ; set_auto_top_up(RechargeAuto(…)) ; message_price(country="TG")
+t.functions.envelope()                                   # messages restants (Envelope) ; set_daily_cap(n) ; set_alerts(Seuil.pourcentage(20)) ; set_auto_top_up(RechargeAuto(…)) ; message_price(country=Country.TG)
 ```
 
 Les erreurs sont des `FunctionsError` (`from technas.functions import FunctionsError`) : `invalid_function` (lisez `defects` ; levée
@@ -1815,10 +1850,10 @@ avant tout appel quand le dossier lui-même est faux), `not_found`, `unavailable
 pas encore dans le pilote), `invalid_request`, `rate_limited`.
 
 Les événements d'un appel et de l'IA ont aussi leurs constructeurs, pour `run_local` et `invoke` :
-`call_start_event()`, `call_speech_event("…", turn=1, elapsed=0)`, `call_keys_event("1234", end="terminator")`,
-`call_end_event(reason="silence")`,
+`call_start_event()`, `call_speech_event("…", turn=1, elapsed=0)`, `call_keys_event("1234", end=KeysEnd.TERMINATOR)`,
+`call_end_event(reason=CallEndReason.SILENCE)`,
 `before_reply_event("…")`, `tool_call_event("rembourser", {"montant": 150})`,
-`after_reply_event("réponse", text="question")`, `unknown_event("…", reason="unknown")`.
+`after_reply_event("réponse", text="question")`, `unknown_event("…", reason=UnknownReason.UNKNOWN)`.
 `Function.instructions` vaut `True` quand le bot ajoute des consignes à l'IA ; leur texte ne
 ressort jamais.
 
@@ -2016,20 +2051,21 @@ dits, pour 1 000 jetons d'un tour de voix à voix. Solde trop bas : `AIError` `i
 rien n'est appelé ni débité.
 
 ```python
-from technas import Technas, Model, Voice
+from technas import Role, Technas, Model, Voice
+from technas.bot import Language
 t = Technas()
 
-reponse = t.llm.chat(messages=[{"role": "user", "content": "Bonjour"}])   # sans modèle : Model.FAST
-for morceau in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "content": "Bonjour"}]):
+reponse = t.llm.chat(messages=[{"role": Role.USER, "content": "Bonjour"}])   # sans modèle : Model.FAST
+for morceau in t.llm.stream(model=Model.BALANCED, messages=[{"role": Role.USER, "content": "Bonjour"}]):
     print(morceau.content, end="")          # le dernier morceau porte usage et credits_charged
 
-entendu = t.speech.transcribe(open("note.ogg", "rb"), language="fr")    # 25 Mo et 10 minutes au plus
+entendu = t.speech.transcribe(open("note.ogg", "rb"), language=Language.FR)    # 25 Mo et 10 minutes au plus
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # sans voix : Voice.ALBA
 
 from technas.speech import SpokenPart       # un texte qui mêle des langues : une voix, chaque morceau avec son accent
 note = t.speech.synthesize([SpokenPart("Tu as dit :", "fr"), SpokenPart("I go to the market.", "en"),
                             SpokenPart("On dit :", "fr"), SpokenPart("I went to the market.", "en")])
-niveau = t.speech.synthesize("Niveau estimé : B1.", language="fr")     # accent français ; « B1 » dit d'un trait
+niveau = t.speech.synthesize("Niveau estimé : B1.", language=Language.FR)     # accent français ; « B1 » dit d'un trait
 from technas.speech import RecordedPart     # un nom que la voix ne sait pas dire : votre enregistrement, au volume de la voix
 intro = t.speech.synthesize([SpokenPart("Voici ton bilan, préparé par", "fr"), RecordedPart.from_file("nom.wav")])
 ```
@@ -2092,7 +2128,7 @@ bot a 3 secondes pour répondre par défaut, et un modèle plus grand est plus l
 Voix : `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE` ;
 elles valent aussi pour la `voice` d'une session de voix à voix. Le prix en crédits est attaché au nom,
 pas au modèle derrière : `t.llm.catalog()` le donne, pour 1 000 jetons lus et pour 1 000 jetons écrits.
-La chaîne simple (`model="technas-fast"`) marche aussi.
+Le texte d'une constante marche aussi.
 
 Le voix à voix (appels en direct) parle les événements OpenAI Realtime, tels quels
 (`pip install "technas[realtime]"`) : `with t.speech.realtime() as session: …`. Un outil qui parle
@@ -2109,6 +2145,7 @@ compte sont prévenus aussi, une fois par jour et par limite (Console › Messag
 ```python
 import time
 from technas import Limit, LimitReached, Period
+from technas.pay import Currency
 
 try:
     t.pay.payments.create(amount=Money(5000, Currency.XOF), reference="commande-42", customer=client,
@@ -2201,7 +2238,7 @@ Les objets : `PerBot`, `ParBot`, `ParPersonne`, `Periode`, `LimitScope`, `Portee
 
 ### Enveloppe : prix par pays, alertes, recharge automatique
 
-20 messages par mois sont inclus ; au-delà, chaque message coûte le prix de Meta du pays de la personne × 2, débité en crédits. `t.functions.message_price(country="TG")` et `message_prices()` lisent les prix. Les seuils sont des objets : `Seuil.pourcentage(20)` ou `Seuil.messages(100)` (`Threshold.percent(20)` en anglais). `@bot.on_envelope(Seuil.pourcentage(20))` passe une fois par seuil franchi chaque mois et reçoit une `EnvelopeAlert`. `t.functions.set_auto_top_up(RechargeAuto(seuil=Seuil.pourcentage(30), montant=20, plafond_par_mois=60))` (`AutoTopUp(…)`, `TopUpMethod.CARD`) : le plafond du mois est obligatoire, la carte reste chez Stripe, le mobile money n'est jamais débité seul. Le texte envoyé à une limite sans fonction : `bot.limits(PerUser(messages=50, per=Period.DAY), message=MessageDeLimite("À demain.", fois=1))` (`LimitMessage("…", times=1)`).
+20 messages par mois sont inclus ; au-delà, chaque message coûte le prix de Meta du pays de la personne × 2, débité en crédits. `t.functions.message_price(country=Country.TG)` et `message_prices()` lisent les prix. Les seuils sont des objets : `Seuil.pourcentage(20)` ou `Seuil.messages(100)` (`Threshold.percent(20)` en anglais). `@bot.on_envelope(Seuil.pourcentage(20))` passe une fois par seuil franchi chaque mois et reçoit une `EnvelopeAlert`. `t.functions.set_auto_top_up(RechargeAuto(seuil=Seuil.pourcentage(30), montant=20, plafond_par_mois=60))` (`AutoTopUp(…)`, `TopUpMethod.CARD`) : le plafond du mois est obligatoire, la carte reste chez Stripe, le mobile money n'est jamais débité seul. Le texte envoyé à une limite sans fonction : `bot.limits(PerUser(messages=50, per=Period.DAY), message=MessageDeLimite("À demain.", fois=1))` (`LimitMessage("…", times=1)`).
 
 Les objets : `Seuil`, `Threshold`, `RechargeAuto`, `AutoTopUp`, `TopUpMethod`, `MessageDeLimite`, `LimitMessage`, `EnvelopeAlert`.
 

@@ -67,6 +67,9 @@ class Kind(str, Enum):
     #: A service given in person, at a time and a place.
     APPOINTMENT = "appointment"
 
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
 
 _WIRE_KINDS = {Kind.DIGITAL: "numerique", Kind.OBJECT: "objet", Kind.APPOINTMENT: "rendez_vous"}
 
@@ -76,6 +79,9 @@ class Method(str, Enum):
 
     TELEGRAM_STARS = "telegram_stars"
     TECHNAS_PAY = "technas_pay"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
 
 
 class RefusalReason(str, Enum):
@@ -93,6 +99,9 @@ class RefusalReason(str, Enum):
     NO_PAYMENT_PAGE = "no_payment_page"
     #: ``bot.sell`` declares no product with this id.
     UNKNOWN_PRODUCT = "unknown_product"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
 
 
 @dataclass(frozen=True)

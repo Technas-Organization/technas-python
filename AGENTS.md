@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.75.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.76.0"`.
 
 ```python
 # technas_client.py
@@ -41,6 +41,39 @@ t = Technas()   # lit TECHNAS_SECRET
 | Vérifier qu'un nom correspond à une pièce d'identité | `t.identity.start(...)`, `t.identity.status(...)`, `ctx.identity` | [Identité](#identité--tidentity) |
 | Transcrire un audio, dire un texte, converser à la voix | `t.speech.transcribe(...)`, `t.speech.synthesize(...)`, `t.speech.voices()`, `t.speech.realtime()`, `t.speech.realtime_endpoint()` | [Voix](#voix--tspeech) |
 
+## Des constantes, pas des chaînes
+
+Quand le SDK attend une valeur d'une liste fermée, il existe une constante : votre éditeur la complète, et une faute de
+frappe se voit tout de suite. Les noms sont les mêmes en Python et en Node.
+
+```python
+from technas import ErrorCode, Model, ResponseFormat, Role, Technas
+from technas.llm import AIError
+
+t = Technas()
+try:
+    order = t.llm.chat(model=Model.FAST, response_format=ResponseFormat.JSON,
+                       messages=[{"role": Role.USER, "content": "Rends du JSON avec article et quantite : deux pains"}]).content
+except AIError as error:
+    if error.code == ErrorCode.INSUFFICIENT_CREDITS:
+        order = None
+```
+
+| À importer de | Constantes |
+|---|---|
+| `technas` | `ResponseFormat.JSON`, `Role.USER`, `FinishReason.LENGTH`, `AudioFormat.MP3`, `ErrorCode.INSUFFICIENT_CREDITS`, `Model`, `Voice`, `ImageProvider`, `Limit`, `Period` |
+| `technas.bot` | `Language`, `Timezone`, `Channel`, `Calls`, `Bubbles`, `Track`, `Notify`, `Weekday`, `MediaKind`, `MediaRefused`, `StatusKind`, `Blocked`, `KeysEnd`, `KeySound`, `Warmth`, `TestMode`, `CallEndReason`, `UnknownReason`, `Speaker`, `DecisionKind`, `CardModel`, `CardStyle`, `CardFormat`, `CardFamily`, `AccountChangeKind` |
+| `technas.functions` | `EventType`, `FunctionOutcome`, `Runtime`, `SettingType`, `MessageCategory`, `HandoffBy`, `ChannelLinkResult`, `ListingStatus`, `ListingSource`, `AlertSource`, `StarSaleStatus`, `StarSaleHolder` |
+| `technas.pay` | `Currency`, `Country`, `PaymentMethod`, `PaymentStatus` |
+| `technas.whatsapp` | `ActionType` |
+| `technas.db` | `Direction` |
+| `technas.web` | `Method`, `Status` |
+
+- Une constante **est** son texte : `Role.USER == "user"`. Les chaînes que vous avez déjà écrites marchent toujours.
+- Technas peut répondre par une valeur plus récente que votre SDK (`error.code`, `finish_reason`, `outcome`…) : elle reste un
+  texte et ne casse rien. Gardez toujours un dernier cas pour ce que vous ne connaissez pas.
+- Restent des chaînes : ce que les personnes lisent, les noms et identifiants que vous choisissez, les adresses et les types de fichier.
+
 ## Paiements : quelle devise s'applique
 
 Écrivez le montant et le client avec des objets (`from technas.pay import Country, Currency, Customer, Money, PaymentMethod`) :
@@ -59,7 +92,7 @@ La devise, dans cet ordre :
 - `Customer(email=…, name=…, phone=None, country=None)` : `email` et `name` obligatoires (de vrais champs du client, jamais inventés ; `name` de 1 à 120 signes), `phone` en `+` puis 7 à 15 chiffres, `country` un `Country` (ou les deux lettres d'un pays sans constante ici). Refus : `TechnasPayError`, code `invalid_request`.
 - Les `Currency` : `XOF`, `XAF` ; mobile money hors zone (ouvert compte par compte) `GHS`, `NGN`, `KES`, `GNF`, `CDF`, `RWF`, `UGX`, `TZS`, `ZMW`, `MWK`, `MZN`, `SLE` ; carte `EUR`, `USD`, sans décimales `BIF`, `CLP`, `DJF`, `JPY`, `KMF`, `KRW`, `MGA`, `PYG`, `VND`, `VUV`, `XPF`, à trois décimales `BHD`, `JOD`, `KWD`, `OMR`, `TND`. Les `Country` : les 14 pays de la zone franc CFA (`BJ`, `BF`, `CI`, `GW`, `ML`, `NE`, `SN`, `TG`, `CM`, `CF`, `CG`, `GA`, `GQ`, `TD`) et `GH`, `NG`, `KE`, `GN`, `CD`, `RW`, `UG`, `TZ`, `ZM`, `MW`, `MZ`, `SL`. Ce que VOTRE compte peut encaisser se règle sur le compte (`currency_not_enabled`).
 - `t.pay.balance.top_up(amount=Money(5000, Currency.XOF))` : la devise d'une recharge est toujours écrite.
-- L'ancienne forme reste acceptée et envoie la même requête : `amount=5000`, `customer={"email": …, "name": …}`, `currency="XOF"`, `method="card"`.
+- L'ancienne forme reste acceptée et envoie la même requête : `amount=5000`, `customer={"email": …, "name": …}`, `currency=Currency.XOF`, `method=TopUpMethod.CARD`.
 
 ## WhatsApp : ce qu'est un parcours
 
@@ -147,6 +180,7 @@ Un menu de trois choix, deux réponses fixes, puis l'IA pour les questions libre
 import sys
 
 from technas import Technas
+from technas.whatsapp import ActionType
 
 t = Technas()
 
@@ -156,7 +190,7 @@ flow = {
     "etapes": {
         "accueil": {
             "actions": [{
-                "type": "choix",
+                "type": ActionType.CHOICE,
                 "texte": "Bonjour {prenom} ! Que voulez-vous savoir ?",
                 "choix": [
                     {"id": "horaires", "titre": "Nos horaires"},
@@ -167,13 +201,13 @@ flow = {
             # Une question tapée au lieu d'un bouton va directement à l'IA.
             "suite": {"horaires": "horaires", "adresse": "adresse", "question": "poser", "*": "reponse_ia"},
         },
-        "horaires": {"actions": [{"type": "texte", "texte": "Du lundi au samedi, de 8 h à 19 h."}], "puis": "accueil"},
-        "adresse": {"actions": [{"type": "texte", "texte": "Rue des Cocotiers, à Lomé."}], "puis": "accueil"},
+        "horaires": {"actions": [{"type": ActionType.TEXT, "texte": "Du lundi au samedi, de 8 h à 19 h."}], "puis": "accueil"},
+        "adresse": {"actions": [{"type": ActionType.TEXT, "texte": "Rue des Cocotiers, à Lomé."}], "puis": "accueil"},
         "poser": {
-            "actions": [{"type": "texte", "texte": "Posez votre question. Écrivez menu pour revenir au début."}],
+            "actions": [{"type": ActionType.TEXT, "texte": "Posez votre question. Écrivez menu pour revenir au début."}],
             "suite": {"*": "reponse_ia"},
         },
-        "reponse_ia": {"actions": [{"type": "ia"}], "suite": {"*": "reponse_ia"}},
+        "reponse_ia": {"actions": [{"type": ActionType.AI}], "suite": {"*": "reponse_ia"}},
     },
 }
 
@@ -278,13 +312,13 @@ print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display
 ```python
 # scripts/whatsapp_flow.py : le code hébergé répond aux messages de l'étape « suivi »
 from technas import Technas
-from technas.whatsapp import reply_with_function
+from technas.whatsapp import ActionType, reply_with_function
 
 t = Technas()
 flow = {
     "depart": "accueil",
     "etapes": {
-        "accueil": {"actions": [{"type": "texte", "texte": "Bonjour ! Quel est votre numéro de commande ?"}],
+        "accueil": {"actions": [{"type": ActionType.TEXT, "texte": "Bonjour ! Quel est votre numéro de commande ?"}],
                     "suite": {"*": "suivi"}},
         "suivi": {"actions": [reply_with_function("suivi_commande")], "suite": {"*": "suivi"}},
     },
@@ -357,7 +391,7 @@ Règles à tenir :
 - **Le profil** est `ctx.profile`, un dict par personne et par bot, SANS date de fin (4 096 octets de JSON, `ProfileError` au-delà) : `ctx.profile["niveau"] = "B1"`, `ctx.profile.get("langue", "fr")`, `ctx.profile.clear()`. Gardé seulement s'il a changé. Pas pour des données sensibles. Essai : `bot.test_message(…, profile={…})`, puis `turn.profile`.
 - **Les documents** (0.20.0) sont `ctx.db` : une base par bot, tenue par Technas, pour une liste qui grandit (historique de séances, réponses). `from technas.db import Where, Desc, Gte, Set, Push` ; `ctx.db.collection("seances").insert({…}, ttl_days=7)`, `.find(Where(eleve=message.sender), sort=Desc("created_at"), limit=20)`, `.count(…)`, `.update(Where(id=doc.id), Set(…), Inc(…), Push(…), Unset(…))`, `.delete(Where(…))`, `.drop()`, `ctx.db.forget_person()` (tout ce que la personne du tour a laissé). Des objets, jamais de dict d'opérateurs ; synchrone, sans `await`. 32 Ko par document (`id` réservé), 20 collections, 10 000 documents par collection, 100 résultats, quota du compte ; `QueryError`, `DocumentTooLarge`, `LimitReached`, `QuotaExceeded`, `DatabaseUnavailable`, `DatabaseNotAvailable` (bot déployé avant 0.20.0 : le redéployer). Le bot ne voit jamais la base. Essai : `bot.test_db` (en mémoire, mêmes règles).
 - **Trois genres de base** (0.42.0), un seul jeton par tour : `ctx.db.document` (les documents ci-dessus ; `ctx.db.collection` reste), `ctx.db.cache` (`Cache` : clé → valeur rapide, tout expire ; `get(cle, defaut)`, `set(cle, valeur, ttl=60, only_if_absent=True)`, `delete`, `incr(cle, ttl=60)` pour un compteur par minute, `lock`/`unlock` pour un verrou court, `ttl` ; 64 Ko par valeur, 10 000 clés vivantes, 1 jour par défaut et 30 au plus) et `ctx.db.sql` (`Sql` : PostgreSQL du bot, ouvert compte par compte ; `ctx.db.sql.execute("create table if not exists commandes (client text, total int)")`, `ctx.db.sql.execute("insert into commandes values (:client, :total)", client=…, total=12)`, `ctx.db.sql.query("select client, sum(total) as t from commandes group by client", limit=10)` rend des `Rows` (des dict, `.columns`, `.truncated`, `.first()`, `.scalar()`), `with ctx.db.sql.transaction() as tx: tx.execute(…)` (`Transaction` : tout ou rien, 50 instructions, `tx.results` après le bloc), `ctx.db.sql.tables()`). Les valeurs vont en paramètres `:nom`, jamais collées dans le texte ; une instruction par appel ; permis : SELECT, WITH, INSERT, UPDATE, DELETE, CREATE/ALTER/DROP TABLE, INDEX, VIEW ; 2 s et 1 000 lignes au plus, 50 tables, place et requêtes du jour comptées sur le compte (Console). Erreurs : `QueryError` (texte refusé, `conflict` pour une contrainte), `LimitReached` (quota, `rate_limited`), `DatabaseUnavailable` (délai), `DatabaseNotAvailable` (pas ouvert). Essai : `bot.test_db.sql` (SQLite en mémoire : la syntaxe propre à PostgreSQL, `= any(:liste)`, `::int`, `serial`, s'essaie chez Technas).
-- **`ctx.db.graph`** (0.43.0, `Graph`) : un graphe par bot, dans la même base PostgreSQL et sous le rôle du bot, ouvert avec `ctx.db.sql`. `merge_node("Eleve", id, niveau="B1")`, `merge_edge(("Eleve", a), "CONNAIT", ("Eleve", b), inc={"fois": 1})` (nœuds créés au besoin), `neighbors(("Eleve", a), "CONNAIT", depth=2, direction="out"|"in"|"both", label=…)` rend des `Node` (`.label`, `.key`, `.props`, `.depth`, `n["niveau"]`), `shortest_path(a, b, max_hops=6)` rend un `Path` (liste de `Node`, `.edges`) ou `None`, `nodes("Eleve", {"niveau": "B1"})`, `node`, `delete_node` (ses liens avec), `delete_edge`, `count()`. Pas de Cypher : profondeur 6, 1 000 nœuds rendus, 100 000 nœuds et 500 000 liens par bot. Essai : `bot.test_db.graph` en mémoire.
+- **`ctx.db.graph`** (0.43.0, `Graph`) : un graphe par bot, dans la même base PostgreSQL et sous le rôle du bot, ouvert avec `ctx.db.sql`. `merge_node("Eleve", id, niveau="B1")`, `merge_edge(("Eleve", a), "CONNAIT", ("Eleve", b), inc={"fois": 1})` (nœuds créés au besoin), `neighbors(("Eleve", a), "CONNAIT", depth=2, direction=Direction.OUT|"in"|"both", label=…)` rend des `Node` (`.label`, `.key`, `.props`, `.depth`, `n["niveau"]`), `shortest_path(a, b, max_hops=6)` rend un `Path` (liste de `Node`, `.edges`) ou `None`, `nodes("Eleve", {"niveau": "B1"})`, `node`, `delete_node` (ses liens avec), `delete_edge`, `count()`. Pas de Cypher : profondeur 6, 1 000 nœuds rendus, 100 000 nœuds et 500 000 liens par bot. Essai : `bot.test_db.graph` en mémoire.
 - **Un fichier que le bot fabrique** (0.24.0) se garde par `ctx.media.put` : un bot n'envoie un fichier que par une adresse https, et un audio synthétisé n'est que des octets. `from technas.files import FileType` ; `lien = ctx.media.put(audio.audio, content_type=FileType.MP3, ttl_days=3)` puis `Reply.audio(lien)` (le lien EST l'adresse ; il porte `.credits_charged`, `.expires_at`, `.size`, `.content_type`). Synchrone, sans `await`. Borné : 5 Mo, `FileType.MP3`, `OGG`, `PNG` ou `JPEG` (vérifié sur le contenu), 1 à 7 jours (3 par défaut), un quota de fichiers par bot et par jour. Payé en crédits d'IA du compte. `FileTooLarge`, `UnsupportedFileType`, `FileQuotaExceeded`, `NoCreditsForFile` (rien n'est gardé), `FilesUnavailable`, `FilesNotAvailable` (bot déployé avant 0.24.0 : le redéployer). Ne jamais écrire le lien dans un journal : il ouvre le fichier sans clé. Essai : `bot.test_files.stored`, `bot.test_files.data_of(lien)`.
 - **L'heure** : `ctx.now()` est l'heure de la personne (fuseau du bot) ; tout le reste du serveur est en UTC.
 - **Les choix terminent la réponse** ; le bouton choisi revient dans `message.choice` et va à `@bot.on_choice(id)` s'il existe, sinon à `@bot.on_message`.
@@ -401,7 +435,7 @@ handle = bot.handle
 - **Durées** : un fichier reçu est gardé 24 heures, son lien vit 15 minutes. Appelez `download()` dans la fonction qui reçoit le message ; après, `MediaError`. **N'écrivez jamais `media.url` dans un journal ni dans une réponse** : le lien ouvre le fichier (`repr(media)` le masque).
 - **Refus** : plus de 16 Mo, ou fichier illisible : le message arrive quand même, `message.media` vaut `None` et `message.media_refused` vaut `MediaRefused.TOO_LARGE` ou `MediaRefused.UNAVAILABLE`.
 - **Envoyer** : `Reply.image(url, caption=…)`, `.document(url, name=…, caption=…)`, `.audio(url)`, `.video(url, caption=…)`, en tête ou à la suite ; adresse en `https://` (2 000 signes au plus), légende de 1 000 signes au plus (aucune pour un audio), `name` pour un document seulement, 3 fichiers au plus par réponse (ils comptent dans les 5 actions). `.sticker(url)` (0.65.0) envoie un WebP de 512 × 512 (100 Ko au plus, 500 Ko animé), sans légende ; ouvert compte par compte (ailleurs la personne lit le repli du bot), en image sur Instagram et Messenger ; trop lourd, WhatsApp le refuse après coup (`failed` dans `@bot.on_status`). `Say(…)` prend les quatre premiers pendant un appel. Pour faire ENTENDRE un enregistrement dans l'appel, tel quel et sans IA : `Say.play(url)` (ou `Say("Question 3.").play(url, after="Tapez 1 à 4.")`), https seulement, 3 fichiers par `Say`, 180 s chacun au plus ; une touche du pavé l'arrête. Pour un test au pavé et à voix haute (0.20.0) : `Say("…").without_voice_line()` dans `@bot.on_call_start` fait tout l'appel SANS modèle de voix (phrases lues par synthèse mot pour mot, parole reçue par transcription seule, rien n'est dit si le code ne le rend pas), et `Say.silence()` ne dit rien à ce tour pendant que la personne répond ; `Say.silence(wait=600)` (1 à 900 s) retient aussi le raccroché pour silence pendant qu'elle ÉCRIT sa réponse dans WhatsApp (sans ligne seulement). Lecture dans un essai : `reply.attachments` (`.kind`, `.url`, `.caption`, `.name`). Un fichier fabriqué par le bot (des octets) ne s'envoie pas encore : il faut une adresse.
-- **Carte à partager** (0.19.0) : `Reply.card("kente-vertical", family="niveau", name=…, big="B2", language="Anglais", detail=…, figures=[("Écoute", "78 %")], on=date(…), caption=…)`. Technas dessine l'image (fond, polices, contraste, nom long raccourci) APRÈS la réponse du code, hors de son délai, et l'envoie : 52 modèles (`card_models()` : un style de `CARD_STYLES` (blanc, noir… les 6 « Sobre » en tête, puis kente, wax, or…), dont les 8 derniers, `CARD_PREMIUM_STYLES`, portent « ÉDITION RARE » (le bot décide qui y a droit), puis `-vertical` 1080×1920 ou `-carre` 1080×1080), familles `niveau`, `serie`, `progression`, `examen`, `theme`, `resultat` (0.22.0 : un quiz, une séance ; elle seule prend `overline="SÉANCE DU JOUR"` (30 signes, sinon « RÉSULTAT »), `footer` (`None` : « niveau estimé » ; `""` : la date seule ; sinon 40 signes) et `note="Questions de niveau A2 à B1"` (60 signes, jamais retirée : la langue la rejoint si la place manque) ; toute autre famille les refuse, une carte de niveau garde « niveau estimé »). Aucun texte d'une carte, légende comprise, ne dit « certifié », « diplôme » ni « TOEIC » (`ReplyError`). Compte dans les 3 fichiers ; pas pendant un appel. Ouverte compte par compte : ailleurs elle ne part pas et le journal le dit. Le nom est celui que la personne a confirmé, jamais deviné. Essai : `turn.reply.cards`.
+- **Carte à partager** (0.19.0) : `Reply.card(CardModel.KENTE_VERTICAL, family=CardFamily.LEVEL, name=…, big="B2", language="Anglais", detail=…, figures=[("Écoute", "78 %")], on=date(…), caption=…)`. Technas dessine l'image (fond, polices, contraste, nom long raccourci) APRÈS la réponse du code, hors de son délai, et l'envoie : 52 modèles (`card_models()` : un style de `CARD_STYLES` (blanc, noir… les 6 « Sobre » en tête, puis kente, wax, or…), dont les 8 derniers, `CARD_PREMIUM_STYLES`, portent « ÉDITION RARE » (le bot décide qui y a droit), puis `-vertical` 1080×1920 ou `-carre` 1080×1080), familles `niveau`, `serie`, `progression`, `examen`, `theme`, `resultat` (0.22.0 : un quiz, une séance ; elle seule prend `overline="SÉANCE DU JOUR"` (30 signes, sinon « RÉSULTAT »), `footer` (`None` : « niveau estimé » ; `""` : la date seule ; sinon 40 signes) et `note="Questions de niveau A2 à B1"` (60 signes, jamais retirée : la langue la rejoint si la place manque) ; toute autre famille les refuse, une carte de niveau garde « niveau estimé »). Aucun texte d'une carte, légende comprise, ne dit « certifié », « diplôme » ni « TOEIC » (`ReplyError`). Compte dans les 3 fichiers ; pas pendant un appel. Ouverte compte par compte : ailleurs elle ne part pas et le journal le dit. Le nom est celui que la personne a confirmé, jamais deviné. Essai : `turn.reply.cards`.
 - **Page publique d'une carte** (0.23.0, ouverte compte par compte, absente ailleurs) : `preuves = getattr(ctx, "preuves", None)` ; avec l'accord EXPLICITE de la personne, demandé juste avant : `url = preuves.publier(card, consentement=True)` (un `Card` de famille `niveau` ou `resultat` ; `consentement` doit valoir exactement `True`, sinon `ProofError` et rien n'est publié ; 2 par réponse). La page montre la carte et rien de plus, le PRÉNOM seul, jamais la légende ; non indexée ; durée limitée, décidée par Technas. `preuves.retirer(jeton_ou_adresse)` : `True` retirée (ou déjà), `False` inconnue ou à une autre personne. Essai : `bot.test_message(…, proofs=True)`, puis `turn.wire["preuves"]`.
 - **Répondre à un message précis** : `Reply.text("…").quote(message)` (ou `Reply.quote(message).text("…")`) ; `quote` prend le `Message` reçu, `message.reply_to` ou un identifiant ; une seule citation par réponse ; lecture : `reply.quoted`. `message.reply_to` (`.id`) dit à quel message la personne répond, `None` sinon. Pas de citation dans un `Say`.
 - **Position** : `message.location` (`.latitude`, `.longitude`), `None` sinon.
@@ -533,10 +567,10 @@ Règles à tenir :
 - **Un menu avec des sous-menus** (0.64.0) : vous écrivez l'arbre et ce que fait chaque choix, le SDK fait le reste, à l'écrit comme en appel. **À choisir avant `Menu` et avant tout menu écrit à la main.** Le bot entier :
 
 ```python
-from technas.bot import Bot
+from technas.bot import Language, Bot
 from technas.menus import MenuTree, Option
 
-bot = Bot("boutique", language="fr")
+bot = Bot("boutique", language=Language.FR)
 bot.menu(MenuTree("Que voulez-vous faire ?",
     Option("Nos horaires", lambda pick: "Nous ouvrons de 8 h à 18 h."),
     Option("Mes commandes", MenuTree("Laquelle ?",
@@ -558,7 +592,7 @@ handle = bot.handle
 - **Le silence d'un `Menu`** (0.64.0) : `Menu(…, silence=20, goodbye="À bientôt.")` dit au revoir et raccroche ; `Menu(…, silence=4, default="1")` fait le choix 1, et `entry.silent` est vrai ; `max_readings=3` plafonne les lectures. Compté par Technas depuis la fin de la dernière lecture, relectures comprises.
 - **Personas** (0.55.0) : `bot.personas(Persona("camille", "Camille", tone="Chaleureuse et patiente.", voice=Voice.CEDAR, pace=0.8, warmth=Warmth.WARM), Persona("max", "Max", tone="Direct."), default="camille")` (`from technas.bot import Persona, Warmth` ; 1 à 8, id de 1 à 32 minuscules, chiffres ou `_`, nom de 20 signes, ton de 600, débit de 0,5 à 1,5). Technas applique seul la persona de chaque personne : le ton s'ajoute APRÈS les consignes (écrit, appel, mode direct), voix, débit et chaleur font la voix de l'appel, fixée au décroché (un choix fait en appel vaut dès le suivant ; `Voice.FLORE`, `NINA`, `OSCAR` n'existent qu'en synthèse : l'appel garde `Voice.CALL`). Proposer : `return bot.persona_question("Qui doit te parler ?")` (un bouton `persona_<id>` par persona), puis `ctx.choose_persona(message.choice)` garde le choix (profil, clé `_persona`) ; en appel `bot.persona_menu("…").say()` et `bot.persona_for_key(entry.keys)`. Lire : `ctx.persona` (l'id), `bot.persona_of(ctx)` (la `Persona`). `ctx.persona = None` oublie le choix. Aucun appel d'IA en plus. Node : prévu.
 - **Appels, suites** (0.58.0) : `Persona(…, manner="Glacial et courtois. Une pause avant chaque chute.")` écrit la manière de parler (300 signes) à la place de `warmth` ; `bot.personas(…, live=True)` : un choix fait PENDANT un appel change la manière de parler tout de suite (voix et débit restent ceux du décroché ; éteint par défaut). `bot.preload(Preload("memoire", by="eleve"))` (1 à 3, `from technas.bot import Preload`) : Technas lit au décroché les documents de l'appelant (5 au plus, 8 ko par collection) et les donne à `@bot.on_call_speech` et `@bot.on_call_keys` : `ctx.preloaded("memoire")` rend la liste de `Document`, ou None (pas encore lue, trop grosse, base muette, hors appel) : lire alors `ctx.db` comme avant. `Menu(…, second_listen=True)` : un mot court hors des choix est réécouté dans la langue du menu (une transcription de plus pour ces mots-là). La durée d'un appel se règle par bot avec `MaxCallDuration` (1 à 30 minutes). Node : prévu.
-- **Essais** : `bot.test_call_start()`, `bot.test_call_speech("au revoir", turn=2, elapsed=30)`, `bot.test_call_keys("1234")`, `bot.test_call_keys("1", end=KeysEnd.TIMEOUT)`, `bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?")])` rendent `.say` (ou `.reply`), `.state`, `.logs`. En commande : `technas run accueil --call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end --reason silence` ; les mêmes options sur `technas invoke accueil`. Aucun appel n'est passé.
+- **Essais** : `bot.test_call_start()`, `bot.test_call_speech("au revoir", turn=2, elapsed=30)`, `bot.test_call_keys("1234")`, `bot.test_call_keys("1", end=KeysEnd.TIMEOUT)`, `bot.test_call_end(reason=CallEndReason.SILENCE, duration=95, transcript=[(Speaker.CALLER, "Allô ?")])` rendent `.say` (ou `.reply`), `.state`, `.logs`. En commande : `technas run accueil --call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end --reason silence` ; les mêmes options sur `technas invoke accueil`. Aucun appel n'est passé.
 
 À dire à l'utilisateur tel quel, sans l'embellir :
 
@@ -569,7 +603,7 @@ handle = bot.handle
 
 ### L'enveloppe de messages du compte : `t.functions.envelope()`
 
-- Chaque compte a 20 messages par mois inclus (20 par jour au plus), puis chaque message coûte le tarif de Meta du pays de la personne × 2, selon sa catégorie, débité en crédits. Le prix d'un pays : `t.functions.message_price(country="TG", category=MessageCategory.SERVICE)` (ou `number=`), toute la grille : `t.functions.message_prices()`, jamais écrite en dur. Votre propre numéro : 5 € par mois + 0,50 € les 1 000 messages (`envelope().own_number`). Plafond du jour : `t.functions.set_daily_cap(n)` (`None` : le défaut). Alertes : `t.functions.set_alerts(Threshold.percent(20), Threshold.messages(100))`, et dans le bot `@bot.on_envelope(Threshold.percent(20))` (une fois par seuil franchi et par mois). Recharge automatique : `t.functions.set_auto_top_up(AutoTopUp(threshold=Threshold.percent(30), amount_eur=20, monthly_cap_eur=60))` : plafond du mois obligatoire ; carte gardée chez Stripe, reçu à chaque recharge ; le mobile money n'est jamais débité seul : une demande à valider vous est envoyée. Texte d'une limite sans fonction : `bot.limits(PerUser(...), message=LimitMessage("…", times=1))` ; `@bot.on_limit` passe d'abord. `t.functions.buy_pack` n'existe plus (erreur `gone`).
+- Chaque compte a 20 messages par mois inclus (20 par jour au plus), puis chaque message coûte le tarif de Meta du pays de la personne × 2, selon sa catégorie, débité en crédits. Le prix d'un pays : `t.functions.message_price(country=Country.TG, category=MessageCategory.SERVICE)` (ou `number=`), toute la grille : `t.functions.message_prices()`, jamais écrite en dur. Votre propre numéro : 5 € par mois + 0,50 € les 1 000 messages (`envelope().own_number`). Plafond du jour : `t.functions.set_daily_cap(n)` (`None` : le défaut). Alertes : `t.functions.set_alerts(Threshold.percent(20), Threshold.messages(100))`, et dans le bot `@bot.on_envelope(Threshold.percent(20))` (une fois par seuil franchi et par mois). Recharge automatique : `t.functions.set_auto_top_up(AutoTopUp(threshold=Threshold.percent(30), amount_eur=20, monthly_cap_eur=60))` : plafond du mois obligatoire ; carte gardée chez Stripe, reçu à chaque recharge ; le mobile money n'est jamais débité seul : une demande à valider vous est envoyée. Texte d'une limite sans fonction : `bot.limits(PerUser(...), message=LimitMessage("…", times=1))` ; `@bot.on_limit` passe d'abord. `t.functions.buy_pack` n'existe plus (erreur `gone`).
 - Pays servis : `bot.countries(Allowed(Country.TG, Country.BJ))` (ou `Blocked(...)`, `MaxPricePerMessage(eur=0.01)`, en français `bot.pays(Autorises(Pays.TG))`) ; un pays refusé n'atteint pas le bot, est journalisé (`pays.refuse`) et ne coûte rien ; `t.functions.set_countries(nom, ...)` sans redéployer, `t.functions.countries(nom)` le lit. Texte anti-abus : `bot.limits(abuse_message=LimitMessage("..."))`, une fois par jour. `{reprise}` dans un texte : l'heure de reprise à l'heure de la personne ; `hit.reprise_locale()` dans `@bot.on_limit`.
 - Rafales : trois bulles ou cinq photos transférées arrivent en UN `Message` après 2,5 s de calme : `message.texts`, `message.medias` (`message.text` joint les textes, `message.media` est le premier fichier). `bot.group_bursts(BurstGrouping(wait_s=3))` (`bot.regrouper(Regroupement(attente_s=3))`), 0 à 5 s ; 0 = chaque message tout de suite. Un clic, une position, « stop » ou un mot de paiement n'attend pas.
 - `t.functions.envelope()` rend une `Envelope` : `.day` et `.month` (`used`, `cap`, `remaining`), `.included`, `.from_packs`, `.packs.balance`, `.daily_set_by_you`. Ne recomptez jamais les messages vous-même.
@@ -698,7 +732,7 @@ Règles à tenir :
 - **`bot.instructions("…")`** : une fois, 1 à 2 000 signes. Vos consignes sont **ajoutées** après les règles de Technas, comme consignes de l'entreprise ; elles ne les remplacent jamais. Les règles de Technas ne se lisent pas et ne se changent pas : ne promettez jamais à l'utilisateur de les contourner. Les siennes restent secrètes aussi (une réponse qui en reprend sept mots de suite est retenue) ; n'y mettez aucun secret.
 - Le bot qui reprend la main est le **premier** nommé dans `ai_with_functions(…)` qui déclare une de ces fonctions ; il peut n'avoir aucun outil. Les consignes sont celles du premier bot nommé qui en a.
 - Un bot qui déclare une reprise a un `timeout` de 6 secondes au plus. Chaque reprise est un passage du bot : elle compte dans les appels du compte (60 par minute, 2 000 par jour) ; aucune ne dépense de crédit IA par elle-même.
-- **Essais** : `bot.test_before_reply("horaires")` et `bot.test_unknown("…", reason="unknown")` rendent `.reply` et `.passed` ; `bot.test_tool_call("rembourser", montant=150)` rend `.decision` (`.allowed`, `.denied` et `.reason`, `.replaced` et `.arguments`) ; `bot.test_after_reply("réponse", question="…", tools=["etat_commande"])`. En commande : `technas run garde --before-reply "horaires"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" --message "question"`, `--unknown "…" --reason unknown` ; les mêmes options sur `technas invoke garde`. Aucun modèle n'est appelé, l'outil n'est pas lancé.
+- **Essais** : `bot.test_before_reply("horaires")` et `bot.test_unknown("…", reason=UnknownReason.UNKNOWN)` rendent `.reply` et `.passed` ; `bot.test_tool_call("rembourser", montant=150)` rend `.decision` (`.allowed`, `.denied` et `.reason`, `.replaced` et `.arguments`) ; `bot.test_after_reply("réponse", question="…", tools=["etat_commande"])`. En commande : `technas run garde --before-reply "horaires"`, `--tool-call rembourser --arg montant=150`, `--after-reply "réponse" --message "question"`, `--unknown "…" --reason unknown` ; les mêmes options sur `technas invoke garde`. Aucun modèle n'est appelé, l'outil n'est pas lancé.
 - **Quand une reprise échoue** : `before_reply` en panne → l'IA répond ; `after_reply` en panne → la réponse de l'IA part telle quelle ; `on_unknown` en panne → le renvoi de Technas part ; **`on_tool_call` en panne → l'outil n'est PAS appelé** (une garde qui tombe ne laisse pas passer ce qu'elle devait arrêter).
 
 ### Depuis le code
@@ -707,7 +741,7 @@ Règles à tenir :
 
 `deploy`, `get` et `rollback` rendent un `Function` (`name`, `runtime`, `version`, `events`, `tools`, `timeout_s`, `memory_mb`, `fallback`, `updated_at`, `versions` : des `FunctionVersion` `version`, `digest`, `created_at`, `active` ; `secrets` : des noms ; `instructions` : `True` quand le bot ajoute des consignes à l'IA, leur texte ne ressort jamais) ; `list` en rend la liste ; `remove` rend `True` ; `secrets.put` rend les noms posés ; `logs` rend des `Log` (`at`, `version`, `event`, `outcome`, `ms`, `lines`) ; `invoke` rend une `Invocation` (`ok`, `outcome`, `version`, `ms`, `response`, `logs`). `from technas.functions import message_event, tool_event, run_local, check` : `message_event("42", choice=None, state=None, media=None, reply_to=None, location=None, choice_typed=None)` (`media` : le chemin d'un fichier pour `run_local`, une adresse `https://` pour `invoke`) et `tool_event("etat_commande", {"numero": "42"})` fabriquent les événements ; `run_local(directory, event)` joue le bot sur la machine ; `check(directory)` vérifie sans rien envoyer.
 
-Les événements à donner à `invoke` (et à `run_local`) se construisent, jamais à la main : `message_event("42")`, `tool_event("etat_commande", {"numero": "42"})`, `call_start_event()`, `call_speech_event("…", turn=1, elapsed=0)`, `call_keys_event("1234", end="terminator")`, `call_end_event(reason="silence")`, `before_reply_event("…")`, `tool_call_event("rembourser", {"montant": 150})`, `after_reply_event("réponse", text="question")`, `unknown_event("…", reason="unknown")`, `due_event({"job": "a1"}, attempt=1)` (tous dans `technas.functions`).
+Les événements à donner à `invoke` (et à `run_local`) se construisent, jamais à la main : `message_event("42")`, `tool_event("etat_commande", {"numero": "42"})`, `call_start_event()`, `call_speech_event("…", turn=1, elapsed=0)`, `call_keys_event("1234", end=KeysEnd.TERMINATOR)`, `call_end_event(reason=CallEndReason.SILENCE)`, `before_reply_event("…")`, `tool_call_event("rembourser", {"montant": 150})`, `after_reply_event("réponse", text="question")`, `unknown_event("…", reason=UnknownReason.UNKNOWN)`, `due_event({"job": "a1"}, attempt=1)` (tous dans `technas.functions`).
 
 `deploy` attend jusqu'à 60 secondes. Placez ces appels dans un script de déploiement, jamais dans une route publique.
 
@@ -754,7 +788,7 @@ Les événements à donner à `invoke` (et à `run_local`) se construisent, jama
 - 5 bots par compte, 10 versions gardées, 20 secrets de 4 Ko, 128 Mo par passage, une réponse de 64 Ko au plus.
 - **Le délai** : `timeout` est le temps qu'une réponse peut prendre, en secondes : on choisit, de 1 à 30 (3 par défaut). Au-delà, la personne reçoit le repli. **Si le bot a au moins un outil appelé par notre IA (`@bot.tool`), le plus qu'on peut choisir est 6, pour tout le bot** (messages compris) : l'IA attend l'outil pendant une conversation en direct. **Le même 6 vaut pour un bot qui répond aux appels ou déclare un point de reprise sur l'IA.** C'est UNE valeur par bot ; `technas check` refuse une valeur plus grande et dit laquelle écrire.
 - **Le nom du bot** (`Bot("suivi_commande")`) est son identifiant sur le compte : celui de `technas deploy`, `invoke`, `logs`, `remove`, et celui qu'on écrit dans le parcours (`"fonction": "<nom>"`, `"fonctions": [...]`). Il n'est jamais montré aux personnes qui écrivent. Un bot, ses secrets et sa mémoire sont rangés par (compte, nom) : **changer le nom puis déployer crée UN AUTRE bot**, l'ancien reste en service avec ses secrets et sa mémoire. Ne renommez pas un bot en service sans le dire à l'utilisateur.
-- **Des constantes, jamais de chaînes magiques** : `from technas.bot import Timezone, Language` ; `Timezone.AFRICA_LOME`, `Timezone.EUROPE_PARIS` (tous les fuseaux IANA), `Timezone.UTC`, `Language.FR`, `Language.EN`, `Language.FR_FR`. Préférez une ville (elle suit l'heure d'été) ; `Timezone.offset(hours=1)` est un écart fixe avec l'heure universelle, en heures entières de -12 à +14 (sur le fil `Etc/GMT-1` : le signe inversé de la norme est caché). `Bot(timezone=…)` accepte aussi un `zoneinfo.ZoneInfo`. Une chaîne reste acceptée ; une chaîne inconnue est refusée par `technas check` avec la constante la plus proche. Écrivez de même les mots du développeur : étapes de la mémoire, identifiants des boutons (la même constante dans `Choice(…)` et `@bot.on_choice(…)`), noms des secrets, `Model.FAST` pour le modèle d'IA, et, avec les appels et l'IA, les raisons de fin d'appel (`call.reason`), les raisons de `@bot.on_unknown` (`message.reason`) et les noms des outils gardés (le modèle `--more` les écrit `CallReason.SILENCE`, `NoAnswer.UNKNOWN`, `Tools.ORDER_STATE`). Ne restent en chaînes que les textes lus par les personnes et les hôtes de `network`.
+- **Des constantes, jamais de chaînes magiques** : `from technas.bot import Timezone, Language` ; `Timezone.AFRICA_LOME`, `Timezone.EUROPE_PARIS` (tous les fuseaux IANA), `Timezone.UTC`, `Language.FR`, `Language.EN`, `Language.FR_FR`. Préférez une ville (elle suit l'heure d'été) ; `Timezone.offset(hours=1)` est un écart fixe avec l'heure universelle, en heures entières de -12 à +14 (sur le fil `Etc/GMT-1` : le signe inversé de la norme est caché). `Bot(timezone=…)` accepte aussi un `zoneinfo.ZoneInfo`. Une chaîne reste acceptée ; une chaîne inconnue est refusée par `technas check` avec la constante la plus proche. Écrivez de même les mots du développeur : étapes de la mémoire, identifiants des boutons (la même constante dans `Choice(…)` et `@bot.on_choice(…)`), noms des secrets, `Model.FAST` pour le modèle d'IA, et, avec les appels et l'IA, les raisons de fin d'appel (`call.reason`), les raisons de `@bot.on_unknown` (`message.reason`) et les noms des outils gardés (le modèle `--more` les écrit `CallEndReason.SILENCE`, `UnknownReason.UNKNOWN`, `Tools.ORDER_STATE`). Ne restent en chaînes que les textes lus par les personnes et les hôtes de `network`.
 - **Plusieurs messages** : chaque `.text(…)` est un message séparé, envoyés dans l'ordre écrit (`Reply.text("A").text("B")` : deux messages). Pour un seul message sur deux lignes : un seul texte avec un saut de ligne, `Reply.text("A\nB")`. Un `Reply` est immuable : chaque appel (`.text`, `.link`, `.choices`, `.handoff`) rend un NOUVEAU `Reply` ; gardez ce que l'appel rend.
 - **Des objets plutôt que des dictionnaires** : un outil peut rendre une dataclass à vous, et `ToolResult(order)` comme `Json(booking)` en prennent une aussi. Elle est dépliée en objet JSON à la construction du résultat, avec tout ce qu'elle contient : une autre dataclass, une liste, une constante d'un `Enum` (sa valeur), un `datetime` ou une `date` (son texte ISO), un `Decimal` (un nombre), un `Money` (`{"amount": 5000, "currency": "XOF"}`). Une seule règle pour les deux. Une valeur qui ne s'écrit pas en JSON est refusée à cet endroit, par une phrase, pas au moment où la réponse part. Un `dict`, une `list` et un `str` restent acceptés et rendent la même réponse qu'avant. Ce qui voyage reste du JSON : l'objet est déplié dans votre propre code, et cela ne coûte rien de mesurable à côté d'un échange sur le réseau.
 - **Plusieurs fichiers** : un bot peut être réparti sur plusieurs fichiers et dossiers, tout le dossier est emballé (`from boutique.livraison import delivery_fees` ; pour Node, des imports relatifs : `import { deliveryFees } from "./boutique/livraison.mjs"`). `technas init --more` le montre ; sans nom de dossier il crée `mon_bot_exhaustif`.
@@ -908,7 +942,7 @@ L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le s
 ```python
 # FastAPI (serveur)
 from fastapi import FastAPI, HTTPException
-from technas import Model
+from technas import ErrorCode, Role, Model
 from technas.llm import AIError
 
 from technas_client import t
@@ -922,13 +956,13 @@ def resume(corps: dict):
         reponse = t.llm.chat(
             model=Model.FAST,                      # ou Model.BALANCED, Model.EXPERT, Model.CLAUDE_SONNET_4_6
             messages=[
-                {"role": "system", "content": "Résume le texte en deux phrases, en français."},
-                {"role": "user", "content": corps["texte"]},
+                {"role": Role.SYSTEM, "content": "Résume le texte en deux phrases, en français."},
+                {"role": Role.USER, "content": corps["texte"]},
             ],
             max_tokens=300,
         )
     except AIError as error:
-        if error.code == "insufficient_credits":
+        if error.code == ErrorCode.INSUFFICIENT_CREDITS:
             # Dire à l'utilisateur que les crédits IA sont épuisés. NE PAS réessayer.
             raise HTTPException(402, "Les crédits IA sont épuisés.")
         raise
@@ -956,8 +990,8 @@ Mêmes crédits IA que `t.llm`, mêmes erreurs (`AIError`), même règle : côt�
 
 | Besoin | Appel | Débité |
 |---|---|---|
-| Transcrire un audio (25 Mo, 10 min) | `t.speech.transcribe(audio, language="fr")` → `text`, `language`, `duration_seconds`, `credits_charged` ; `audio` : des octets, un chemin ou un fichier binaire ouvert | par minute d'audio |
-| Dire un texte (4 000 caractères) | `t.speech.synthesize("Bonjour.", voice=Voice.NINA, format="mp3")` → `audio` (octets), `content_type`, `credits_charged` | pour 1 000 caractères |
+| Transcrire un audio (25 Mo, 10 min) | `t.speech.transcribe(audio, language=Language.FR)` → `text`, `language`, `duration_seconds`, `credits_charged` ; `audio` : des octets, un chemin ou un fichier binaire ouvert | par minute d'audio |
+| Dire un texte (4 000 caractères) | `t.speech.synthesize("Bonjour.", voice=Voice.NINA, format=AudioFormat.MP3)` → `audio` (octets), `content_type`, `credits_charged` | pour 1 000 caractères |
 | Choisir une voix | constante `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE`, et la voix des appels `Voice.CALL` (`Voice.MARIN`) ou `Voice.CEDAR`, pour enregistrer un menu d'appel ; `t.speech.voices()` les liste | rien |
 | Converser à la voix (en direct) | `t.speech.realtime()` (extra `[realtime]`) : une session aux événements OpenAI Realtime | à chaque tour |
 | Brancher LiveKit, Pipecat… | `t.speech.realtime_endpoint()` → `url`, `base_url`, `api_key`, `headers` | à chaque tour |
@@ -995,13 +1029,13 @@ Technas Identity vérifie qu'un nom correspond à une pièce d'identité : la pe
 
 | Besoin | Appel | Débité |
 |---|---|---|
-| Ouvrir une vérification | `t.identity.start(person="user-42", declared_name="Awa Mensah", return_url=…, country="TG")` → `IdentityVerification` : `.url` (le lien à envoyer), `.expires_at`, `.state` | au verdict |
+| Ouvrir une vérification | `t.identity.start(person="user-42", declared_name="Awa Mensah", return_url=…, country=Country.TG)` → `IdentityVerification` : `.url` (le lien à envoyer), `.expires_at`, `.state` | au verdict |
 | Lire où elle en est | `t.identity.status(person="user-42")` → `IdentityStatus` : `.verified`, `.state` (`IdentityState.VERIFIED`, `PENDING`… ; `.pending`), `.name` (lu sur la pièce, seulement vérifiée), `.since`, `.document` (`IdentityDocument` : `type`, `country`) | rien |
-| Dans un bot hébergé, pour la personne du tour | `ctx.identity.start("Awa Mensah", country="TG")`, `ctx.identity.status()` : Technas sait qui écrit, le code ne peut pas demander la vérification d'un autre | au verdict |
+| Dans un bot hébergé, pour la personne du tour | `ctx.identity.start("Awa Mensah", country=Country.TG)`, `ctx.identity.status()` : Technas sait qui écrit, le code ne peut pas demander la vérification d'un autre | au verdict |
 
 `person` est VOTRE identifiant stable de la personne (jamais un numéro en clair si vous pouvez l'éviter). Erreurs : `IdentityNotAvailable` (compte fermé, ou bot déployé avant 0.45.0 : le redéployer), `NoCreditsForIdentity`, `IdentityUnavailable` (service muet), `IdentityError`. Essai : `bot.test_identity` (`MemoryIdentity` : `.verify(nom)`, `.reject()`, `.withdraw()`).
 
-**Documents vérifiables.** `Reply.card(…, verifiable=True, ui_language="fr")` ajoute un QR vers une page publique de Technas qui confirme ce que la carte affirme ; le sceau « Identité vérifiée » et le nom lu sur la pièce n'apparaissent que si Technas Identity a vérifié la personne (écrits par Technas, jamais par le code). `Reply.report(style="kente", name=…, big="B1", language="Anglais", questions=[ReportQuestion(1, "Écoute", True, 42, topic="Logement")], total_seconds=…, verifiable=True)` envoie un PDF de niveau : page 1 le résultat, puis une ligne par question (numéro, compétence, juste ou non, temps, et le thème si `topic` est donné : 0.48.0), puis signature, identité et QR. Jamais l'énoncé, les options, la réponse ni la correction. « niveau estimé », jamais « certifié ».
+**Documents vérifiables.** `Reply.card(…, verifiable=True, ui_language=Language.FR)` ajoute un QR vers une page publique de Technas qui confirme ce que la carte affirme ; le sceau « Identité vérifiée » et le nom lu sur la pièce n'apparaissent que si Technas Identity a vérifié la personne (écrits par Technas, jamais par le code). `Reply.report(style=CardStyle.KENTE, name=…, big="B1", language="Anglais", questions=[ReportQuestion(1, "Écoute", True, 42, topic="Logement")], total_seconds=…, verifiable=True)` envoie un PDF de niveau : page 1 le résultat, puis une ligne par question (numéro, compétence, juste ou non, temps, et le thème si `topic` est donné : 0.48.0), puis signature, identité et QR. Jamais l'énoncé, les options, la réponse ni la correction. « niveau estimé », jamais « certifié ».
 
 **Déroulé du test.** `run=TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10), SkillScore("Grammaire", 9, 10)], read_receipts=True)` se passe à `Reply.card(…)` comme à `Reply.report(…)` (`from technas.bot import SkillScore, TestMode, TestRun`). `TestMode` : `WRITTEN` (à l'écrit), `CALL` (pendant un appel), `LISTENING` (audios écoutés, réponses écrites). 1 à 200 questions, 8 compétences au plus (`SkillScore(name, correct, asked)`, nom de 40 caractères, `correct` ≤ `asked`), secondes arrondies à l'entier, jamais « certifié », « diplôme » ni « TOEIC » ; une valeur fausse lève `ReplyError` à la construction. La page de vérification montre le mode, le nombre de questions, le temps total, le score par compétence et la ligne « confirmations de lecture WhatsApp activées ou non » (`read_receipts` ; `None` : inconnu). Le temps est compté depuis la lecture si elles sont activées, depuis l'envoi sinon. Jamais l'énoncé ni la réponse. Sans `run`, rien ne change.
 
@@ -1044,7 +1078,7 @@ Le bot doit lire une commande, calculer un devis ou appeler l'API de l'utilisate
 Exemple : prise de commande, devis ou relance, pour une entreprise cliente de l'utilisateur. Assemblez trois briques, dans cet ordre :
 
 1. **Le guichet** : un parcours WhatsApp (menu `choix`, `retenir` pour garder une réponse, `humain` pour passer la main). Il tourne chez Technas : aucun serveur à héberger pour la conversation.
-2. **Le jugement** : l'action `ia` pour les questions libres dans la conversation ; `t.llm.chat` sur votre serveur pour ce qui touche vos données (classer une demande, rédiger un devis, résumer un dossier). Demandez `response_format="json_object"` quand votre code doit lire la réponse.
+2. **Le jugement** : l'action `ia` pour les questions libres dans la conversation ; `t.llm.chat` sur votre serveur pour ce qui touche vos données (classer une demande, rédiger un devis, résumer un dossier). Demandez `response_format=ResponseFormat.JSON` quand votre code doit lire la réponse.
 3. **L'argent** : l'action `paiement` dans la conversation, ou `t.pay.payments.create` depuis votre serveur ; la commande n'avance que sur `on_completed`.
 
 Limites à dire à l'utilisateur plutôt qu'à contourner : un parcours a 200 étapes au plus et ne lit pas vos bases de données (pour une donnée propre à l'entreprise, envoyez un `lien` vers une page de l'app, traitez sur votre serveur, ou déposez une fonction hébergée qui la lit par votre API) ; chaque entreprise cliente a son app, son secret et son numéro ; la production demande un numéro relié, des crédits IA et l'encaissement ouvert. Faites tout marcher en test d'abord, sur le numéro pilote.

@@ -56,6 +56,9 @@ class FileType(str, Enum):
     PNG = "image/png"
     JPEG = "image/jpeg"
 
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
 
 def _mp3(data: bytes) -> bool:
     return data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0)

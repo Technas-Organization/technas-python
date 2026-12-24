@@ -545,10 +545,10 @@ def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp
     for magic in ('call.reason == "', 'message.reason == "', 'call.tool == "', 'call.arguments.get("', '" in reply.tools',
                   '"conseiller" in', '"au revoir" in', 'detail="', 'ctx.state.pop("'):
         assert magic not in source, magic
-    for once in ('"silence"', '"hangup"', '"unknown"', '"no_credits"', '"etat_commande"', '"frais_livraison"', '"called_about"',
+    for once in ('"etat_commande"', '"frais_livraison"', '"called_about"',
                  '"au revoir"', '"conseiller"', '"horaires"', '"colis"', '"detail"'):
         assert source.count(once) == 1, once
-    assert "call.reason == CallReason.SILENCE" in source and "message.reason == NoAnswer.UNKNOWN" in source
+    assert "call.reason == CallEndReason.SILENCE" in source and "message.reason == UnknownReason.UNKNOWN" in source
     assert "call.tool == Tools.DELIVERY_FEES" in source and "call.replace({Argument.DETAIL: SHORT})" in source
     # Each of the seven functions of a call and of the AI opens on a sentence that says when it runs and what to give back.
     for opening in ("# The call begins: give back the first sentence the caller hears",
@@ -583,9 +583,9 @@ def test_the_node_model_written_by_this_command_is_the_one_of_the_node_package(t
                                      "├─ bot.test.mjs", "├─ package.json"]
     assert f'│ Try it here: technas run {root} --message "livraison"' in out.splitlines()
     source = (root / "bot.mjs").read_text(encoding="utf-8")
-    for shown in ('new Bot("noeud"', 'from "./boutique/livraison.mjs"', "Timezone.AfricaLome", "Language.Fr", "bot.onCallStart(",
+    for shown in ('new Bot("noeud"', 'from "./boutique/livraison.mjs"', "Timezone.AFRICA_LOME", "Language.FR", "bot.onCallStart(",
                   "bot.onCallSpeech(", "bot.onCallEnd(", "bot.beforeReply(", "bot.onToolCall(", "bot.afterReply(", "bot.onUnknown(",
-                  "bot.instructions(", "bot.onMedia(", "CallReason.Silence", "NoAnswer.Unknown", "call.replace({ detail: Detail.Short })",
+                  "bot.instructions(", "bot.onMedia(", "CallEndReason.SILENCE", "UnknownReason.UNKNOWN", "call.replace({ detail: Detail.Short })",
                   "export const handle = bot.handle;"):
         assert shown in source, shown
     assert "__NAME__" not in source and "export function deliveryFees" in (root / "boutique" / "livraison.mjs").read_text(encoding="utf-8")

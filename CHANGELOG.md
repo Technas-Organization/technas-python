@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.76.0
+
+- A constant for every closed list of the SDK, with the same name in technas-node 0.59.0. New ones: `ResponseFormat`, `Role`, `FinishReason`,
+  `AudioFormat`, `ErrorCode` (`technas`); `CallEndReason`, `UnknownReason`, `Speaker`, `DecisionKind`, `CardModel`, `CardStyle`, `CardFormat`,
+  `CardFamily` (`technas.bot`); `EventType`, `FunctionOutcome`, `Runtime`, `SettingType`, `StarSaleStatus`, `StarSaleHolder`, `ListingSource`,
+  `AlertSource` (`technas.functions`); `PaymentStatus` (`technas.pay`); `ActionType` (`technas.whatsapp`); `Direction` (`technas.db`).
+- Nothing breaks: a constant is its text, the strings of today are still accepted, and a value this version does not know stays a text.
+- Fixed: `str()` of a constant gives its text for all of them. `t.functions.message_price(country=Country.TG)` asked for "Country.TG"; it now asks
+  for "TG". `category` also takes its text.
+- `Language.FR_MA`. A hosted bot may import `technas.names`.
+- The guide, the examples and `technas init` write the constants.
+
 ## 0.75.0
 
 - One exact AI model by its name: `Model.CLAUDE_HAIKU_4_5`, `Model.CLAUDE_SONNET_4_6`, `Model.CLAUDE_OPUS_4_7`. It goes through Technas like the

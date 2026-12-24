@@ -93,10 +93,10 @@ import urllib.request
 from datetime import timedelta
 from typing import Literal, Optional
 
-from technas import Model                                    # the names of the AI models of Technas
-from technas.bot import (AiReply, Bot, CallEnd, CallKeys, Callback, CallbackResult, CallStart, CallTurn, Choice, Context,
+from technas import Model, Role                              # the names of the AI models of Technas, and who says a message
+from technas.bot import (AiReply, Bot, CallEnd, CallEndReason, CallKeys, Callback, CallbackResult, CallStart, CallTurn, Choice, Context,
                          Decision, Due, KeysEnd, Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret,
-                         Reply, Say, Team, Timezone, ToolCall, ToolResult, Status, StatusKind)
+                         Reply, Say, Team, Timezone, ToolCall, ToolResult, Status, StatusKind, UnknownReason)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
 
 from boutique.livraison import CLOSES, OPENS, Fees, delivery_fees, is_open   # your own code, in a second file
@@ -233,26 +233,6 @@ class Argument:
 
     DETAIL = "detail"
     PARCELS = "colis"
-
-
-class CallReason:
-    """Why a voice call ended: what call.reason holds in @bot.on_call_end. These six are set by Technas."""
-
-    HANGUP = "hangup"                                        # the caller hung up
-    SILENCE = "silence"                                      # nobody spoke for a long time
-    BOT = "bot"                                              # this code ended the call: Say(…).hangup()
-    HANDOFF = "handoff"                                      # this code handed over to your team: Say(…).handoff()
-    LIMIT = "limit"                                          # the call reached the longest time allowed
-    ERROR = "error"                                          # this code failed twice in a row
-
-
-class NoAnswer:
-    """Why our AI did not answer: what message.reason holds in @bot.on_unknown. These four are set by Technas."""
-
-    UNKNOWN = "unknown"                                      # it does not know
-    UNAVAILABLE = "unavailable"                              # it could not be reached
-    NO_CREDITS = "no_credits"                                # your account has no AI credit left
-    OFF = "off"                                              # the AI of your account is switched off
 
 
 Detail = Literal["court", "complet"]                         # the values the AI may give to `detail` below
@@ -400,8 +380,8 @@ def answer(message: Message, ctx: Context) -> Reply:
         if word.startswith(Word.QUESTION):
             # One exact model: Model.CLAUDE_SONNET_4_6. For every call of the bot: Bot(…, model=…), with a longer timeout.
             written = ctx.technas.llm.chat(model=Model.FAST, messages=[
-                {"role": "system", "content": "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne."},
-                {"role": "user", "content": text[len(Word.QUESTION):]},
+                {"role": Role.SYSTEM, "content": "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne."},
+                {"role": Role.USER, "content": text[len(Word.QUESTION):]},
             ])
             return Reply.text(written.content)
 
@@ -597,10 +577,10 @@ def order_on_the_phone(number: str, ctx: Context) -> Say:
 @bot.on_call_end
 def after_call(call: CallEnd, ctx: Context) -> Optional[Reply]:
     # The call is over: give back the WhatsApp messages to send to the caller (3 texts and links at most),
-    # or None to send nothing. call.reason says why it ended: one of the constants of CallReason, above.
+    # or None to send nothing. call.reason says why it ended: one of the constants of CallEndReason.
     ctx.log("call ended:", call.reason, call.duration, "s,", call.turns, "turns,", len(call.transcript), "lines")
     number = ctx.state.pop(Kept.CALLED_ABOUT, None)
-    if call.reason == CallReason.SILENCE:                    # nobody spoke: the call ended by itself and arrives HERE
+    if call.reason == CallEndReason.SILENCE:                    # nobody spoke: the call ended by itself and arrives HERE
         return Reply.text("Nous ne vous avons pas entendu. Écrivez-nous ici, nous répondons.")
     if number:
         return Reply.text(f"Merci pour votre appel. Pour toute question sur la commande {number}, écrivez-nous ici.")
@@ -647,8 +627,8 @@ def sign(reply: AiReply, ctx: Context) -> Optional[str]:
 @bot.on_unknown
 def not_answered(message: Message, ctx: Context) -> Optional[Reply]:
     # The AI has no answer: give back a Reply to take over, or None to let Technas hand the person to
-    # your team. message.reason says why: one of the constants of NoAnswer, above.
-    if message.reason == NoAnswer.UNKNOWN:
+    # your team. message.reason says why: one of the constants of UnknownReason.
+    if message.reason == UnknownReason.UNKNOWN:
         return Reply.text("Je note votre question.").handoff("Un conseiller vous écrit ici.")
     return None
 
@@ -866,9 +846,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import bot as code
-from bot import Argument, CallReason, Job, Key, Kept, NoAnswer, Pick, Secret, Step, Tools, Tracked, Word, bot
+from bot import Argument, Job, Key, Kept, Pick, Secret, Step, Tools, Tracked, Word, bot
 from technas import Model
-from technas.bot import TEST_MESSAGE_ID, Channel, KeysEnd, MediaKind, StatusKind, ToolError
+from technas.bot import TEST_MESSAGE_ID, CallEndReason, Channel, KeysEnd, MediaKind, StatusKind, ToolError, UnknownReason
 
 SECRETS = {Secret.API_KEY: "test"}
 MONDAY_NOON = 1797249600         # 2026-12-14 12:00 in Lomé
@@ -1081,12 +1061,12 @@ def test_an_order_checked_during_a_call_is_said_if_the_person_is_still_there_els
 
 
 def test_after_a_call_a_message_is_sent_or_not():
-    after = bot.test_call_end(reason=CallReason.HANGUP, duration=42, turns=2, state={Kept.CALLED_ABOUT: "42"},
+    after = bot.test_call_end(reason=CallEndReason.HANGUP, duration=42, turns=2, state={Kept.CALLED_ABOUT: "42"},
                               transcript=[(CALLER, "C'est pour la commande 42"), (VOICE, "Votre commande est expédiée.")])
     assert "la commande 42" in after.reply.texts[0] and after.state == {}                 # forgotten
     assert "lines" in after.logs[-1] and " 2 lines" in after.logs[-1].replace(",", "")    # the bot read what was said
-    assert bot.test_call_end(reason=CallReason.SILENCE).reply.texts[0].startswith("Nous ne vous avons pas entendu")
-    for reason in (CallReason.HANGUP, CallReason.BOT, CallReason.HANDOFF, CallReason.LIMIT, CallReason.ERROR):
+    assert bot.test_call_end(reason=CallEndReason.SILENCE).reply.texts[0].startswith("Nous ne vous avons pas entendu")
+    for reason in (CallEndReason.HANGUP, CallEndReason.BOT, CallEndReason.HANDOFF, CallEndReason.LIMIT, CallEndReason.ERROR):
         assert bot.test_call_end(reason=reason).reply is None          # nothing to say: nothing is sent
 
 
@@ -1116,9 +1096,9 @@ def test_the_answer_of_our_ai_is_signed_when_it_read_an_order():
 
 
 def test_when_our_ai_has_no_answer_the_bot_takes_over_or_lets_technas_do():
-    taken = bot.test_unknown("Vous livrez sur Mars ?", reason=NoAnswer.UNKNOWN).reply
+    taken = bot.test_unknown("Vous livrez sur Mars ?", reason=UnknownReason.UNKNOWN).reply
     assert taken.texts[0] == "Je note votre question." and taken.hands_off
-    for reason in (NoAnswer.UNAVAILABLE, NoAnswer.NO_CREDITS, NoAnswer.OFF):
+    for reason in (UnknownReason.UNAVAILABLE, UnknownReason.NO_CREDITS, UnknownReason.OFF):
         assert bot.test_unknown("Bonjour", reason=reason).passed       # Technas hands the person to your team
 
 
@@ -1423,7 +1403,7 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Say, Team, Timezone, ToolResult, t } from "technas/bot";
+import { Bot, CallEndReason, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Role, Say, Team, Timezone, ToolResult, UnknownReason, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -1446,10 +1426,6 @@ export const Secret = Object.freeze({ OrdersApiKey: "CLE_API" });
 export const Tool = Object.freeze({ OrderState: "etat_commande", DeliveryFees: "frais_livraison" });
 /** How much one tool tells. */
 export const Detail = Object.freeze({ Short: "court", Full: "complet" });
-/** Why a voice call ended: what call.reason holds in bot.onCallEnd. */
-export const CallReason = Object.freeze({ Hangup: "hangup", Silence: "silence", Bot: "bot", Handoff: "handoff", Limit: "limit", Error: "error" });
-/** Why our AI has no answer: what message.reason holds in bot.onUnknown. */
-export const NoAnswer = Object.freeze({ Unknown: "unknown", Unavailable: "unavailable", NoCredits: "no_credits", Off: "off" });
 /** The keys of the phone menu, said at the start of a call: what turn.keys holds in bot.onCallKeys. */
 export const Key = Object.freeze({ Order: "1" });
 /** The most parcels our AI may quote alone; above, a person of the team writes the quote. */
@@ -1492,7 +1468,7 @@ export const bot = new Bot("__NAME__", {
   // what they wrote. Put the address your team reads here. Without this line the owner of the
   // account is told instead, and `technas check` says so. See who is with your team:   technas handoffs
   // Add whatsapp: "+228…" to tell the team on WhatsApp too (when its 24 h window is open), and
-  // notify: Notify.First (import Notify) for WhatsApp first, else the e-mail.
+  // notify: Notify.FIRST (import Notify) for WhatsApp first, else the e-mail.
   team: new Team({ email: "equipe@example.com" }),
 
   // calls: Calls.AI,   // our AI answers the phone with the tools of this bot (8 at most): import Calls, and remove bot.onCallSpeech
@@ -1506,10 +1482,10 @@ export const bot = new Bot("__NAME__", {
 
   // timezone: where your customers are, to tell them the right time (ctx.now()). Prefer a city: it
   // follows daylight saving time. Timezone.offset(1) is a fixed offset from universal time: it does not.
-  timezone: Timezone.AfricaLome,
+  timezone: Timezone.AFRICA_LOME,
 
   // language: the language the bot writes dates and times in.
-  language: Language.Fr,
+  language: Language.FR,
 
   // network: the addresses this code calls on the internet (your own API, for example). Names only.
   network: ["api.example.com"],
@@ -1552,7 +1528,7 @@ bot.onMessage(async (message, ctx) => {
   // The person sent a file that did not reach the bot: there is no file to read, message.mediaRefused
   // says why (the MediaRefused names). A file that did come arrives in bot.onMedia, below.
   if (message.mediaRefused) {
-    return message.mediaRefused === MediaRefused.TooLarge ? "Ce fichier est trop lourd pour moi (16 Mo au plus). Envoyez-en un plus léger."
+    return message.mediaRefused === MediaRefused.TOO_LARGE ? "Ce fichier est trop lourd pour moi (16 Mo au plus). Envoyez-en un plus léger."
       : "Je n'ai pas pu lire ce fichier. Pouvez-vous l'envoyer à nouveau ?";
   }
 
@@ -1640,8 +1616,8 @@ bot.onMessage(async (message, ctx) => {
       const { content } = await ctx.technas.llm.chat({
         model: Model.FAST,                                  // one exact model: Model.CLAUDE_SONNET_4_6; for the whole bot: new Bot(name, { model })
         messages: [
-          { role: "system", content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
-          { role: "user", content: text.slice(Word.Question.length) },
+          { role: Role.SYSTEM, content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
+          { role: Role.USER, content: text.slice(Word.Question.length) },
         ],
       });
       return content;
@@ -1677,14 +1653,14 @@ bot.onMedia(async (message, ctx) => {
   const data = await media.download();
   ctx.log("file", media.kind, media.mime, data.length, "bytes");
 
-  // media.kind says what it is: MediaKind.Image, Audio, Video, Document or Sticker.
+  // media.kind says what it is: MediaKind.IMAGE, AUDIO, VIDEO, DOCUMENT or STICKER.
   // .quote(message) shows the answer as a reply to THAT message: the person sees which one is meant.
 
   // A voice note: our AI writes down what was said (ctx.technas.speech, paid with your AI credits),
   // and the bot answers what it reads, as if the person had written it.
-  if (media.kind === MediaKind.Audio) {
+  if (media.kind === MediaKind.AUDIO) {
     try {
-      const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: Language.Fr });
+      const heard = await ctx.technas.speech.transcribe({ audio: data, filename: media.name ?? "note.ogg", contentType: media.mime, language: Language.FR });
       const said = heard.text.trim();
       if (said.toLowerCase().includes(Word.Hours)) return Reply.text(HOURS).quote(message);
       return Reply.text(said ? `J'ai bien entendu : « ${said} ». ${MENU}` : "Je n'ai rien entendu dans ce message. Pouvez-vous l'écrire ?").quote(message);
@@ -1696,7 +1672,7 @@ bot.onMedia(async (message, ctx) => {
 
   // A photo of a receipt (« reçu » in its caption): kept in YOUR storage (your API, below), then acknowledged.
   // Technas erases the file after 24 hours: what you want to keep, you keep yourself.
-  if (media.kind === MediaKind.Image && message.text.toLowerCase().includes(Word.Receipt)) {
+  if (media.kind === MediaKind.IMAGE && message.text.toLowerCase().includes(Word.Receipt)) {
     try {
       const receipt = await keepReceipt(data, media, message.sender, ctx);
       ctx.state.receipt = receipt.id;                      // remembered for the rest of the conversation
@@ -1901,13 +1877,13 @@ bot.onCallSpeech((turn, ctx) => {
 
 // The caller pressed keys on the phone instead of speaking (a menu, a number): this function gives what
 // the voice answers. turn.keys is what was pressed ("1", "42"), without the # that ends it; turn.digits
-// is the same without * and #; turn.end says how it ended (KeysEnd.Terminator: the caller pressed #,
-// KeysEnd.Timeout: 3 seconds without a key, KeysEnd.Max: 32 keys). A key is never written in the journal:
+// is the same without * and #; turn.end says how it ended (KeysEnd.TERMINATOR: the caller pressed #,
+// KeysEnd.TIMEOUT: 3 seconds without a key, KeysEnd.MAX: 32 keys). A key is never written in the journal:
 // it may be a code. Play it here:   technas run . --call-keys 42
 bot.onCallKeys((turn, ctx) => {
   // The menu the voice reads: for an order, 1; or the order number, then #.
   if (turn.keys === Key.Order) return new Say("Votre numéro de commande, puis dièse.");
-  if (turn.end === KeysEnd.Terminator && turn.digits) {
+  if (turn.end === KeysEnd.TERMINATOR && turn.digits) {
     // Here the check takes a few seconds at your server: the person stays on the line meanwhile.
     // ctx.later asks Technas to call the bot back in CHECK_TAKES seconds (see orderChecked, above).
     ctx.later({ after: CHECK_TAKES, data: { [Kept.Checking]: turn.digits } });
@@ -1918,12 +1894,12 @@ bot.onCallKeys((turn, ctx) => {
 });
 
 // The call is over: this function may write to the caller on WhatsApp (up to 3 texts and links), or
-// give back nothing to send nothing. call.reason says why it ended (the CallReason names above);
+// give back nothing to send nothing. call.reason says why it ended (the CallEndReason names of the SDK);
 // call.duration is in seconds. A long silence does not arrive during the call: it ends it, and
-// arrives here as CallReason.Silence.
+// arrives here as CallEndReason.SILENCE.
 bot.onCallEnd((call, ctx) => {
-  if (call.reason === CallReason.Silence) return "Nous ne vous avons pas entendu. Écrivez-nous ici, nous vous répondons.";
-  if (call.reason === CallReason.Handoff) return undefined; // the team already knows: nothing more to send
+  if (call.reason === CallEndReason.SILENCE) return "Nous ne vous avons pas entendu. Écrivez-nous ici, nous vous répondons.";
+  if (call.reason === CallEndReason.HANDOFF) return undefined; // the team already knows: nothing more to send
   const order = ctx.state.order ? ` Votre commande ${ctx.state.order} est suivie ici.` : "";
   return Reply.text(`Merci pour votre appel (${call.duration} s).${order}`);
 });
@@ -1970,11 +1946,11 @@ bot.afterReply((reply, ctx) => {
   return `${reply.text}\n\nUne question sur cette commande ? Écrivez « ${Word.Adviser} ».`;
 });
 
-// Our AI has no answer (message.reason says why: the NoAnswer names above). This function may take
+// Our AI has no answer (message.reason says why: the UnknownReason names of the SDK). This function may take
 // over with a Reply. Give back nothing: Technas hands the conversation to your team with its own sentence
 // (your team is told and the bot goes silent for this person, as after Reply.handoff).
 bot.onUnknown((message, ctx) => {
-  if (message.reason !== NoAnswer.Unknown) return undefined; // the AI is off or out of credits: Technas hands over
+  if (message.reason !== UnknownReason.UNKNOWN) return undefined; // the AI is off or out of credits: Technas hands over
   return Reply.text("Je n'ai pas la réponse à cette question.").handoff("Un conseiller vous répond ici.");
 });
 
@@ -2073,9 +2049,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { Channel, KeysEnd, MediaKind, MediaRefused } from "technas/bot";
+import { CallEndReason, Channel, KeysEnd, Language, MediaKind, MediaRefused, UnknownReason } from "technas/bot";
 
-import { CHECK_TAKES, CallReason, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, NoAnswer, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
+import { CHECK_TAKES, DOCUMENT_NAME, Detail, Files, Job, Kept, Key, LOOK_AGAIN, MOST_PARCELS, Pick, REPORT_TAKES, Secret, Step, Tool, bot } from "./bot.mjs";
 import { deliveryFees, isOpen } from "./boutique/livraison.mjs";
 
 // The value a test gives to the secret of the bot: never a real one.
@@ -2200,7 +2176,7 @@ test("a voice note is written down by our AI, then answered", async () => {
     const voice = join(folder, "note.ogg");
     await writeFile(voice, new Uint8Array(10));
     // A fake client stands for ctx.technas: nothing is sent, no AI credit is spent.
-    const heard = (text) => ({ speech: { transcribe: async ({ audio }) => ({ text, language: "fr", durationSeconds: audio.length ? 3 : 0, creditsCharged: 1 }) } });
+    const heard = (text) => ({ speech: { transcribe: async ({ audio }) => ({ text, language: Language.FR, durationSeconds: audio.length ? 3 : 0, creditsCharged: 1 }) } });
     assert.deepEqual((await bot.testMedia(voice, { technas: heard("Quels sont vos horaires ?") })).reply.texts,
       ["Nous ouvrons du lundi au samedi, de 8 h à 18 h."]);
     assert.ok((await bot.testMedia(voice, { technas: heard("Je cherche un cadeau") })).reply.texts[0].startsWith("J'ai bien entendu : « Je cherche un cadeau »."));
@@ -2212,15 +2188,15 @@ test("a voice note is written down by our AI, then answered", async () => {
 });
 
 test("a file that could not come is said, with the reason", async () => {
-  const heavy = await bot.testMessage("", { mediaRefused: MediaRefused.TooLarge });
+  const heavy = await bot.testMessage("", { mediaRefused: MediaRefused.TOO_LARGE });
   assert.ok(heavy.reply.texts[0].includes("trop lourd"));
-  const unread = await bot.testMessage("", { mediaRefused: MediaRefused.Unavailable });
+  const unread = await bot.testMessage("", { mediaRefused: MediaRefused.UNAVAILABLE });
   assert.ok(unread.reply.texts[0].includes("à nouveau"));
 });
 
 test("« catalogue » sends an image, then a document with its name", async () => {
   const { reply } = await bot.testMessage("catalogue");
-  assert.deepEqual(reply.attachments.map((file) => [file.kind, file.url]), [[MediaKind.Image, Files.Catalogue], [MediaKind.Document, Files.Prices]]);
+  assert.deepEqual(reply.attachments.map((file) => [file.kind, file.url]), [[MediaKind.IMAGE, Files.Catalogue], [MediaKind.DOCUMENT, Files.Prices]]);
   assert.equal(reply.attachments[1].name, Files.PricesName);
   assert.equal(reply.quoted, null);
   const answered = await bot.testMessage("catalogue", { replyTo: MESSAGE_ID });   // the person answers one message: the reply quotes it
@@ -2257,32 +2233,32 @@ test("a voice call: the greeting, a turn with a link sent on WhatsApp, a handoff
 
 test("keys pressed during a call: the menu, an order number, anything else", async () => {
   assert.ok((await bot.testCallKeys(Key.Order)).say.sentence.includes("puis dièse"));
-  const order = await bot.testCallKeys("42", { end: KeysEnd.Terminator });
+  const order = await bot.testCallKeys("42", { end: KeysEnd.TERMINATOR });
   assert.equal(order.say.sentence, "Je regarde votre commande, restez en ligne.");   // the person waits on the line
   assert.deepEqual(order.later[0].data, { [Kept.Checking]: "42" });
   assert.equal(order.later[0].after, CHECK_TAKES);
-  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.Timeout })).say.sentence.startsWith("Pour une commande"));
+  assert.ok((await bot.testCallKeys("42", { end: KeysEnd.TIMEOUT })).say.sentence.startsWith("Pour une commande"));
 });
 
 test("an order checked during a call is said if the person is still there, written otherwise", async () => {
   api(200, { etat: "expédiée" });
   const [asked] = (await bot.testCallKeys("42")).later;
-  const said = await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS });   // still on the call
+  const said = await bot.testDue(asked.data, { channel: Channel.CALL, secrets: SECRETS });   // still on the call
   assert.equal(said.say.sentence, "Votre commande 42 est expédiée. Je vous envoie le suivi par message.");
   assert.equal(said.reply.links[0].url, "https://example.com/c/42");   // the link leaves by message
   const written = await bot.testDue(asked.data, { secrets: SECRETS });   // the call is over: both are written
   assert.ok(written.say === null && written.reply.texts[0].startsWith("Votre commande 42 est expédiée"));
   assert.deepEqual(written.state, { order: "42" });
   api(500, {});                                                         // the API is down: handed to the team
-  assert.ok((await bot.testDue(asked.data, { channel: Channel.Call, secrets: SECRETS })).say.handsOff);
+  assert.ok((await bot.testDue(asked.data, { channel: Channel.CALL, secrets: SECRETS })).say.handsOff);
 });
 
 test("after the call: a message, a word about the silence, or nothing", async () => {
-  const ended = await bot.testCallEnd({ reason: CallReason.Hangup, duration: 95, turns: 6, state: { order: "42" } });
+  const ended = await bot.testCallEnd({ reason: CallEndReason.HANGUP, duration: 95, turns: 6, state: { order: "42" } });
   assert.deepEqual(ended.reply.texts, ["Merci pour votre appel (95 s). Votre commande 42 est suivie ici."]);
-  const silent = await bot.testCallEnd({ reason: CallReason.Silence, duration: 30 });
+  const silent = await bot.testCallEnd({ reason: CallEndReason.SILENCE, duration: 30 });
   assert.ok(silent.reply.texts[0].startsWith("Nous ne vous avons pas entendu"));
-  const handed = await bot.testCallEnd({ reason: CallReason.Handoff, turns: 2 });
+  const handed = await bot.testCallEnd({ reason: CallEndReason.HANDOFF, turns: 2 });
   assert.ok(handed.passed && handed.reply === null);                            // nothing is sent
 });
 
@@ -2312,8 +2288,8 @@ test("our AI wrote its answer: one line is added when it is about an order, sent
 
 test("our AI has no answer: the bot hands over itself, or lets Technas do it", async () => {
   assert.ok((await bot.testUnknown("Vous livrez sur Mars ?")).reply.handsOff);
-  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?", { reason: NoAnswer.Unknown })).reply.handsOff);
-  for (const reason of [NoAnswer.Unavailable, NoAnswer.NoCredits, NoAnswer.Off]) {
+  assert.ok((await bot.testUnknown("Vous livrez sur Mars ?", { reason: UnknownReason.UNKNOWN })).reply.handsOff);
+  for (const reason of [UnknownReason.UNAVAILABLE, UnknownReason.NO_CREDITS, UnknownReason.OFF]) {
     assert.ok((await bot.testUnknown("Bonjour", { reason })).passed, reason);   // the handoff of Technas is sent
   }
 });
@@ -2366,7 +2342,7 @@ test("a partner calls back with the document, or never does", async () => {
   const done = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data });   // the partner calls job.url
   assert.ok(done.sent && done.reply.texts[0] === "Votre document est prêt.");
   assert.equal(done.reply.attachments[0].url, "https://example.com/d.pdf");
-  const onCall = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, channel: Channel.Call });
+  const onCall = await bot.testCallback({ lien: "https://example.com/d.pdf" }, { data: job.data, channel: Channel.CALL });
   assert.equal(onCall.say.sentence, "Votre document est prêt, je vous l'envoie par message.");   // said
   assert.equal(onCall.reply.attachments[0].name, DOCUMENT_NAME);       // and the document leaves by message
   const late = await bot.testCallback(null, { data: job.data, expired: true });   // nobody called back in time
@@ -2447,22 +2423,22 @@ const PRICES = [
   { code: "pneus", name: "Montage de pneus", price: 8000 },
 ];
 
-// GET /api/tarifs: the list. Return a Json; its status is Status.Ok unless you say otherwise.
+// GET /api/tarifs: the list. Return a Json; its status is Status.OK unless you say otherwise.
 app.get(Path.Prices, (request, ctx) => new Json(PRICES));
 
 // GET /api/tarifs/{code}: one service, or an error said the same way everywhere:
 // { "error": "not_found", "message": "unknown service" }.
 app.get(Path.Price, (request, ctx) => {
   const found = PRICES.find((one) => one.code === request.params.code);
-  return found ? new Json(found) : Json.error(Status.NotFound, "unknown service");
+  return found ? new Json(found) : Json.error(Status.NOT_FOUND, "unknown service");
 });
 
 // POST /api/rendez-vous: the body arrives checked and typed.
 app.post(Path.Bookings, { body: Booking }, (request, ctx) => {
   const booking = request.body;                             // a Booking
-  if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NotFound, "unknown service");
+  if (!PRICES.some((one) => one.code === booking.service)) return Json.error(Status.NOT_FOUND, "unknown service");
   ctx.log("booking", booking.service, booking.day);         // shown by `technas logs`: never log a phone number
-  return new Json(new Booked(request.id, booking), { status: Status.Created });
+  return new Json(new Booked(request.id, booking), { status: Status.CREATED });
 });
 
 // The one line Technas looks for. Keep it last.
@@ -2480,34 +2456,34 @@ import { Path, app } from "./web.mjs";
 const BOOKING = { service: "vidange", day: "2026-12-20", phone: "+22890000001" };
 
 test("the list of prices", async () => {
-  const answer = await app.testRequest(Method.Get, Path.Prices);
-  assert.equal(answer.status, Status.Ok);
+  const answer = await app.testRequest(Method.GET, Path.Prices);
+  assert.equal(answer.status, Status.OK);
   assert.deepEqual(answer.value.map((one) => one.code), ["vidange", "pneus"]);
 });
 
 test("one price, by the parameter of the path", async () => {
-  const answer = await app.testRequest(Method.Get, "/api/tarifs/vidange");
+  const answer = await app.testRequest(Method.GET, "/api/tarifs/vidange");
   assert.equal(answer.value.price, 15000);
 });
 
 test("a service that does not exist is a 404, said as JSON", async () => {
-  const answer = await app.testRequest(Method.Get, "/api/tarifs/peinture");
-  assert.equal(answer.status, Status.NotFound);
+  const answer = await app.testRequest(Method.GET, "/api/tarifs/peinture");
+  assert.equal(answer.status, Status.NOT_FOUND);
   assert.deepEqual(answer.value, { error: "not_found", message: "unknown service" });
 });
 
 test("a booking is created", async () => {
   const lines = [];
-  const answer = await app.testRequest(Method.Post, Path.Bookings, { body: BOOKING, id: "r-1", log: (...values) => lines.push(values.join(" ")) });
-  assert.equal(answer.status, Status.Created);
+  const answer = await app.testRequest(Method.POST, Path.Bookings, { body: BOOKING, id: "r-1", log: (...values) => lines.push(values.join(" ")) });
+  assert.equal(answer.status, Status.CREATED);
   assert.deepEqual(answer.value, { number: "r-1", service: "vidange", day: "2026-12-20" });
   assert.deepEqual(lines, ["booking vidange 2026-12-20"]);              // what `technas logs` would show
 });
 
 test("a body that does not fit is refused before the code runs", async () => {
   const { phone, ...missing } = BOOKING;
-  const answer = await app.testRequest(Method.Post, Path.Bookings, { body: { ...missing, day: 20, colour: "red" } });
-  assert.equal(answer.status, Status.Unprocessable);
+  const answer = await app.testRequest(Method.POST, Path.Bookings, { body: { ...missing, day: 20, colour: "red" } });
+  assert.equal(answer.status, Status.UNPROCESSABLE);
   assert.equal(answer.value.error, "unprocessable");
   assert.deepEqual(answer.value.fields, ["day", "phone", "colour"]);     // wrong type, missing, not expected
 });
@@ -2533,11 +2509,11 @@ PYTHON_MENU = r'''"""A menu, hosted by Technas: the person picks a choice, your 
   python test_bot.py               its tests
   technas deploy .                 put it in service
 """
-from technas.bot import Bot
+from technas.bot import Bot, Language, Timezone
 from technas.menus import MenuTree, Option
 
 # "__NAME__" is how YOU call this bot on your Technas account. People never see it.
-bot = Bot("__NAME__", language="fr", timezone="Europe/Paris",
+bot = Bot("__NAME__", language=Language.FR, timezone=Timezone.EUROPE_PARIS,
           fallback="Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant.")
 
 
@@ -2621,11 +2597,11 @@ NODE_MENU = r'''// A menu, hosted by Technas: the person picks a choice, your fu
 //   technas chat .                   talk to it on this machine, live: nothing is sent
 //   node --test                      its tests
 //   technas deploy .                 put it in service
-import { Bot } from "technas/bot";
+import { Bot, Language, Timezone } from "technas/bot";
 import { MenuTree, Option } from "technas/menus";
 
 // "__NAME__" is how YOU call this bot on your Technas account. People never see it.
-const bot = new Bot("__NAME__", { language: "fr", timezone: "Europe/Paris",
+const bot = new Bot("__NAME__", { language: Language.FR, timezone: Timezone.EUROPE_PARIS,
   fallback: "Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant." });
 
 // One function per choice. It returns the answer; the way back to the menu is added for you.

@@ -1,4 +1,4 @@
-"""0.75.0: the AI model of a whole bot, ``Bot(…, model=…)``, or of one call. No test reaches a real network."""
+"""0.76.0: the AI model of a whole bot, ``Bot(…, model=…)``, or of one call. No test reaches a real network."""
 from __future__ import annotations
 
 import json

@@ -30,7 +30,7 @@ from .limits import (AutoTopUp, EnvelopeAlert, Allowed, Autorises, Blocked, Coun
                      RechargeAuto, Seuil, Threshold, TopUpMethod, BurstGrouping, Regroupement,
                      AlerteDeLimite, DureeMaxDAppel, LimitAlert, LimitScope, MaxCallDuration, MaxPricePerMinute, ParBot,
                      ParPersonne, PerBot, Periode, Portee, PrixMaxParMinute)
-from .names import ImageProvider, Model, Voice
+from .names import AudioFormat, ErrorCode, FinishReason, ImageProvider, Model, ResponseFormat, Role, Voice
 
 if TYPE_CHECKING:
     from .functions import Functions
@@ -42,7 +42,8 @@ if TYPE_CHECKING:
     from .speech import Speech
     from .whatsapp import WhatsApp
 
-__all__ = ["Technas", "Model", "Voice", "ImageProvider", "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
+__all__ = ["Technas", "Model", "Voice", "ImageProvider", "ResponseFormat", "Role", "FinishReason", "AudioFormat", "ErrorCode",
+           "Limit", "LimitReached", "Period", "PerUser", "Threshold", "Seuil", "AutoTopUp",
            "RechargeAuto", "TopUpMethod", "LimitMessage", "MessageDeLimite", "EnvelopeAlert",
            "Country", "CountryMessage", "MessageDePays", "Pays", "Allowed", "Autorises", "Blocked", "Interdits", "MaxPricePerMessage", "PrixMaxParMessage",
            "BurstGrouping", "Regroupement",

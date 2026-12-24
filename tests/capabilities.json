@@ -338,8 +338,8 @@
      "state": "present",
      "where": [
       "bot.mjs:Bot#channels",
-      "bot.mjs:Channel.Instagram",
-      "bot.mjs:Channel.Messenger",
+      "bot.mjs:Channel.INSTAGRAM",
+      "bot.mjs:Channel.MESSENGER",
       "bot.mjs:MessageResult#fallbacks"
      ]
     }
@@ -390,7 +390,7 @@
    "node": {
     "state": "present",
     "where": [
-     "bot.mjs:Channel.Telegram",
+     "bot.mjs:Channel.TELEGRAM",
      "channels.js:SHEETS",
      "channels.js:fallbacks"
     ]

@@ -63,6 +63,9 @@ class Category(str, Enum):
     JOBS = "emploi"
     OTHER = "autre"
 
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
 
 class PriceUnit(str, Enum):
     """What a price pays for: once, or per message, minute, session, day, week, month or year."""
@@ -75,6 +78,9 @@ class PriceUnit(str, Enum):
     WEEK = "semaine"
     MONTH = "mois"
     YEAR = "an"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
 
 
 CATEGORIES: Tuple[str, ...] = tuple(c.value for c in Category)

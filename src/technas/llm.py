@@ -27,9 +27,9 @@ from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequen
 import httpx
 
 from ._ai import DEFAULT_BASE_URL, AIError, CallLabel, Transport, current_label, number, refuse
-from .names import Model
+from .names import ErrorCode, FinishReason, Model, ResponseFormat, Role
 
-__all__ = ["Llm", "AIError", "Model", "ModelPrice", "Message", "ChatRequest", "ChatResult", "ChatChunk",
+__all__ = ["Llm", "AIError", "ErrorCode", "FinishReason", "Model", "ResponseFormat", "Role", "ModelPrice", "Message", "ChatRequest", "ChatResult", "ChatChunk",
            "Usage", "Balance"]
 
 _ROLES = ("system", "user", "assistant")
@@ -39,7 +39,7 @@ MAX_TOKENS = 4096
 
 
 class Message(TypedDict):
-    role: Literal["system", "user", "assistant"]
+    role: Union[Role, Literal["system", "user", "assistant"]]
     content: str
 
 

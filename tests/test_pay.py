@@ -81,7 +81,7 @@ def test_the_thin_client_agrees_on_the_cfa_franc_zone():
 
     assert {c.value: c.currency.value for c in Country if c.currency} == CURRENCY_BY_COUNTRY
     assert (PaymentMethod.MOBILE_MONEY, PaymentMethod.CARD) == ("mobile_money", "card")
-    assert module.__all__ == ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod", "PayLimitReached"]
+    assert module.__all__ == ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod", "PaymentStatus", "PayLimitReached"]
 
 
 # ── Money ────────────────────────────────────────────────────────────────────────────────────
@@ -425,7 +425,7 @@ def test_the_guide_says_which_currency_applies(capsys):
                  f"(technas {technas.__version__})"):
         assert said in " ".join(guide.split()), said
     assert "payment" in json.loads(_run(["guide", "--json"], capsys)[1])["server"]
-    assert "\u2014" not in guide and technas.__version__ == "0.75.0"
+    assert "\u2014" not in guide and technas.__version__ == "0.76.0"
 
 
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])

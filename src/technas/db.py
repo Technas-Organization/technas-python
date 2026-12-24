@@ -59,7 +59,7 @@ from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Seque
 __all__ = [
     "Database", "Collection", "Document", "Where", "Or", "Asc", "Desc",
     "Gt", "Gte", "Lt", "Lte", "Ne", "In", "NotIn", "Exists",
-    "Set", "Unset", "Inc", "Push", "Sql", "Rows", "Transaction", "Graph", "Node", "Path",
+    "Set", "Unset", "Inc", "Push", "Sql", "Rows", "Transaction", "Graph", "Node", "Path", "Direction",
     "DatabaseError", "QueryError", "DocumentTooLarge", "LimitReached", "QuotaExceeded", "DatabaseUnavailable",
     "DatabaseNotAvailable", "MemoryDatabase",
     "MAX_DOCUMENT_BYTES", "MAX_RESULTS", "MAX_COLLECTIONS", "MAX_DOCUMENTS_PER_COLLECTION", "MAX_TTL_DAYS",
@@ -85,6 +85,23 @@ _USER_AGENT = "technas-python"
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────
+
+class _Constant(str, Enum):
+    """A value written once, here. It IS its text."""
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
+
+class Direction(_Constant):
+    """Which links to follow in a graph (``direction``)."""
+
+    #: From the node. The default.
+    OUT = "out"
+    #: To the node.
+    IN = "in"
+    BOTH = "both"
+
 
 class DatabaseError(Exception):
     """Something the database of the bot refused or could not do. ``code`` is stable, the message says why."""

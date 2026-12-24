@@ -508,6 +508,9 @@ class TopUpMethod(str, Enum):
     CARD = "card"
     MOBILE_MONEY = "mobile_money"
 
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
 
 def _euros(name: str, v: Any, low: float, high: float) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high:
@@ -1090,6 +1093,7 @@ class _CountryBehaviour(str):
 #: A country, by its ISO code: ``Country.TG``, ``Country.FR``. The same table as the prices
 #: (``t.functions.message_prices()``): the country of a person is read on their calling code.
 Country = Enum("Country", {code: code for code in _COUNTRY_CODES}, type=_CountryBehaviour)
+setattr(Country, "__str__", lambda self: str(self.value))      # "TG" on every Python version, as every constant
 Country.__doc__ = ("A country, by its ISO code (Country.TG). The same table as the prices: the country of a person is "
                    "read on their calling code (Country.from_phone). Pays in French.")
 #: ``Country`` in French: ``Pays.TG``.

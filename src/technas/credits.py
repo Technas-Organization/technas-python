@@ -118,6 +118,9 @@ class Period(str, Enum):
     DAY = "day"
     MONTH = "month"
 
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
 
 @dataclass(frozen=True)
 class Free:
@@ -314,6 +317,9 @@ class Reason(str, Enum):
     ZERO = "zero"                  # the price is 0
     OFFERED = "offered"            # charge(…, offered=True): your code offers it
     INSUFFICIENT = "insufficient"  # not enough credits: nothing was taken
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
 
 
 @dataclass

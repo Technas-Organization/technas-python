@@ -36,9 +36,9 @@ from typing import Any, BinaryIO, Callable, Dict, Iterator, List, Mapping, Optio
 import httpx
 
 from ._ai import DEFAULT_BASE_URL, USER_AGENT, AIError, Transport, number, refuse
-from .names import Voice
+from .names import AudioFormat, Voice
 
-__all__ = ["Speech", "AIError", "Voice", "Transcription", "SpokenAudio", "SpokenPart", "RecordedPart", "Voices",
+__all__ = ["Speech", "AIError", "AudioFormat", "Voice", "Transcription", "SpokenAudio", "SpokenPart", "RecordedPart", "Voices",
            "RealtimeSession", "RealtimeEndpoint", "Audio"]
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024

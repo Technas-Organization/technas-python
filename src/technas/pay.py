@@ -34,7 +34,7 @@ from technas_pay import TechnasPay, TechnasPayError
 from . import limits as _limits
 from .limits import LimitReached
 
-__all__ = ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod", "PayLimitReached"]
+__all__ = ["Pay", "Money", "Currency", "Customer", "Country", "PaymentMethod", "PaymentStatus", "PayLimitReached"]
 
 
 # ── Constants instead of strings: the editor completes them, and a typo never reaches the server ─────
@@ -59,6 +59,20 @@ class PaymentMethod(_Constant):
     MOBILE_MONEY = "mobile_money"
     #: By card: the currency is always written, and decimals are allowed where the currency has some.
     CARD = "card"
+
+
+class PaymentStatus(_Constant):
+    """Where a payment stands (``payment.status``)."""
+
+    CREATING = "creating"
+    #: The person has not paid yet.
+    PENDING = "pending"
+    #: Paid: deliver.
+    COMPLETED = "completed"
+    FAILED = "failed"
+    #: Another amount was received: do not deliver.
+    AMOUNT_MISMATCH = "amount_mismatch"
+    EXPIRED = "expired"
 
 
 class Currency(_Constant):

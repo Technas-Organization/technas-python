@@ -136,6 +136,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
+    "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
@@ -536,6 +537,165 @@ class _Constant(str, Enum):
 
     def __format__(self, spec: str) -> str:
         return format(str(self.value), spec)
+
+
+class CallEndReason(_Constant):
+    """Why a call ended (``call.reason``)."""
+
+    #: The caller hung up.
+    HANGUP = "hangup"
+    #: Nobody spoke for a long time.
+    SILENCE = "silence"
+    #: Your code hung up.
+    BOT = "bot"
+    #: Your code handed the call over.
+    HANDOFF = "handoff"
+    #: The longest call allowed was reached.
+    LIMIT = "limit"
+    #: A failure.
+    ERROR = "error"
+
+
+class UnknownReason(_Constant):
+    """Why the Technas AI did not answer (``message.reason``)."""
+
+    #: It does not know.
+    UNKNOWN = "unknown"
+    #: It could not be reached.
+    UNAVAILABLE = "unavailable"
+    #: The account has no AI credit left.
+    NO_CREDITS = "no_credits"
+    #: The AI is switched off for the account.
+    OFF = "off"
+
+
+class Speaker(_Constant):
+    """Who said a line of a call (``line.who``)."""
+
+    #: The person.
+    CALLER = "caller"
+    #: Your bot.
+    BOT = "bot"
+
+
+class DecisionKind(_Constant):
+    """What your code decided about a tool the AI wants to call (``decision.kind``)."""
+
+    ALLOW = "allow"
+    DENY = "deny"
+    #: Allowed, with other arguments.
+    REPLACE = "replace"
+
+
+class CardFamily(_Constant):
+    """What a share card is about (``family``): its title."""
+
+    #: An estimated level.
+    LEVEL = "niveau"
+    #: Days in a row.
+    STREAK = "serie"
+    PROGRESS = "progression"
+    EXAM = "examen"
+    TOPIC = "theme"
+    #: A result, with its own overline, footer and note.
+    RESULT = "resultat"
+
+
+class CardFormat(_Constant):
+    """The shape of a share card."""
+
+    #: 1080 x 1920, a WhatsApp status.
+    VERTICAL = "vertical"
+    #: 1080 x 1080.
+    SQUARE = "carre"
+
+
+class CardStyle(_Constant):
+    """The look of a card or a report. The last eight are the premium ones."""
+
+    WHITE = "blanc"
+    BLACK = "noir"
+    MIDNIGHT_BLUE = "bleu-nuit"
+    SAND = "sable"
+    PEARL_GREY = "gris-perle"
+    LINE = "ligne"
+    KENTE = "kente"
+    BOGOLAN = "bogolan"
+    INDIGO = "indigo"
+    WAX = "wax"
+    SAVANNA = "savane"
+    NIGHT = "nuit"
+    EMERALD = "emeraude"
+    TERRACOTTA = "terracotta"
+    TICKET = "billet"
+    SPORT = "sport"
+    SAHEL = "sahel"
+    LAGOON = "lagune"
+    GOLD = "or"
+    SILVER = "argent"
+    HOLO = "holo"
+    NEON = "neon"
+    MEDAL = "medaille"
+    TROPHY = "trophee"
+    ROYAL_KENTE = "kente-royal"
+    AURORA = "aurore"
+
+
+class CardModel(_Constant):
+    """What ``Reply.card`` draws: a style, then a format. ``VERTICAL`` is a WhatsApp status, ``SQUARE`` a square."""
+
+    WHITE_VERTICAL = "blanc-vertical"
+    WHITE_SQUARE = "blanc-carre"
+    BLACK_VERTICAL = "noir-vertical"
+    BLACK_SQUARE = "noir-carre"
+    MIDNIGHT_BLUE_VERTICAL = "bleu-nuit-vertical"
+    MIDNIGHT_BLUE_SQUARE = "bleu-nuit-carre"
+    SAND_VERTICAL = "sable-vertical"
+    SAND_SQUARE = "sable-carre"
+    PEARL_GREY_VERTICAL = "gris-perle-vertical"
+    PEARL_GREY_SQUARE = "gris-perle-carre"
+    LINE_VERTICAL = "ligne-vertical"
+    LINE_SQUARE = "ligne-carre"
+    KENTE_VERTICAL = "kente-vertical"
+    KENTE_SQUARE = "kente-carre"
+    BOGOLAN_VERTICAL = "bogolan-vertical"
+    BOGOLAN_SQUARE = "bogolan-carre"
+    INDIGO_VERTICAL = "indigo-vertical"
+    INDIGO_SQUARE = "indigo-carre"
+    WAX_VERTICAL = "wax-vertical"
+    WAX_SQUARE = "wax-carre"
+    SAVANNA_VERTICAL = "savane-vertical"
+    SAVANNA_SQUARE = "savane-carre"
+    NIGHT_VERTICAL = "nuit-vertical"
+    NIGHT_SQUARE = "nuit-carre"
+    EMERALD_VERTICAL = "emeraude-vertical"
+    EMERALD_SQUARE = "emeraude-carre"
+    TERRACOTTA_VERTICAL = "terracotta-vertical"
+    TERRACOTTA_SQUARE = "terracotta-carre"
+    TICKET_VERTICAL = "billet-vertical"
+    TICKET_SQUARE = "billet-carre"
+    SPORT_VERTICAL = "sport-vertical"
+    SPORT_SQUARE = "sport-carre"
+    SAHEL_VERTICAL = "sahel-vertical"
+    SAHEL_SQUARE = "sahel-carre"
+    LAGOON_VERTICAL = "lagune-vertical"
+    LAGOON_SQUARE = "lagune-carre"
+    GOLD_VERTICAL = "or-vertical"
+    GOLD_SQUARE = "or-carre"
+    SILVER_VERTICAL = "argent-vertical"
+    SILVER_SQUARE = "argent-carre"
+    HOLO_VERTICAL = "holo-vertical"
+    HOLO_SQUARE = "holo-carre"
+    NEON_VERTICAL = "neon-vertical"
+    NEON_SQUARE = "neon-carre"
+    MEDAL_VERTICAL = "medaille-vertical"
+    MEDAL_SQUARE = "medaille-carre"
+    TROPHY_VERTICAL = "trophee-vertical"
+    TROPHY_SQUARE = "trophee-carre"
+    ROYAL_KENTE_VERTICAL = "kente-royal-vertical"
+    ROYAL_KENTE_SQUARE = "kente-royal-carre"
+    AURORA_VERTICAL = "aurore-vertical"
+    AURORA_SQUARE = "aurore-carre"
 
 
 class Channel(_Constant):
@@ -6229,6 +6389,7 @@ class Language(_Constant):
     FR_NE = "fr-NE"
     FR_GA = "fr-GA"
     FR_CD = "fr-CD"
+    FR_MA = "fr-MA"
     FR_CG = "fr-CG"
     FR_GN = "fr-GN"
     FR_MG = "fr-MG"

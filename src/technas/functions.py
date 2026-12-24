@@ -58,6 +58,7 @@ from . import limits as _limits
 from .limits import LimitReached
 
 __all__ = [
+    "FunctionOutcome", "Runtime", "SettingType", "StarSaleStatus", "StarSaleHolder", "ListingSource", "AlertSource", "EventType",
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionTracks", "Tracks", "TestTrack", "TrackStats", "Tester",
     "Feedback", "MAX_TESTERS_PER_CALL", "FunctionSetting", "ListingSummary", "ListingState", "ListingStatus", "qr_text", "Log", "Invocation",
     "ChannelLink", "ChannelLinkResult", "ConnectedAccount", "parse_channel_return", "channel_connected_event", "sale_event",
@@ -401,12 +402,114 @@ class Function:
                         tracks=FunctionTracks.parse(raw["tracks"]) if isinstance(raw.get("tracks"), Mapping) else None)
 
 
+class _Constant(str, Enum):
+    """A value written once, here. It IS its text."""
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
+
+class FunctionOutcome(_Constant):
+    """How one run of your code ended (``log.outcome``)."""
+
+    OK = "ok"
+    CRASH = "crash"
+    #: Slower than its ``timeout``.
+    TIMEOUT = "timeout"
+    MEMORY = "memory"
+    INVALID_RESPONSE = "invalid_response"
+    SUSPENDED = "suspended"
+    UNAVAILABLE = "unavailable"
+
+
+class Runtime(_Constant):
+    """The language of a hosted code (``runtime``)."""
+
+    PYTHON = "python"
+    NODE = "node"
+
+
+class SettingType(_Constant):
+    """The type of a setting (``setting.type``)."""
+
+    STRING = "string"
+    NUMBER = "number"
+    BOOLEAN = "boolean"
+
+
+class StarSaleStatus(_Constant):
+    """Where a sale in Telegram Stars stands (``sale.status``)."""
+
+    PAID = "paid"
+    DELIVERED = "delivered"
+    COMPLETED = "completed"
+    REFUNDED = "refunded"
+
+
+class StarSaleHolder(_Constant):
+    """On whose Telegram bot the Stars are (``sale.held_by``)."""
+
+    #: Yours.
+    CLIENT = "client"
+    #: The shared bot.
+    TECHNAS = "technas"
+
+
+class ListingSource(_Constant):
+    """Who wrote the listing last (``state.source``)."""
+
+    #: A deploy, or ``listing.put``.
+    SDK = "sdk"
+    CONSOLE = "console"
+
+
+class AlertSource(_Constant):
+    """Where an alert of the envelope was asked (``alert.source``)."""
+
+    CONSOLE = "console"
+    BOT = "bot"
+    TOP_UP = "top_up"
+
+
+class EventType(_Constant):
+    """What a hosted code receives (``function.events``, ``log.event``)."""
+
+    WHATSAPP_MESSAGE = "whatsapp.message"
+    INSTAGRAM_MESSAGE = "instagram.message"
+    MESSENGER_MESSAGE = "messenger.message"
+    TELEGRAM_MESSAGE = "telegram.message"
+    CONNECTOR_TOOL = "connector.tool"
+    CALL_START = "call.start"
+    CALL_SPEECH = "call.speech"
+    CALL_KEYS = "call.keys"
+    CALL_END = "call.end"
+    AI_BEFORE_REPLY = "ai.before_reply"
+    AI_TOOL_CALL = "ai.tool_call"
+    AI_AFTER_REPLY = "ai.after_reply"
+    AI_UNKNOWN = "ai.unknown"
+    TASK_DUE = "task.due"
+    TASK_CALLBACK = "task.callback"
+    WHATSAPP_STATUS = "whatsapp.status"
+    CHANNEL_CONNECTED = "channel.connected"
+    LIMIT_REACHED = "limit.reached"
+    SCHEDULE_RUN = "schedule.run"
+    ENVELOPE_THRESHOLD = "envelope.threshold"
+    LIMIT_NEAR = "limit.near"
+    SALE_PAID = "sale.paid"
+    SALE_REFUNDED = "sale.refunded"
+    ACCOUNT_CHANGED = "account.changed"
+    WEB_REQUEST = "web.request"
+
+
 class ListingStatus(str, Enum):
     """Where a listing stands. A listing is born a ``DRAFT``; ``PREVIEW``: Technas lets its page be seen by its
     link, unlisted. Nothing in the SDK changes a status."""
 
     DRAFT = "draft"
     PREVIEW = "preview"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
 
 
 def _status(raw: Any) -> Optional[ListingStatus]:
@@ -818,6 +921,9 @@ class Zone(str, Enum):
     OTHER = "other"
     OWN_NUMBER = "own_number"
 
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
 
 class MessageCategory(str, Enum):
     """The category of a WhatsApp message, as Meta prices it. A bot answering a person sends ``SERVICE``."""
@@ -826,6 +932,9 @@ class MessageCategory(str, Enum):
     MARKETING = "marketing"
     UTILITY = "utility"
     AUTHENTICATION = "authentication"
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
 
 
 def _euros_or_none(v: Any) -> Optional[float]:
@@ -1495,7 +1604,7 @@ def _invalid(defects: List[str]) -> FunctionsError:
 
 
 #: The other light modules: they travel with the bot (see ``_contents``), an import of them works once deployed.
-_TRAVELS = ("credits", "limits", "listing", "menus", "referral", "sales")
+_TRAVELS = ("credits", "limits", "listing", "menus", "names", "referral", "sales")
 
 
 def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
@@ -3109,7 +3218,7 @@ class Functions:
                                 body={"auto_top_up": top_up.to_api() if top_up is not None else None}))
 
     def message_price(self, *, country: Optional[str] = None, number: Optional[str] = None,
-                      category: MessageCategory = MessageCategory.SERVICE) -> MessagePrice:
+                      category: Union[MessageCategory, str] = MessageCategory.SERVICE) -> MessagePrice:
         """What ONE message beyond the included ones costs, by the country of the person (``country="TG"``) or their
         number (``number="+228…"``)::
 
@@ -3117,9 +3226,9 @@ class Functions:
         """
         if (country is None) == (number is None):
             raise ValueError("message_price(country=\"TG\") or message_price(number=\"+228…\"): one of the two.")
-        if not isinstance(category, MessageCategory):
+        if str(category) not in [one.value for one in MessageCategory]:
             raise ValueError("message_price(category=…) is a MessageCategory, e.g. MessageCategory.SERVICE.")
-        query = {"category": category.value, **({"country": country} if country else {"number": number})}
+        query = {"category": str(category), **({"country": str(country)} if country else {"number": number})}
         return self._send(_Call("GET", "/v1/envelope/prices?" + urllib.parse.urlencode(query), MessagePrice.parse))
 
     def message_prices(self) -> RateCard:

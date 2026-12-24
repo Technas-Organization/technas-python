@@ -22,6 +22,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Callable, Dict, Generic, List, Literal, Mapping, Optional, TypedDict, TypeVar, Union
 
 
@@ -32,6 +33,7 @@ from . import limits as _limits
 from .limits import LimitReached
 
 __all__ = [
+    "ActionType",
     "WhatsApp", "WhatsAppError",
     "Line", "Lines", "Validation", "FlowState",
     "Flow", "Step", "Action", "TextAction", "ChoiceAction", "Choice", "MediaAction", "LinkAction",
@@ -52,10 +54,32 @@ _USER_AGENT = f"technas-python/{__version__}"
 T = TypeVar("T")
 
 
+class _Constant(str, Enum):
+    """A value written once, here. It IS its text."""
+
+    def __str__(self) -> str:  # the same text on every Python version
+        return str(self.value)
+
+
+class ActionType(_Constant):
+    """What a step of a WhatsApp flow does (``type``)."""
+
+    TEXT = "texte"
+    #: Buttons or a list.
+    CHOICE = "choix"
+    MEDIA = "media"
+    LINK = "lien"
+    PAYMENT = "paiement"
+    #: A person of your team takes over.
+    HUMAN = "humain"
+    #: The Technas AI answers.
+    AI = "ia"
+
+
 # ── The flow you write (plain dicts; these types only help your editor) ──────────────────────
 
 class TextAction(TypedDict):
-    type: Literal["texte"]
+    type: Literal["texte", ActionType.TEXT]
     texte: str
 
 
@@ -69,7 +93,7 @@ class Choice(_ChoiceBase, total=False):
 
 
 class _ChoiceActionBase(TypedDict):
-    type: Literal["choix"]
+    type: Literal["choix", ActionType.CHOICE]
     texte: str
     choix: List[Choice]
 
@@ -80,7 +104,7 @@ class ChoiceAction(_ChoiceActionBase, total=False):
 
 
 class _MediaActionBase(TypedDict):
-    type: Literal["media"]
+    type: Literal["media", ActionType.MEDIA]
     genre: Literal["image", "document", "video", "audio", "sticker"]
     url: str
 
@@ -90,7 +114,7 @@ class MediaAction(_MediaActionBase, total=False):
 
 
 class LinkAction(TypedDict):
-    type: Literal["lien"]
+    type: Literal["lien", ActionType.LINK]
     texte: str
     bouton: str
     url: str
@@ -99,7 +123,7 @@ class LinkAction(TypedDict):
 class PaymentAction(TypedDict):
     """Technas creates the payment link: no ``url`` here. ``montant`` in the smallest unit."""
 
-    type: Literal["paiement"]
+    type: Literal["paiement", ActionType.PAYMENT]
     texte: str
     bouton: str
     montant: int
@@ -107,7 +131,7 @@ class PaymentAction(TypedDict):
 
 
 class _HumanActionBase(TypedDict):
-    type: Literal["humain"]
+    type: Literal["humain", ActionType.HUMAN]
 
 
 class HumanAction(_HumanActionBase, total=False):
@@ -115,7 +139,7 @@ class HumanAction(_HumanActionBase, total=False):
 
 
 class _AIActionBase(TypedDict):
-    type: Literal["ia"]
+    type: Literal["ia", ActionType.AI]
 
 
 class AIAction(_AIActionBase, total=False):

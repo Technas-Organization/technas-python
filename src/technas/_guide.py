@@ -97,7 +97,7 @@ WRITING = {
                  "ids of the buttons (the same constant in Choice(…) and @bot.on_choice(…)), the names of the secrets, "
                  "Model.FAST for the AI model, why a call ended (call.reason), why the AI did not answer "
                  "(message.reason) and the names of the tools you guard: technas init --more writes them as "
-                 "CallReason.SILENCE, NoAnswer.UNKNOWN, Tools.ORDER_STATE. Only the texts people read and the hosts of network stay strings.",
+                 "CallEndReason.SILENCE, UnknownReason.UNKNOWN, Tools.ORDER_STATE. Only the texts people read and the hosts of network stay strings.",
     "objects": "Return objects, not dicts: a tool may return a dataclass of yours, and ToolResult(order) and "
                "Json(booking) take one too. It is unfolded into a JSON object when the result is built, with everything "
                "inside it: another dataclass, a list, a constant of an Enum (its value), a datetime or a date (its ISO "
@@ -594,7 +594,7 @@ CALLS = {
         {"when": "@bot.on_call_end crashes or is too slow", "then": "nothing is sent: the call is already over"},
     ],
     "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")", "bot.test_call_keys(\"1234\")",
-            "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=\"silence\", duration=95)",
+            "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=CallEndReason.SILENCE, duration=95)",
             "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
             "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
             "technas run my_bot --call-end --reason silence", "technas invoke my_bot --call-speech \"Où est ma commande ?\"",
@@ -642,7 +642,7 @@ AI = {
     ],
     "try": ["bot.test_before_reply(\"horaires\")", "bot.test_tool_call(\"rembourser\", montant=150)",
             "bot.test_after_reply(\"Votre commande part demain.\", question=\"Où est ma commande ?\")",
-            "bot.test_unknown(\"Vous livrez sur Mars ?\", reason=\"unknown\")",
+            "bot.test_unknown(\"Vous livrez sur Mars ?\", reason=UnknownReason.UNKNOWN)",
             "technas run my_bot --before-reply \"horaires\"", "technas run my_bot --tool-call rembourser --arg montant=150",
             "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
             "technas run my_bot --unknown \"Vous livrez sur Mars ?\""],
