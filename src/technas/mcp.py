@@ -184,12 +184,14 @@ TOOLS: List[Tool] = [
          {"directory": _DIRECTORY, "runtime": {"type": "string", "enum": ["python", "node"]},
           "name": {**_NAME, "description": "The name of the bot (default: the name of the folder)"},
           "more": {"type": "boolean", "description": "Write the complete, commented model"},
+          "menu": {"type": "boolean", "description": "Write a menu instead: choices, a sub-menu, a number kept, its "
+                                                     "tests. Not with `more` or `web`"},
           "web": {"type": "boolean", "description": "A JSON API instead of a bot (technas.web): web.py with three "
                                                     "routes, a typed body and its tests. Not with `more`"}},
          lambda a: ["init", _word(a, "directory") or "."]
          + ([f"--runtime={_word(a, 'runtime')}"] if a.get("runtime") else [])
          + ([f"--name={_word(a, 'name')}"] if a.get("name") else []) + (["--more"] if a.get("more") is True else [])
-         + (["--web"] if a.get("web") is True else []),
+         + (["--menu"] if a.get("menu") is True else []) + (["--web"] if a.get("web") is True else []),
          required=("directory",)),
     Tool("technas_check",
          "Verify everything deploy verifies for the bot of a folder (it loads, manifest, limits, packages, archive) "

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -254,7 +256,7 @@ def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_fo
     assert [line.split("  ")[0] for line in lines if line[:1].isupper() and "  " in line] == ["Write", "Try", "Ship", "Watch"]
     assert "Write  on this machine, no secret" in lines and "Ship  at Technas, with TECHNAS_SECRET" in lines
     assert "  guide                           the whole guide: steps, classes, commands, limits, errors" in lines
-    assert "  init [directory] [--runtime node|python] [--name NAME] [--more]" in lines
+    assert "  init [directory] [--runtime node|python] [--name NAME] [--more|--menu]" in lines
     assert "                                  Without argument, on a terminal: it asks" in lines
     assert "  logs <name> [-n 20] [--follow]  the last runs of a bot; --follow keeps watching" in lines
     assert lines[lines.index("Examples") + 1:lines.index("Examples") + 9] == [
@@ -312,7 +314,7 @@ def test_init_alone_in_a_terminal_asks_the_name_the_language_and_the_model(tmp_p
     plain = _tui.strip(out)
     assert (code, err) == (0, "") and plain.startswith("Technas · a new bot\n? Name of the bot (my_bot) ") and "! a lowercase letter" in plain
     assert "✓ Name of the bot · stock" in plain and "✓ Language · node" in plain and "✓ Model · complete" in plain
-    assert "? Language  [▸python ]  [ node ]  (arrows, then enter)" in plain and "? Model  [ simple ]  [▸complete ]" in plain
+    assert "? Language  [▸python ]  [ node ]  (arrows, then enter)" in plain and "? Model  [ simple ]  [▸complete ]  [ menu ]" in plain
     root = tmp_path / "stock"
     assert json.loads((root / "technas.json").read_text(encoding="utf-8")) == {"runtime": "node", "entree": "bot.mjs"}
     assert (root / "bot.test.mjs").is_file() and 'new Bot("stock"' in (root / "bot.mjs").read_text(encoding="utf-8")
@@ -320,6 +322,31 @@ def test_init_alone_in_a_terminal_asks_the_name_the_language_and_the_model(tmp_p
     # Enter three times: every default.
     code, out, _, _ = _run(["init"], terminal=True, typed="\n", keys=["enter", "enter"])
     assert code == 0 and sorted(p.name for p in (tmp_path / "my_bot").iterdir()) == [".gitignore", "bot.py", "technas.json"]
+
+
+@pytest.mark.parametrize("runtime, files", [("python", ["bot.py", "test_bot.py"]), ("node", ["bot.mjs", "bot.test.mjs", "package.json"])])
+def test_init_menu_writes_a_menu_that_passes_its_tests_and_check(tmp_path, runtime, files):
+    root = tmp_path / "salon"
+    code, out, _, _ = _run(["init", str(root), "--menu", "--runtime", runtime])
+    assert code == 0 and out.startswith(f"Technas · bot salon · {runtime}, a menu\n") and '--message "bonjour"' in out and "Its tests:" in out
+    assert sorted(p.name for p in root.iterdir()) == sorted([".gitignore", "technas.json", *files])
+    source = (root / files[0]).read_text(encoding="utf-8")
+    assert "salon" in source and "__NAME__" not in source and "—" not in source
+    if runtime == "python":
+        played = subprocess.run([sys.executable, "test_bot.py"], cwd=root, capture_output=True, text=True)
+        assert played.returncode == 0 and played.stdout.count("ok ") == 4, played.stderr
+        assert _run(["check", str(root)])[0] == 0
+        assert "Que souhaitez-vous ?" in _run(["run", str(root), "--message", "bonjour"])[1]
+
+
+def test_init_menu_goes_with_no_other_model_and_is_offered_in_the_terminal(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for other in ("--more", "--web"):
+        code, _, err, _ = _run(["init", "x", "--menu", other])
+        assert code == 2 and "three models" in err and not (tmp_path / "x").exists()
+    code, out, _, _ = _run(["init"], terminal=True, typed="\n", keys=["enter", "right", "right", "enter"])
+    assert code == 0 and "✓ Model · menu" in _tui.strip(out)
+    assert "MenuTree(" in (tmp_path / "my_bot" / "bot.py").read_text(encoding="utf-8")
 
 
 def test_init_asks_nothing_with_an_argument_out_of_a_terminal_or_with_json(tmp_path, monkeypatch):

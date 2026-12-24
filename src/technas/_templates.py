@@ -2524,10 +2524,185 @@ PACKAGE_JSON = """{{
 """
 
 
-def files(runtime: str, name: str, more: bool, web: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
+# ── The menu (`init --menu`) ─────────────────────────────────────────────────────────────────
+
+PYTHON_MENU = r'''"""A menu, hosted by Technas: the person picks a choice, your function answers.
+
+  technas chat .                   talk to it on this machine, live: nothing is sent
+  python test_bot.py               its tests
+  technas deploy .                 put it in service
+"""
+from technas.bot import Bot
+from technas.menus import MenuTree, Option
+
+# "__NAME__" is how YOU call this bot on your Technas account. People never see it.
+bot = Bot("__NAME__", language="fr", timezone="Europe/Paris",
+          fallback="Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant.")
+
+
+# One function per choice. It returns the answer; the way back to the menu is added for you.
+def hours(pick, ctx):
+    return "Nous ouvrons du lundi au samedi, de 8 h à 18 h."
+
+
+def address(pick, ctx):
+    return "Nous sommes au 12 rue des Tilleuls."
+
+
+def price(pick, ctx):
+    # pick.option.value is what the choice carries.
+    return f"La livraison {pick.option.title.lower()} coûte {pick.option.value} €."
+
+
+def call_me(pick, ctx):
+    # ctx.db keeps data: here, who wants to be called back.
+    ctx.db.collection("rappels").insert({"numero": pick.sender})
+    return "C'est noté. Nous vous rappelons."
+
+
+# 1 to 9 choices, 20 characters each. A choice leads to a function, or to another menu.
+bot.menu(MenuTree("Que souhaitez-vous ?",
+    Option("Nos horaires", hours),
+    Option("Notre adresse", address),
+    Option("Nos livraisons", MenuTree("Quelle livraison ?",
+        Option("En ville", price, value=5),
+        Option("Hors de la ville", price, value=12))),
+    Option("Être rappelé", call_me),
+    welcome="Bienvenue à la boutique."))
+# On the phone too, with the keys 1 to 9: bot.menu(MenuTree(…), calls=True). Technas opens calls
+# account by account, and one bot per account answers them.
+
+# The one line Technas looks for. Keep it last.
+handle = bot.handle
+'''
+
+PYTHON_MENU_TEST = r'''"""The tests of the menu, on this machine: no network, no key, nothing sent.   python test_bot.py"""
+from bot import bot
+
+
+def choose(*titles):
+    """The person writes « bonjour », then picks these buttons one after the other."""
+    bot.test_db.clear()
+    turn = bot.test_message("bonjour")
+    for title in titles:
+        turn = bot.test_message(title, state=turn.state, after=turn)
+    return "\n".join(turn.reply.texts)
+
+
+def test_any_message_opens_the_menu():
+    text = choose()
+    assert "Bienvenue" in text and "Que souhaitez-vous ?" in text
+
+
+def test_a_choice_gives_its_answer():
+    assert "8 h" in choose("Nos horaires")
+
+
+def test_a_choice_opens_another_menu():
+    assert choose("Nos livraisons", "Hors de la ville") == "La livraison hors de la ville coûte 12 €."
+
+
+def test_the_number_to_call_back_is_kept():
+    choose("Être rappelé")
+    assert bot.test_db.collection("rappels").count() == 1
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
+            print("ok", name)
+'''
+
+# The bytes of the node package (src/templates/node-menu).
+NODE_MENU = r'''// A menu, hosted by Technas: the person picks a choice, your function answers.
+//
+//   technas chat .                   talk to it on this machine, live: nothing is sent
+//   node --test                      its tests
+//   technas deploy .                 put it in service
+import { Bot } from "technas/bot";
+import { MenuTree, Option } from "technas/menus";
+
+// "__NAME__" is how YOU call this bot on your Technas account. People never see it.
+const bot = new Bot("__NAME__", { language: "fr", timezone: "Europe/Paris",
+  fallback: "Désolé, je n'arrive pas à répondre pour le moment. Réessayez dans un instant." });
+
+// One function per choice. It returns the answer; the way back to the menu is added for you.
+const hours = () => "Nous ouvrons du lundi au samedi, de 8 h à 18 h.";
+const address = () => "Nous sommes au 12 rue des Tilleuls.";
+
+// pick.option.value is what the choice carries.
+const price = (pick) => `La livraison ${pick.option.title.toLowerCase()} coûte ${pick.option.value} €.`;
+
+// ctx.db keeps data: here, who wants to be called back.
+async function callMe(pick, ctx) {
+  await ctx.db.collection("rappels").insert({ numero: pick.sender });
+  return "C'est noté. Nous vous rappelons.";
+}
+
+// 1 to 9 choices, 20 characters each. A choice leads to a function, or to another menu.
+bot.menu(new MenuTree("Que souhaitez-vous ?", [
+  new Option("Nos horaires", hours),
+  new Option("Notre adresse", address),
+  new Option("Nos livraisons", new MenuTree("Quelle livraison ?", [
+    new Option("En ville", price, { value: 5 }),
+    new Option("Hors de la ville", price, { value: 12 }),
+  ])),
+  new Option("Être rappelé", callMe),
+], { welcome: "Bienvenue à la boutique." }));
+// On the phone too, with the keys 1 to 9: bot.menu(new MenuTree(…), { calls: true }). Technas opens
+// calls account by account, and one bot per account answers them.
+
+// The one line Technas looks for. Keep it last.
+export const handle = bot.handle;
+'''
+
+NODE_MENU_TEST = r'''// The tests of the menu, on this machine: no network, no key, nothing sent.   node --test
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+
+import { handle } from "./bot.mjs";
+
+const { bot } = handle;
+beforeEach(() => bot.testDb.clear());
+
+/** The person writes « bonjour », then picks these buttons one after the other. */
+async function choose(...titles) {
+  let turn = await bot.testMessage("bonjour");
+  for (const title of titles) turn = await bot.testMessage(title, { state: turn.state, after: turn });
+  return turn.reply.texts.join("\n");
+}
+
+test("any message opens the menu", async () => {
+  const text = await choose();
+  assert.ok(text.includes("Bienvenue") && text.includes("Que souhaitez-vous ?"), text);
+});
+
+test("a choice gives its answer", async () => {
+  assert.ok((await choose("Nos horaires")).includes("8 h"));
+});
+
+test("a choice opens another menu", async () => {
+  assert.equal(await choose("Nos livraisons", "Hors de la ville"), "La livraison hors de la ville coûte 12 €.");
+});
+
+test("the number to call back is kept", async () => {
+  await choose("Être rappelé");
+  assert.equal(await bot.testDb.collection("rappels").count(), 1);
+});
+'''
+
+
+def files(runtime: str, name: str, more: bool, web: bool = False, menu: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
     """(the entry file, every file to write as (name, content)) for one runtime. ``web``: a JSON API
-    (``technas.web``) instead of a bot."""
+    (``technas.web``) instead of a bot. ``menu``: a bot that is a menu, with its tests."""
     fill: Dict[str, str] = {"name": name, "fallback": FALLBACK}
+    if menu and runtime == "python":
+        return "bot.py", [("bot.py", PYTHON_MENU.replace("__NAME__", name)), ("test_bot.py", PYTHON_MENU_TEST),
+                          (".gitignore", GITIGNORE)]
+    if menu:
+        return "bot.mjs", [("bot.mjs", NODE_MENU.replace("__NAME__", name)), ("bot.test.mjs", NODE_MENU_TEST),
+                           ("package.json", PACKAGE_JSON.format(**fill)), (".gitignore", GITIGNORE + "node_modules/\n")]
     if web and runtime == "python":
         return "web.py", [("web.py", PYTHON_WEB.replace("__NAME__", name)), ("test_web.py", PYTHON_WEB_TEST),
                           (".gitignore", GITIGNORE)]

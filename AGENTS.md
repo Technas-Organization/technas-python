@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.71.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.72.0"`.
 
 ```python
 # technas_client.py
@@ -716,7 +716,7 @@ Les événements à donner à `invoke` (et à `run_local`) se construisent, jama
 | Commande | Ce qu'elle fait |
 |---|---|
 | `technas guide` | Tout le mode d'emploi, sans réseau. `--json` : les mêmes données pour un programme |
-| `technas init [dossier] [--runtime python\|node] [--more]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom. `--more` : le modèle complet avec ses essais et un second fichier ; `technas init --more` seul crée `mon_bot_exhaustif`. Seul dans un terminal, `technas init` pose trois questions ; avec un argument ou hors terminal, aucune |
+| `technas init [dossier] [--runtime python\|node] [--more\|--menu]` | Crée `technas.json` et un bot de départ. Ne remplace jamais un fichier. `--name` fixe le nom. `--menu` : un menu avec un sous-menu, un numéro gardé dans `ctx.db`, et ses essais, le départ le plus court. `--more` : le modèle complet avec ses essais et un second fichier ; `technas init --more` seul crée `mon_bot_exhaustif`. Seul dans un terminal, `technas init` pose trois questions ; avec un argument ou hors terminal, aucune |
 | `technas run [dossier] --message "42"` | Joue le bot sur la machine, sans clé. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--secret CLE=valeur`, `--raw` (la réponse du code seule). Un fichier envoyé par la personne : `--media ./photo.jpg` (`--message` porte la légende) ; un message auquel elle répond : `--reply-to ID` ; une position : `--location 6.13,1.22`. Un appel : `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]`, `--call-end [--reason silence]`. Une reprise sur l'IA : `--before-reply "…"`, `--tool-call nom --arg cle=valeur`, `--after-reply "réponse" [--message "question"]`, `--unknown "…" [--reason no_credits]` |
 | `technas chat [dossier]` | Conversation avec le bot sur la machine, pour une personne dans un terminal (boutons aux flèches, `/media chemin légende` pour envoyer un fichier, `/handback` pour rendre la main au bot après un passage de main (il se tait, comme en production), mémoire et journal dans la marge, Ctrl-C pour sortir). Pas pour un agent |
 | `technas check [dossier]` | Tout ce que `deploy` vérifie, sans rien envoyer |

@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.71.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.72.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -262,7 +262,7 @@ technas invoke suivi_commande --message "42"           # runs the version in ser
 `pip install` puts the `technas` command on your PATH (`python -m technas` works too).
 **`technas guide` prints the whole guide in the terminal, offline** (`technas guide --json` gives
 the same as data): every class, every command, every limit, every error and what to do about it.
-`technas init --runtime node` writes the same bot for Node.
+`technas init --runtime node` writes the same bot for Node. `technas init my_menu --menu` starts from a menu.
 
 Then put the bot in a flow, in a step that waits for free text:
 
@@ -1662,7 +1662,7 @@ When a step fails, Technas decides:
 | Command | What it does |
 |---|---|
 | `technas guide` | The whole guide, offline. `--json` for a program |
-| `technas init [directory] [--runtime python\|node] [--more]` | Creates `technas.json` and a bot to start from. Never replaces a file. `--name` sets the name (default: the folder's). `--more`: the complete, commented model with its tests and a second file; `technas init --more` alone creates `mon_bot_exhaustif`. `technas init` alone, in a terminal, asks the name, the language and the model |
+| `technas init [directory] [--runtime python\|node] [--more\|--menu]` | Creates `technas.json` and a bot to start from. Never replaces a file. `--name` sets the name (default: the folder's). `--menu`: a menu with a sub-menu, a number kept in `ctx.db`, and its tests, the shortest start. `--more`: the complete, commented model with its tests and a second file; `technas init --more` alone creates `mon_bot_exhaustif`. `technas init` alone, in a terminal, asks the name, the language and the model |
 | `technas run [directory] --message "42"` | Plays the bot on your machine: no key, no deploy. Also `--choice oui`, `--state '{…}'`, `--tool etat_commande --arg numero=42`, `--secret CLE_API=test`. A file a person sends: `--media ./photo.jpg` (`--message` is then its caption); a message answered: `--reply-to ID`; a place: `--location 6.13,1.22`. A call: `--call-start`, `--call-speech "…"`, `--call-keys 1234 [--keys-end timeout]` (the keys typed, without the ending `#`), `--call-end [--reason silence]`. A step into the AI: `--before-reply "…"`, `--tool-call rembourser --arg montant=150`, `--after-reply "answer" [--message "question"]`, `--unknown "…" [--reason no_credits]`. No call is placed and no model is called. The memory of the conversation is kept between two runs in `.technas/state.json`. `--raw`: the answer of the code alone, as JSON |
 | `technas chat [directory]` | Talks with the bot on your machine, in a terminal: you write, you pick a button with the arrows, the memory and the logs show in the margin, until Ctrl-C. `/media ./photo.jpg caption` sends a file, `/reset` forgets the conversation. After a hand-off the bot is silent, as in production: `/handback` gives the conversation back to it. Out of a terminal: an error that says to use `run` |
 | `technas check [directory]` | Everything `deploy` verifies (the bot loads, manifest, limits, packages, archive), and nothing is sent |

@@ -351,7 +351,8 @@ WRITING = {
 
 STEPS = [
     {"do": "Create the bot (never replaces a file; alone in a terminal it asks the name, the language and the model; "
-           "--more writes every case, commented, with its tests: `technas init --more` creates mon_bot_exhaustif)",
+           "--more writes every case, commented, with its tests: `technas init --more` creates mon_bot_exhaustif; "
+           "--menu writes a menu with a sub-menu and its tests)",
      "command": "technas init suivi_commande"},
     {"do": "Write your logic in bot.py with Bot, Reply, @bot.on_message, @bot.tool (and, when you need them, the voice "
            "calls and the steps into the Technas AI: sections 5 and 6)", "command": None},

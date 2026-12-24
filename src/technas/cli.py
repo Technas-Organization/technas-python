@@ -178,11 +178,11 @@ def _listing_lines(fn: Function, style: Optional[_tui.Style] = None) -> str:
 #: Where `technas init --more` writes when no folder is named, and the name of the bot it holds.
 COMPLETE_MODEL = "mon_bot_exhaustif"
 _NAME_RULE = "a lowercase letter, then 1 to 31 lowercase letters, digits or underscores"
-_MODELS = ("simple", "complete")
+_MODELS = ("simple", "complete", "menu")
 
 
-def _questions(out: _Out) -> Tuple[str, str, bool]:
-    """`technas init` alone, in a terminal: the name, the language, the model. (name, runtime, complete)"""
+def _questions(out: _Out) -> Tuple[str, str, str]:
+    """`technas init` alone, in a terminal: the name, the language, the model. (name, runtime, model)"""
     style = out.style
     out.show(style.state(style.bold("Technas"), "a new bot") + "\n")
     for _ in range(3):
@@ -194,20 +194,23 @@ def _questions(out: _Out) -> Tuple[str, str, bool]:
     else:
         raise _Usage(f"the name of a bot is {_NAME_RULE}")
     runtime = RUNTIMES[_tui.select(style, out.show, out.stdin, out.keys, "Language", list(RUNTIMES))[0] or 0]
-    complete = _tui.select(style, out.show, out.stdin, out.keys, "Model", list(_MODELS))[0] == 1
-    return name, runtime, complete
+    model = _MODELS[_tui.select(style, out.show, out.stdin, out.keys, "Model", list(_MODELS))[0] or 0]
+    return name, runtime, model
 
 
 def _init(args: argparse.Namespace, out: _Out) -> int:
     style = out.style
     # Questions only for a person who typed `technas init` and nothing else, in a terminal.
     asked = (out.interactive and args.directory is None and args.runtime is None and args.name is None and not args.more
-             and not args.web)
+             and not args.web and not args.menu)
     if args.web and args.more:
         raise _Usage("--web and --more are two models: a web app, or the complete bot. Choose one")
+    if args.menu and (args.web or args.more):
+        raise _Usage("--menu, --more and --web are three models: a menu, the complete bot, or a web app. Choose one")
+    menu = args.menu
     if asked:
-        name, runtime, more = _questions(out)
-        directory = name
+        name, runtime, model = _questions(out)
+        directory, more, menu = name, model == "complete", model == "menu"
     else:
         runtime, more = args.runtime or "python", args.more
         directory = args.directory or (COMPLETE_MODEL if more and args.name is None else ".")
@@ -217,7 +220,7 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
                 raise _Usage(f"--name is {_NAME_RULE}")
             name = "my_api" if args.web else "my_bot"
     root = Path(directory)
-    entry, files = _templates.files(runtime, name, more, args.web)
+    entry, files = _templates.files(runtime, name, more, args.web, menu)
     manifest = json.dumps({"runtime": runtime, "entree": entry}, indent=2) + "\n"
     root.mkdir(parents=True, exist_ok=True)
     created, kept = [], []
@@ -232,11 +235,11 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
         except FileExistsError:
             kept.append(filename)
     lines = [] if asked else [style.state(style.bold("Technas"), f"{'web app' if args.web else 'bot'} {style.bold(name)}",
-                                          runtime + (", the complete model" if more else ""))]
+                                          runtime + (", the complete model" if more else ", a menu" if menu else ""))]
     lines += [""] + _tui.tree(style, str(root), [(f, "kept (already there)" if f in kept else "") for f in [MANIFEST] + [f for f, _ in files]])
     if created:
         where, python = directory, runtime == "python"
-        first = "livraison" if more else "42"
+        first = "livraison" if more else "bonjour" if menu else "42"
         tests = ("python test_web.py" if args.web else "python test_bot.py") if python else "node --test"
         hint = "(in the folder)" if python else "(in the folder, with technas installed in the project)"
         todo = [] if python else ["First: npm install technas   (the node package: the "
@@ -254,7 +257,7 @@ def _init(args: argparse.Namespace, out: _Out) -> int:
                      f"Talk to it:  {style.bold(f'technas chat {where}')}",
                      f"Check it:    {style.bold(f'technas check {where}')}",
                      f"Deploy it:   {style.bold(f'technas deploy {where}')}"]
-            if more:
+            if more or menu:
                 todo.append(f"Its tests:   {style.bold(tests)}   {style.dim(hint)}")
             todo.append(f"Everything:  {style.bold('technas guide')}")
         lines += [""] + _tui.box(style, "Next", todo)
@@ -1325,8 +1328,9 @@ def _guide_command(args: argparse.Namespace, out: _Out) -> int:
 GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
     ("Write", "on this machine, no secret", (
         ("guide", "the whole guide: steps, classes, commands, limits, errors"),
-        ("init [directory] [--runtime node|python] [--name NAME] [--more]",
+        ("init [directory] [--runtime node|python] [--name NAME] [--more|--menu]",
          "create technas.json and a bot (never replaces a file); --more: every case, commented.\n"
+         "--menu: a menu with a sub-menu and its tests, the shortest start\n"
          "Without argument, on a terminal: it asks\n"
          "--web: a web app instead of a bot (a request comes in, JSON goes out), with its tests"),
         ("mcp", "serve these commands to a coding agent, as an MCP server"))),
@@ -1892,7 +1896,7 @@ def _parser() -> argparse.ArgumentParser:
     del guide
 
     init = add(commands, "init", "create a bot to start from: technas.json and its code (never replaces a file)",
-               ["technas init my_bot", "technas init --more", "technas init my_bot --runtime node --name suivi_commande",
+               ["technas init my_bot", "technas init my_bot --menu", "technas init --more", "technas init my_bot --runtime node --name suivi_commande",
                 "technas init my_api --web",
                 "technas init     (alone, in a terminal: asks the name, the language and the model)"])
     init.add_argument("directory", nargs="?", default=None,
@@ -1902,6 +1906,9 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--web", action="store_true",
                       help="a JSON API instead of a bot (technas.web): web.py with three routes, a typed body and "
                            "its tests (node: web.mjs)")
+    init.add_argument("--menu", action="store_true",
+                      help="a menu: the person picks a choice, a function answers; a sub-menu, a number kept in ctx.db, "
+                           "and its tests")
     init.add_argument("--more", action="store_true",
                       help="the complete, commented model: several messages, link, choices, memory of the conversation, "
                            "hand-off, typed tools, secret, logs, outbound call, error caught, a file received and "

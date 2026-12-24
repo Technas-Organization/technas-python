@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.72.0
+
+- `technas init my_menu --menu`: a menu to start from, with a sub-menu, a number kept in `ctx.db` and its tests. `--runtime node` writes the same one.
+  Alone in a terminal, `technas init` offers it as the third model.
+
 ## 0.71.0
 
 - `Menu(…, say_labels=True)` and `CallSettings(spoken=True, say_labels=True)`: the menu of a call invites the caller to SAY the name of a choice

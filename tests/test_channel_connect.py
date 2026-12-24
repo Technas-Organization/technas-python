@@ -101,7 +101,7 @@ def test_the_new_names_and_the_version():
     assert [r.value for r in ChannelLinkResult] == ["connected", "refused", "missing_permission", "choose_one_page",
                                                     "taken", "error"]
     assert str(ChannelLinkResult.TAKEN) == "taken" == ChannelLinkResult.TAKEN
-    assert technas.__version__ == "0.71.0"
+    assert technas.__version__ == "0.72.0"
 
 
 # ── The client ────────────────────────────────────────────────────────────────────────────────

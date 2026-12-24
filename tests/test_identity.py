@@ -22,7 +22,7 @@ VERIFIED = {"verified": True, "state": "verifiee", "verification_id": "v-1", "na
 
 
 def test_the_version():
-    assert technas.__version__ == "0.71.0"
+    assert technas.__version__ == "0.72.0"
 
 
 # ── The objects ──────────────────────────────────────────────────────────────
