@@ -12,7 +12,7 @@ from technas.linking import LinkAnswer
 RAW = Path(__file__).with_name("linking_cases.json").read_bytes()
 CASES = json.loads(RAW)["cases"]
 #: The same value is written in technas-node (test/linking.test.mjs): change the file there too, then both values.
-CONTRACT_SHA256 = "be6dab4cd1446c1f35e076717e4a9b6dc4dc192ab45f4a3b99e3a9688ade5e92"
+CONTRACT_SHA256 = "fb6c2e5f23d0030f58ce9e85710c68742e2b44d97c6d79ae1cda58553170b794"
 LINKED = {"id": "acc_0123456789abcdef01234567", "linked": True, "channels": ["whatsapp", "telegram"]}
 OPEN = {"id": None, "linked": False, "channels": []}
 
@@ -85,18 +85,20 @@ def test_the_journey(case: dict) -> None:
             assert got.turn is not None, where
         elif do == "code":
             text = step.get("text") or codes[step["code"]]
-            text = {"nodash": text.replace("-", ""), "lower": text.lower(), "bold": f" *{text}* "}.get(step.get("written"), text)
+            text = {"nodash": text.replace("-", ""), "lower": text.lower(), "bold": f" *{text}* ", "sentence": f"My code: {text}"}.get(step.get("written"), text)
             got = play.write(text, **who)
             assert got.turn is None, where                  # the bot never sees a code
         elif do == "remove":
             got = play.unlink(step["channel"], **who)
+        elif do == "not_me":
+            got = play.not_me(joined=step.get("channel"), **who)
         else:
             got = getattr(play, {"remove_all": "unlink_all"}.get(do, do))(**who)
         assert got.answer is LinkAnswer(step["expect"]), where
         assert [one[0] for one in heard] == list(got.changes), where                 # the bot hears each change, once
         for change, account, linked in heard:                                        # and reads the account after it
             assert change.account_id and change.sender, where
-            assert (account == change.account_id and linked) if change.kind is AccountChangeKind.LINKED else account is None, where
+            assert (account == change.account_id and linked is play.account(on=change.channel, person=who["person"]).linked) if change.kind is AccountChangeKind.LINKED else account is None, where
         if "changes" in step:
             assert [[str(c.kind), str(c.channel)] for c in got.changes] == step["changes"], where
         if "shown" in step:

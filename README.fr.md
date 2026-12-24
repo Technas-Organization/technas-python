@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.72.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.73.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -642,7 +642,7 @@ t.functions.sales.refund("tutor", page.items[0].reference)      # @bot.on_refund
 
 Une personne qui écrit sur WhatsApp et sur Telegram est deux personnes pour votre code, tant qu'elle n'a pas relié les deux
 elle-même. Votre bot le propose, Technas fait le reste : un code ici, à écrire au même bot sur l'autre messagerie, à
-confirmer là-bas ; la première messagerie est prévenue et peut annuler pendant 24 heures. Votre code ne voit jamais ce code.
+confirmer là-bas ; toutes les messageries du compte sont prévenues et peuvent annuler pendant 24 heures. Votre code ne voit jamais ce code.
 
 ```python
 from technas.bot import Bot, Channel, Context, Message, Reply
@@ -665,7 +665,11 @@ def answer(message: Message, ctx: Context) -> Reply:
 bot par bot : d'ici là, `ctx.account.available` vaut `False` et `propose_link()` rend `False`. Ce n'est pas la même chose que « pas relié ».
 
 Le code sert une fois, pendant 10 minutes, sur une autre messagerie, avec cinq essais par heure. Une messagerie n'appartient
-qu'à un compte à la fois. Le lien est à vous seul : le bot d'un autre client voit un autre identifiant. Technas ne donne
+qu'à un compte à la fois. Une messagerie reliée depuis moins de 24 heures ne peut retirer qu'elle-même. « Ce n'est pas moi » retire
+aussi ce qui est entré par la messagerie annulée. Après 90 jours sans un mot d'une messagerie, son lien dort jusqu'à un nouveau code.
+Ce que vous rangez sous `ctx.account.id` se partage avec toutes les messageries du compte, la plus récente comprise : rien de
+sensible pendant les premières 24 heures.
+Le lien est à vous seul : le bot d'un autre client voit un autre identifiant. Technas ne donne
 jamais à votre bot le numéro ou l'identifiant de l'autre messagerie ; si vous rangez `ctx.account.id` à côté de chaque expéditeur,
 vous pouvez les rapprocher vous-même : dites-le à la personne.
 

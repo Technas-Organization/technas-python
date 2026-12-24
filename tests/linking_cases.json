@@ -1,5 +1,5 @@
 {
- "about": "Account linking, played step by step. The same file, byte for byte, in technas-python (tests/linking_cases.json) and technas-node (test/linking_cases.json); each repository pins its SHA-256. do: propose, manage, unlink (the bot asks; `channel`: that one, \"all\": every other one), code (the person writes a code kept earlier, or `text`), confirm, refuse, not_me (the buttons of Technas), link_another, remove, remove_all (the buttons of the screen), wait, account (what ctx.account says), write (goes to the bot). same_as: the same account id everywhere the label is used. changes: who joined or left, [kind, channel], in order. shown: the channels Technas names.",
+ "about": "Account linking, played step by step. The same file, byte for byte, in technas-python (tests/linking_cases.json) and technas-node (test/linking_cases.json); each repository pins its SHA-256. do: propose, manage, unlink (the bot asks; `channel`: that one, \"all\": every other one), code (the person writes a code kept earlier, or `text`), confirm, refuse, not_me (the buttons of Technas; `channel`: the one that joined, else the last), link_another, remove, remove_all (the buttons of the screen), wait, account (what ctx.account says), write (goes to the bot). same_as: the same account id everywhere the label is used. changes: who joined or left, [kind, channel], in order. shown: the channels Technas names.",
  "cases": [
   {
    "name": "from WhatsApp to Telegram, then unlink",
@@ -1641,6 +1641,11 @@
      "same_as": "A"
     },
     {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 86400
+    },
+    {
      "do": "unlink",
      "on": "telegram",
      "channel": "instagram",
@@ -1817,6 +1822,11 @@
      "expect": "linked"
     },
     {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 86400
+    },
+    {
      "do": "unlink",
      "on": "messenger",
      "channel": "all",
@@ -1934,6 +1944,11 @@
      "on": "instagram",
      "channel": "messenger",
      "expect": "not_linked"
+    },
+    {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 86400
     },
     {
      "do": "remove",
@@ -2381,6 +2396,784 @@
        "telegram"
       ]
      ]
+    }
+   ]
+  },
+  {
+   "name": "a channel linked today only removes itself, until a day has passed",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "unlink",
+     "on": "telegram",
+     "channel": "whatsapp",
+     "expect": "too_recent",
+     "changes": []
+    },
+    {
+     "do": "unlink",
+     "on": "telegram",
+     "channel": "all",
+     "expect": "too_recent"
+    },
+    {
+     "do": "remove",
+     "on": "telegram",
+     "channel": "whatsapp",
+     "expect": "too_recent"
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ]
+    },
+    {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 86400
+    },
+    {
+     "do": "unlink",
+     "on": "telegram",
+     "channel": "whatsapp",
+     "expect": "asked"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "unlinked",
+     "changes": [
+      [
+       "unlinked",
+       "whatsapp"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a channel linked today can always leave",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "remove",
+     "on": "telegram",
+     "channel": "telegram",
+     "expect": "asked"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "unlinked"
+    },
+    {
+     "do": "account",
+     "on": "telegram",
+     "linked": false,
+     "channels": [],
+     "id": null
+    }
+   ]
+  },
+  {
+   "name": "it wasn't me: what came in through that channel leaves with it",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "propose",
+     "on": "telegram",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "messenger",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "messenger",
+     "expect": "linked"
+    },
+    {
+     "do": "not_me",
+     "on": "whatsapp",
+     "channel": "telegram",
+     "expect": "cancelled",
+     "changes": [
+      [
+       "cancelled",
+       "telegram"
+      ],
+      [
+       "cancelled",
+       "messenger"
+      ]
+     ]
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": false,
+     "channels": [
+      "whatsapp"
+     ]
+    },
+    {
+     "do": "account",
+     "on": "telegram",
+     "linked": false,
+     "channels": [],
+     "id": null
+    },
+    {
+     "do": "account",
+     "on": "messenger",
+     "linked": false,
+     "channels": [],
+     "id": null
+    }
+   ]
+  },
+  {
+   "name": "it wasn't me: the last one only",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "propose",
+     "on": "telegram",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "messenger",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "messenger",
+     "expect": "linked"
+    },
+    {
+     "do": "not_me",
+     "on": "whatsapp",
+     "expect": "cancelled",
+     "changes": [
+      [
+       "cancelled",
+       "messenger"
+      ]
+     ]
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "it wasn't me: who had left finds the account again",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ],
+     "same_as": "A"
+    },
+    {
+     "do": "unlink",
+     "on": "whatsapp",
+     "expect": "unlinked"
+    },
+    {
+     "do": "not_me",
+     "on": "whatsapp",
+     "expect": "cancelled",
+     "changes": [
+      [
+       "cancelled",
+       "telegram"
+      ],
+      [
+       "linked",
+       "whatsapp"
+      ]
+     ]
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": false,
+     "channels": [
+      "whatsapp"
+     ],
+     "same_as": "A"
+    },
+    {
+     "do": "account",
+     "on": "telegram",
+     "linked": false,
+     "channels": [],
+     "id": null
+    }
+   ]
+  },
+  {
+   "name": "it wasn't me: any channel linked for more than a day can say it",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 86400
+    },
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "messenger",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "messenger",
+     "expect": "linked"
+    },
+    {
+     "do": "not_me",
+     "on": "telegram",
+     "expect": "cancelled",
+     "changes": [
+      [
+       "cancelled",
+       "messenger"
+      ]
+     ]
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "the channel that confirms can keep its account: the other one joins it",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ],
+     "same_as": "A"
+    },
+    {
+     "do": "propose",
+     "on": "messenger",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "whatsapp",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "whatsapp",
+     "expect": "linked"
+    },
+    {
+     "do": "account",
+     "on": "messenger",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "messenger",
+      "telegram"
+     ],
+     "same_as": "A"
+    },
+    {
+     "do": "not_me",
+     "on": "whatsapp",
+     "expect": "cancelled",
+     "changes": [
+      [
+       "cancelled",
+       "messenger"
+      ]
+     ]
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ],
+     "same_as": "A"
+    }
+   ]
+  },
+  {
+   "name": "a new code also ends the question asked with the previous one",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c2"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "expired"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c2"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    }
+   ]
+  },
+  {
+   "name": "a right code does not give the tries back",
+   "steps": [
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "invalid_code",
+     "text": "AAAA-2222"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "invalid_code",
+     "text": "AAAA-2223"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "invalid_code",
+     "text": "AAAA-2224"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "invalid_code",
+     "text": "AAAA-2225"
+    },
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "unlink",
+     "on": "telegram",
+     "expect": "unlinked"
+    },
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "too_many_tries",
+     "code": "c"
+    }
+   ]
+  },
+  {
+   "name": "ordinary messages do not use the tries",
+   "steps": [
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "test 2222"
+    },
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    }
+   ]
+  },
+  {
+   "name": "a code reads inside a short sentence",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c",
+     "written": "sentence"
+    }
+   ]
+  },
+  {
+   "name": "ninety days without a word: the link sleeps, a new code brings it back",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "account",
+     "on": "telegram",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ],
+     "same_as": "A"
+    },
+    {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 5184000
+    },
+    {
+     "do": "write",
+     "on": "telegram",
+     "text": "hello"
+    },
+    {
+     "do": "wait",
+     "on": "whatsapp",
+     "seconds": 2592001
+    },
+    {
+     "do": "write",
+     "on": "whatsapp",
+     "text": "hello"
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": false,
+     "channels": [],
+     "id": null
+    },
+    {
+     "do": "account",
+     "on": "telegram",
+     "linked": false,
+     "channels": [
+      "telegram"
+     ],
+     "same_as": "A"
+    },
+    {
+     "do": "propose",
+     "on": "telegram",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "whatsapp",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "whatsapp",
+     "expect": "linked"
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": true,
+     "channels": [
+      "whatsapp",
+      "telegram"
+     ],
+     "same_as": "A"
+    }
+   ]
+  },
+  {
+   "name": "alone on an account, the screen lets it go",
+   "steps": [
+    {
+     "do": "propose",
+     "on": "whatsapp",
+     "expect": "code_sent",
+     "keep": "c"
+    },
+    {
+     "do": "code",
+     "on": "telegram",
+     "expect": "asked",
+     "code": "c"
+    },
+    {
+     "do": "confirm",
+     "on": "telegram",
+     "expect": "linked"
+    },
+    {
+     "do": "unlink",
+     "on": "telegram",
+     "expect": "unlinked"
+    },
+    {
+     "do": "remove",
+     "on": "whatsapp",
+     "channel": "whatsapp",
+     "expect": "asked"
+    },
+    {
+     "do": "confirm",
+     "on": "whatsapp",
+     "expect": "unlinked"
+    },
+    {
+     "do": "account",
+     "on": "whatsapp",
+     "linked": false,
+     "channels": [],
+     "id": null
     }
    ]
   }

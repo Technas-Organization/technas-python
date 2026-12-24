@@ -338,7 +338,7 @@ def test_the_docs_tell_the_two_modes(name, said):
     text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
     for words in said:
         assert words in text, f"{name}: {words!r} is missing"
-    assert "—" not in text and technas.__version__ == "0.72.0"
+    assert "—" not in text and technas.__version__ == "0.73.0"
 
 
 def test_a_folder_in_ai_mode_with_a_turn_handler_is_refused_by_check(tmp_path):

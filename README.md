@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.72.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.73.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -627,8 +627,8 @@ t.functions.sales.refund("tutor", page.items[0].reference)      # @bot.on_refund
 ### One person, one account on every channel: `bot.link_accounts`, `ctx.account` (0.68.0)
 
 A person who writes on WhatsApp and on Telegram is two people for your code, until they link the two themselves. Your bot
-proposes it, Technas does the rest: a code here, written to the same bot on the other channel, confirmed there; the first
-channel is told and can cancel for 24 hours. Your code never sees the link code.
+proposes it, Technas does the rest: a code here, written to the same bot on the other channel, confirmed there; every
+channel of the account is told and can cancel for 24 hours. Your code never sees the link code.
 
 ```python
 from technas.bot import Bot, Channel, Context, Message, Reply
@@ -651,6 +651,9 @@ def answer(message: Message, ctx: Context) -> Reply:
 bot: until then `ctx.account.available` is `False` and `propose_link()` answers `False`. That is not the same as « not linked ».
 
 The code works once, for 10 minutes, on another channel, five tries an hour. A channel belongs to one account at a time.
+A channel linked less than 24 hours ago can only remove itself. « It wasn't me » also removes what came in through the channel it
+cancels. After 90 days without a word from a channel, its link sleeps until a new code. What you keep under `ctx.account.id` is
+shared with every channel of the account, the newest one included: keep nothing sensitive there during the first 24 hours.
 The link is yours alone: another customer's bot sees another id. Technas never gives your bot the number or the id of the
 other channel; if you store `ctx.account.id` next to each sender, you can match them yourself, so tell the person.
 

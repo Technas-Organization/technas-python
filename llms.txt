@@ -4,7 +4,7 @@
 
 Agents de code : lisez d'abord AGENTS.md (installation, sécurité du secret, parcours WhatsApp, IA, voix, erreurs, recettes par besoin).
 
-Installer : `pip install technas` (PyPI ; la commande seule : `brew install technas-organization/tap/technas`, `pipx install technas`, ou `curl -fsSL https://raw.githubusercontent.com/Technas-Organization/technas-python/main/install.sh | sh` ; une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.72.0"`). `Technas()` lit `TECHNAS_SECRET` ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Côté serveur seulement.
+Installer : `pip install technas` (PyPI ; la commande seule : `brew install technas-organization/tap/technas`, `pipx install technas`, ou `curl -fsSL https://raw.githubusercontent.com/Technas-Organization/technas-python/main/install.sh | sh` ; une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.73.0"`). `Technas()` lit `TECHNAS_SECRET` ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Côté serveur seulement.
 
 Comptes sociaux : `t.social.account("user-42").connect(return_url=…)` puis `.profile()` lit le compte Instagram d'une personne, avec son accord.
 

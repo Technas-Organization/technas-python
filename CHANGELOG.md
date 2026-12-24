@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.73.0
+
+- Account linking, the new rules of Technas, played the same by `bot.test_linking()`: every channel of the account hears that another one joined; a
+  channel linked less than 24 hours ago can only remove itself (`LinkAnswer.TOO_RECENT`); « it wasn't me » also removes what came in through
+  the channel it cancels, and gives its account back to who had left (`not_me(joined=…)` picks which one).
+- A new code also ends the question asked with the previous one; a right code no longer gives the tries back; ordinary messages that look
+  like a code no longer use them; a code reads inside a short sentence.
+- After 90 days without a word from a channel, its link sleeps: a new code brings it back.
+- Nothing to change in a bot: `ctx.account` reads and asks as before.
+
 ## 0.72.0
 
 - `technas init my_menu --menu`: a menu to start from, with a sub-menu, a number kept in `ctx.db` and its tests. `--runtime node` writes the same one.
