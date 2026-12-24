@@ -3324,6 +3324,9 @@ class Weekday(IntEnum):
     FRIDAY = 5
     SATURDAY = 6
 
+    def __str__(self) -> str:                               # the same on every version of Python
+        return str(int(self))
+
 
 def _field(text: str, rank: int) -> Tuple[FrozenSet[int], bool]:
     low, high = _BOUNDS[rank]
