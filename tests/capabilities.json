@@ -674,6 +674,44 @@
    }
   },
   {
+   "id": "bot.sales",
+   "what": "Take a payment in a bot: Telegram Stars or Technas Pay by channel and kind of product, refusals with a reason, once per payment, refund, trial without money.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.sell",
+     "technas.bot:Bot.on_paid",
+     "technas.bot:Bot.on_refunded",
+     "technas.bot:Bot.test_paid",
+     "technas.bot:Bot.test_refunded",
+     "technas.bot:Context.sales",
+     "technas.sales:Product",
+     "technas.sales:Kind",
+     "technas.sales:Method",
+     "technas.sales:RefusalReason",
+     "technas.sales:SalesView",
+     "technas.sales:Sale"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#sell",
+     "bot.mjs:Bot#onPaid",
+     "bot.mjs:Bot#onRefunded",
+     "bot.mjs:Bot#testPaid",
+     "bot.mjs:Bot#testRefunded",
+     "bot.mjs:Context#sales",
+     "sales.mjs:Product",
+     "sales.mjs:Kind",
+     "sales.mjs:Method",
+     "sales.mjs:RefusalReason",
+     "sales.mjs:SalesView",
+     "sales.mjs:Sale"
+    ]
+   }
+  },
+  {
    "id": "bot.listing",
    "what": "The listing of a bot in a store.",
    "python": {
@@ -1578,6 +1616,32 @@
      "client:functions.listing.get",
      "client:functions.listing.put",
      "client:functions.listing.remove"
+    ]
+   }
+  },
+  {
+   "id": "functions.sales",
+   "what": "The sales of a bot in Telegram Stars: switch, refund, history, receipt.",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:functions.sales.get",
+     "client:functions.sales.open",
+     "client:functions.sales.close",
+     "client:functions.sales.refund",
+     "client:functions.sales.history",
+     "client:functions.sales.receipt"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:functions.sales.get",
+     "client:functions.sales.open",
+     "client:functions.sales.close",
+     "client:functions.sales.refund",
+     "client:functions.sales.history",
+     "client:functions.sales.receipt"
     ]
    }
   },

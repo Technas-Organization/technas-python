@@ -4,7 +4,7 @@
 
 Agents de code : lisez d'abord AGENTS.md (installation, sécurité du secret, parcours WhatsApp, IA, voix, erreurs, recettes par besoin).
 
-Installer : `pip install technas` (PyPI ; la commande seule : `brew install technas-organization/tap/technas`, `pipx install technas`, ou `curl -fsSL https://raw.githubusercontent.com/Technas-Organization/technas-python/main/install.sh | sh` ; une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.68.0"`). `Technas()` lit `TECHNAS_SECRET` ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Côté serveur seulement.
+Installer : `pip install technas` (PyPI ; la commande seule : `brew install technas-organization/tap/technas`, `pipx install technas`, ou `curl -fsSL https://raw.githubusercontent.com/Technas-Organization/technas-python/main/install.sh | sh` ; une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.69.0"`). `Technas()` lit `TECHNAS_SECRET` ; `tps_test_…` pour le bac à sable, `tps_live_…` pour la production. Côté serveur seulement.
 
 Comptes sociaux : `t.social.account("user-42").connect(return_url=…)` puis `.profile()` lit le compte Instagram d'une personne, avec son accord.
 
@@ -22,6 +22,7 @@ IA : `from technas import Model, Voice`. `t.llm.chat(messages=[…], model=Model
 
 Recettes par besoin (AGENTS.md, « Recettes ») : encaisser, connecter par numéro, accueil WhatsApp, vendre dans la conversation, IA, notes vocales, automatiser un process d'entreprise (parcours WhatsApp + IA + paiement). Les appels téléphoniques (appeler quelqu'un, téléphonie hors WhatsApp) ne sont pas dans le SDK ; un appel vocal reçu sur un numéro WhatsApp se traite par un bot hébergé (ouvert compte par compte).
 
+- **Encaisser dans un bot** (0.69.0, `technas.sales`, Stars ouvertes compte par compte) : `bot.sell(Product("exam", "Mock exam", stars=77), support=…, terms=…)`, puis `ctx.sales.request("exam").reply` et `@bot.on_paid`. Numérique : Telegram Stars, refusé ailleurs. Objet, rendez-vous : Technas Pay partout. `t.functions.sales` : interrupteur, historique, reçu, remboursement.
 - **Une personne, un seul compte sur ses messageries** (0.68.0, ouvert bot par bot) : `bot.link_accounts()`, puis `ctx.account.propose_link()` dans la réponse à un message ; Technas envoie et vérifie le code. `ctx.account.linked`, `ctx.account.id` (le même partout), `ctx.account.unlink()`, `ctx.account.available` (faux : pas ouvert, jamais « pas relié »). Rien n'est fusionné. Essai : `bot.test_linking()`.
 - [AGENTS.md](AGENTS.md) : règles pour un agent de code, recettes par besoin, exemple complet « accueil et questions fréquentes »
 - [README.md](README.md) : guide (anglais) ; [README.fr.md](README.fr.md) : guide (français)

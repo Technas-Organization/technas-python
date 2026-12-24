@@ -446,7 +446,7 @@ def test_with_sdk_true_the_whole_package_and_what_it_needs_go_in_the_archive(tmp
 
 def test_without_sdk_true_the_archive_stays_light(tmp_path):
     root = _folder(tmp_path)
-    assert len(pack(root)) < 180_000 and not (root / ".technas").exists()        # pip did not run (0.57.0: personas, preload, 0.54.0: the menu of a call, 0.43.0: ctx.db.graph, the hub takes 10 MB, this budget is ours; 0.38.0: the limits of calls, 0.19.0: the cards, 0.20.0: ctx.db, 0.22.0: the result cards, 0.23.0: the public pages, 0.28.0: technas/limits.py, 0.29.0: the scheduled tasks, 0.36.0: the countries, 0.35.0: the keypad)
+    assert len(pack(root)) < 190_000 and not (root / ".technas").exists()        # pip did not run (0.69.0: sales, 0.57.0: personas, preload, 0.54.0: the menu of a call, 0.43.0: ctx.db.graph, the hub takes 10 MB, this budget is ours; 0.38.0: the limits of calls, 0.19.0: the cards, 0.20.0: ctx.db, 0.22.0: the result cards, 0.23.0: the public pages, 0.28.0: technas/limits.py, 0.29.0: the scheduled tasks, 0.36.0: the countries, 0.35.0: the keypad)
 
 
 def test_deploy_stores_the_key_as_a_secret_of_the_bot_and_never_shows_it(tmp_path):

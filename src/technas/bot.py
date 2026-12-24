@@ -126,6 +126,7 @@ except ImportError:  # bot.py copied alone in a folder: it still imports, bot.li
 if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is used
     from .db import Database, MemoryDatabase
     from .credits import Credits, CreditsView
+    from .sales import Product, Sale, Sales, SalesView
     from .listing import Listing
     from .files import Files, MemoryFiles
     from .identity import MemoryIdentity, PersonIdentity
@@ -335,6 +336,8 @@ _KEYS_RE = re.compile(r"[0-9*#]*")
 _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
 #: A reminder asked with ``ctx.later``: ``@bot.on_due`` receives it.
 _EVENT_DUE = "task.due"
+#: A payment in Telegram Stars (``technas.sales``), received or given back.
+_EVENT_PAID, _EVENT_REFUNDED = "sale.paid", "sale.refunded"
 #: A return address handed out with ``ctx.callback`` was called, or expired: ``@bot.on_callback`` receives it.
 _EVENT_CALLBACK = "task.callback"
 #: WhatsApp says what became of a message the bot sent with ``Reply.….track(key)``: ``@bot.on_status`` receives it.
@@ -2379,7 +2382,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_persona_given", "_preloaded", "_track")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2443,6 +2446,20 @@ class Context:
         self._proofs: Optional[Proofs] = Proofs(given_proofs) if isinstance(given_proofs, Mapping) else None
         #: The credits declared by the bot (``bot.credits``), set by ``Bot.handle``.
         self._credits_declared: Any = None
+        #: What the bot sells (``bot.sell``), and what Technas says of the Stars here: ``"open"`` or why not.
+        self._sales_declared: Any = None
+        self._sales_language: Optional[str] = None
+        sales = event.get("sales")
+        self._sales_stars: Optional[str] = str(sales.get("stars") or "") if isinstance(sales, Mapping) else None
+
+    @property
+    def sales(self) -> "SalesView":
+        """What the person of this turn may buy here (``technas.sales``): ``ctx.sales.request("exam").reply``.
+        Declare the products first: ``bot.sell(Product(…))``."""
+        if self._sales_declared is None:
+            raise BotError("ctx.sales needs bot.sell(Product(\"exam\", \"Mock exam\", stars=77), …) first.")
+        from .sales import SalesView
+        return SalesView(self, self._sales_declared, self._sales_language, self._sales_stars)
 
     @property
     def referral(self) -> "ReferralLink":
@@ -4093,7 +4110,7 @@ class Reply:
             object.__setattr__(self, "bubbles", _bubbles(self.bubbles, "Reply.with_bubbles(…)"))
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
-        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card, Report)) for action in actions):
+        if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card, Report, Payment)) for action in actions):
             raise ReplyError("Build a reply with Reply.text(…), .link(…), .image(…), .document(…), .audio(…), "
                              ".video(…), .sticker(…), .card(…), .report(…), .choices(…) and .handoff(…).")
         if self.quoted is not None:
@@ -4306,7 +4323,13 @@ class Reply:
     @property
     def texts(self) -> Tuple[str, ...]:
         """Every sentence the person reads, in order (texts, question, hand-off sentence)."""
-        return tuple(action.text for action in self.actions if not isinstance(action, (Link, Attachment, Card, Report)))
+        return tuple(action.text for action in self.actions
+                     if not isinstance(action, (Link, Attachment, Card, Report, Payment)))
+
+    @property
+    def payment(self) -> Optional[Payment]:
+        """The payment this reply asks (``ctx.sales.request(…).reply``), or ``None``."""
+        return next((action for action in self.actions if isinstance(action, Payment)), None)
 
     @property
     def links(self) -> Tuple[Link, ...]:
@@ -5150,6 +5173,21 @@ class Say:
         return wire
 
 
+@dataclass(frozen=True)
+class Payment:
+    """A payment asked in a reply. ``ctx.sales.request(…)`` builds it; Technas sends the invoice or the button."""
+
+    product: str
+    data: Optional[Dict[str, Any]] = None
+    text: Optional[str] = None
+    button: Optional[str] = None
+    url: Optional[str] = None
+
+    def to_wire(self) -> Dict[str, Any]:
+        given = (("donnees", self.data), ("texte", self.text), ("bouton", self.button), ("url", self.url))
+        return {"type": "paiement", "produit": self.product, **{key: value for key, value in given if value is not None}}
+
+
 def _wire_actions(actions: Iterable[Any]) -> List[Dict[str, Any]]:
     return [{"type": "lien", **action.to_wire()} if isinstance(action, Link) else action.to_wire() for action in actions]
 
@@ -5400,11 +5438,12 @@ _PAYMENT_LINK = re.compile(r"(?<![\w.-])(?:" + "|".join(PAYMENT_PAGES) + r")(?![
 def _no_payment_on_telegram(turn: Turn) -> Turn:
     """A test refuses the reply Technas would have to mask: the developer learns it before anyone writes."""
     if _plain(turn.channel) == Channel.TELEGRAM.value and _PAYMENT_LINK.search(
-            json.dumps(turn.wire.get("actions") or [], ensure_ascii=False)):
+            json.dumps([a for a in turn.wire.get("actions") or [] if a.get("type") != "paiement"], ensure_ascii=False)):
         raise ReplyError(
             "This reply has a payment link, and Telegram only allows its own Stars for digital goods: it closes a bot that "
             "takes another payment. Technas hides the link there, and the bot can no longer join Telegram with this "
-            "version. When message.channel is Channel.TELEGRAM, send no price and no payment link.")
+            "version. Declare what you sell with bot.sell(Product(…)) and ask with ctx.sales.request(…): Technas "
+            "then sends an invoice in Stars, or the page of an object.")
     return turn
 
 
@@ -7046,6 +7085,10 @@ class Bot:
         self._referral_programme: Any = None
         self._links_accounts = False
         self._credits_declared: Any = None
+        self._sales_products: Tuple[Any, ...] = ()
+        self._sales_contact: Optional[Tuple[Optional[str], Optional[str]]] = None
+        self._on_paid: Optional[Tuple[_Handler, bool]] = None
+        self._on_refunded: Optional[Tuple[_Handler, bool]] = None
         self._listing_declared: Any = None
         self._on_referral_reward: Optional[Tuple[_Handler, bool]] = None
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
@@ -7387,6 +7430,72 @@ class Bot:
                 self._settings[setting.name] = setting
         self._credits_declared = declared
         return declared
+
+    def sell(self, *products: "Product", support: Optional[str] = None, terms: Optional[str] = None) -> None:
+        """Declare what this bot sells (``technas.sales``), and whether each product is digital::
+
+            from technas.sales import Kind, Product
+            bot.sell(Product("exam", "Mock exam", description="A full exam, corrected.", stars=77),
+                     Product("book", "Workbook", kind=Kind.OBJECT),
+                     support="help@example.com", terms="https://example.com/terms")
+
+        Then ``ctx.sales.request("exam").reply`` asks for the payment, with the means this channel allows. ``support``
+        and ``terms`` are required for Telegram Stars. The packs of ``bot.credits`` that have a price in Stars are
+        products too: ``bot.sell(support=…, terms=…)`` is then enough. Once per bot."""
+        from .sales import Sales, SalesError
+        if self._sales_contact is not None:
+            raise SalesError(f"The bot {self._name!r} already declares what it sells: one bot.sell(…) with every product.")
+        Sales(tuple(products), support, terms)          # a mistake raises here, not at the deploy
+        self._sales_products, self._sales_contact = tuple(products), (support, terms)
+
+    def _sales(self) -> Optional["Sales"]:
+        """Everything on sale: the products of ``bot.sell`` and the packs of credits in Stars. ``None``: nothing."""
+        packs = self._credits_declared.star_products(self._language) if self._credits_declared is not None else ()
+        if self._sales_contact is None and not packs:
+            return None
+        from .sales import Sales        # travels only with a bot that sells: never imported otherwise
+        support, terms = self._sales_contact or (None, None)
+        return Sales(self._sales_products + tuple(packs), support, terms)
+
+    def on_paid(self, function: F) -> F:
+        """Decorator: a payment in Telegram Stars is received. Deliver here; it answers like ``@bot.on_message``.
+
+            @bot.on_paid
+            def paid(sale: Sale, ctx: Context) -> Optional[Reply]:
+                ctx.profile["exams"] = ctx.profile.get("exams", 0) + 1
+                return Reply.text(f"Paid. {sale.title} is yours.")
+
+        Called once per payment, and again (after 30 seconds, 2 minutes, then up to every hour) only when your code
+        failed. A pack of ``bot.credits`` is credited before this runs, once: without ``@bot.on_paid`` the person is
+        told their new balance. ``ctx.later`` and ``ctx.callback`` do not work here."""
+        if self._on_paid is not None:
+            raise BotError(f"A bot has ONE @bot.on_paid (already `{self._on_paid[0].__name__}`): branch inside it on sale.product.")
+        self._on_paid = self._handler(function, "@bot.on_paid (without parentheses)", "sale: Sale, ctx: Context) -> Optional[Reply]")
+        return function
+
+    def on_refunded(self, function: F) -> F:
+        """Decorator: a payment in Telegram Stars was given back (``Technas().functions.sales.refund(…)``, or by Telegram).
+        Take back what ``@bot.on_paid`` gave. A pack of credits leaves the balance by itself, before this runs."""
+        if self._on_refunded is not None:
+            raise BotError(f"A bot has ONE @bot.on_refunded (already `{self._on_refunded[0].__name__}`).")
+        self._on_refunded = self._handler(function, "@bot.on_refunded (without parentheses)",
+                                          "sale: Sale, ctx: Context) -> Optional[Reply]")
+        return function
+
+    def _sold(self, kind: str, sale: "Sale", context: Context) -> DueTurn:
+        """``sale.paid`` or ``sale.refunded``: the pack moves the balance, then the handler answers."""
+        paid = kind == _EVENT_PAID
+        credited = context.credits._sold(sale, paid) if self._credits_declared is not None else None
+        handler = self._on_paid if paid else self._on_refunded
+        if handler is None and credited is None and paid:
+            raise BotError(f"The bot {self._name!r} received a payment and has no @bot.on_paid: add one, it delivers.")
+        value = credited
+        if handler is not None:
+            function, takes_context = handler
+            value = _settle(function(sale, context) if takes_context else function(sale))
+        reply, say, wire = _come_back(value, False, f"@bot.on_{'paid' if paid else 'refunded'}", "sale")
+        wire, state = self._closed(self._with_later(wire, context), context)
+        return _profiled(DueTurn(reply, reply is not None, state, context.lines, wire), context)
 
     def listing(self, declared: "Listing") -> "Listing":
         """Declare the listing of this bot (``technas.listing``): what a store shows of it. Returns it::
@@ -8057,6 +8166,17 @@ class Bot:
                                "@bot.on_message (the conversation where the milestone is reached).")
             if _EVENT_DUE not in events:
                 events.append(_EVENT_DUE)          # a reward reaches the code like a reminder
+        sales = self._sales()
+        if sales is not None or self._on_paid is not None or self._on_refunded is not None:
+            if sales is None or not sales.products or not hears:
+                raise BotError(f"The bot {self._name!r} has @bot.on_paid, @bot.on_refunded or bot.sell(…) and nothing to "
+                               "sell in a conversation: declare bot.sell(Product(…), …) and @bot.on_message.")
+            packs = self._credits_declared.star_products(self._language) if self._credits_declared is not None else ()
+            if self._on_paid is None and any(p.stars is not None and p not in packs for p in sales.products):
+                raise BotError(f"The bot {self._name!r} sells in Telegram Stars and has no @bot.on_paid: nobody would "
+                               "deliver what is paid. Add @bot.on_paid above a function that receives a Sale.")
+            if sales.in_stars:
+                events += [_EVENT_PAID, _EVENT_REFUNDED]
         if self._on_callback is not None:
             if not hears:
                 raise BotError(f"The bot {self._name!r} has @bot.on_callback and nothing that answers a written message: "
@@ -8175,6 +8295,8 @@ class Bot:
             manifest["parrainage"] = dict(self._referral_programme.to_wire())
         if self._links_accounts:
             manifest["liaison"] = True
+        if sales is not None:
+            manifest["ventes"] = sales.to_wire()
         if self._listing_declared is not None:
             manifest["fiche"] = self._listing_declared.to_wire()     # what a store shows of the bot, born a draft
         if self._schedules:
@@ -8205,6 +8327,7 @@ class Bot:
             self._settings, event.get("settings") if "settings" in event else dict(context.settings), strict=False))
         context._referral = _referral_link(event.get("referral"), self._referral_programme)
         context._credits_declared = self._credits_declared
+        context._sales_declared, context._sales_language = self._sales(), self._language
         kind = event.get("type")
         if kind != _EVENT_CHANNEL_CONNECTED:         # there, `account` is the Instagram account just connected
             context._account = AccountLink(event.get("account"), self._links_accounts)
@@ -8241,6 +8364,9 @@ class Bot:
                                   Due.from_event(event), context).wire
         if kind == _EVENT_DUE:
             return self._due(Due.from_event(event), context).wire
+        if kind in (_EVENT_PAID, _EVENT_REFUNDED):
+            from .sales import Sale
+            return self._sold(kind, Sale.from_event(event), context).wire
         if kind == _EVENT_CALLBACK:
             return self._returned(CallbackResult.from_event(event), context).wire
         if kind == _EVENT_STATUS:
@@ -8985,7 +9111,38 @@ class Bot:
         context._user = User.from_event({"from": str(person)})    # ctx.user, as Technas gives it
         context._credits_declared = self._credits_declared
         context._account = AccountLink(None, self._links_accounts)
+        context._sales_declared, context._sales_language = self._sales(), self._language
+        context._sales_stars = "open"           # a local trial costs nothing: the switch of Technas is not needed
         return context
+
+    def test_paid(self, product: Any, *, data: Optional[Mapping[str, Any]] = None, id: str = "sale-test",
+                  state: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
+                  sender: str = "telegram-7000000001", secrets: Optional[Mapping[str, str]] = None,
+                  now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                  refunded: bool = False) -> DueTurn:
+        """Play a payment in Telegram Stars, here, without money: what ``@bot.on_paid`` answers. Returns a ``DueTurn``.
+
+            asked = bot.test_message("buy", channel=Channel.TELEGRAM)
+            paid = bot.test_paid(asked.reply.payment, state=asked.state)        # or bot.test_paid("exam", data={…})
+            again = bot.test_paid("exam", profile=paid.profile)                 # the same payment (same id): no effect
+            back = bot.test_refunded("exam", profile=paid.profile)
+        """
+        from .sales import Sale, SalesError
+        if isinstance(product, Payment):
+            product, data = product.product, product.data if data is None else data
+        sales = self._sales()
+        found = sales.get(product) if sales is not None else None
+        if found is None or found.stars is None:
+            raise SalesError(f"test_paid({product!r}): a product of bot.sell with a price in Stars (or the id of a pack).")
+        moment = datetime.fromtimestamp(now if now is not None else time.time(), tz=_utc_holder.utc)
+        sale = Sale(id=id, product=found.id, title=found.name, stars=found.stars, data=dict(data or {}), paid_at=moment,
+                    refunded_at=moment if refunded else None, charge_id="test", test=True, sender=sender)
+        return self._sold(_EVENT_REFUNDED if refunded else _EVENT_PAID, sale,
+                          self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender))
+
+    def test_refunded(self, product: Any, **options: Any) -> DueTurn:
+        """Play a payment given back: what ``@bot.on_refunded`` answers. Same options as ``test_paid``."""
+        return self.test_paid(product, refunded=True, **options)
 
     @property
     def test_identity(self) -> "MemoryIdentity":

@@ -303,12 +303,21 @@ WRITING = {
                "own, *bold* plain text, a long text several messages, a file Instagram does not take its address. "
                "bot.test_message(\"menu\", channel=Channel.INSTAGRAM).fallbacks and technas run . --message menu --channel "
                "instagram list what changes for one reply. Not there: voice calls, @bot.on_status, referral links, "
-               "the limits by country. Telegram forbids selling: it only allows its own Stars for digital goods, so on "
-               "Channel.TELEGRAM send no price and no payment link (bot.test_message refuses the reply, Technas hides the link, "
-               "ctx.credits.packs() is empty and checkout raises). technas handback and technas profile take that id. Nothing leaves after the 24 hours that follow the last "
+               "the limits by country. Telegram only allows its own Stars for digital goods: never write a price or a payment link "
+               "by hand there (bot.test_message refuses the reply, Technas hides the link); see sales. technas handback and technas profile take that id. Nothing leaves after the 24 hours that follow the last "
                "message of the person, as on WhatsApp. Channel.CALL is "
                "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
                "(result.channel) played while the person is still on the call that asked it.",
+    "sales": "Take a payment (technas.sales): bot.sell(Product(\"exam\", \"Mock exam\", stars=77), Product(\"book\", \"Workbook\", "
+             "kind=Kind.OBJECT), support=\"help@example.com\", terms=\"https://example.com/terms\"), then return "
+             "ctx.sales.request(\"exam\", data={…}).reply. Digital: Telegram Stars on Telegram, refused on WhatsApp, Instagram and "
+             "Messenger. Object or appointment: Technas Pay everywhere, with payment=ctx.technas.pay.payments.create(…). .ok False: "
+             ".reason is a RefusalReason and .reply a sentence without a price; never work around it with a link, never declare a "
+             "digital product as an object. @bot.on_paid receives a Sale once per payment in Stars (.id, .product, .title, .stars, "
+             ".data): deliver there; @bot.on_refunded when it is given back. Pack(100, cfa=500, stars=77) sells credits there. "
+             "Test: bot.test_message(\"buy\", channel=Channel.TELEGRAM), bot.test_paid(\"exam\"), bot.test_refunded(\"exam\"). Outside: "
+             "t.functions.sales.get, open, close, history, receipt, refund. Off until Technas opens Stars for the account and the "
+             "owner calls open. Stars (XTR) are never euros received.",
     "account": "One person on several channels: bot.link_accounts() (two channels at least), then ctx.account.propose_link() in an "
                "answer to a written message. Technas sends the code, checks it on the other channel, asks to confirm and tells the "
                "first one: never write a code yourself. Read ctx.account.linked and ctx.account.id (acc_..., the same on every linked "
@@ -852,6 +861,18 @@ WIRE = {
                   "when the calls or the minutes counted reach that share of the limit (limit holds calls or "
                   "call_minutes, period day | month, scope user | bot). The answer sends nothing. A call refused at "
                   "the limit comes as limit.reached with channel call and the same limit."},
+        *({"event": {"type": kind, "channel": "telegram", "payment": {
+                "id": "9f…32 hex", "product": "exam", "title": "Mock exam", "amount": 77, "currency": "XTR",
+                "method": "telegram_stars", "data": {"level": "B1"}, "charge_id": "…", "test": False,
+                "paid_at": 1797321602, "refunded_at": back}, **_COMMON},
+           "answer": {"actions": [{"type": "texte", "texte": "…"}]},
+           "rules": "Only for a function whose manifest lists ventes (produits: 1 to 50 {id, titre, description, nature: "
+                    "numerique | objet | rendez_vous, etoiles?, photo?}, aide, conditions). " + when + " Any answer of a "
+                    "conversation may ask a payment: {\"type\": \"paiement\", \"produit\", \"donnees\"?, \"texte\"?, \"bouton\"?, "
+                    "\"url\"? (a page of Technas Pay, for an object or an appointment)}."}
+          for kind, back, when in (
+              ("sale.paid", None, "Comes once per payment in Telegram Stars, again only when the code failed: deliver, once per payment.id."),
+              ("sale.refunded", 1797325202, "Comes when the Stars were given back: take back what was delivered."))),
     ],
     "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }

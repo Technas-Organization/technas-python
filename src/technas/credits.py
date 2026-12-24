@@ -157,17 +157,22 @@ class Free:
 @dataclass(frozen=True)
 class Pack:
     """A pack of credits and its prices: ``cfa`` in the CFA franc zone (XOF or XAF, same amount, mobile money),
-    ``eur`` elsewhere (card). A pack without ``eur`` is sold in the CFA zone only."""
+    ``eur`` elsewhere (card), ``stars`` on Telegram (Telegram Stars, the only means Telegram allows for credits).
+    A pack without ``eur`` is sold in the CFA zone only; without ``stars``, it is not sold on Telegram."""
 
     credits: int
     cfa: Optional[int] = None
     eur: Optional[float] = None
+    stars: Optional[int] = None
 
     def __post_init__(self) -> None:
         if isinstance(self.credits, bool) or not isinstance(self.credits, int) or not 1 <= self.credits <= 1_000_000:
             raise CreditsError("Pack(credits, …): a whole number of credits from 1 to 1,000,000, e.g. Pack(100, cfa=500).")
-        if self.cfa is None and self.eur is None:
-            raise CreditsError("Pack(…) needs a price: Pack(100, cfa=500, eur=0.99).")
+        if self.cfa is None and self.eur is None and self.stars is None:
+            raise CreditsError("Pack(…) needs a price: Pack(100, cfa=500, eur=0.99, stars=77).")
+        if self.stars is not None and (isinstance(self.stars, bool) or not isinstance(self.stars, int)
+                                       or not 1 <= self.stars <= 100_000):
+            raise CreditsError("Pack(…, stars=…) is a whole number of Telegram Stars, e.g. stars=77.")
         if self.cfa is not None and (isinstance(self.cfa, bool) or not isinstance(self.cfa, int) or self.cfa < 1):
             raise CreditsError("Pack(…, cfa=…) is a whole number of CFA francs, e.g. cfa=500.")
         if self.eur is not None and (isinstance(self.eur, bool) or not isinstance(self.eur, (int, float)) or self.eur <= 0):
@@ -236,6 +241,14 @@ class Credits:
         if isinstance(self.round_to, bool) or not isinstance(self.round_to, int) or self.round_to < 1:
             raise CreditsError("round_to: a whole number of credits, 1 or more.")
 
+    def star_products(self, language: Optional[str] = None) -> Tuple[Any, ...]:
+        """The packs with a price in Stars, as products of ``technas.sales`` (``bot.sell`` adds them by itself)."""
+        if not any(p.stars is not None for p in self.packs):
+            return ()
+        from .sales import Product
+        word = _WORD.get((language or self.language)[:2], _WORD["en"])
+        return tuple(Product(p.id, f"{p.credits} {word}", stars=p.stars) for p in self.packs if p.stars is not None)
+
     def settings(self) -> List[Any]:
         """The setting ``bot.credits`` declares: the prices, changed without deploying."""
         from .bot import Setting
@@ -282,7 +295,12 @@ _TEXTS: Dict[str, Dict[str, str]] = {
 }
 
 
+_WORD = {"fr": "crédits", "en": "credits", "es": "créditos", "pt": "créditos", "de": "Credits", "it": "crediti"}
+
+
 def _money_text(amount: float, currency: str) -> str:
+    if currency == "XTR":
+        return f"{int(amount)} Stars"
     if currency == "EUR":
         return f"{amount:.2f} €".replace(".", ",")
     return f"{int(amount):,} FCFA".replace(",", " ")
@@ -530,10 +548,13 @@ class CreditsView:
 
     # ── buying ──
     def packs(self) -> List[Tuple[Pack, float, str]]:
-        """The packs sold in this person's country: (pack, amount, currency). None on Telegram, which only allows
-        its own Stars for digital goods: a bot that sells there another way gets closed."""
+        """The packs sold to this person: (pack, amount, currency). On Telegram, the packs with a price in Stars
+        (currency ``XTR``), once selling in Stars is open for the bot; never another price: Telegram closes the bots
+        that sell digital goods another way."""
         if _on_telegram(self._ctx):
-            return []
+            if getattr(self._ctx, "_sales_stars", None) != "open":
+                return []
+            return [(p, float(p.stars), "XTR") for p in self._declared.packs if p.stars is not None]
         country = _country(self._ctx)
         return [(p, *price) for p in self._declared.packs if (price := p.price_in(country))]
 
@@ -557,17 +578,25 @@ class CreditsView:
         """The pack a button named (``message.choice``), if it is sold in this country."""
         return next((p for p, _, _ in self.packs() if p.id == choice), None)
 
-    def checkout(self, pack: Pack, *, pay: Any, customer: Any, reference: Optional[str] = None,
+    def checkout(self, pack: Pack, *, pay: Any = None, customer: Any = None, reference: Optional[str] = None,
                  language: Optional[str] = None, **options: Any) -> Any:
         """Ask Technas Pay for a payment link for ``pack`` (``pay``: ``ctx.technas.pay``, ``customer``: a
         ``technas.pay.Customer``), note it as pending, and return the answer with the link. Credited only by
         ``settle``. Mobile money in the CFA zone, card elsewhere. ``reference``: yours, unique per purchase (Technas Pay
-        answers the same payment to the same reference); without it, one is drawn."""
+        answers the same payment to the same reference); without it, one is drawn.
+
+        On Telegram: the invoice in Stars of the pack (``pay`` and ``customer`` are not needed), credited by itself
+        once paid."""
         from .bot import Reply
+        if _on_telegram(self._ctx) and any(p.id == pack.id for p, _, _ in self.packs()):
+            return self._ctx.sales.request(pack.id).reply
         if _on_telegram(self._ctx):
             raise CreditsError("Nothing can be sold on Telegram: it only allows its own Stars for digital goods, and "
                                "closes a bot that takes another payment. ctx.credits.packs() is empty there: show no "
-                               "pack, no price and no payment link when message.channel is Channel.TELEGRAM.")
+                               "pack, no price and no payment link when message.channel is Channel.TELEGRAM. "
+                               "To sell there: Pack(…, stars=77), then open the Stars of the bot.")
+        if pay is None:
+            raise CreditsError("checkout(pack, pay=ctx.technas.pay, customer=Customer(…)): both are needed off Telegram.")
         price = pack.price_in(_country(self._ctx))
         if price is None:
             raise CreditsError(f"The pack of {pack.credits} credits is not sold in this country.")
@@ -608,6 +637,24 @@ class CreditsView:
         self._move(c, int(credits), "purchase", reference)
         self._write(c)
         return int(credits)
+
+    def _sold(self, sale: Any, paid: bool) -> Any:
+        """A pack paid in Stars, or given back: moves the balance once. Its sentence, or ``None``: not a pack."""
+        from .bot import Reply
+        pack = next((p for p in self._declared.packs if p.stars is not None and p.id == sale.product), None)
+        if pack is None:
+            return None
+        c, reference = self._read(), sale.id if paid else f"r-{sale.id}"
+        if reference not in c["d"]:
+            taken = pack.credits if paid else -min(pack.credits, c["s"])       # never below zero
+            c["d"].append(reference)
+            c["s"] += taken
+            if paid:
+                c["x"] = _now(self._ctx)
+            if taken:
+                self._move(c, taken, "purchase" if paid else "returned", reference, "bought")
+            self._write(c)
+        return Reply.text(self.paid_text(pack.credits) if paid else self.balance_text())
 
     def paid_text(self, credits: int, language: Optional[str] = None) -> str:
         return self._t(language)["paid"].format(credits=credits, balance=self.balance)

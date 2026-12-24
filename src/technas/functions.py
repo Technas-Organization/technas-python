@@ -60,14 +60,15 @@ from .limits import LimitReached
 __all__ = [
     "Functions", "FunctionsError", "Function", "FunctionVersion", "FunctionTracks", "Tracks", "TestTrack", "TrackStats", "Tester",
     "Feedback", "MAX_TESTERS_PER_CALL", "FunctionSetting", "ListingSummary", "ListingState", "ListingStatus", "qr_text", "Log", "Invocation",
-    "ChannelLink", "ChannelLinkResult", "ConnectedAccount", "parse_channel_return", "channel_connected_event",
+    "ChannelLink", "ChannelLinkResult", "ConnectedAccount", "parse_channel_return", "channel_connected_event", "sale_event",
+    "BotSales", "StarSale", "StarSales",
     "CHANNEL_CONNECTED_EVENT", "LINK_CHANNELS", "MIN_LINK_SECONDS", "MAX_LINK_SECONDS",
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
-    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
+    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -115,6 +116,9 @@ LIMIT_NEAR_EVENT = "limit.near"
 #: An Instagram account or a Facebook page was just connected with a link (``t.functions.channels.link``): what a
 #: bot with ``@bot.on_channel_connected`` receives.
 CHANNEL_CONNECTED_EVENT = "channel.connected"
+#: A payment in Telegram Stars is received, or given back: what a bot with ``@bot.on_paid`` or ``@bot.on_refunded``
+#: receives (``technas.sales``).
+SALE_PAID_EVENT, SALE_REFUNDED_EVENT = "sale.paid", "sale.refunded"
 #: The channels whose account is connected with a link.
 LINK_CHANNELS = ("instagram", "messenger")
 #: How long a link of ``t.functions.channels.link`` may stay valid, in seconds: 5 minutes to 24 hours.
@@ -123,7 +127,8 @@ MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message", 
 EVENTS = MESSAGE_EVENTS + ("connector.tool",) + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
                                                                              CHANNEL_CONNECTED_EVENT,
                                                                              LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
-                                                                             LIMIT_NEAR_EVENT)
+                                                                             LIMIT_NEAR_EVENT, SALE_PAID_EVENT,
+                                                                             SALE_REFUNDED_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -1092,7 +1097,7 @@ def _path(name: Any, suffix: str = "") -> str:
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "delai_hors_appel_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
                "planifiees", "enveloppe", "mot_de_limite", "clavier", "personas", "precharge", "parrainage", "liaison",
-               "mot_anti_abus", "pays", "regroupement", "limites_d_appel", "fiche")
+               "mot_anti_abus", "pays", "regroupement", "limites_d_appel", "fiche", "ventes")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
 
@@ -1505,7 +1510,7 @@ def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
                 if (name == "technas" or name in ("technas.bot", "technas.web", "technas.db", "technas.files")
                         or name.startswith(("technas.bot.", "technas.web.", "technas.db.", "technas.files."))):
                     uses_bot = True      # technas.web travels with technas.bot, which it imports
-                elif name == "technas.listing" or name.startswith("technas.listing."):
+                elif name in ("technas.listing", "technas.sales") or name.startswith(("technas.listing.", "technas.sales.")):
                     pass                 # travels when imported (see _contents), standard library only
                 elif name.startswith("technas."):
                     others.append(f"{relative} imports {name}")
@@ -1893,6 +1898,8 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
                 contents["technas/web.py"] = (here / "web.py").read_bytes()
             if _uses_module(root, "credits"):                           # Credits, standard library only
                 contents["technas/credits.py"] = (here / "credits.py").read_bytes()
+            if _uses_module(root, "credits") or _uses_module(root, "sales"):    # Product; a pack in Stars is one
+                contents["technas/sales.py"] = (here / "sales.py").read_bytes()
             if _uses_module(root, "menus"):                             # MenuTree, standard library only
                 contents["technas/menus.py"] = (here / "menus.py").read_bytes()
             if _uses_module(root, "listing"):                           # Listing, standard library only
@@ -2114,6 +2121,18 @@ def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1
                         **({"key": key} if key is not None else {}), **_on_channel(channel)}, state)
 
 
+def sale_event(product: str, *, title: str = "Test", stars: int = 1, data: Optional[Mapping[str, Any]] = None,
+               sender: str = "telegram-7000000001", id: str = "0" * 32, refunded: bool = False,
+               state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``sale.paid`` event to give to ``run_local``: a payment in Telegram Stars is received (``@bot.on_paid``), or
+    given back (``refunded=True``, ``@bot.on_refunded``). No money moves."""
+    moment = int(time.time())
+    return _with_state({"type": SALE_REFUNDED_EVENT if refunded else SALE_PAID_EVENT, "from": sender, "channel": "telegram",
+                        "payment": {"id": id, "charge_id": "test", "product": product, "title": title, "amount": stars,
+                                    "currency": "XTR", "method": "telegram_stars", "data": dict(data or {}), "test": True,
+                                    "paid_at": moment, "refunded_at": moment if refunded else None}}, state)
+
+
 def status_event(status: Any = "read", sender: str = "22890000000", *, key: Optional[str] = None,
                  message_id: str = "wamid.essai", at: Optional[int] = None, error: Optional[Mapping[str, Any]] = None,
                  state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
@@ -2310,7 +2329,7 @@ _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", SALE_PAID_EVENT: "bot.sell(…) and @bot.on_paid", SALE_REFUNDED_EVENT: "bot.sell(…) and @bot.on_refunded", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     **{event: (("id", "local"), ("choice", None), ("channel", event.split(".")[0]), ("media", None), ("reply_to", None),
@@ -2338,6 +2357,7 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     # As Technas plays a try: the last message of a tracked reply, a moment ago, the window open.
     STATUS_EVENT: (("channel", "whatsapp"), ("id", "wamid.essai"), ("key", None), ("status", "read"), ("at", 0),
                    ("sent_at", 0), ("error", None), ("name", "Test")),
+    **{event: (("channel", "telegram"), ("payment", {})) for event in (SALE_PAID_EVENT, SALE_REFUNDED_EVENT)},
     # As Technas tells it: which account was just connected, and on which channel. Nobody wrote.
     CHANNEL_CONNECTED_EVENT: (("channel", "instagram"), ("account", {"id": "17841400000000001", "name": "salon.awa"})),
     # As Technas plays a task on time: the first try, not late (the time and the run id follow `now` below).
@@ -2478,6 +2498,8 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
                              if isinstance(lowered.get(name), str)}
         played["method"] = str(played.get("method") or "GET").upper()
         played["query"] = {str(k): str(v) for k, v in (played.get("query") or {}).items()} if isinstance(played.get("query"), Mapping) else {}
+    if isinstance(manifest.get("ventes"), Mapping) and played["type"] in MESSAGE_EVENTS:
+        played.setdefault("sales", {"stars": "open"})     # a local trial moves no money: the Stars are open here
     timeout = float(manifest.get("delai_s", 3))
     given = dict(secrets or {})
     if folder.sdk and not given.get(KEY_SECRET):
@@ -2667,6 +2689,102 @@ class _Listings:
         return self._send(_Call("DELETE", _path(name, "/listing"), lambda raw: bool(raw.get("removed"))))
 
 
+@dataclass(frozen=True)
+class BotSales:
+    """What a hosted bot sells, and whether selling in Telegram Stars is on for it."""
+
+    #: The switch of this bot. Off until you call ``t.functions.sales.open(name)``.
+    stars: bool
+    #: False: Technas has not opened Telegram Stars yet, ``open`` is refused.
+    can_enable: bool
+    #: ``{"id", "name", "description", "kind", "stars", "photo"}``, as the version in service declares them.
+    products: List[Dict[str, Any]]
+    support: Optional[str] = None
+    terms: Optional[str] = None
+
+    @staticmethod
+    def parse(raw: Any) -> "BotSales":
+        return BotSales(raw.get("stars") is True, raw.get("can_enable") is True,
+                        [dict(p) for p in raw.get("products") or [] if isinstance(p, Mapping)],
+                        raw.get("support"), raw.get("terms"))
+
+
+@dataclass(frozen=True)
+class StarSale:
+    """A payment in Telegram Stars. ``amount`` is a number of Stars, never euros: they are on the balance of the
+    Telegram bot (``held_by``: ``"client"``, yours; ``"technas"``, the shared bot)."""
+
+    id: str
+    product: str
+    title: str
+    amount: int
+    status: str
+    currency: str = "XTR"
+    bot: Optional[str] = None
+    #: The id ``@bot.on_paid`` received (``sale.id``): what ``refund`` takes.
+    reference: Optional[str] = None
+    charge_id: Optional[str] = None
+    held_by: Optional[str] = None
+    test: bool = False
+    paid_at: Any = None
+    refunded_at: Any = None
+
+    @staticmethod
+    def parse(raw: Any) -> "StarSale":
+        return StarSale(**{name: raw.get(name) for name in StarSale.__dataclass_fields__ if name in raw})
+
+
+@dataclass(frozen=True)
+class StarSales:
+    """One page of the history. ``next_cursor``: give it to ``history(cursor=…)``; ``None`` on the last page."""
+
+    items: List[StarSale]
+    next_cursor: Optional[str] = None
+
+
+class _Sales:
+    """Payments taken in your bots (``technas.sales``): the switch of the Stars, the history, the receipts, refunds."""
+
+    def __init__(self, send: Callable[[_Call[Any]], Any], file: Callable[[str], bytes]) -> None:
+        self._send, self._file = send, file
+
+    def _switch(self, name: str, on: bool) -> BotSales:
+        return self._send(_Call("PUT", _path(name, "/sales"), BotSales.parse, {"stars": on}))
+
+    def get(self, name: str) -> BotSales:
+        """What the bot ``name`` sells, and whether its Stars are on."""
+        return self._send(_Call("GET", _path(name, "/sales"), BotSales.parse))
+
+    def open(self, name: str) -> BotSales:
+        """Start selling in Telegram Stars in the bot ``name``. ``stars_not_available``: Technas has not opened it yet."""
+        return self._switch(name, True)
+
+    def close(self, name: str) -> BotSales:
+        """Stop: no new invoice, open ones are refused. What is already paid is still delivered."""
+        return self._switch(name, False)
+
+    def refund(self, name: str, sale: str) -> StarSale:
+        """Give the Stars of one sale back to the person: ``sale.id`` in ``@bot.on_paid``, ``reference`` in the history.
+        Asked twice, the person is refunded once. The bot receives ``@bot.on_refunded``."""
+        if not isinstance(sale, str) or not re.fullmatch(r"[0-9a-f]{32}", sale):
+            raise FunctionsError("sale_not_found", "a sale is named by the 32 characters of sale.id")
+        return self._send(_Call("POST", _path(name, f"/sales/{sale}/refund"), StarSale.parse, {}, 30.0))
+
+    def history(self, *, bot: Optional[str] = None, status: Optional[str] = None, limit: int = 50,
+                cursor: Optional[str] = None) -> StarSales:
+        """The sales in Stars of this account, the latest first. ``status``: ``"completed"`` or ``"refunded"``."""
+        given = {"bot": bot, "status": status, "limit": limit, "cursor": cursor}
+        query = urllib.parse.urlencode({key: value for key, value in given.items() if value is not None})
+        return self._send(_Call("GET", f"/v1/star-sales?{query}", lambda raw: StarSales(
+            [StarSale.parse(x) for x in raw.get("items") or [] if isinstance(x, Mapping)], raw.get("next_cursor"))))
+
+    def receipt(self, sale: str, *, language: str = "fr") -> bytes:
+        """The receipt of one sale (its ``id`` in the history), a PDF. It says Stars, never euros."""
+        if not isinstance(sale, str) or not re.fullmatch(r"[0-9a-f-]{36}", sale):
+            raise FunctionsError("star_sale_not_found", "a receipt is asked with the id of a sale of the history")
+        return self._file(f"/v1/star-sales/{sale}/receipt.pdf?{urllib.parse.urlencode({'lang': language})}")
+
+
 _PROFILE_NUMBER = re.compile(r"^\+?[0-9]{6,15}$")
 
 
@@ -2726,6 +2844,7 @@ class Functions:
         self.settings = _Settings(self._send)
         self.channels = _Channels(self._send)
         self.listing = _Listings(self._send)
+        self.sales = _Sales(self._send, self._file)
         self.profiles = _Profiles(self._send)
 
     def __repr__(self) -> str:
@@ -2762,6 +2881,16 @@ class Functions:
         except httpx.HTTPError as exc:
             raise FunctionsError("unavailable", "Technas could not be reached") from exc
         return call.parse(_result(response.status_code, response.text, response.json))
+
+    def _file(self, path: str) -> bytes:
+        try:
+            response = self._http.request("GET", self._base_url + path, headers={
+                "Authorization": f"Bearer {self._key()}", "User-Agent": _USER_AGENT})
+        except httpx.HTTPError as exc:
+            raise FunctionsError("unavailable", "Technas could not be reached") from exc
+        if response.status_code != 200:
+            _result(response.status_code, response.text, response.json)       # raises, with the code of Technas
+        return response.content
 
     def deploy(self, directory: Union[str, "os.PathLike[str]"] = ".", *, cache: bool = True,
                store_key: bool = True, note: Optional[str] = None, track: Any = None) -> Function:

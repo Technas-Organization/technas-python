@@ -559,6 +559,10 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
                                                   f"{action.get('grand')} · {action.get('nom')}")])
             elif what == "lien":
                 links([action])
+            elif what == "paiement":  # Technas sends it: an invoice in Stars, or a button that opens the page of Technas Pay
+                lines.extend(says(style, BOT, action.get("texte") or "")
+                             + [under + style.dim(f"payment {action.get('produit')} · "
+                                                  f"{'Technas Pay' if action.get('url') else 'Telegram Stars'}")])
             elif what == "choix":
                 options = action.get("options") if isinstance(action.get("options"), list) else []
                 titles = [str(o.get("titre") or o.get("id") or "") if isinstance(o, dict) else "" for o in options]

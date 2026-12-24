@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.68.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.69.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -557,6 +557,72 @@ ok · local · 0 ms
 `technas invoke` takes the same options; its `--media` is an `https://` address the hosted bot can
 read. In `technas chat`, `/media ./photo.jpg Ma facture` sends a file. `technas check` adds the row
 `media        received (kept 24 h, link valid 15 min)`.
+
+### Take a payment in a bot, whatever the channel: `technas.sales` (0.69.0)
+
+Say what you sell and whether it is digital. The SDK and Technas choose the means, or refuse with a reason: the same
+answer on your machine, in production, in Python and in Node.
+
+| What you sell | Telegram | WhatsApp | Instagram, Messenger |
+|---|---|---|---|
+| Digital (`Kind.DIGITAL`): credits, a lesson, a file | Telegram Stars | refused | refused |
+| An object (`Kind.OBJECT`) or an appointment (`Kind.APPOINTMENT`) | Technas Pay | Technas Pay | Technas Pay |
+
+**A digital product, in Telegram Stars.** `@bot.on_paid` runs once per payment: deliver there.
+
+```python
+from technas.bot import Bot, Channel, Context, Message, Reply
+from technas.sales import Kind, Product, Sale
+
+bot = Bot("tutor", channels=[Channel.WHATSAPP, Channel.TELEGRAM])
+bot.sell(Product("exam", "Mock exam", description="A full exam, corrected.", stars=77),
+         Product("book", "Workbook", description="Printed, sent home.", kind=Kind.OBJECT),
+         support="help@example.com", terms="https://example.com/terms")
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    return ctx.sales.request("exam", data={"level": "B1"}).reply    # the invoice, or a sentence that says no
+
+@bot.on_paid
+def paid(sale: Sale, ctx: Context) -> Reply:
+    return Reply.text(f"Paid. Your {sale.title} ({sale.data['level']}) is ready.")
+```
+
+**On a channel that refuses**, `.reply` is a short sentence without a price, and `.reason` says why
+(`RefusalReason.DIGITAL_NOT_ALLOWED`, `STARS_OFF`, `SHARED_BOT`, `NO_STAR_PRICE`, `NO_PAYMENT_PAGE`, `UNKNOWN_PRODUCT`).
+`ctx.sales.products` lists only what this person can pay for here.
+
+**An object or an appointment**, with the page of Technas Pay (card, mobile money):
+
+```python
+def order(ctx: Context, customer) -> Reply:
+    payment = ctx.technas.pay.payments.create(amount=5000, currency="XOF", reference="order-42", customer=customer)
+    return ctx.sales.request("book", payment=payment, button="Pay").reply
+```
+
+**Credits**: give the pack a price in Stars, `Pack(100, cfa=500, eur=0.99, stars=77)`. On Telegram the
+packs, the invoice and the credit are then handled for you, once per payment, and a refund takes the pack back.
+
+**Outside the bot**: the switch, the history, the receipt (a PDF), the refund.
+
+```python
+from technas import Technas
+
+t = Technas()
+t.functions.sales.open("tutor")                      # selling in Stars is off until you say so; close() stops it
+page = t.functions.sales.history(bot="tutor")        # page.items, page.next_cursor
+pdf = t.functions.sales.receipt(page.items[0].id)
+t.functions.sales.refund("tutor", page.items[0].reference)      # @bot.on_refunded runs
+```
+
+**Without money**, on your machine: `bot.test_message("exam", channel=Channel.TELEGRAM)`, `bot.test_paid("exam")`, `bot.test_refunded("exam")`.
+
+- Stars are not euros received. They stay on the balance of **your** Telegram bot, and leave through Fragment. Technas Pay
+  lists them apart (currency `XTR`) and never adds them to your balance.
+- Technas opens Stars account by account: until then `open` answers `stars_not_available` and the bot refuses politely.
+  A bot reached through the shared Telegram bot of Technas cannot sell in Stars: connect your own Telegram bot.
+- Technas checks again when the reply leaves: code that builds the answer by hand gets the same refusal.
+- Telegram requires a contact for payments and terms of sale: Technas answers `/paysupport` and `/terms` with yours.
 
 ### One person, one account on every channel: `bot.link_accounts`, `ctx.account` (0.68.0)
 
