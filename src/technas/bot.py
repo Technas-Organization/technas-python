@@ -140,7 +140,7 @@ __all__ = [
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
-    "ChannelConnected", "ChannelConnectedTurn",
+    "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
     "Callback", "CallbackResult", "CallbackTurn", "callback_signature",
     "Timezone", "Language", "Langue",
     "Setting", "Settings",
@@ -338,6 +338,8 @@ _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call"
 _EVENT_DUE = "task.due"
 #: A payment in Telegram Stars (``technas.sales``), received or given back.
 _EVENT_PAID, _EVENT_REFUNDED = "sale.paid", "sale.refunded"
+#: A conversation joined or left an account (``@bot.on_account_change``).
+_EVENT_ACCOUNT_CHANGED = "account.changed"
 #: A return address handed out with ``ctx.callback`` was called, or expired: ``@bot.on_callback`` receives it.
 _EVENT_CALLBACK = "task.callback"
 #: WhatsApp says what became of a message the bot sent with ``Reply.….track(key)``: ``@bot.on_status`` receives it.
@@ -2309,7 +2311,48 @@ def _labelled_run(bot: str, event: Mapping[str, Any]) -> Any:
     return labelled(source=bot or None, person=person, exchange=exchange)
 
 
-_LINK_ELSEWHERE = ("ctx.account.propose_link() and ctx.account.unlink() work in an answer to a written message "
+class AccountChangeKind(_Constant):
+    """What happened to a conversation: ``change.kind == AccountChangeKind.LINKED``."""
+
+    LINKED = "linked"
+    #: Removed by the person, from this channel or from another one of the account.
+    UNLINKED = "unlinked"
+    #: « It wasn't me », on the channel that gave the code.
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True)
+class AccountChange:
+    """ONE conversation joined or left an account: what ``@bot.on_account_change`` receives. The first link sends two of
+    them, one per conversation. ``ctx.account`` is this conversation's account AFTER the change."""
+
+    kind: Union[AccountChangeKind, str] = AccountChangeKind.LINKED
+    #: The channel of this conversation.
+    channel: Union[Channel, str] = Channel.WHATSAPP
+    #: The account it joined, or the one it left (``"acc_…"``): the key of your own database.
+    account_id: str = ""
+    #: This conversation, as in ``message.sender``. Never the others.
+    sender: str = ""
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "AccountChange":
+        return AccountChange(_constant(str(event.get("change") or ""), AccountChangeKind),
+                             _constant(str(event.get("channel") or ""), Channel),
+                             str(event.get("account_id") or ""), str(event.get("from") or ""))
+
+
+@dataclass(frozen=True)
+class AccountChangeTurn:
+    """What ``bot.test_account_change`` returns."""
+
+    state: Dict[str, Any] = field(default_factory=dict)
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas. Nothing is ever sent to the person.
+    wire: Dict[str, Any] = field(default_factory=dict)
+    profile: Dict[str, Any] = field(default_factory=dict)
+
+
+_LINK_ELSEWHERE = ("ctx.account.propose_link(), manage() and unlink() work in an answer to a written message "
                    "(@bot.on_message, @bot.on_choice, @bot.on_media): elsewhere the person has not just written.")
 
 
@@ -2350,12 +2393,15 @@ class AccountLink:
         """The channels of the account (``(Channel.WHATSAPP, Channel.TELEGRAM)``), empty without an account."""
         return tuple(_constant(str(c), Channel) for c in (self._given or {}).get("channels") or ())
 
-    def _ask(self, what: str) -> bool:
+    def _usable(self) -> bool:
         if not self._declared:
             raise LinkingError("ctx.account needs bot.link_accounts() first, under Bot(…, channels=[…]).")
         if self._refused:
             raise LinkingError(self._refused)
-        if not self.available:
+        return self.available
+
+    def _ask(self, what: str) -> bool:
+        if not self._usable():
             return False
         self._asked = what
         return True
@@ -2365,10 +2411,31 @@ class AccountLink:
         False when linking is not open: answer something else. Also works to add a third channel."""
         return self._ask("proposer")
 
-    def unlink(self) -> bool:
-        """This channel leaves the account, now: the next message says ``linked`` False. The others keep it. Technas
-        confirms to the person. False when linking is not open."""
-        return self._ask("delier")
+    def manage(self) -> bool:
+        """Technas shows its own screen, right after your answer: the linked channels, « link another », « unlink » for
+        each. It fits the buttons of every channel. True when it will; False when linking is not open."""
+        return self._ask("gerer")
+
+    def unlink(self, channel: Any = None) -> bool:
+        """Without argument, THIS channel leaves the account, now: the next message says ``linked`` False.
+
+        ``unlink(Channel.INSTAGRAM)``: that one leaves (a lost phone), this one keeps the account. Technas asks the
+        person to confirm first, and tells the channel that left when it still may write there. False when linking is not
+        open, or when that channel is not in the account."""
+        if channel is None:
+            return self._ask("delier")
+        name = _plain(channel)
+        if name not in [_plain(c) for c in self.channels]:
+            if name not in [c.value for c in _WRITTEN]:
+                raise LinkingError(f"ctx.account.unlink({channel!r}): a Channel, e.g. ctx.account.unlink(Channel.TELEGRAM).")
+            self._usable()
+            return False
+        return self._ask(f"delier:{name}")
+
+    def unlink_all(self) -> bool:
+        """Every OTHER channel leaves the account; this one keeps it. Technas asks to confirm first. False when linking
+        is not open."""
+        return self._ask("delier_tout")
 
     def to_wire(self) -> Optional[str]:
         return self._asked
@@ -7094,6 +7161,7 @@ class Bot:
         self._on_callback: Optional[Tuple[_Handler, bool]] = None
         self._on_status: Optional[Tuple[_Handler, bool]] = None
         self._on_channel_connected: Optional[Tuple[_Handler, bool]] = None
+        self._on_account_change: Optional[Tuple[_Handler, bool]] = None
         self._on_limit: Optional[Tuple[_Handler, bool]] = None
         self._limits: Tuple[PerUser, ...] = ()
         self._call_limits: Tuple[Union[PerUser, PerBot], ...] = ()
@@ -7528,6 +7596,60 @@ class Bot:
         (``ctx.account.id``). Technas writes the messages and checks the code. Opened bot by bot: until then
         ``ctx.account.available`` is False. Play it here with ``bot.test_linking()``."""
         self._links_accounts = True
+
+    def on_account_change(self, function: F) -> F:
+        """Decorator: a conversation joined or left an account. Keep your own database right here::
+
+            @bot.on_account_change
+            def changed(change: AccountChange, ctx: Context) -> None:
+                if change.kind is AccountChangeKind.LINKED:
+                    link(change.account_id, change.sender)
+                else:
+                    forget(change.account_id, change.sender)
+
+        Called once per conversation, and once more when your code fails: write it so that twice is harmless. It returns
+        ``None``: nothing is sent, Technas already told the person. ``ctx.account`` in the next message is always right,
+        even if this call never came. Not called when Technas erases a person."""
+        if self._on_account_change is not None:
+            raise BotError(f"A bot has ONE @bot.on_account_change (already `{self._on_account_change[0].__name__}`): "
+                           "branch inside it on change.kind.")
+        self._on_account_change = self._handler(function, "@bot.on_account_change",
+                                                "change: AccountChange, ctx: Context) -> None")
+        return function
+
+    def _account_changed(self, change: AccountChange, context: Context) -> AccountChangeTurn:
+        if self._on_account_change is None:
+            raise BotError(f"The bot {self._name!r} received {_EVENT_ACCOUNT_CHANGED} and has no @bot.on_account_change: add one.")
+        function, takes_context = self._on_account_change
+        value = _settle(function(change, context) if takes_context else function(change))
+        if value is not None:
+            raise ReplyError(f"@bot.on_account_change returned a {_kind(value)}: Technas already told the person, nothing "
+                             "more is sent. Return None.")
+        wire, state = self._closed({}, context)
+        return _profiled(AccountChangeTurn(state, context.lines, wire), context)
+
+    def test_account_change(self, kind: Union[AccountChangeKind, str] = AccountChangeKind.LINKED, *,
+                            channel: Union[Channel, str] = Channel.WHATSAPP, account_id: str = "acc_" + "0" * 24,
+                            account: Any = None, sender: Optional[str] = None, state: Optional[Mapping[str, Any]] = None,
+                            profile: Optional[Mapping[str, Any]] = None, secrets: Optional[Mapping[str, str]] = None,
+                            now: Optional[float] = None, technas: Any = None,
+                            settings: Optional[Mapping[str, Any]] = None) -> AccountChangeTurn:
+        """Play one change here: ``bot.test_account_change(AccountChangeKind.UNLINKED, channel=Channel.TELEGRAM)``.
+
+        ``account``: what ``ctx.account`` says after it, as in ``test_message`` (by default: linked after LINKED, nothing
+        otherwise). ``bot.test_linking()`` plays these changes by itself."""
+        self._check_linking()
+        what, where = _plain(kind), _plain(channel)
+        if what not in [k.value for k in AccountChangeKind]:
+            raise BotError(f"test_account_change({kind!r}): AccountChangeKind.LINKED, UNLINKED or CANCELLED.")
+        if where not in [c.value for c in self._channels]:
+            raise BotError(f"test_account_change(channel={channel!r}): the bot {self._name!r} does not answer there.")
+        who = sender or ("22890000000" if where == Channel.WHATSAPP.value else f"{where}-17841400000001")
+        if account is None:
+            account = list(self._channels) if what == AccountChangeKind.LINKED.value else True
+        context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=who)
+        context._account = AccountLink(_local_account(account), self._links_accounts)
+        return self._account_changed(AccountChange(AccountChangeKind(what), Channel(where), account_id, who), context)
 
     def test_linking(self) -> "LinkingRehearsal":
         """People who link their channels, played here with no network (``technas.linking.LinkingRehearsal``)::
@@ -8156,6 +8278,10 @@ class Bot:
                                "@bot.on_message above a function.")
             events.append(_EVENT_DUE)
         self._check_linking()
+        if self._on_account_change is not None:
+            if not self._links_accounts:
+                raise BotError(f"The bot {self._name!r} has @bot.on_account_change and does not link accounts: add bot.link_accounts().")
+            events.append(_EVENT_ACCOUNT_CHANGED)
         if self._links_accounts and not hears:
             raise BotError(f"The bot {self._name!r} has bot.link_accounts() and nothing that answers a written message: add "
                            "@bot.on_message above a function (linking is proposed in a conversation).")
@@ -8373,6 +8499,8 @@ class Bot:
             return self._status(Status.from_event(event), context).wire
         if kind == _EVENT_CHANNEL_CONNECTED:
             return self._channel_connected(ChannelConnected.from_event(event), context).wire
+        if kind == _EVENT_ACCOUNT_CHANGED:
+            return self._account_changed(AccountChange.from_event(event), context).wire
         if kind == _EVENT_SCHEDULE:
             return self._scheduled(ScheduledRun.from_event(dict(event)), context).wire
         if kind in (_AI_BEFORE, _AI_UNKNOWN):
@@ -8382,7 +8510,7 @@ class Bot:
         if kind == _AI_TOOL:
             return self._guarded(ToolCall.from_event(event), context).wire
         raise BotError(f"Unknown event type {kind!r}: this bot answers {_EVENT_MESSAGE}, {_EVENT_TOOL}, "
-                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}, {_EVENT_CHANNEL_CONNECTED}, {_EVENT_LIMIT}, {_EVENT_SCHEDULE}. Update the technas package if Technas "
+                       f"{', '.join(_HOOKS)}, {_EVENT_DUE}, {_EVENT_CALLBACK}, {_EVENT_STATUS}, {_EVENT_CHANNEL_CONNECTED}, {_EVENT_ACCOUNT_CHANGED}, {_EVENT_LIMIT}, {_EVENT_SCHEDULE}. Update the technas package if Technas "
                        "added an event.")
 
     def _answer(self, message: Message, context: Context) -> Turn:

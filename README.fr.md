@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.69.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.70.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -681,6 +681,26 @@ assert play.write(code, on=Channel.TELEGRAM).answer is LinkAnswer.ASKED
 assert play.confirm(on=Channel.TELEGRAM).answer is LinkAnswer.LINKED
 assert play.account(on=Channel.WHATSAPP).id == play.account(on=Channel.TELEGRAM).id
 ```
+
+**Tout gérer en une ligne** (0.70.0). `ctx.account.manage()` ouvre l'écran de Technas : les messageries reliées, « Relier une autre », « Délier »
+pour chacune, dans les limites de boutons de chaque messagerie.
+
+```python
+from technas.bot import AccountChange, AccountChangeKind
+
+@bot.on_choice("accounts")
+def accounts(message: Message, ctx: Context) -> Reply:
+    return Reply.text("Your accounts:" if ctx.account.manage() else "Not open yet.")
+
+@bot.on_account_change
+def changed(change: AccountChange, ctx: Context) -> None:
+    ctx.profile["account"] = change.account_id if change.kind is AccountChangeKind.LINKED else None
+```
+
+`ctx.account.unlink(Channel.TELEGRAM)` retire une autre messagerie (un téléphone perdu), `ctx.account.unlink_all()` toutes les autres : Technas demande
+une confirmation, puis prévient celle qui part si elle peut encore recevoir un message gratuit. Celle où la personne écrit garde le compte.
+`@bot.on_account_change` reçoit chaque conversation qui rejoint ou quitte un compte, une fois, et une seconde fois si votre code échoue. Rien
+n'est envoyé. Dans l'essai : `play.unlink(Channel.TELEGRAM, on=…)`, puis `play.confirm(on=…).changes`.
 
 ### Les paquets, et le SDK entier dans le bot
 

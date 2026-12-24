@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.69.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.70.0"`.
 
 ```python
 # technas_client.py
@@ -428,6 +428,9 @@ le code juste après la réponse, et tient toute la suite), `ctx.account.unlink(
 `ctx.account.channels`, `ctx.account.available`. `available` faux veut dire « pas ouvert par Technas, ou illisible », jamais « pas relié » : ne
 rien dire à la personne. Le code du bot ne voit ni le code de liaison ni l'identifiant de l'autre messagerie. Profil, état et
 crédits restent ceux de chaque messagerie. Essai complet sans réseau : `bot.test_linking()` (module `technas.linking`, pour les tests seulement).
+**Tout gérer** (0.70.0) : `ctx.account.manage()` ouvre l'écran de Technas (à préférer) ; `unlink(Channel.TELEGRAM)` et `unlink_all()` retirent d'autres
+messageries après une confirmation de Technas. `@bot.on_account_change` reçoit `AccountChange` (`.kind`, `.channel`, `.account_id`, `.sender`), une fois
+par conversation : mettre sa base à jour, rendre `None`. Essai : `play.unlink(…)`, `play.unlink_all(…)`, `play.link_another(…)`, `bot.test_account_change(…)`.
 
 ### Le passage de main : `Reply.handoff`, `Team`, `technas handoffs`
 

@@ -321,7 +321,11 @@ WRITING = {
     "account": "One person on several channels: bot.link_accounts() (two channels at least), then ctx.account.propose_link() in an "
                "answer to a written message. Technas sends the code, checks it on the other channel, asks to confirm and tells the "
                "first one: never write a code yourself. Read ctx.account.linked and ctx.account.id (acc_..., the same on every linked "
-               "channel, a key for your database); ctx.account.unlink() leaves. ctx.account.available False means not opened by "
+               "channel, a key for your database); ctx.account.manage() shows the screen of Technas (linked channels, link "
+               "another, unlink each): one line, prefer it. ctx.account.unlink() leaves now; unlink(Channel.TELEGRAM) removes "
+               "another channel and unlink_all() all the others, after a confirmation. @bot.on_account_change receives "
+               "AccountChange (.kind linked, unlinked or cancelled, .channel, .account_id, .sender), once per conversation: "
+               "update your database, return None. ctx.account.available False means not opened by "
                "Technas, or not readable now, never not linked: say nothing about accounts. Nothing is merged: profile, state and "
                "credits stay those of each channel. bot.test_linking() plays the whole journey here (technas.linking, for tests only).",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
@@ -873,6 +877,16 @@ WIRE = {
           for kind, back, when in (
               ("sale.paid", None, "Comes once per payment in Telegram Stars, again only when the code failed: deliver, once per payment.id."),
               ("sale.refunded", 1797325202, "Comes when the Stars were given back: take back what was delivered."))),
+        {"event": {"type": "account.changed", "change": "linked | unlinked | cancelled", "channel": "telegram",
+                   "account_id": "acc_0123456789abcdef01234567",
+                   "account": {"id": "acc_0123456789abcdef01234567", "linked": True, "channels": ["whatsapp", "telegram"]},
+                   **_COMMON, "from": "telegram-5550001234"},
+         "answer": {},
+         "rules": "Only for a function whose manifest has liaison: true and lists account.changed. One call per conversation "
+                  "(from) that joined or left account_id, once more when the code failed; account is what it has now. "
+                  "The answer sends nothing: {} or {etat, profil}. In the answer to a written message, liaison is proposer "
+                  "(send a code), gerer (the screen of Technas), delier (this channel leaves), delier:<channel> or "
+                  "delier_tout (Technas asks to confirm)."},
     ],
     "ctx": ["secrets", "settings", "profile", "log(...)", "deadline", "function", "version"],
 }

@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.69.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.70.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -665,6 +665,26 @@ assert play.write(code, on=Channel.TELEGRAM).answer is LinkAnswer.ASKED
 assert play.confirm(on=Channel.TELEGRAM).answer is LinkAnswer.LINKED
 assert play.account(on=Channel.WHATSAPP).id == play.account(on=Channel.TELEGRAM).id
 ```
+
+**Manage everything in one line** (0.70.0). `ctx.account.manage()` opens the screen of Technas: the linked channels, « link another »,
+« unlink » for each, within the buttons each channel allows.
+
+```python
+from technas.bot import AccountChange, AccountChangeKind
+
+@bot.on_choice("accounts")
+def accounts(message: Message, ctx: Context) -> Reply:
+    return Reply.text("Your accounts:" if ctx.account.manage() else "Not open yet.")
+
+@bot.on_account_change
+def changed(change: AccountChange, ctx: Context) -> None:
+    ctx.profile["account"] = change.account_id if change.kind is AccountChangeKind.LINKED else None
+```
+
+`ctx.account.unlink(Channel.TELEGRAM)` removes another channel (a lost phone), `ctx.account.unlink_all()` all the others: Technas asks to confirm,
+then tells the channel that left when a free message may still reach it. The channel where the person writes keeps the account.
+`@bot.on_account_change` receives each conversation that joined or left an account, once, and a second time when your code fails. Nothing is
+sent. In a test: `play.unlink(Channel.TELEGRAM, on=…)`, then `play.confirm(on=…).changes`.
 
 ### Packages, and the whole SDK in the bot
 

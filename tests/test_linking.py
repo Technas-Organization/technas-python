@@ -6,19 +6,22 @@ from pathlib import Path
 
 import pytest
 
-from technas.bot import AccountLink, Bot, BotError, Channel, Context, LinkingError, Message, Reply
+from technas.bot import AccountChange, AccountChangeKind, AccountLink, Bot, BotError, Channel, Context, LinkingError, Message, Reply, ReplyError
 from technas.linking import LinkAnswer
 
 RAW = Path(__file__).with_name("linking_cases.json").read_bytes()
 CASES = json.loads(RAW)["cases"]
 #: The same value is written in technas-node (test/linking.test.mjs): change the file there too, then both values.
-CONTRACT_SHA256 = "e4a6cece2fbd4af0267b073c481dd49c2b1d501aeaa3fb636356d12dee695ec1"
+CONTRACT_SHA256 = "be6dab4cd1446c1f35e076717e4a9b6dc4dc192ab45f4a3b99e3a9688ade5e92"
 LINKED = {"id": "acc_0123456789abcdef01234567", "linked": True, "channels": ["whatsapp", "telegram"]}
 OPEN = {"id": None, "linked": False, "channels": []}
 
 
-def _bot(declare: bool = True) -> Bot:
-    bot = Bot("english_level", channels=[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.TELEGRAM])
+FOUR = [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM]
+
+
+def _bot(declare: bool = True, channels: list = [Channel.WHATSAPP, Channel.INSTAGRAM, Channel.TELEGRAM]) -> Bot:
+    bot = Bot("english_level", channels=channels)
     if declare:
         bot.link_accounts()
 
@@ -29,6 +32,12 @@ def _bot(declare: bool = True) -> Bot:
             return Reply.text("Here is how:" if ctx.account.propose_link() else "Not yet.")
         if message.text == "unlink":
             return Reply.text(str(ctx.account.unlink()))
+        if message.text == "unlink all":
+            return Reply.text(str(ctx.account.unlink_all()))
+        if message.text.startswith("unlink "):
+            return Reply.text(str(ctx.account.unlink(message.text[7:])))
+        if message.text == "manage":
+            return Reply.text(str(ctx.account.manage()))
         return Reply.text(f"{ctx.account.available} {ctx.account.linked} {ctx.account.id}")
 
     return bot
@@ -48,7 +57,9 @@ def test_the_cases_are_those_of_technas_node() -> None:
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_journey(case: dict) -> None:
-    play, codes, ids = _bot().test_linking(), {}, {}
+    bot, heard = _bot(channels=FOUR), []
+    bot.on_account_change(lambda change, ctx: heard.append((change, ctx.account.id, ctx.account.linked)))
+    play, codes, ids = bot.test_linking(), {}, {}
     for number, step in enumerate(case["steps"], 1):
         who = {"on": step["on"], "person": step.get("person", "me")}
         do, where = step["do"], f"step {number}: {step}"
@@ -68,17 +79,28 @@ def test_the_journey(case: dict) -> None:
             got = play.write(step["text"], **who)
             assert got.turn is not None and got.answer is None, where
             continue
-        if do in ("propose", "unlink"):
-            got = play.write("link" if do == "propose" else "unlink", **who)
+        heard.clear()
+        if do in ("propose", "manage", "unlink"):
+            got = play.write({"propose": "link", "unlink": f"unlink {step.get('channel', '')}".strip()}.get(do, do), **who)
             assert got.turn is not None, where
         elif do == "code":
             text = step.get("text") or codes[step["code"]]
             text = {"nodash": text.replace("-", ""), "lower": text.lower(), "bold": f" *{text}* "}.get(step.get("written"), text)
             got = play.write(text, **who)
             assert got.turn is None, where                  # the bot never sees a code
+        elif do == "remove":
+            got = play.unlink(step["channel"], **who)
         else:
-            got = getattr(play, do)(**who)
+            got = getattr(play, {"remove_all": "unlink_all"}.get(do, do))(**who)
         assert got.answer is LinkAnswer(step["expect"]), where
+        assert [one[0] for one in heard] == list(got.changes), where                 # the bot hears each change, once
+        for change, account, linked in heard:                                        # and reads the account after it
+            assert change.account_id and change.sender, where
+            assert (account == change.account_id and linked) if change.kind is AccountChangeKind.LINKED else account is None, where
+        if "changes" in step:
+            assert [[str(c.kind), str(c.channel)] for c in got.changes] == step["changes"], where
+        if "shown" in step:
+            assert [str(c) for c in got.channels] == step["shown"], where
         if "keep" in step:
             codes[step["keep"]] = got.code
 
@@ -179,3 +201,74 @@ def test_a_link_never_shows_the_other_side() -> None:
     play.write(code, on=Channel.TELEGRAM)
     play.confirm(on=Channel.TELEGRAM)
     assert "2289" not in json.dumps(play._wire(("me", "telegram")))
+
+
+def test_what_it_asks_to_manage_every_channel() -> None:
+    bot = _bot()
+    asked = {text: bot.handle(_event(text, account=LINKED)) for text in
+             ("manage", "unlink all", "unlink whatsapp", "unlink telegram", "unlink instagram")}
+    assert [wire.get("liaison") for wire in asked.values()] == ["gerer", "delier_tout", "delier:whatsapp", "delier:telegram", None]
+    assert _said(asked["unlink instagram"]) == "False"                               # not in the account: nothing to ask
+    assert "liaison" not in bot.handle(_event("manage")) and "liaison" not in bot.handle(_event("unlink whatsapp"))
+    with pytest.raises(LinkingError, match="Channel.TELEGRAM"):
+        bot.handle(_event("unlink fax", account=LINKED))
+    # A channel this version does not know yet, but that Technas lists: it leaves like the others.
+    later = {**LINKED, "channels": ["whatsapp", "pigeon"]}
+    assert bot.handle(_event("unlink pigeon", account=later))["liaison"] == "delier:pigeon"
+
+
+def test_the_bot_hears_that_an_account_changed() -> None:
+    bot, seen = _bot(), []
+    assert "account.changed" not in bot.manifest()["evenements"]
+
+    @bot.on_account_change
+    def changed(change: AccountChange, ctx: Context) -> None:
+        seen.append((change, ctx.account.linked))
+        ctx.profile["account"] = change.account_id if change.kind is AccountChangeKind.LINKED else None
+
+    assert "account.changed" in bot.manifest()["evenements"]
+    event = {"type": "account.changed", "change": "linked", "channel": "telegram", "account_id": LINKED["id"],
+             "account": LINKED, "from": "telegram-5550001234", "profile": {}, "state": {}}
+    assert bot.handle(event) == {"profil": {"account": LINKED["id"]}}
+    assert seen == [(AccountChange(AccountChangeKind.LINKED, Channel.TELEGRAM, LINKED["id"], "telegram-5550001234"), True)]
+    turn = bot.test_account_change(AccountChangeKind.UNLINKED, channel=Channel.TELEGRAM, profile={"account": "x"})
+    assert turn.profile == {"account": None} and seen[-1][1] is False
+    with pytest.raises(BotError, match="ONE"):
+        bot.on_account_change(changed)
+    for wrong in ({"kind": "gone"}, {"channel": Channel.MESSENGER}):
+        with pytest.raises(BotError):
+            bot.test_account_change(**wrong)
+
+
+def test_the_change_answers_nobody_and_needs_the_declaration() -> None:
+    talks = _bot()
+    talks.on_account_change(lambda change: Reply.text("hello"))
+    with pytest.raises(ReplyError, match="on_account_change"):
+        talks.test_account_change()
+    asks = _bot()
+    asks.on_account_change(lambda change, ctx: ctx.account.manage() and None)
+    with pytest.raises(LinkingError, match="written message"):
+        asks.test_account_change()
+    alone = _bot(declare=False)
+    alone.on_account_change(lambda change: None)
+    with pytest.raises(BotError, match="link_accounts"):
+        alone.manifest()
+    with pytest.raises(BotError, match="on_account_change"):
+        _bot().handle({"type": "account.changed", "change": "linked", "channel": "telegram", "from": "telegram-5550001234"})
+
+
+def test_the_journey_keeps_what_the_change_wrote() -> None:
+    bot = _bot()
+    bot.on_account_change(lambda change, ctx: ctx.profile.update(account=change.account_id))
+    play = bot.test_linking()
+    play.write("hi", on=Channel.WHATSAPP)
+    play.write(play.write("link", on=Channel.WHATSAPP).code, on=Channel.TELEGRAM)
+    account = play.confirm(on=Channel.TELEGRAM).changes[0].account_id
+    assert play.write("hi", on=Channel.WHATSAPP).turn.profile == {"messages": 3, "account": account}
+    assert play.write("hi", on=Channel.TELEGRAM).turn.profile == {"messages": 1, "account": account}
+
+
+def test_no_channel_is_written_in_the_journey() -> None:
+    source = Path(__file__).resolve().parents[1].joinpath("src/technas/linking.py").read_text(encoding="utf-8")
+    code = source.split("class LinkingRehearsal")[1]
+    assert not [name for name in ("instagram", "messenger", "telegram") if f'"{name}"' in code]

@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 0.70.0
+
+- Account linking, all of it. `ctx.account.manage()` opens the screen of Technas in one line: the linked channels, link another, unlink each.
+- `ctx.account.unlink(Channel.TELEGRAM)` removes ANOTHER channel (a lost phone) and `ctx.account.unlink_all()` all the others. Technas asks to confirm, tells the
+  channel that left when it still may write there, and the channel where the person writes keeps the account. `unlink()` is unchanged.
+- `@bot.on_account_change` hears each conversation that joined or left an account (linked, unlinked, cancelled by « it wasn't me »): update
+  your database there. Nothing is sent. `bot.test_account_change(…)` plays one.
+- `test_linking` plays it all: `link_another`, `unlink`, `unlink_all`, `step.changes`, `step.channels`. The same 40 cases as technas-node 0.53.0, every direction between
+  WhatsApp, Instagram, Messenger and Telegram included.
+
 ## 0.69.0
 
 - Take a payment in a bot, the same way on every channel (`technas.sales`). `bot.sell(Product(…))` says what is sold and whether it is digital;

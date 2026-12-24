@@ -68,7 +68,7 @@ __all__ = [
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
     "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
-    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
+    "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ACCOUNT_CHANGED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
     "MANIFEST", "REQUIREMENTS", "MAX_ARCHIVE_BYTES", "MAX_UNPACKED_BYTES", "MAX_FILES", "EVENTS", "RUNTIMES",
 ]
@@ -119,6 +119,8 @@ CHANNEL_CONNECTED_EVENT = "channel.connected"
 #: A payment in Telegram Stars is received, or given back: what a bot with ``@bot.on_paid`` or ``@bot.on_refunded``
 #: receives (``technas.sales``).
 SALE_PAID_EVENT, SALE_REFUNDED_EVENT = "sale.paid", "sale.refunded"
+#: A conversation joined or left an account: what a bot with ``@bot.on_account_change`` receives.
+ACCOUNT_CHANGED_EVENT = "account.changed"
 #: The channels whose account is connected with a link.
 LINK_CHANNELS = ("instagram", "messenger")
 #: How long a link of ``t.functions.channels.link`` may stay valid, in seconds: 5 minutes to 24 hours.
@@ -128,7 +130,7 @@ EVENTS = MESSAGE_EVENTS + ("connector.tool",) + CALL_EVENTS + AI_EVENTS + (DUE_E
                                                                              CHANNEL_CONNECTED_EVENT,
                                                                              LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
                                                                              LIMIT_NEAR_EVENT, SALE_PAID_EVENT,
-                                                                             SALE_REFUNDED_EVENT)
+                                                                             SALE_REFUNDED_EVENT, ACCOUNT_CHANGED_EVENT)
 #: The methods a route of a web app answers.
 WEB_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 #: Routes and origins of one web app, characters of a path, bytes of the body of a request (the rules of ``technas.web``).
@@ -2329,7 +2331,7 @@ _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
-               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", SALE_PAID_EVENT: "bot.sell(…) and @bot.on_paid", SALE_REFUNDED_EVENT: "bot.sell(…) and @bot.on_refunded", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
+               DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", ACCOUNT_CHANGED_EVENT: "@bot.on_account_change", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", SALE_PAID_EVENT: "bot.sell(…) and @bot.on_paid", SALE_REFUNDED_EVENT: "bot.sell(…) and @bot.on_refunded", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
 _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     **{event: (("id", "local"), ("choice", None), ("channel", event.split(".")[0]), ("media", None), ("reply_to", None),
@@ -2358,6 +2360,7 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     STATUS_EVENT: (("channel", "whatsapp"), ("id", "wamid.essai"), ("key", None), ("status", "read"), ("at", 0),
                    ("sent_at", 0), ("error", None), ("name", "Test")),
     **{event: (("channel", "telegram"), ("payment", {})) for event in (SALE_PAID_EVENT, SALE_REFUNDED_EVENT)},
+    ACCOUNT_CHANGED_EVENT: (("change", "linked"), ("channel", "whatsapp"), ("account_id", "acc_" + "0" * 24)),
     # As Technas tells it: which account was just connected, and on which channel. Nobody wrote.
     CHANNEL_CONNECTED_EVENT: (("channel", "instagram"), ("account", {"id": "17841400000000001", "name": "salon.awa"})),
     # As Technas plays a task on time: the first try, not late (the time and the run id follow `now` below).

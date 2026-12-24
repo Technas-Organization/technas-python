@@ -46,11 +46,11 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
-from .bot import AccountLink, LinkingError
+from .bot import _WRITTEN, AccountChange, AccountChangeKind, AccountLink, Channel, LinkingError
 
 __all__ = ["LinkAnswer", "LinkingStep", "LinkingRehearsal"]
 
-_PROPOSE, _UNLINK = "proposer", "delier"
+_PROPOSE, _MANAGE, _UNLINK, _UNLINK_ALL = "proposer", "gerer", "delier", "delier_tout"
 
 
 # ── The whole journey, on your machine ───────────────────────────────────────────────────────
@@ -59,7 +59,7 @@ class LinkAnswer(str, Enum):
     """What Technas said to the person at this step of ``bot.test_linking()``."""
 
     CODE_SENT = "code_sent"
-    #: The code was right: Technas asks to confirm, here.
+    #: Technas asks to confirm, here: the code was right, or another channel is about to leave.
     ASKED = "asked"
     LINKED = "linked"
     REFUSED = "refused"
@@ -76,6 +76,8 @@ class LinkAnswer(str, Enum):
     UNLINKED = "unlinked"
     NOT_LINKED = "not_linked"
     CANCELLED = "cancelled"
+    #: The screen of ``ctx.account.manage()``: ``step.channels`` are those it lists.
+    MENU = "menu"
 
     def __str__(self) -> str:
         return self.value
@@ -91,6 +93,10 @@ class LinkingStep:
     answer: Optional[LinkAnswer] = None
     #: The code Technas gave (``"K7F2-9QXM"``), to write on the other channel.
     code: Optional[str] = None
+    #: Who joined or left, one per conversation, each already given to your ``@bot.on_account_change``.
+    changes: Tuple[AccountChange, ...] = ()
+    #: The channels the screen lists, or those about to leave when Technas asks to confirm.
+    channels: Tuple[Any, ...] = ()
 
 
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -118,6 +124,7 @@ class LinkingRehearsal:
         self._memory: Dict[_Who, Tuple[Any, Any]] = {}
         self._codes: Dict[str, Tuple[_Who, float]] = {}
         self._waiting: Dict[_Who, Tuple[_Who, float]] = {}
+        self._leaving: Dict[_Who, Tuple[str, List[str], float]] = {}
         self._account_of: Dict[_Who, str] = {}
         self._undo: Dict[_Who, Tuple[_Who, str, float]] = {}
         self._tries: Dict[_Who, Tuple[int, float]] = {}
@@ -139,13 +146,35 @@ class LinkingRehearsal:
         self._memory[who] = (turn.state, turn.profile)
         asked = turn.wire.get("liaison")
         if asked == _PROPOSE:
-            code = self._new_code(who)
-            return LinkingStep(turn, LinkAnswer.CODE_SENT, code)
-        return LinkingStep(turn, self._leave(who) if asked == _UNLINK else None)
+            return LinkingStep(turn, LinkAnswer.CODE_SENT, self._new_code(who))
+        if asked == _MANAGE:
+            return LinkingStep(turn, LinkAnswer.MENU, channels=self.account(on=on, person=person).channels)
+        if asked == _UNLINK_ALL:
+            return self._ask_to_leave(who, None, turn)
+        if asked and asked.startswith(_UNLINK):
+            channel = asked.partition(":")[2]
+            return self._ask_to_leave(who, channel, turn) if channel not in ("", who[1]) else self._leave(who, turn)
+        return LinkingStep(turn)
+
+    # The three buttons of the screen of ``ctx.account.manage()``.
+
+    def link_another(self, *, on: Any, person: str = "me") -> LinkingStep:
+        """« Link another », in the screen."""
+        return LinkingStep(answer=LinkAnswer.CODE_SENT, code=self._new_code(self._who(person, on)))
+
+    def unlink(self, channel: Any, *, on: Any, person: str = "me") -> LinkingStep:
+        """« Unlink » in front of ``channel``, in the screen: Technas asks to confirm, even for the channel you are on."""
+        return self._ask_to_leave(self._who(person, on), str(getattr(channel, "value", channel)))
+
+    def unlink_all(self, *, on: Any, person: str = "me") -> LinkingStep:
+        """« Unlink all », in the screen: every other channel."""
+        return self._ask_to_leave(self._who(person, on), None)
 
     def confirm(self, *, on: Any, person: str = "me") -> LinkingStep:
-        """The person accepts, on the channel where they wrote the code."""
+        """The person accepts what Technas just asked on this channel: to link, or to unlink."""
         who = self._who(person, on)
+        if who in self._leaving:
+            return self._let_go(who)
         first, until = self._waiting.pop(who, (who, 0.0))
         if until <= self._now:
             return LinkingStep(answer=LinkAnswer.EXPIRED)
@@ -156,13 +185,15 @@ class LinkingRehearsal:
         joining = who if a or not b else first
         if any(one[1] == joining[1] for one, its in self._account_of.items() if its == account):
             return LinkingStep(answer=LinkAnswer.CHANNEL_TAKEN)
+        joined = [one for one in (first, who) if one not in self._account_of]
         self._account_of[first] = self._account_of[who] = account
         self._undo[first] = (joining, account, self._now + _CANCEL_SECONDS)
-        return LinkingStep(answer=LinkAnswer.LINKED)
+        return LinkingStep(answer=LinkAnswer.LINKED, changes=self._tell(AccountChangeKind.LINKED, account, joined))
 
     def refuse(self, *, on: Any, person: str = "me") -> LinkingStep:
-        """The person refuses, on the channel where they wrote the code: it no longer works."""
-        _, until = self._waiting.pop(self._who(person, on), ("", 0.0))
+        """The person refuses what Technas just asked on this channel: nothing changes, a code no longer works."""
+        who = self._who(person, on)
+        until = self._leaving.pop(who)[2] if who in self._leaving else self._waiting.pop(who, ("", 0.0))[1]
         return LinkingStep(answer=LinkAnswer.REFUSED if until > self._now else LinkAnswer.EXPIRED)
 
     def not_me(self, *, on: Any, person: str = "me") -> LinkingStep:
@@ -171,7 +202,7 @@ class LinkingRehearsal:
         if until <= self._now or self._account_of.get(joined) != account:
             return LinkingStep(answer=LinkAnswer.EXPIRED)
         del self._account_of[joined]
-        return LinkingStep(answer=LinkAnswer.CANCELLED)
+        return LinkingStep(answer=LinkAnswer.CANCELLED, changes=self._tell(AccountChangeKind.CANCELLED, account, [joined]))
 
     def wait(self, seconds: float) -> None:
         """Time passes: a code lives 600 seconds, the tries are counted for 3,600, a link can be undone for 86,400."""
@@ -197,7 +228,7 @@ class LinkingRehearsal:
 
     def _wire(self, who: _Who) -> Dict[str, Any]:
         account = self._account_of.get(who)
-        present = [c for c in ("whatsapp", "instagram", "messenger", "telegram")
+        present = [c for c in (one.value for one in _WRITTEN)
                    if account and any(one[1] == c for one, its in self._account_of.items() if its == account)]
         return {"id": account, "linked": len(present) > 1, "channels": present}
 
@@ -223,8 +254,44 @@ class LinkingRehearsal:
             return LinkAnswer.INVALID_CODE
         del self._codes[code]
         del self._tries[who]
+        self._leaving.pop(who, None)                    # one question at a time
         self._waiting[who] = (first, self._now + _CODE_SECONDS)
         return LinkAnswer.ASKED
 
-    def _leave(self, who: _Who) -> LinkAnswer:
-        return LinkAnswer.UNLINKED if self._account_of.pop(who, None) else LinkAnswer.NOT_LINKED
+    def _leave(self, who: _Who, turn: Any = None) -> LinkingStep:
+        account = self._account_of.pop(who, None)
+        if not account:
+            return LinkingStep(turn, LinkAnswer.NOT_LINKED)
+        return LinkingStep(turn, LinkAnswer.UNLINKED, changes=self._tell(AccountChangeKind.UNLINKED, account, [who]))
+
+    def _ask_to_leave(self, who: _Who, channel: Optional[str], turn: Any = None) -> LinkingStep:
+        there = self._wire(who)
+        leaving = [c for c in there["channels"] if (c != who[1] if channel is None else c == channel)]
+        if not leaving:
+            return LinkingStep(turn, LinkAnswer.NOT_LINKED)
+        self._waiting.pop(who, None)
+        self._leaving[who] = (there["id"], leaving, self._now + _CODE_SECONDS)
+        return LinkingStep(turn, LinkAnswer.ASKED, channels=tuple(Channel(c) for c in leaving))
+
+    def _let_go(self, who: _Who) -> LinkingStep:
+        account, leaving, until = self._leaving.pop(who)
+        if until <= self._now:
+            return LinkingStep(answer=LinkAnswer.EXPIRED)
+        if leaving == [who[1]]:
+            return self._leave(who)
+        gone = [one for c in leaving for one, its in self._account_of.items() if its == account and one[1] == c]
+        if self._account_of.get(who) != account or not gone:
+            return LinkingStep(answer=LinkAnswer.NOT_LINKED)          # it changed between the question and the answer
+        for one in gone:
+            del self._account_of[one]
+        return LinkingStep(answer=LinkAnswer.UNLINKED, changes=self._tell(AccountChangeKind.UNLINKED, account, gone))
+
+    def _tell(self, kind: AccountChangeKind, account: str, people: List[_Who]) -> Tuple[AccountChange, ...]:
+        changes = tuple(AccountChange(kind, Channel(who[1]), account, self._sender(who)) for who in people)
+        if self._bot._on_account_change is not None:
+            for who, change in zip(people, changes):
+                state, profile = self._memory.get(who, (None, None))
+                turn = self._bot.test_account_change(kind, channel=change.channel, account_id=account, sender=change.sender,
+                                                     account=self._wire(who), state=state, profile=profile)
+                self._memory[who] = (turn.state, turn.profile)
+        return changes
