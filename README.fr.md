@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.76.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.77.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -2101,6 +2101,12 @@ avec vos crédits IA : vous n'avez jamais besoin de la clé d'un fournisseur. De
 | `Model.CLAUDE_HAIKU_4_5` | `technas/claude-haiku-4-5` | Haiku 4.5, et aucun autre |
 | `Model.CLAUDE_SONNET_4_6` | `technas/claude-sonnet-4-6` | Sonnet 4.6, et aucun autre |
 | `Model.CLAUDE_OPUS_4_7` | `technas/claude-opus-4-7` | Opus 4.7, et aucun autre |
+| `Model.CLAUDE_HAIKU_5_5` | `technas/claude-haiku-5-5` | Haiku 5.5, et aucun autre : le moins de crédits |
+| `Model.CLAUDE_SONNET_5_6` | `technas/claude-sonnet-5-6` | Sonnet 5.6, et aucun autre |
+
+Haiku 5.5 et Sonnet 5.6 réfléchissent avant de répondre. Technas leur garde de la place : jusqu'à 1 536 jetons en plus de
+votre `max_tokens`, débités comme la réponse, seulement s'ils servent. Ils ignorent `temperature`. Au-delà de 100 000 jetons
+d'entrée, Haiku 5.5 coûte cinq fois plus de crédits.
 
 **Le modèle de tout un bot.** Un mot, et tous les `ctx.technas.llm.chat` et `stream` du bot l'utilisent. Un `model`
 sur un appel l'emporte. Sans lui : `Model.FAST`. Hors d'un bot : `Technas(model=…)`.

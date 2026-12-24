@@ -172,7 +172,8 @@ def test_the_model_constants_are_the_names_of_technas():
     assert {m.name: m.value for m in Model} == {
         "FAST": "technas-fast", "BALANCED": "technas-balanced", "EXPERT": "technas-expert",
         "CLAUDE_HAIKU_4_5": "technas/claude-haiku-4-5", "CLAUDE_SONNET_4_6": "technas/claude-sonnet-4-6",
-        "CLAUDE_OPUS_4_7": "technas/claude-opus-4-7"}
+        "CLAUDE_OPUS_4_7": "technas/claude-opus-4-7", "CLAUDE_HAIKU_5_5": "technas/claude-haiku-5-5",
+        "CLAUDE_SONNET_5_6": "technas/claude-sonnet-5-6"}
     assert str(Model.FAST) == "technas-fast" and Model.FAST == "technas-fast" and f"{Model.EXPERT}" == "technas-expert"
     assert json.dumps({"model": Model.BALANCED}) == '{"model": "technas-balanced"}'
 

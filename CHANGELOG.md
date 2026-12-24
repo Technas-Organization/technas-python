@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.77.0
+
+- `Model.CLAUDE_HAIKU_5_5` (the fewest credits) and `Model.CLAUDE_SONNET_5_6`: one exact model by its name, like the others. They think
+  before they answer: Technas adds room for it, up to 1,536 tokens on top of `max_tokens`, charged only when used. They ignore `temperature`.
+- The other models and their prices do not change. technas-node 0.60.0 does the same.
+
 ## 0.76.0
 
 - A constant for every closed list of the SDK, with the same name in technas-node 0.59.0. New ones: `ResponseFormat`, `Role`, `FinishReason`,

@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.76.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.77.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -2082,6 +2082,12 @@ paid with your AI credits: you never need a provider's key. Two kinds of names f
 | `Model.CLAUDE_HAIKU_4_5` | `technas/claude-haiku-4-5` | Haiku 4.5, and no other |
 | `Model.CLAUDE_SONNET_4_6` | `technas/claude-sonnet-4-6` | Sonnet 4.6, and no other |
 | `Model.CLAUDE_OPUS_4_7` | `technas/claude-opus-4-7` | Opus 4.7, and no other |
+| `Model.CLAUDE_HAIKU_5_5` | `technas/claude-haiku-5-5` | Haiku 5.5, and no other: the fewest credits |
+| `Model.CLAUDE_SONNET_5_6` | `technas/claude-sonnet-5-6` | Sonnet 5.6, and no other |
+
+Haiku 5.5 and Sonnet 5.6 think before they answer. Technas keeps room for it: up to 1,536 tokens on top of your `max_tokens`,
+charged like the answer, only when they are used. They ignore `temperature`. Beyond 100,000 tokens of prompt, Haiku 5.5
+costs five times more credits.
 
 **The model of a whole bot.** One word, and every `ctx.technas.llm.chat` and `stream` of the bot uses it. A `model` on
 one call wins. Without it: `Model.FAST`. Outside a bot: `Technas(model=…)`.

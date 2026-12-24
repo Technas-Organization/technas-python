@@ -39,6 +39,9 @@ class Model(_Name):
     CLAUDE_HAIKU_4_5 = "technas/claude-haiku-4-5"
     CLAUDE_SONNET_4_6 = "technas/claude-sonnet-4-6"
     CLAUDE_OPUS_4_7 = "technas/claude-opus-4-7"
+    #: These two think before they answer: their thinking is counted in the tokens of the answer.
+    CLAUDE_HAIKU_5_5 = "technas/claude-haiku-5-5"
+    CLAUDE_SONNET_5_6 = "technas/claude-sonnet-5-6"
 
 
 class Voice(_Name):
