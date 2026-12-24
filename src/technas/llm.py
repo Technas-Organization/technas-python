@@ -7,8 +7,9 @@
     for chunk in t.llm.stream(model=Model.BALANCED, messages=[{"role": "user", "content": "Bonjour"}]):
         print(chunk.content, end="")
 
-``Model.FAST``, ``Model.BALANCED`` and ``Model.EXPERT`` are Technas names: the model behind one can
-change, your code does not. The price in credits belongs to the name: ``t.llm.catalog()``.
+``Model.FAST``, ``Model.BALANCED`` and ``Model.EXPERT`` say what you need: the model behind one can change, your
+code does not. ``Model.CLAUDE_SONNET_4_6`` names one exact model: it answers, or ``AIError`` ``model_unavailable``
+(503, nothing charged), never another one in its place. The price in credits belongs to the name: ``t.llm.catalog()``.
 
 Server side only: the secret never goes to a browser or a mobile app. Too few credits: ``AIError``
 ``insufficient_credits`` (402), nothing is called nor charged. A request is checked here before any
@@ -112,10 +113,7 @@ class Balance:
 def chat_request(model: Any, messages: Any, max_tokens: Any = None, temperature: Any = None,
                  response_format: Any = None) -> ChatRequest:
     """The checked request. Everything is verified here, before any call."""
-    if isinstance(model, Enum):
-        model = model.value
-    if model is not None and (not isinstance(model, str) or not model.strip()):
-        raise refuse("model", "is a Model (Model.FAST, Model.BALANCED, Model.EXPERT) or an id from llm.models()")
+    model = model_name(model)
     if isinstance(messages, (str, bytes, Mapping)) or not isinstance(messages, Sequence) \
             or not 1 <= len(messages) <= MAX_MESSAGES:
         raise refuse("messages", f"is a list of 1 to {MAX_MESSAGES} messages")
@@ -146,6 +144,15 @@ def chat_request(model: Any, messages: Any, max_tokens: Any = None, temperature:
             raise refuse("response_format", 'is "text" or "json_object"')
         request["response_format"] = {"type": kind}
     return request
+
+
+def model_name(model: Any, field_name: str = "model") -> Optional[str]:
+    """The checked name of a model, as sent: a ``Model``, its text, or ``None`` (Technas chooses)."""
+    if isinstance(model, Enum):
+        model = model.value
+    if model is not None and (not isinstance(model, str) or not model.strip()):
+        raise refuse(field_name, "is a Model (Model.FAST, Model.CLAUDE_SONNET_4_6…) or an id from llm.models()")
+    return model
 
 
 class _Gateway:
@@ -187,7 +194,9 @@ class Llm:
     """``models``, ``balance``, ``chat`` and ``stream``. Created by ``Technas().llm``, or on its own."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: str = DEFAULT_BASE_URL, timeout: float = 120.0,
-                 http_client: Optional[httpx.Client] = None) -> None:
+                 http_client: Optional[httpx.Client] = None, model: Union[Model, str, None] = None) -> None:
+        """``model``: the model of every ``chat`` and ``stream`` that names none. Left out: ``Model.FAST``."""
+        self._model = model_name(model)
         self._transport = Transport(secret, base_url, timeout, http_client)
         self._gateway = _Gateway(self._transport)
 
@@ -220,11 +229,12 @@ class Llm:
     def chat(self, *, messages: Sequence[Union[Message, Mapping[str, Any]]], model: Union[Model, str, None] = None,
              max_tokens: Optional[int] = None, temperature: Optional[float] = None,
              response_format: Union[str, Mapping[str, str], None] = None, label: Optional[str] = None) -> ChatResult:
-        """One answer from the model. ``model``: a ``Model``; left out, Technas uses ``Model.FAST``.
+        """One answer from the model. ``model``: a ``Model``; left out, the one of ``Bot(…, model=…)`` or
+        ``Technas(model=…)``, else ``Model.FAST``.
 
         ``label``: what this call is for (``"answer correction"``), shown on the movement of your AI credits in the
         Console; without it, the Console says "AI by the API". ``technas.labelled(…)`` labels a whole block."""
-        return self._gateway.chat(chat_request(model, messages, max_tokens, temperature, response_format),
+        return self._gateway.chat(chat_request(self._model if model is None else model, messages, max_tokens, temperature, response_format),
                                   current_label(label))
 
     def stream(self, *, messages: Sequence[Union[Message, Mapping[str, Any]]], model: Union[Model, str, None] = None,
@@ -235,7 +245,7 @@ class Llm:
 
         Checked now, called when you start iterating. ``label``: as for ``chat``.
         """
-        return self._gateway.stream(chat_request(model, messages, max_tokens, temperature, response_format),
+        return self._gateway.stream(chat_request(self._model if model is None else model, messages, max_tokens, temperature, response_format),
                                     current_label(label))
 
     def close(self) -> None:

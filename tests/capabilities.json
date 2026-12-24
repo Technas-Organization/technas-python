@@ -52,6 +52,26 @@
    }
   },
   {
+   "id": "bot.model",
+   "what": "The AI model of a whole bot, by its name or by a setting; one exact model, served by Technas and never replaced.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.model",
+     "technas.bot:Context.model",
+     "technas.names:Model"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#model",
+     "bot.mjs:Context#model",
+     "bot.mjs:Model"
+    ]
+   }
+  },
+  {
    "id": "bot.on_message",
    "what": "Answer a written message.",
    "python": {

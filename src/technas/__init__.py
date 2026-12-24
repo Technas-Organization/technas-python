@@ -64,8 +64,10 @@ class Technas:
     """One secret, every product. ``t.pay``, ``t.accounts``, ``t.whatsapp``, ``t.functions``, ``t.llm``, ``t.speech``, ``t.images``, ``t.identity`` and ``t.social`` are created on first use."""
 
     def __init__(self, secret: Optional[str] = None, *, base_url: Optional[str] = None, timeout: Optional[float] = None,
-                 http_client: Any = None) -> None:
-        """``http_client``: your own ``httpx.Client`` (proxy, tests), shared by every product."""
+                 http_client: Any = None, model: Any = None) -> None:
+        """``http_client``: your own ``httpx.Client`` (proxy, tests), shared by every product. ``model``: the ``Model`` of
+        every ``t.llm.chat`` and ``t.llm.stream`` that names none (left out: ``Model.FAST``)."""
+        self._model = model
         self.__secret = secret
         self._options: dict[str, Any] = {}
         if base_url is not None:
@@ -134,7 +136,7 @@ class Technas:
         if self._llm is None:
             from .llm import Llm  # imported here: loads neither payments nor accounts
 
-            self._llm = Llm(self._resolved_secret(), **self._options)
+            self._llm = Llm(self._resolved_secret(), model=self._model, **self._options)
         return self._llm
 
     @property

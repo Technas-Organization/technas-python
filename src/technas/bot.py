@@ -2451,7 +2451,7 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2459,6 +2459,8 @@ class Context:
         self._raw = raw
         self._sdk = sdk
         self._technas = technas
+        #: ``Bot(…, model=…)``: a name, a ``Setting``, or None. Set by the bot; read by ``ctx.model``.
+        self._model: Any = None
         self._secrets: Mapping[str, str] = types.MappingProxyType(dict(getattr(raw, "secrets", None) or {}))
         self._lines: List[str] = []
         deadline = getattr(raw, "deadline", None)
@@ -2651,6 +2653,14 @@ class Context:
         return value
 
     @property
+    def model(self) -> Optional[str]:
+        """The AI model of this run: the one of ``Bot(…, model=…)``, or the value its ``Setting`` has now. Every
+        ``ctx.technas.llm.chat`` and ``stream`` without ``model=`` uses it. ``None``: the bot names none (``Model.FAST``)."""
+        if isinstance(self._model, Setting):
+            return str(self._settings.get(self._model.name, self._model.default))
+        return self._model
+
+    @property
     def technas(self) -> Any:
         """The Technas SDK, already connected: ``ctx.technas.pay``, ``ctx.technas.llm``, ``ctx.technas.whatsapp``…
 
@@ -2674,7 +2684,7 @@ class Context:
             except ImportError:
                 raise BotError("ctx.technas needs the whole SDK next to your code, and only technas.bot is here: "
                                "deploy with the `technas` command, which packs it for Bot(…, sdk=True).") from None
-            self._technas = Technas(secret, timeout=max(0.1, self.remaining()))
+            self._technas = Technas(secret, timeout=max(0.1, self.remaining()), model=self.model)
         return self._technas
 
     def send(self, to: str, reply: Union[Reply, str]) -> Send:
@@ -7120,6 +7130,11 @@ class Bot:
     ``channels=[Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER]``: where people write to this bot. Without
     it, WhatsApp only. Nothing else changes in the code (see ``Channel``); ``turn.fallbacks`` says what a channel
     renders differently.
+    ``model=Model.CLAUDE_SONNET_4_6`` (``from technas import Model``): the AI model of every ``ctx.technas.llm.chat`` and
+    ``stream`` of this bot; ``model=`` on one call wins. Left out: ``Model.FAST``. To change it without deploying, give a
+    ``Setting``: ``model=Setting("model", default=Model.FAST, choices=[Model.FAST, Model.CLAUDE_SONNET_4_6])``. Needs
+    ``sdk=True``. It is the model YOUR code calls: the AI that calls your tools and the voice of the calls stay the ones
+    of Technas. A larger model is slower: give it time with ``timeout=``.
 
     End the file with ``handle = bot.handle``: that is what Technas calls.
     """
@@ -7133,7 +7148,8 @@ class Bot:
                  network: Iterable[str] = (), sdk: bool = False, media: bool = False,
                  team: Optional[Team] = None, calls: Optional[Calls] = None,
                  settings: Iterable[Setting] = (), bubbles: Union[Bubbles, str, None] = None,
-                 channels: Iterable[Union[Channel, str]] = (Channel.WHATSAPP,)) -> None:
+                 channels: Iterable[Union[Channel, str]] = (Channel.WHATSAPP,),
+                 model: Union[Setting, str, None] = None) -> None:
         if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
             raise BotError(f"Bot name {name!r}: a lowercase letter, then 1 to 31 lowercase letters, digits or "
                            "underscores, e.g. Bot(\"suivi_commande\").")
@@ -7189,6 +7205,7 @@ class Bot:
         if len(declared) > MAX_SETTINGS:
             raise SettingError(f"The bot declares {len(declared)} settings, {MAX_SETTINGS} at most.")
         self._settings = declared
+        self._model = self._checked_model(model, sdk, declared)
         self._on_message: Optional[Tuple[_Handler, bool]] = None
         self._on_media: Optional[Tuple[_Handler, bool]] = None
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
@@ -7234,6 +7251,34 @@ class Bot:
     @property
     def name(self) -> str:
         return self._name
+
+    @staticmethod
+    def _checked_model(model: Any, sdk: bool, declared: Dict[str, Setting]) -> Union[Setting, str, None]:
+        """The model of the bot. A ``Setting`` joins the settings of the bot, unless it is already there."""
+        model = _plain(model)
+        if model is None:
+            return None
+        if not sdk:
+            raise BotError("model is the AI model of ctx.technas.llm: write Bot(…, sdk=True, model=…).")
+        if not isinstance(model, Setting):
+            if not isinstance(model, str) or not model.strip():
+                raise BotError(f"model is a Model, e.g. model=Model.CLAUDE_SONNET_4_6, or a Setting (got a {_kind(model)}).")
+            return model
+        if model.type != "string" or any(not name.strip() for name in (model.default, *(model.choices or ()))):
+            raise SettingError(f"The setting {model.name!r} holds the model of the bot: its default and its choices are "
+                               "Models, e.g. Setting(\"model\", default=Model.FAST, choices=[Model.FAST, "
+                               "Model.CLAUDE_SONNET_4_6]).")
+        if declared.get(model.name, model) is not model:
+            raise SettingError(f"Two settings are named {model.name!r}.")
+        if model.name not in declared and len(declared) >= MAX_SETTINGS:
+            raise SettingError(f"The bot declares {len(declared) + 1} settings, {MAX_SETTINGS} at most.")
+        declared[model.name] = model
+        return model
+
+    @property
+    def model(self) -> Union[Setting, str, None]:
+        """The AI model of the bot (``Bot(…, model=…)``): its name, the ``Setting`` that holds it, or ``None``."""
+        return self._model
 
     @property
     def fallback(self) -> Optional[str]:
@@ -8495,6 +8540,7 @@ class Bot:
         # What Technas sends, completed by the defaults of this bot (a value it no longer allows gives the default).
         context._settings = Settings(_setting_values(
             self._settings, event.get("settings") if "settings" in event else dict(context.settings), strict=False))
+        context._model = self._model
         context._referral = _referral_link(event.get("referral"), self._referral_programme)
         context._credits_declared = self._credits_declared
         context._sales_declared, context._sales_language = self._sales(), self._language
@@ -8974,6 +9020,7 @@ class Bot:
                                 now=when.timestamp() + late.total_seconds(), sdk=self._sdk, technas=technas,
                                 settings=_setting_values(self._settings, settings, strict=True),
                                 db=self.test_db._for("schedule"), files=self.test_files, identity=self.test_identity)
+        context._model = self._model
         return self._scheduled(run, context)
 
     def test_due(self, data: Any = None, *, attempt: int = 1, can_reply: bool = True,
@@ -9266,6 +9313,7 @@ class Bot:
                                 sdk=self._sdk, technas=technas,
                                 settings=_setting_values(self._settings, settings, strict=True), profile=profile,
                                 db=self.test_db._for("22890000000"), files=self.test_files, identity=self.test_identity)
+        context._model = self._model
         result = self._call(name, {**dict(arguments or {}), **named}, context, strict=True)
         _weigh(result.to_wire(), ToolError)
         return result
@@ -9281,6 +9329,7 @@ class Bot:
                                 settings=_setting_values(self._settings, settings, strict=True), profile=profile,
                                 db=self.test_db._for(str(person)), files=self.test_files, identity=self.test_identity)
         context._user = User.from_event({"from": str(person)})    # ctx.user, as Technas gives it
+        context._model = self._model
         context._credits_declared = self._credits_declared
         context._account = AccountLink(None, self._links_accounts)
         context._sales_declared, context._sales_language = self._sales(), self._language

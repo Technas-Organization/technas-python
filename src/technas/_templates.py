@@ -398,6 +398,7 @@ def answer(message: Message, ctx: Context) -> Reply:
 
         # … and an answer written by the AI of Technas (paid with your AI credits, like any call of your account).
         if word.startswith(Word.QUESTION):
+            # One exact model: Model.CLAUDE_SONNET_4_6. For every call of the bot: Bot(…, model=…), with a longer timeout.
             written = ctx.technas.llm.chat(model=Model.FAST, messages=[
                 {"role": "system", "content": "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne."},
                 {"role": "user", "content": text[len(Word.QUESTION):]},
@@ -1637,7 +1638,7 @@ bot.onMessage(async (message, ctx) => {
     // … and an answer written by the Technas AI (paid with your AI credits, like any call of your account).
     if (word.startsWith(Word.Question)) {
       const { content } = await ctx.technas.llm.chat({
-        model: Model.FAST,                                  // Model.FAST, Model.BALANCED or Model.EXPERT
+        model: Model.FAST,                                  // one exact model: Model.CLAUDE_SONNET_4_6; for the whole bot: new Bot(name, { model })
         messages: [
           { role: "system", content: "Tu réponds en une phrase, en français, aux questions sur une boutique en ligne." },
           { role: "user", content: text.slice(Word.Question.length) },

@@ -165,12 +165,14 @@ def _answer(_request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"id": "c", "model": "technas-fast", "choices": [], "credits_charged": 1})
 
 
-def test_the_model_constants_are_the_names_of_technas_never_a_provider():
+def test_the_model_constants_are_the_names_of_technas():
     from technas import Model
     from technas.llm import Model as SameModel
     assert Model is SameModel
-    assert {m.name: m.value for m in Model} == {"FAST": "technas-fast", "BALANCED": "technas-balanced",
-                                                "EXPERT": "technas-expert"}
+    assert {m.name: m.value for m in Model} == {
+        "FAST": "technas-fast", "BALANCED": "technas-balanced", "EXPERT": "technas-expert",
+        "CLAUDE_HAIKU_4_5": "technas/claude-haiku-4-5", "CLAUDE_SONNET_4_6": "technas/claude-sonnet-4-6",
+        "CLAUDE_OPUS_4_7": "technas/claude-opus-4-7"}
     assert str(Model.FAST) == "technas-fast" and Model.FAST == "technas-fast" and f"{Model.EXPERT}" == "technas-expert"
     assert json.dumps({"model": Model.BALANCED}) == '{"model": "technas-balanced"}'
 
@@ -207,3 +209,33 @@ def test_the_catalog_gives_the_price_of_each_name_in_credits():
     assert t.llm.catalog() == [ModelPrice("technas-fast", 2.0, 10.0, True), ModelPrice("technas-expert", 10.0, 50.0, False),
                                ModelPrice("old", 0.0, 0.0, False)]
     assert t.llm.models() == ["technas-fast", "technas-expert", "old"]
+
+
+def test_a_client_has_a_default_model_and_a_call_wins_over_it():
+    from technas import Model, Technas
+    from technas.llm import Llm
+    seen: List[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _answer(request)
+
+    http = httpx.Client(transport=httpx.MockTransport(answer))
+    t = Technas("tps_test_pk_x.whsec_y", http_client=http, model=Model.CLAUDE_SONNET_4_6)
+    t.llm.chat(messages=MESSAGES)
+    list(t.llm.stream(messages=MESSAGES))
+    t.llm.chat(model=Model.FAST, messages=MESSAGES)
+    assert [json.loads(r.content)["model"] for r in seen] == ["technas/claude-sonnet-4-6"] * 2 + ["technas-fast"]
+    with pytest.raises(AIError):
+        Llm("tps_test_pk_x.whsec_y", model="")
+
+
+def test_an_exact_model_that_does_not_answer_is_said_never_replaced():
+    from technas import Model
+    refusal = {"code": "model_unavailable", "message": "technas/claude-sonnet-4-6 is not answering right now"}
+    t = _client(lambda _r: httpx.Response(503, json=refusal), [])
+    for call in (lambda: t.llm.chat(model=Model.CLAUDE_SONNET_4_6, messages=MESSAGES),
+                 lambda: list(t.llm.stream(model=Model.CLAUDE_SONNET_4_6, messages=MESSAGES))):
+        with pytest.raises(AIError) as refused:
+            call()
+        assert refused.value.code == "model_unavailable" and refused.value.status == 503

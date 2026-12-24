@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.74.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.75.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -2030,14 +2030,45 @@ with technas.labelled("oral review", person=student.name, exchange=lesson.id):  
     review = t.llm.chat(messages=[...])
 ```
 
-Models and voices have Technas names, as constants. You never write a provider's identifier: Technas
-resolves the name, so the model behind it can change without a change in your code.
+Models and voices have Technas names, as constants. Every call goes through Technas and is
+paid with your AI credits: you never need a provider's key. Two kinds of names for a model:
+
+- **what you need**: `Model.FAST`, `Model.BALANCED`, `Model.EXPERT`. Technas picks the model and may change it for a
+  better one, without a change in your code.
+- **one exact model**: `Model.CLAUDE_SONNET_4_6`. It answers, or you get the error `model_unavailable` (nothing is
+  charged). Technas never puts another model in its place without telling you.
 
 | Constant | Name | For |
 |---|---|---|
 | `Model.FAST` (default) | `technas-fast` | short answers, classification, extraction |
 | `Model.BALANCED` | `technas-balanced` | writing, summaries, conversations that need judgement |
 | `Model.EXPERT` | `technas-expert` | hard reasoning, long and careful work |
+| `Model.CLAUDE_HAIKU_4_5` | `technas/claude-haiku-4-5` | Haiku 4.5, and no other |
+| `Model.CLAUDE_SONNET_4_6` | `technas/claude-sonnet-4-6` | Sonnet 4.6, and no other |
+| `Model.CLAUDE_OPUS_4_7` | `technas/claude-opus-4-7` | Opus 4.7, and no other |
+
+**The model of a whole bot.** One word, and every `ctx.technas.llm.chat` and `stream` of the bot uses it. A `model` on
+one call wins. Without it: `Model.FAST`. Outside a bot: `Technas(model=…)`.
+
+```python
+from technas import Model
+from technas.bot import Bot
+
+bot = Bot("conseil", sdk=True, timeout=15, model=Model.CLAUDE_SONNET_4_6)
+```
+
+To change it from the Console, without deploying, give a `Setting` instead:
+
+```python
+from technas import Model
+from technas.bot import Bot, Setting
+
+bot = Bot("conseil", sdk=True, timeout=15,
+          model=Setting("modele", default=Model.FAST, choices=[Model.FAST, Model.CLAUDE_SONNET_4_6]))
+```
+
+It is the model YOUR code calls. The AI that calls your tools and the voice of the calls stay the ones of Technas. A bot
+has 3 seconds to answer by default, and a larger model is slower: give it time with `timeout=`.
 
 Voices: `Voice.ALBA` (default), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE`;
 they also work in the `voice` of a voice-to-voice session. The price in credits belongs to the name,

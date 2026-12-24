@@ -8,7 +8,7 @@ Un seul client, un seul secret, neuf produits : les paiements (`t.pay`), les com
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.74.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.75.0"`.
 
 ```python
 # technas_client.py
@@ -901,7 +901,7 @@ Depuis le code : `from technas.functions import web_event` puis `t.functions.inv
 L'IA de Technas, seule, payée en **crédits IA** prépayés chez Technas : le solde et les mouvements se lisent dans la Console Technas (Développeurs › Crédits IA). Un solde par app et par mode (test/réel), partagé avec l'action `ia` des parcours WhatsApp. **N'écrivez aucun prix ni aucune conversion en monnaie des crédits IA** dans l'app de l'utilisateur : on parle de « crédits IA », rien d'autre.
 
 1. **Côté serveur seulement.** L'interface appelle le serveur de l'app, qui appelle Technas : sinon n'importe qui dépenserait les crédits IA.
-2. Pour `model`, écrivez une constante : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement) ou `Model.EXPERT` (raisonnement difficile), `from technas import Model`. **N'écrivez jamais l'identifiant d'un fournisseur** (`claude-…`, `gpt-…`) : il sera refusé (`unknown_model`). Sans `model`, Technas prend `Model.FAST`.
+2. Pour `model`, écrivez une constante, `from technas import Model`. Par besoin : `Model.FAST` (défaut, réponses courtes), `Model.BALANCED` (rédaction, jugement), `Model.EXPERT` (raisonnement difficile) ; Technas choisit le modèle. Si l'utilisateur nomme un modèle précis : `Model.CLAUDE_HAIKU_4_5`, `Model.CLAUDE_SONNET_4_6`, `Model.CLAUDE_OPUS_4_7` ; ce modèle répond, ou l'erreur `model_unavailable`, jamais un remplaçant. **Tout passe par Technas** : ne demandez jamais la clé d'un fournisseur et n'écrivez pas son identifiant nu (`claude-…`, `gpt-…`), il serait refusé (`unknown_model`). Pour tout un bot : `Bot(…, sdk=True, model=Model.CLAUDE_SONNET_4_6)` ; un `model` sur un appel l'emporte ; un `Setting` à la place du nom se change depuis la Console. Un modèle plus grand est plus lent que les 3 secondes d'un bot : ajoutez `timeout=15`.
 3. `chat` rend une réponse entière ; `stream` la rend au fil de l'eau, son dernier morceau porte `usage` et `credits_charged`.
 4. **Dites à quoi sert chaque appel** : `label="correction d'une réponse"` sur `chat` / `stream`, ou un bloc `with technas.labelled("bilan vocal", person=…, exchange=…):` autour de plusieurs appels payants (IA, voix, images). La Console montre ce libellé sur chaque mouvement de crédits IA et regroupe les débits d'un même échange ; sans lui, elle écrit « IA par l'API ». Dans un bot, le bot, la personne et le message sont remplis seuls : ne passez que `label`. Jamais de donnée sensible dans un libellé (un numéro est masqué par Technas, le reste est écrit tel quel).
 
@@ -920,7 +920,7 @@ app = FastAPI()
 def resume(corps: dict):
     try:
         reponse = t.llm.chat(
-            model=Model.FAST,                      # ou Model.BALANCED, Model.EXPERT
+            model=Model.FAST,                      # ou Model.BALANCED, Model.EXPERT, Model.CLAUDE_SONNET_4_6
             messages=[
                 {"role": "system", "content": "Résume le texte en deux phrases, en français."},
                 {"role": "user", "content": corps["texte"]},
@@ -944,6 +944,7 @@ Vérifié avant tout appel (sinon `invalid_request`, statut 0, rien ne part) : 1
 | `insufficient_credits` | 402 | Rien n'a été appelé ni débité. Le **dire** à l'utilisateur. **Ne jamais réessayer en boucle** : `error.retryable` est faux |
 | `invalid_request` | 0 ou 422 | Corriger les champs de `error.errors` |
 | `unknown_model`, `unknown_voice` | 422 | Écrire une constante `Model` ou `Voice` |
+| `model_unavailable` | 503 | Le modèle précis demandé ne répond pas, rien n'est débité : refaire l'appel un peu plus tard, ou proposer `Model.FAST` à l'utilisateur |
 | `ai_not_available` | 404 | La clé n'est rattachée à aucune app : demander à l'utilisateur de vérifier sa clé |
 | `missing_api_key`, `invalid_api_key` | 401 | Secret refusé : demander à l'utilisateur d'en vérifier la valeur dans la console |
 | `rate_limited` | 429 | Ralentir, réessayer |

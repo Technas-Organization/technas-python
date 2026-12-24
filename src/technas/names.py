@@ -1,11 +1,14 @@
-"""The names Technas gives to its models and voices. Write these, never a provider's identifier.
+"""The names Technas gives to its models and voices. Every call goes through Technas: you never need a provider's key.
 
     from technas import Model, Voice
     t.llm.chat(model=Model.BALANCED, messages=[...])
     t.speech.synthesize("Bonjour", voice=Voice.NINA)
 
-A name is resolved by Technas: the model behind it can change without a change in your code, and the
-price in AI credits belongs to the name (``t.llm.catalog()`` gives it). Leave ``model`` or ``voice``
+Two kinds of names for a model. ``FAST``, ``BALANCED`` and ``EXPERT`` say what you need: Technas picks the model and
+may change it, your code does not move. ``CLAUDE_SONNET_4_6`` names ONE model: it answers, or you get the error
+``model_unavailable``; Technas never puts another one in its place.
+
+The price in AI credits belongs to the name (``t.llm.catalog()`` gives it). Leave ``model`` or ``voice``
 out and Technas uses its default (``Model.FAST``, ``Voice.ALBA``). The plain string works too:
 ``model="technas-fast"``.
 """
@@ -31,6 +34,11 @@ class Model(_Name):
     BALANCED = "technas-balanced"
     #: Hard reasoning and long, careful work. The most credits.
     EXPERT = "technas-expert"
+
+    #: One exact model, served by Technas: this one answers, or ``AIError`` ``model_unavailable``.
+    CLAUDE_HAIKU_4_5 = "technas/claude-haiku-4-5"
+    CLAUDE_SONNET_4_6 = "technas/claude-sonnet-4-6"
+    CLAUDE_OPUS_4_7 = "technas/claude-opus-4-7"
 
 
 class Voice(_Name):

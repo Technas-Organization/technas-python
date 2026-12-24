@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.74.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.75.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -2049,14 +2049,45 @@ with technas.labelled("bilan vocal", person=eleve.nom, exchange=lecon.id):   # u
     bilan = t.llm.chat(messages=[...])
 ```
 
-Les modèles et les voix portent des noms Technas, en constantes. Vous n'écrivez jamais l'identifiant
-d'un fournisseur : Technas résout le nom, et le modèle derrière peut changer sans toucher à votre code.
+Les modèles et les voix portent des noms Technas, en constantes. Tout appel passe par Technas et se paie
+avec vos crédits IA : vous n'avez jamais besoin de la clé d'un fournisseur. Deux sortes de noms pour un modèle :
+
+- **votre besoin** : `Model.FAST`, `Model.BALANCED`, `Model.EXPERT`. Technas choisit le modèle et peut le remplacer par
+  un meilleur, sans toucher à votre code.
+- **un modèle précis** : `Model.CLAUDE_SONNET_4_6`. Il répond, ou vous recevez l'erreur `model_unavailable` (rien n'est
+  débité). Technas ne met jamais un autre modèle à sa place sans vous le dire.
 
 | Constante | Nom | Pour |
 |---|---|---|
 | `Model.FAST` (défaut) | `technas-fast` | réponses courtes, tri, extraction |
 | `Model.BALANCED` | `technas-balanced` | rédaction, résumés, conversations qui demandent du jugement |
 | `Model.EXPERT` | `technas-expert` | raisonnement difficile, travail long et soigné |
+| `Model.CLAUDE_HAIKU_4_5` | `technas/claude-haiku-4-5` | Haiku 4.5, et aucun autre |
+| `Model.CLAUDE_SONNET_4_6` | `technas/claude-sonnet-4-6` | Sonnet 4.6, et aucun autre |
+| `Model.CLAUDE_OPUS_4_7` | `technas/claude-opus-4-7` | Opus 4.7, et aucun autre |
+
+**Le modèle de tout un bot.** Un mot, et tous les `ctx.technas.llm.chat` et `stream` du bot l'utilisent. Un `model`
+sur un appel l'emporte. Sans lui : `Model.FAST`. Hors d'un bot : `Technas(model=…)`.
+
+```python
+from technas import Model
+from technas.bot import Bot
+
+bot = Bot("conseil", sdk=True, timeout=15, model=Model.CLAUDE_SONNET_4_6)
+```
+
+Pour le changer depuis la Console, sans redéployer, donnez plutôt un `Setting` :
+
+```python
+from technas import Model
+from technas.bot import Bot, Setting
+
+bot = Bot("conseil", sdk=True, timeout=15,
+          model=Setting("modele", default=Model.FAST, choices=[Model.FAST, Model.CLAUDE_SONNET_4_6]))
+```
+
+C'est le modèle que VOTRE code appelle. L'IA qui appelle vos outils et la voix des appels restent celles de Technas. Un
+bot a 3 secondes pour répondre par défaut, et un modèle plus grand est plus lent : donnez-lui du temps avec `timeout=`.
 
 Voix : `Voice.ALBA` (défaut), `Voice.ELIOTT`, `Voice.FLORE`, `Voice.NINA`, `Voice.OSCAR`, `Voice.SOPHIE` ;
 elles valent aussi pour la `voice` d'une session de voix à voix. Le prix en crédits est attaché au nom,
