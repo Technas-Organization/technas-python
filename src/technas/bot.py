@@ -129,11 +129,12 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
     from .listing import Listing
     from .files import Files, MemoryFiles
     from .identity import MemoryIdentity, PersonIdentity
+    from .linking import LinkingRehearsal
     from .menus import CallSettings, MenuTree
 
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
-    "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "Turn", "Tool", "Parameter",
+    "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
@@ -2305,12 +2306,80 @@ def _labelled_run(bot: str, event: Mapping[str, Any]) -> Any:
     return labelled(source=bot or None, person=person, exchange=exchange)
 
 
+_LINK_ELSEWHERE = ("ctx.account.propose_link() and ctx.account.unlink() work in an answer to a written message "
+                   "(@bot.on_message, @bot.on_choice, @bot.on_media): elsewhere the person has not just written.")
+
+
+class LinkingError(Exception):
+    """Account linking used the wrong way: the message says how to write it."""
+
+
+class AccountLink:
+    """``ctx.account``: the account that gathers the channels this person linked themselves."""
+
+    def __init__(self, given: Any = None, declared: bool = False, refused: Optional[str] = _LINK_ELSEWHERE) -> None:
+        self._given: Optional[Mapping[str, Any]] = (
+            given if declared and isinstance(given, Mapping) and isinstance(given.get("linked"), bool) else None)
+        self._declared = declared
+        self._refused = refused
+        self._asked: Optional[str] = None
+
+    @property
+    def available(self) -> bool:
+        """True when Technas opened linking for this bot and knows about this person. False: say nothing about
+        accounts, it does NOT mean « not linked » (linking is closed, or could not be read just now)."""
+        return self._given is not None
+
+    @property
+    def linked(self) -> bool:
+        """True when this person linked this channel with at least one other."""
+        return bool(self._given and self._given["linked"])
+
+    @property
+    def id(self) -> Optional[str]:
+        """The account (``"acc_…"``), the same on every linked channel and stable: a key for your own database. None
+        before the first link. It can stay when ``linked`` is False: the other channel left, this one kept the account."""
+        value = self._given.get("id") if self._given else None
+        return str(value) if value else None
+
+    @property
+    def channels(self) -> Tuple[Any, ...]:
+        """The channels of the account (``(Channel.WHATSAPP, Channel.TELEGRAM)``), empty without an account."""
+        return tuple(_constant(str(c), Channel) for c in (self._given or {}).get("channels") or ())
+
+    def _ask(self, what: str) -> bool:
+        if not self._declared:
+            raise LinkingError("ctx.account needs bot.link_accounts() first, under Bot(…, channels=[…]).")
+        if self._refused:
+            raise LinkingError(self._refused)
+        if not self.available:
+            return False
+        self._asked = what
+        return True
+
+    def propose_link(self) -> bool:
+        """Technas sends this person a code to write on another channel, right after your answer. True when it will;
+        False when linking is not open: answer something else. Also works to add a third channel."""
+        return self._ask("proposer")
+
+    def unlink(self) -> bool:
+        """This channel leaves the account, now: the next message says ``linked`` False. The others keep it. Technas
+        confirms to the person. False when linking is not open."""
+        return self._ask("delier")
+
+    def to_wire(self) -> Optional[str]:
+        return self._asked
+
+    def __repr__(self) -> str:
+        return f"AccountLink(available={self.available}, linked={self.linked}, id={self.id!r})"
+
+
 class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_bubbles", "_credits_declared", "_persona_given", "_preloaded", "_track")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_persona_given", "_preloaded", "_track")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -2367,6 +2436,8 @@ class Context:
         self._limits = Limits(event.get("usage"))
         #: ``ctx.referral`` (the bot completes it with its programme in ``handle``); None: bot.py copied alone.
         self._referral: Any = _referral_link(event.get("referral"), None)
+        #: ``ctx.account`` (the bot completes it in ``handle``, once ``bot.link_accounts()`` is declared).
+        self._account: Any = AccountLink(None, False)
         given_proofs = event.get("proofs")
         #: Public pages of cards (``ctx.preuves``): only when Technas offers them in this event.
         self._proofs: Optional[Proofs] = Proofs(given_proofs) if isinstance(given_proofs, Mapping) else None
@@ -2381,6 +2452,18 @@ class Context:
             ctx.referral.reach(TEST_DONE)       # the friend who came by a link is rewarded, and so is the referrer
         """
         return self._referral
+
+    @property
+    def account(self) -> AccountLink:
+        """The account that gathers the channels this person linked themselves (``technas.linking``). Declare it first:
+        ``bot.link_accounts()``::
+
+            ctx.account.linked                  # this person linked WhatsApp and Telegram, for example
+            ctx.account.id                      # "acc_…", the same on every linked channel: a key for your database
+            ctx.account.propose_link()          # Technas sends the code after your answer; False when not open
+            ctx.account.unlink()                # this channel leaves the account now
+        """
+        return self._account
 
     @property
     def track(self) -> Track:
@@ -2415,8 +2498,10 @@ class Context:
               settings: Optional[Mapping[str, Any]] = None,
               profile: Optional[Mapping[str, Any]] = None, db: Any = None,
               proofs: Union[bool, Iterable[str]] = False, files: Any = None, identity: Any = None,
-              track: Union[Track, str] = Track.PRODUCTION) -> "Context":
-        """A context for a test on your machine: no key, no network. ``track``: what ``ctx.track`` gives. ``reply_window_until``: an epoch, or ``None``
+              track: Union[Track, str] = Track.PRODUCTION, account: Any = None) -> "Context":
+        """A context for a test on your machine: no key, no network. ``track``: what ``ctx.track`` gives. ``account``:
+        what ``ctx.account`` says, ``True`` (linking is open, not linked) or the linked channels
+        (``[Channel.WHATSAPP, Channel.TELEGRAM]``). ``reply_window_until``: an epoch, or ``None``
         (the 24 hours are over). ``db``: the database ``ctx.db`` gives (default: a new ``MemoryDatabase``).
         ``files``: what ``ctx.media`` gives (default: a new ``MemoryFiles``).
         ``identity``: what ``ctx.identity`` gives (default: a new ``MemoryIdentity``, nobody verified).
@@ -2437,6 +2522,9 @@ class Context:
         if proofs is not False:
             event["proofs"] = _local_proofs(() if proofs is True else list(proofs))
         context = cls(raw, event, sdk=sdk, technas=technas)
+        if account is not None:
+            context._account = AccountLink(_local_account(account), True)
+            context._account._refused = None
         if db is None:
             from .db import MemoryDatabase
             db = MemoryDatabase()
@@ -2842,6 +2930,8 @@ class Context:
             wire["accorder"] = [dict(g) for g in self._limits._grants]
         if self._referral is not None and self._referral.to_wire():
             wire["jalon"] = self._referral.to_wire()          # a milestone reached in this turn (technas.referral)
+        if self._account.to_wire():
+            wire["liaison"] = self._account.to_wire()         # link or unlink this channel (technas.linking)
         if self._profile_before is None:        # no person: nothing to keep
             return wire
         if not isinstance(self._profile, dict):
@@ -2906,6 +2996,19 @@ def _referral_link(given: Any, programme: Any) -> Any:
     except ImportError:
         return None
     return ReferralLink(given, programme)
+
+
+def _local_account(account: Any) -> Any:
+    """``account=`` of a test, as Technas writes it in an event: ``True``, the linked channels, or that very dict."""
+    if account is False or isinstance(account, Mapping):
+        return account or None
+    channels = [] if account is True else [_plain(one) for one in account]
+    known = [c.value for c in _WRITTEN]
+    if account is not True and (len(set(channels)) < 2 or not set(channels) <= set(known)):
+        raise BotError("account is True (linking is open, this person linked nothing) or the channels they linked, two at "
+                       "least: account=[Channel.WHATSAPP, Channel.TELEGRAM].")
+    return {"id": "acc_" + "0" * 24 if channels else None, "linked": bool(channels),
+            "channels": [c for c in known if c in channels]}
 
 
 def _profiled(result: Any, context: "Context") -> Any:
@@ -6941,6 +7044,7 @@ class Bot:
         self._on_choice: Dict[str, Tuple[_Handler, bool]] = {}
         self._on_due: Optional[Tuple[_Handler, bool]] = None
         self._referral_programme: Any = None
+        self._links_accounts = False
         self._credits_declared: Any = None
         self._listing_declared: Any = None
         self._on_referral_reward: Optional[Tuple[_Handler, bool]] = None
@@ -7305,6 +7409,37 @@ class Bot:
 
     fiche = listing
 
+    def link_accounts(self) -> None:
+        """Let a person link the channels they write on into one account (``technas.linking``)::
+
+            bot = Bot("english_level", channels=[Channel.WHATSAPP, Channel.TELEGRAM])
+            bot.link_accounts()
+
+        Your code then proposes it (``ctx.account.propose_link()``) and recognises the person everywhere
+        (``ctx.account.id``). Technas writes the messages and checks the code. Opened bot by bot: until then
+        ``ctx.account.available`` is False. Play it here with ``bot.test_linking()``."""
+        self._links_accounts = True
+
+    def test_linking(self) -> "LinkingRehearsal":
+        """People who link their channels, played here with no network (``technas.linking.LinkingRehearsal``)::
+
+            play = bot.test_linking()
+            code = play.write("link my accounts", on=Channel.WHATSAPP).code
+            play.write(code, on=Channel.TELEGRAM)
+            play.confirm(on=Channel.TELEGRAM)
+            assert play.account(on=Channel.WHATSAPP).linked
+        """
+        from .linking import LinkingRehearsal
+        self._check_linking()
+        if not self._links_accounts:
+            raise BotError(f"The bot {self._name!r} does not link accounts: add bot.link_accounts().")
+        return LinkingRehearsal(self)
+
+    def _check_linking(self) -> None:
+        if self._links_accounts and len(self._channels) < 2:
+            raise BotError(f"The bot {self._name!r} has bot.link_accounts() and one channel: there is nothing to link. "
+                           "Declare another one, Bot(…, channels=[Channel.WHATSAPP, Channel.TELEGRAM]).")
+
     def on_referral_reward(self, function: F) -> F:
         """Decorator: a reward of the referral programme falls, for the person of this run. Answers like ``@bot.on_due``.
 
@@ -7563,6 +7698,10 @@ class Bot:
     def parrainage(self, programme: "Referral") -> "Referral":
         """``bot.referral`` in French: ``bot.parrainage(Parrainage(reward="une leçon offerte", when=Jalon("test_fini")))``."""
         return self.referral(programme)
+
+    def relier_les_comptes(self) -> None:
+        """``bot.link_accounts`` in French."""
+        self.link_accounts()
 
     def on_recompense_de_parrainage(self, function: F) -> F:
         """``@bot.on_referral_reward`` in French."""
@@ -7907,6 +8046,10 @@ class Bot:
                                "reminder follows a conversation, asked with ctx.later(…) in @bot.on_message. Add "
                                "@bot.on_message above a function.")
             events.append(_EVENT_DUE)
+        self._check_linking()
+        if self._links_accounts and not hears:
+            raise BotError(f"The bot {self._name!r} has bot.link_accounts() and nothing that answers a written message: add "
+                           "@bot.on_message above a function (linking is proposed in a conversation).")
         if self._referral_programme is not None or self._on_referral_reward is not None:
             if self._referral_programme is None or self._on_referral_reward is None or not hears:
                 raise BotError(f"The bot {self._name!r} needs the three of a referral programme: "
@@ -8030,6 +8173,8 @@ class Bot:
             manifest["enveloppe"] = {"seuils": [x.to_wire() for x in self._on_envelope[2]]}
         if self._referral_programme is not None:
             manifest["parrainage"] = dict(self._referral_programme.to_wire())
+        if self._links_accounts:
+            manifest["liaison"] = True
         if self._listing_declared is not None:
             manifest["fiche"] = self._listing_declared.to_wire()     # what a store shows of the bot, born a draft
         if self._schedules:
@@ -8061,6 +8206,8 @@ class Bot:
         context._referral = _referral_link(event.get("referral"), self._referral_programme)
         context._credits_declared = self._credits_declared
         kind = event.get("type")
+        if kind != _EVENT_CHANNEL_CONNECTED:         # there, `account` is the Instagram account just connected
+            context._account = AccountLink(event.get("account"), self._links_accounts)
         if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):     # whatsapp.message, and the next channels
             return self._answer(Message.from_event(event), context).wire
         if kind == _EVENT_TOOL:
@@ -8124,6 +8271,7 @@ class Bot:
                                "or @bot.on_message to receive every message.")
             raise BotError(f"The bot {self._name!r} received a message and has no @bot.on_message: add one.")
         self._may_come_back(context)
+        context._account._refused = None         # this person has just written: the code may leave after the answer
         if led is not None:
             value = self._tree.answer(led, message, context)
         else:
@@ -8397,7 +8545,8 @@ class Bot:
                      reply_to: Union[Message, Quoted, str, None] = None,
                      location: Union[Location, Tuple[float, float], None] = None,
                      channel: Union[Channel, str] = Channel.WHATSAPP,
-                     proofs: Union[bool, Iterable[str]] = False, after: Optional[Turn] = None) -> Turn:
+                     proofs: Union[bool, Iterable[str]] = False, after: Optional[Turn] = None,
+                     account: Any = None) -> Turn:
         """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
@@ -8413,6 +8562,9 @@ class Bot:
         Technas opened public card pages; what was published is in ``turn.wire["preuves"]``.
         ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, when the bot declares it; ``turn.fallbacks`` then
         says what the person sees differently there.
+        ``account``: what ``ctx.account`` says, when the bot has ``bot.link_accounts()``: ``True`` (linking is open, this
+        person linked nothing) or the channels they linked (``[Channel.WHATSAPP, Channel.TELEGRAM]``). Left out: linking
+        is not open. The whole journey: ``bot.test_linking()``.
         ``after``: the turn this message answers. When it ended with buttons and ``text`` names one of them
         (« changer langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp:
         ``message.choice`` is set and ``message.choice_typed`` keeps what was written.
@@ -8429,6 +8581,10 @@ class Bot:
                 choice, typed, text = found.option.id, text, found.option.title
         context = self._local(state, secrets, now, technas, settings=settings, profile=profile,
                               person=_person_on(channel, sender))
+        if account is not None and not self._links_accounts:
+            raise BotError(f"test_message(account=…): the bot {self._name!r} does not link accounts, add bot.link_accounts().")
+        if account is not None:
+            context._account = AccountLink(_local_account(account), True)
         if proofs is not False:
             context._proofs = Proofs(_local_proofs(() if proofs is True else list(proofs)))
         return _no_payment_on_telegram(self._answer(self._played(
@@ -8828,6 +8984,7 @@ class Bot:
                                 db=self.test_db._for(str(person)), files=self.test_files, identity=self.test_identity)
         context._user = User.from_event({"from": str(person)})    # ctx.user, as Technas gives it
         context._credits_declared = self._credits_declared
+        context._account = AccountLink(None, self._links_accounts)
         return context
 
     @property

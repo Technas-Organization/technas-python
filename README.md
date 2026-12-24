@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.67.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.68.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -557,6 +557,48 @@ ok · local · 0 ms
 `technas invoke` takes the same options; its `--media` is an `https://` address the hosted bot can
 read. In `technas chat`, `/media ./photo.jpg Ma facture` sends a file. `technas check` adds the row
 `media        received (kept 24 h, link valid 15 min)`.
+
+### One person, one account on every channel: `bot.link_accounts`, `ctx.account` (0.68.0)
+
+A person who writes on WhatsApp and on Telegram is two people for your code, until they link the two themselves. Your bot
+proposes it, Technas does the rest: a code here, written to the same bot on the other channel, confirmed there; the first
+channel is told and can cancel for 24 hours. Your code never sees the link code.
+
+```python
+from technas.bot import Bot, Channel, Context, Message, Reply
+
+bot = Bot("english_level", channels=[Channel.WHATSAPP, Channel.TELEGRAM])
+bot.link_accounts()
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    if message.text == "link my accounts" and ctx.account.propose_link():
+        return Reply.text("Here is how:")          # Technas sends the code right after
+    if message.text == "unlink" and ctx.account.unlink():
+        return Reply.text("Done.")
+    if ctx.account.linked:
+        return Reply.text(f"Same account everywhere: {ctx.account.id}")
+    return Reply.text("Hello!")
+```
+
+`ctx.account.id` (`acc_…`) is the same on every linked channel: use it as a key in your own database. Technas opens linking bot by
+bot: until then `ctx.account.available` is `False` and `propose_link()` answers `False`. That is not the same as « not linked ».
+
+The code works once, for 10 minutes, on another channel, five tries an hour. A channel belongs to one account at a time.
+The link is yours alone: another customer's bot sees another id. Technas never gives your bot the number or the id of the
+other channel; if you store `ctx.account.id` next to each sender, you can match them yourself, so tell the person.
+
+Nothing is merged: `ctx.profile`, `ctx.state` and the credits stay those of each channel. The whole journey, on your machine:
+
+```python
+from technas.linking import LinkAnswer
+
+play = bot.test_linking()
+code = play.write("link my accounts", on=Channel.WHATSAPP).code
+assert play.write(code, on=Channel.TELEGRAM).answer is LinkAnswer.ASKED
+assert play.confirm(on=Channel.TELEGRAM).answer is LinkAnswer.LINKED
+assert play.account(on=Channel.WHATSAPP).id == play.account(on=Channel.TELEGRAM).id
+```
 
 ### Packages, and the whole SDK in the bot
 

@@ -309,6 +309,12 @@ WRITING = {
                "message of the person, as on WhatsApp. Channel.CALL is "
                "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
                "(result.channel) played while the person is still on the call that asked it.",
+    "account": "One person on several channels: bot.link_accounts() (two channels at least), then ctx.account.propose_link() in an "
+               "answer to a written message. Technas sends the code, checks it on the other channel, asks to confirm and tells the "
+               "first one: never write a code yourself. Read ctx.account.linked and ctx.account.id (acc_..., the same on every linked "
+               "channel, a key for your database); ctx.account.unlink() leaves. ctx.account.available False means not opened by "
+               "Technas, or not readable now, never not linked: say nothing about accounts. Nothing is merged: profile, state and "
+               "credits stay those of each channel. bot.test_linking() plays the whole journey here (technas.linking, for tests only).",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
              "way. Python: put a folder next to bot.py and import it (from boutique.livraison import delivery_fees). "
              "Node: import your files with a relative path (import { x } from \"./boutique/livraison.mjs\"). "

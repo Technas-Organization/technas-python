@@ -596,6 +596,56 @@
    }
   },
   {
+   "id": "bot.linking",
+   "what": "One person, one account: propose the link between two channels, read it, unlink, play the whole journey here.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.link_accounts",
+     "technas.bot:Bot.relier_les_comptes",
+     "technas.bot:Bot.test_linking",
+     "technas.bot:Context.account",
+     "technas.bot:AccountLink.available",
+     "technas.bot:AccountLink.linked",
+     "technas.bot:AccountLink.id",
+     "technas.bot:AccountLink.channels",
+     "technas.bot:AccountLink.propose_link",
+     "technas.bot:AccountLink.unlink",
+     "technas.bot:LinkingError",
+     "technas.linking:LinkAnswer",
+     "technas.linking:LinkingStep",
+     "technas.linking:LinkingRehearsal.write",
+     "technas.linking:LinkingRehearsal.confirm",
+     "technas.linking:LinkingRehearsal.refuse",
+     "technas.linking:LinkingRehearsal.not_me",
+     "technas.linking:LinkingRehearsal.wait",
+     "technas.linking:LinkingRehearsal.account"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#linkAccounts",
+     "bot.mjs:Bot#testLinking",
+     "bot.mjs:Context#account",
+     "bot.mjs:AccountLink#available",
+     "bot.mjs:AccountLink#linked",
+     "bot.mjs:AccountLink#id",
+     "bot.mjs:AccountLink#channels",
+     "bot.mjs:AccountLink#proposeLink",
+     "bot.mjs:AccountLink#unlink",
+     "bot.mjs:LinkingError",
+     "linking.mjs:LinkAnswer",
+     "linking.mjs:LinkingRehearsal#write",
+     "linking.mjs:LinkingRehearsal#confirm",
+     "linking.mjs:LinkingRehearsal#refuse",
+     "linking.mjs:LinkingRehearsal#notMe",
+     "linking.mjs:LinkingRehearsal#wait",
+     "linking.mjs:LinkingRehearsal#account"
+    ]
+   }
+  },
+  {
    "id": "bot.credits",
    "what": "The credits a bot sells to its users: prices, packs, free uses, ctx.credits.",
    "python": {
