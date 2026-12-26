@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.78.1
+
+- `technas handback tc-…` (and `instagram-…`, `messenger-…`, `telegram-…`) gives the conversation back: the command put a
+  `+` in front of the id of a person of another channel, and refused it. A phone number is still shown with its `+`.
+
 ## 0.78.0
 
 - Technas Chat is a channel: `Channel.TECHNAS_CHAT` in `Bot(…, channels=[…])`, the event `EventType.TECHNAS_CHAT_MESSAGE`

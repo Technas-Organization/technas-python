@@ -1751,7 +1751,9 @@ def _handback(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         out.say(f"{style.done()} The bot answers {count} {'person' if count == 1 else 'people'} again." if count
                 else "No one was with your team.", {"returned": count})
         return 0
-    number = "+" + _functions._number(args.number)
+    # A person of another channel has an id, not a number: no "+" in front of instagram-… or tc-….
+    number = _functions._number(args.number)
+    number = number if _functions._CHANNEL_PERSON.fullmatch(number) else "+" + number
     returned = functions.hand_back(number)
     out.say(f"{style.done()} The bot answers {number} again." if returned else f"The bot was already answering {number}.",
             {"returned": returned})

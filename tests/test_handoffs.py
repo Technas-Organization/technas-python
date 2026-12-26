@@ -413,6 +413,16 @@ def test_handback_gives_one_person_back_or_everyone():
     assert json.loads(_run(["handback", "--all", "--json"], {"returned": 3})[1]) == {"returned": 3}
 
 
+@pytest.mark.parametrize("person", ["tc-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c", "instagram-17841400000000000",
+                                    "messenger-24010000000000009", "telegram-5550001234"])
+def test_handback_gives_back_a_person_of_another_channel_without_a_plus(person):
+    """0.78.1: `technas handback tc-…` put a "+" in front of the id, and the client then refused its own value."""
+    code, out, err, seen = _run(["handback", person], {"returned": True})
+    assert (code, out, err) == (0, f"✓ The bot answers {person} again.\n", "")
+    assert [(r.method, r.url.path) for r in seen] == [("DELETE", f"/v1/handoffs/{person}")]
+    assert _run(["handback", person], {"returned": False})[1] == f"The bot was already answering {person}.\n"
+
+
 def test_handback_wants_a_number_or_all_and_says_what_is_wrong():
     for argv in (["handback"], ["handback", "22890000001", "--all"]):
         code, out, err, seen = _run(argv, {"returned": True})
@@ -522,7 +532,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     assert "handoff" in data["writing"] and data["wire"]["manifest"]["equipe"] == {"email": "team@example.com", "whatsapp": "22890000000",
                                                                                  "avis": "le_premier"}
     assert next(limit for limit in data["limits"] if limit["name"] == "team_email")["value"] == 254
-    assert "—" not in guide and technas.__version__ == "0.78.0"
+    assert "—" not in guide and technas.__version__ == "0.78.1"
 
 
 def test_the_docstrings_say_exactly_what_a_hand_off_does():
