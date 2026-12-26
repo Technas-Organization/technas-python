@@ -1,5 +1,20 @@
 # Journal des versions
 
+## 0.80.0
+
+- Phone calls are a channel: a bot picks up on a real phone number, and the call reaches the same `@bot.on_call_start`,
+  `@bot.on_call_speech`, `@bot.on_call_keys` and `@bot.on_call_end`. `Channel.PHONE` is new, and `channel` is new on
+  `CallStart`, `CallTurn`, `CallKeys` and `CallEnd`: `Channel.PHONE`, `Channel.TECHNAS_CHAT`, or `Channel.WHATSAPP` (also
+  when an older Technas does not say it).
+- Nothing to declare: `Bot(channels=[Channel.PHONE])` is refused, and says why. During a phone call nothing can be written
+  to the person; `call.sender` is the number in digits, or `tel-anonyme-…` when it is hidden.
+- `t.phone.numbers.list()` (`technas.phone`: `Phone`, `Numbers`, `Number`, `NumberMode.SHARED`, `NumberMode.OWN`,
+  `PhoneError`) reads the numbers of the account, and `technas phone` prints them. Technas gives a number to an account
+  for now: there is no call to ask for one.
+- Try it: `bot.test_call_start(channel=Channel.PHONE)` (and `test_call_speech`, `test_call_keys`, `test_call_end`),
+  `call_start_event(channel=Channel.PHONE)`. The four `call_*_event` now write `channel` (`whatsapp` by default).
+- Nothing changes for WhatsApp calls. technas-node 0.62.0 does the same.
+
 ## 0.79.0
 
 - `@bot.on_call_video`: during a VIDEO call, the bot receives an image of the camera of the caller at a regular interval.

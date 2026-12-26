@@ -432,6 +432,26 @@
    }
   },
   {
+   "id": "bot.channels.phone",
+   "what": "Calls on a real phone number: the same call handlers answer them, and each call event says where the call takes place (phone, WhatsApp or Technas Chat). Nothing is declared in the channels of the bot.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Channel.PHONE",
+     "technas.bot:CallStart.channel",
+     "technas.bot:CallTurn.channel",
+     "technas.bot:CallKeys.channel",
+     "technas.bot:CallEnd.channel"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Channel.PHONE"
+    ]
+   }
+  },
+  {
    "id": "bot.call_menu",
    "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
    "python": {
@@ -1944,6 +1964,26 @@
    }
   },
   {
+   "id": "phone.numbers",
+   "what": "The real phone numbers the bot of the account answers calls on, and whose each one is (lent by Technas, or the account's own).",
+   "python": {
+    "state": "present",
+    "where": [
+     "client:phone.numbers.list",
+     "technas.phone:NumberMode",
+     "technas.phone:PhoneError"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "client:phone.numbers.list",
+     "phone.js:NumberMode",
+     "phone.js:PhoneError"
+    ]
+   }
+  },
+  {
    "id": "llm",
    "what": "AI answers: models, balance, chat, stream.",
    "python": {
@@ -2170,7 +2210,8 @@
      "client:llm.close",
      "client:speech.close",
      "client:images.close",
-     "client:identity.close"
+     "client:identity.close",
+     "client:phone.close"
     ]
    },
    "node": {
@@ -2504,6 +2545,22 @@
     "state": "present",
     "where": [
      "cli:handback"
+    ]
+   }
+  },
+  {
+   "id": "cli.phone",
+   "what": "The phone numbers of the account.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:phone"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:phone"
     ]
    }
   },

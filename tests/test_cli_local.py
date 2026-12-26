@@ -311,7 +311,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
     assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "promote", "tracks", "rollback",
                                                      "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list",
                                                      "profile get", "profile delete", "profile export", "profile erase", "menus record",
-                                                     "logs", "invoke", "handoffs", "handback",
+                                                     "logs", "invoke", "phone", "handoffs", "handback",
                                                      "remove", "upgrade", "mcp"]
     deploy = next(c for c in data["commands"] if c["name"] == "deploy")
     assert {"usage", "summary", "arguments", "options", "examples", "needs_secret"} <= set(deploy) and deploy["needs_secret"] is True

@@ -30,6 +30,7 @@ said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text 
 t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, FLUX on our own card
 link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # does a name match an ID document?
 insta = t.social.account("user-42").connect(return_url="https://example.com/profile")   # their Instagram, once they agree
+numbers = t.phone.numbers.list().numbers         # the real phone numbers your bot answers calls on
 ```
 
 ## Pick your package
@@ -65,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.79.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.80.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -75,6 +76,7 @@ Put it in `TECHNAS_SECRET`.
 
 | | |
 |---|---|
+| `t.phone.numbers` | `list` (the real phone numbers your bot answers calls on: `.number`, `.mode`). See [Phone calls](#phone-calls) |
 | `t.social` | `account(name)`: `connect` (a link where the person agrees on Instagram or TikTok), `status`, `profile` (bio and posts), `disconnect`. Read only. |
 | `t.identity` | `start` (a link where the person shows an ID document), `status` (`IdentityStatus`: verified, name read on the document, date). In a hosted bot: `ctx.identity.start(declared_name)`, `ctx.identity.status()` |
 | Verifiable documents (bots) | `Reply.card(…, verifiable=True)`, `Reply.report(…)` (a level PDF). `run=TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10)], read_receipts=True)` joins how the test went: the verification page shows the mode, the number of questions, the total time, the score per skill and whether WhatsApp read receipts were on (time counted from reading when they are, from sending otherwise). Never a question or an answer |
@@ -1138,6 +1140,33 @@ When the bot fails during a call, Technas decides, never the caller:
 | `@bot.on_call_speech` or `@bot.on_call_keys` fails twice in a row | The voice says the `fallback` and hangs up; `@bot.on_call_end` receives the reason `error` |
 | `@bot.on_call_end` crashes or is too slow | Nothing is sent: the call is already over |
 
+#### Phone calls
+
+A bot can also pick up on a real phone number. The call reaches the same four handlers, and `call.channel` says where it
+takes place:
+
+```python
+@bot.on_call_start
+def greet(call: CallStart, ctx: Context) -> Say:
+    if call.channel is Channel.PHONE:              # Channel.WHATSAPP, Channel.TECHNAS_CHAT
+        return Say("Bonjour, vous êtes bien chez Awa Couture.")
+    return Say("Bonjour !")
+```
+
+- `channel` is on `CallStart`, `CallTurn`, `CallKeys` and `CallEnd`. An older Technas does not say it: `Channel.WHATSAPP`.
+- Nothing to declare: `Bot(channels=[Channel.PHONE])` is refused, `channels` lists where people WRITE.
+- Nothing can be written to the person during a phone call: no text, link or file. Say it, or write after the call
+  when you know the person elsewhere.
+- `call.sender` is the number of the caller, digits only, or `tel-anonyme-…` (then a fingerprint) when the number is hidden.
+- After your greeting, Technas itself says that an automatic assistant is speaking.
+- The numbers of your account: `t.phone.numbers.list().numbers` (each has `.number`, `"+33189310788"`, and `.mode`,
+  `NumberMode.SHARED` for a number lent by Technas or `NumberMode.OWN` for yours; `from technas.phone import NumberMode`),
+  or `technas phone` (`--json` for the raw answer). A Technas that does not serve phone numbers yet raises `PhoneError`
+  (`not_found`).
+- Technas gives a number to an account for now: there is no call to ask for one. Without a number, the list is empty.
+- Try it: `bot.test_call_start(channel=Channel.PHONE)`, the same on `test_call_speech`, `test_call_keys` and
+  `test_call_end`; `call_start_event(channel=Channel.PHONE)` for `invoke`.
+
 ### Answer now, come back later
 
 Some work takes longer than one answer may (a report, a check at a partner). The bot answers at once,
@@ -1750,6 +1779,7 @@ When a step fails, Technas decides:
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` looks every 2 seconds and prints the new runs, until Ctrl-C |
 | `technas invoke <name> --message "42"` | Runs the version in service once. Also `--choice`, `--state`, `--tool … --arg key=value`, `--raw`, `--media https://…` (an address the hosted bot reads), `--reply-to`, `--location`, the call and AI options of `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), or the event as JSON. Sends nothing to anyone |
 | `technas handoffs` | Who the bot handed over to your team, the most recent first: the number, when, what handed over (`bot`, `AI`, `call`, `failure`), what the person wrote, and whether the bot is still silent for them. `--json`: the answer of the API |
+| `technas phone` | The phone numbers your bot answers calls on, one per line: the number, then `shared` (lent by Technas) or `own` (yours). `--json` for the raw answer |
 | `technas handback <number>` / `technas handback --all` | Gives a conversation back to the bot: it answers this person again, now (`--all`: everyone who is with your team) |
 | `technas remove <name>` | Deletes the bot, its versions and its secrets |
 | `technas upgrade [--check]` | Installs the latest version of `technas` with the Python that runs the command. `--check` only says whether there is one |

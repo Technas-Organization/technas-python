@@ -126,6 +126,7 @@
    "MESSENGER": "messenger",
    "TELEGRAM": "telegram",
    "TECHNAS_CHAT": "technas_chat",
+   "PHONE": "phone",
    "CALL": "call"
   },
   "bot.DecisionKind": {
@@ -1393,6 +1394,10 @@
    "REFERRER": "referrer",
    "REFERRED": "referred"
   },
+  "phone.NumberMode": {
+   "SHARED": "shared",
+   "OWN": "own"
+  },
   "sales.Kind": {
    "DIGITAL": "digital",
    "OBJECT": "object",
@@ -1479,7 +1484,10 @@
   "media_refused": "bot.MediaRefused",
   "blocked": "bot.Blocked",
   "notify": "bot.Notify",
-  "mode": "bot.TestMode",
+  "mode": [
+   "bot.TestMode",
+   "phone.NumberMode"
+  ],
   "warmth": "bot.Warmth",
   "track": "bot.Track",
   "direction": "db.Direction",

@@ -342,11 +342,11 @@ def test_invoke_sends_the_seven_new_events_and_leaves_the_rest_to_the_server():
         assert code == 0 and out.endswith("ok · v3 · 12 ms\n") and seen[0].url.path == f"/v1/functions/{NAME}/invoke"
         return json.loads(seen[0].content)["event"]
 
-    assert sent("--call-start") == {"type": "call.start", "from": "22890000000"}
+    assert sent("--call-start") == {"type": "call.start", "from": "22890000000", "channel": "whatsapp"}
     assert sent("--call-speech", "Allô", "--sender", "22891111111") == {
-        "type": "call.speech", "text": "Allô", "from": "22891111111", "turn": 1, "elapsed": 0}
+        "type": "call.speech", "text": "Allô", "from": "22891111111", "turn": 1, "elapsed": 0, "channel": "whatsapp"}
     assert sent("--call-end", "--reason", "silence") == {"type": "call.end", "from": "22890000000", "reason": "silence",
-                                                         "duration": 0, "turns": 0, "transcript": []}
+                                                         "duration": 0, "turns": 0, "transcript": [], "channel": "whatsapp"}
     assert sent("--call-end")["reason"] == "hangup"
     assert sent("--before-reply", "horaires", "--sender-name", "Awa") == {
         "type": "ai.before_reply", "text": "horaires", "from": "22890000000", "name": "Awa"}
@@ -365,12 +365,12 @@ def test_invoke_sends_the_seven_new_events_and_leaves_the_rest_to_the_server():
 
 
 def test_the_event_builders_write_the_wire_for_invoke():
-    assert call_start_event() == {"type": "call.start", "from": "22890000000"}
+    assert call_start_event() == {"type": "call.start", "from": "22890000000", "channel": "whatsapp"}
     assert call_speech_event("Allô", "228", turn=3, elapsed=42, state={"a": 1}) == {
-        "type": "call.speech", "text": "Allô", "from": "228", "turn": 3, "elapsed": 42, "state": {"a": 1}}
+        "type": "call.speech", "text": "Allô", "from": "228", "turn": 3, "elapsed": 42, "channel": "whatsapp", "state": {"a": 1}}
     assert call_end_event(reason="limit", duration=600, turns=9, transcript=[{"who": "caller", "text": "Allô"}]) == {
         "type": "call.end", "from": "22890000000", "reason": "limit", "duration": 600, "turns": 9,
-        "transcript": [{"who": "caller", "text": "Allô"}]}
+        "transcript": [{"who": "caller", "text": "Allô"}], "channel": "whatsapp"}
     assert before_reply_event("horaires") == {"type": "ai.before_reply", "text": "horaires", "from": "22890000000", "name": "Test"}
     assert tool_call_event("rembourser", {"montant": 150}, text="Remboursez-moi") == {
         "type": "ai.tool_call", "tool": "rembourser", "arguments": {"montant": 150}, "text": "Remboursez-moi", "from": "22890000000"}
@@ -569,7 +569,7 @@ def test_the_guide_says_how_a_call_and_a_step_are_drawn_and_that_replace_keeps_t
                  "what you give is laid over the arguments the AI chose", "CallEndReason.SILENCE, UnknownReason.UNKNOWN, Tools.ORDER_STATE",
                  "The same 6 holds for a bot that answers voice calls or steps into the AI"):
         assert said in out, said
-    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.79.0"
+    assert f"(technas {technas.__version__})" in out and technas.__version__ == "0.80.0"
 
 def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails():
     code, text, err, seen = _run(["guide"])
@@ -605,7 +605,7 @@ def test_the_guide_tells_calls_steps_limits_and_what_happens_when_the_bot_fails(
 
 def test_guide_json_carries_the_calls_the_steps_and_the_limits_as_data():
     data = json.loads(_run(["guide", "--json"])[1])
-    assert data["version"] == technas.__version__ == "0.79.0"
+    assert data["version"] == technas.__version__ == "0.80.0"
     names = [c["name"] for c in data["classes"]]
     assert names[16:] == ["Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallEnd", "Line", "Spoken", "Watched", "AfterCall", "ToolCall", "Decision",
                           "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn",

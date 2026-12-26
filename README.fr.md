@@ -31,6 +31,7 @@ dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # d
 t.images.generate("A red bicycle against a blue wall").save("velo.png")      # une image, FLUX sur notre carte
 link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # un nom correspond-il à une pièce d'identité ?
 insta = t.social.account("user-42").connect(return_url="https://example.com/profil")   # son Instagram, avec son accord
+numeros = t.phone.numbers.list().numbers         # les vrais numéros de téléphone où votre bot décroche
 ```
 
 ## Choisir son paquet
@@ -67,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.79.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.80.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -77,6 +78,7 @@ bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`
 
 | | |
 |---|---|
+| `t.phone.numbers` | `list` (les vrais numéros de téléphone où votre bot décroche : `.number`, `.mode`). Voir [Appels au téléphone](#appels-au-téléphone) |
 | `t.social` | `account(nom)` : `connect` (un lien où la personne accepte sur Instagram ou TikTok), `status`, `profile` (bio et publications), `disconnect`. Lecture seule. |
 | `t.identity` | `start` (un lien où la personne montre une pièce d'identité), `status` (`IdentityStatus` : vérifiée, nom lu sur la pièce, date). Dans un bot hébergé : `ctx.identity.start(declared_name)`, `ctx.identity.status()` |
 | Documents vérifiables (bots) | `Reply.card(…, verifiable=True)`, `Reply.report(…)` (un PDF de niveau). `run=TestRun(TestMode.WRITTEN, 20, total_seconds=540, skills=[SkillScore("Écoute", 7, 10)], read_receipts=True)` y joint le déroulé du test : la page de vérification montre le mode, le nombre de questions, le temps total, le score par compétence et si les confirmations de lecture WhatsApp étaient activées (temps compté depuis la lecture si oui, depuis l'envoi sinon). Jamais l'énoncé ni la réponse |
@@ -1128,6 +1130,34 @@ Quand le bot échoue pendant un appel, c'est Technas qui décide, jamais l'appel
 | `@bot.on_call_speech` ou `@bot.on_call_keys` échoue deux fois de suite | La voix dit le `fallback` et raccroche ; `@bot.on_call_end` reçoit la raison `error` |
 | `@bot.on_call_end` plante ou traîne | Rien n'est envoyé : l'appel est déjà fini |
 
+#### Appels au téléphone
+
+Un bot peut aussi décrocher sur un vrai numéro de téléphone. L'appel arrive dans les quatre mêmes fonctions, et
+`call.channel` dit où il a lieu :
+
+```python
+@bot.on_call_start
+def accueil(call: CallStart, ctx: Context) -> Say:
+    if call.channel is Channel.PHONE:              # Channel.WHATSAPP, Channel.TECHNAS_CHAT
+        return Say("Bonjour, vous êtes bien chez Awa Couture.")
+    return Say("Bonjour !")
+```
+
+- `channel` existe sur `CallStart`, `CallTurn`, `CallKeys` et `CallEnd`. Un Technas plus ancien ne le dit pas : `Channel.WHATSAPP`.
+- Rien à déclarer : `Bot(channels=[Channel.PHONE])` est refusé, `channels` liste les canaux où l'on ÉCRIT.
+- Rien ne peut être écrit à la personne pendant un appel au téléphone : ni texte, ni lien, ni fichier. Dites-le à la
+  voix, ou écrivez après l'appel si vous connaissez la personne ailleurs.
+- `call.sender` est le numéro de l'appelant, en chiffres, ou `tel-anonyme-…` (suivi d'une empreinte) quand le numéro est masqué.
+- Après votre accueil, Technas dit lui-même qu'un assistant automatique parle.
+- Les numéros de votre compte : `t.phone.numbers.list().numbers` (chacun a `.number`, `"+33189310788"`, et `.mode`,
+  `NumberMode.SHARED` pour un numéro prêté par Technas ou `NumberMode.OWN` pour le vôtre ; `from technas.phone import NumberMode`),
+  ou `technas phone` (`--json` pour la réponse brute). Un Technas qui ne sert pas encore les numéros lève `PhoneError`
+  (`not_found`).
+- C'est Technas qui attribue un numéro à un compte pour l'instant : aucun appel ne permet d'en demander un. Sans numéro,
+  la liste est vide.
+- Essai : `bot.test_call_start(channel=Channel.PHONE)`, pareil sur `test_call_speech`, `test_call_keys` et
+  `test_call_end` ; `call_start_event(channel=Channel.PHONE)` pour `invoke`.
+
 ### Répondre tout de suite, revenir plus tard
 
 Certains travaux prennent plus de temps qu'une réponse n'en a (un bilan, une vérification chez un
@@ -1763,6 +1793,7 @@ Quand une reprise échoue, c'est Technas qui décide :
 | `technas logs <nom> [-n 20] [--follow]` | Les dernières exécutions : issue, durée, ce que `ctx.log` a écrit. `--follow` relève toutes les 2 secondes et écrit les nouvelles exécutions, jusqu'à Ctrl-C |
 | `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--raw`, `--media https://…` (une adresse que le bot hébergé lit), `--reply-to`, `--location`, les options d'appel et de reprise de `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), ou l'événement en JSON. N'envoie rien à personne |
 | `technas handoffs` | Qui le bot a remis à votre équipe, le plus récent d'abord : le numéro, quand, par qui (`bot`, `AI`, `call`, `failure`), ce que la personne a écrit, et si le bot se tait encore pour elle. `--json` : la réponse de l'API |
+| `technas phone` | Les numéros de téléphone où votre bot décroche, un par ligne : le numéro, puis `shared` (prêté par Technas) ou `own` (le vôtre). `--json` pour la réponse brute |
 | `technas handback <numéro>` / `technas handback --all` | Rend une conversation au bot : il répond de nouveau à cette personne, tout de suite (`--all` : toutes celles qui sont avec votre équipe) |
 | `technas remove <nom>` | Supprime le bot, ses versions et ses secrets |
 | `technas upgrade [--check]` | Installe la dernière version de `technas` avec le Python qui lance la commande. `--check` dit seulement s'il y en a une |

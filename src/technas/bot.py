@@ -725,6 +725,11 @@ class Channel(_Constant):
     ``Channel.TECHNAS_CHAT``: the conversations of a bot on Technas Chat (chat.technas.fr), same code again.
     ``message.sender`` is the account of the person there (``"tc-0b6e…"``, ``tc-`` then a UUID) and
     ``message.country`` is ``None``. No 24-hour window, no ``@bot.on_status``, no calls there.
+
+    ``Channel.PHONE``: a call on a real phone number. Nothing to declare: the call handlers answer it
+    (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``, ``@bot.on_call_end``) and
+    ``call.channel is Channel.PHONE`` says where the call came from. Never the channel of a written message,
+    and nothing can be written to the person during such a call.
     """
 
     WHATSAPP = "whatsapp"
@@ -736,6 +741,8 @@ class Channel(_Constant):
     TELEGRAM = "telegram"
     #: The conversations of a bot on Technas Chat (chat.technas.fr). A person is their account there: ``tc-`` and a UUID.
     TECHNAS_CHAT = "technas_chat"
+    #: A call on a real phone number: where a call came from (``call.channel``). Never declared in ``channels=[…]``.
+    PHONE = "phone"
     #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
     #: Never the channel of a written message.
     CALL = "call"
@@ -790,7 +797,9 @@ def _channels(given: Any) -> Tuple[Channel, ...]:
             raise BotError(f"channels: {channel!r} is not a channel people write on. Choose among "
                            + ", ".join(f"Channel.{c.name}" for c in _WRITTEN)
                            + (" (calls are answered with @bot.on_call_speech or calls=Calls.AI)."
-                              if channel == Channel.CALL.value else "."))
+                              if channel == Channel.CALL.value else
+                              " (phone calls are answered with the call handlers, @bot.on_call_speech or calls=Calls.AI: "
+                              "there is nothing to declare)." if channel == Channel.PHONE.value else "."))
     if not named or len(set(named)) != len(named):
         raise BotError(f"channels has at least one channel, each once: write {example}.")
     return tuple(channel for channel in _WRITTEN if channel.value in named)
@@ -1418,9 +1427,30 @@ def _count(event: Mapping[str, Any], key: str, default: int = 0) -> int:
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
 
+def _call_channel(event: Mapping[str, Any]) -> Union["Channel", str]:
+    """Where a call takes place, read from its event: a Technas of before says nothing, and means WhatsApp."""
+    return _constant(str(event.get("channel") or Channel.WHATSAPP.value), Channel)
+
+
+def _test_call_channel(channel: Any, method: str) -> Channel:
+    """The channel a call is played on, in a test: where calls take place."""
+    given = _plain(channel)
+    if given not in (Channel.WHATSAPP.value, Channel.PHONE.value, Channel.TECHNAS_CHAT.value):
+        raise BotError(f"{method}(channel={channel!r}): Channel.WHATSAPP (the default), Channel.PHONE (a call on a real "
+                       "phone number) or Channel.TECHNAS_CHAT.")
+    return Channel(given)
+
+
 @dataclass(frozen=True)
 class CallStart:
-    """A person calls the number of the bot: what ``@bot.on_call_start`` receives."""
+    """A person calls the number of the bot: what ``@bot.on_call_start`` receives.
+
+        call.channel is Channel.PHONE        # a call on a real phone number (Channel.WHATSAPP, Channel.TECHNAS_CHAT)
+
+    On ``Channel.PHONE``, ``sender`` is the number of the caller, digits only, or ``"tel-anonyme-…"`` (then a
+    fingerprint) when the caller hides their number; nothing can be WRITTEN to the person during the call (no text,
+    link or file), and Technas itself says that an automatic assistant is speaking, after your greeting.
+    """
 
     #: The call, an opaque text of 10 characters: the same in every event of this call.
     id: str = ""
@@ -1430,11 +1460,15 @@ class CallStart:
     country: Optional[str] = None
     #: The language of the bot (``Bot(language=…)``).
     language: Optional[str] = None
+    #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
+    #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
+    channel: Union[Channel, str] = Channel.WHATSAPP
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallStart":
         return CallStart(id=str(event.get("call") or ""), sender=str(event.get("from") or ""),
-                         country=_optional(event, "country"), language=_optional(event, "language"))
+                         country=_optional(event, "country"), language=_optional(event, "language"),
+                         channel=_call_channel(event))
 
 
 @dataclass(frozen=True)
@@ -1487,13 +1521,17 @@ class CallTurn:
     language: Optional[str] = None
     #: What the voice of the call has used so far, or None when Technas does not say it.
     usage: Optional[CallUsage] = None
+    #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
+    #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
+    channel: Union[Channel, str] = Channel.WHATSAPP
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallTurn":
         return CallTurn(text=str(event.get("text") or ""), id=str(event.get("call") or ""),
                         turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                        language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+                        language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
+                        channel=_call_channel(event))
 
 
 @dataclass(frozen=True)
@@ -1531,6 +1569,9 @@ class CallKeys:
     usage: Optional[CallUsage] = None
     #: True when NOBODY answered a ``Menu(…, silence=4, default="1")``: ``keys`` is that default choice.
     silent: bool = False
+    #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
+    #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
+    channel: Union[Channel, str] = Channel.WHATSAPP
 
     @property
     def digits(self) -> str:
@@ -1544,7 +1585,8 @@ class CallKeys:
                         id=str(event.get("call") or ""), turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"), spoken=event.get("spoken") is True,
-                        usage=CallUsage.from_event(event.get("usage")), silent=event.get("silent") is True)
+                        usage=CallUsage.from_event(event.get("usage")), silent=event.get("silent") is True,
+                        channel=_call_channel(event))
 
 
 def _jpeg_size(data: bytes) -> Tuple[int, int]:
@@ -1680,6 +1722,9 @@ class CallEnd:
     sender: str = ""
     #: What the voice of the call used, or None when Technas does not say it.
     usage: Optional[CallUsage] = None
+    #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
+    #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
+    channel: Union[Channel, str] = Channel.WHATSAPP
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "transcript", tuple(self.transcript))
@@ -1691,7 +1736,8 @@ class CallEnd:
                       for line in (said if isinstance(said, list) else []) if isinstance(line, Mapping))
         return CallEnd(id=str(event.get("call") or ""), reason=str(event.get("reason") or "hangup"),
                        duration=_count(event, "duration"), turns=_count(event, "turns"), transcript=lines,
-                       sender=str(event.get("from") or ""), usage=CallUsage.from_event(event.get("usage")))
+                       sender=str(event.get("from") or ""), usage=CallUsage.from_event(event.get("usage")),
+                       channel=_call_channel(event))
 
 
 @dataclass(frozen=True)
@@ -9786,18 +9832,23 @@ class Bot:
 
     def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
-                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Spoken:
+                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
+                        channel: Union[Channel, str] = Channel.WHATSAPP) -> Spoken:
         """Play the start of a call, here: ``bot.test_call_start().say.sentence`` is the greeting.
 
         Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``. No call is placed, nothing is heard.
+        ``channel=Channel.PHONE`` plays a call on a real phone number (``call.channel``); the same on
+        ``test_call_speech``, ``test_call_keys`` and ``test_call_end``.
         """
-        subject = CallStart(id=call, sender=sender, country=country, language=self._language)
+        subject = CallStart(id=call, sender=sender, country=country, language=self._language,
+                            channel=_test_call_channel(channel, "test_call_start"))
         return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_speech(self, text: str, *, turn: int = 1, elapsed: int = 0, sender: str = "22890000000",
                          state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Spoken:
+                         technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
+                         channel: Union[Channel, str] = Channel.WHATSAPP) -> Spoken:
         """Play one thing the caller says, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_speech("au revoir")
@@ -9805,14 +9856,15 @@ class Bot:
             spoken = bot.test_call_speech("ma commande", turn=2, state=spoken.state)     # the next turn
         """
         subject = CallTurn(text=text, id=call, turn=turn, elapsed=elapsed, sender=sender, country=country,
-                           language=self._language)
+                           language=self._language, channel=_test_call_channel(channel, "test_call_speech"))
         return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_keys(self, keys: str, *, end: Union[KeysEnd, str] = KeysEnd.TERMINATOR, turn: int = 1, elapsed: int = 0,
                        sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                        country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
-                       spoken: bool = False, silent: bool = False) -> Spoken:
+                       spoken: bool = False, silent: bool = False,
+                       channel: Union[Channel, str] = Channel.WHATSAPP) -> Spoken:
         """Play keys the caller types on the keypad, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_keys("1234")                         # typed 1234, then #
@@ -9838,7 +9890,8 @@ class Bot:
             raise BotError("silent=True plays the default choice of a Menu nobody answered: one key, e.g. "
                            "bot.test_call_keys(\"1\", end=KeysEnd.MAX, silent=True).")
         subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
-                           country=country, language=self._language, spoken=spoken, silent=silent)
+                           country=country, language=self._language, spoken=spoken, silent=silent,
+                           channel=_test_call_channel(channel, "test_call_keys"))
         return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_video(self, image: Any, *, at: float = 0.0, width: Optional[int] = None, height: Optional[int] = None,
@@ -9864,7 +9917,8 @@ class Bot:
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",
                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
-                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> AfterCall:
+                      technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
+                      channel: Union[Channel, str] = Channel.WHATSAPP) -> AfterCall:
         """Play the end of a call, here. Returns an ``AfterCall``: ``.reply`` (or ``None``), ``.state``, ``.logs``.
 
             after = bot.test_call_end(reason="silence", duration=95, transcript=[("caller", "Allô ?"), ("bot", "Bonjour.")])
@@ -9885,7 +9939,8 @@ class Bot:
             if line.who not in ("caller", "bot"):
                 raise BotError(f"In a transcript, who is \"caller\" or \"bot\" (got {line.who!r}).")
             lines.append(line)
-        subject = CallEnd(id=call, reason=reason, duration=duration, turns=turns, transcript=tuple(lines), sender=sender)
+        subject = CallEnd(id=call, reason=reason, duration=duration, turns=turns, transcript=tuple(lines), sender=sender,
+                          channel=_test_call_channel(channel, "test_call_end"))
         return self._after_call(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_before_reply(self, text: str, *, state: Optional[Mapping[str, Any]] = None, sender: str = "22890000000",

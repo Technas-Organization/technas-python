@@ -94,6 +94,8 @@ CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.video", "call.end
 MIN_VIDEO_EVERY, MAX_VIDEO_EVERY = 1, 60
 #: How an entry on the keypad ends (``call.keys``): ``#``, 3 seconds without a key, 32 keys.
 _KEYS_ENDS = ("terminator", "timeout", "max")
+#: Where a call takes place (``channel`` of the four call events). An older Technas says nothing: ``whatsapp``.
+_CALL_CHANNELS = ("whatsapp", "phone", "technas_chat")
 #: The Technas AI: ``@bot.before_reply``, ``@bot.on_tool_call``, ``@bot.after_reply``, ``@bot.on_unknown``.
 AI_EVENTS = ("ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown")
 #: A web app (``technas.web``): the one event it receives. A function is either a bot or a web app.
@@ -2215,19 +2217,33 @@ def _with_state(event: Dict[str, Any], state: Optional[Mapping[str, Any]]) -> Di
     return event
 
 
-def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """A ``call.start`` event to give to ``invoke``: a person calls the number (``@bot.on_call_start``)."""
-    return _with_state({"type": "call.start", "from": sender}, state)
+def _call_channel(channel: Any) -> str:
+    """Where a call event takes place: ``whatsapp`` (the default), ``phone`` or ``technas_chat``, or a ``Channel``."""
+    channel = getattr(channel, "value", channel)
+    if channel not in _CALL_CHANNELS:
+        raise FunctionsError("invalid_request", f"channel is one of {', '.join(_CALL_CHANNELS)} (got {channel!r})")
+    return channel
+
+
+def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str, Any]] = None,
+                     channel: Any = "whatsapp") -> Dict[str, Any]:
+    """A ``call.start`` event to give to ``invoke``: a person calls the number (``@bot.on_call_start``).
+
+    ``channel``: where the call takes place, ``whatsapp`` (the default), ``phone`` (a real phone number) or
+    ``technas_chat``, or a ``Channel``. The same on the three other call events.
+    """
+    return _with_state({"type": "call.start", "from": sender, "channel": _call_channel(channel)}, state)
 
 
 def call_speech_event(text: str, sender: str = "22890000000", *, turn: int = 1, elapsed: int = 0,
-                      state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                      state: Optional[Mapping[str, Any]] = None, channel: Any = "whatsapp") -> Dict[str, Any]:
     """A ``call.speech`` event to give to ``invoke``: the caller just said ``text`` (``@bot.on_call_speech``)."""
-    return _with_state({"type": "call.speech", "text": text, "from": sender, "turn": turn, "elapsed": elapsed}, state)
+    return _with_state({"type": "call.speech", "text": text, "from": sender, "turn": turn, "elapsed": elapsed,
+                        "channel": _call_channel(channel)}, state)
 
 
 def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "terminator", turn: int = 1, elapsed: int = 0,
-                    state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                    state: Optional[Mapping[str, Any]] = None, channel: Any = "whatsapp") -> Dict[str, Any]:
     """A ``call.keys`` event to give to ``invoke``: the caller typed ``keys`` on the keypad (``@bot.on_call_keys``).
 
     ``keys``: among ``0-9`` and ``*``, without the ``#`` that ends the entry. ``end``: ``terminator`` (the
@@ -2240,7 +2256,7 @@ def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "termi
     if end not in _KEYS_ENDS:
         raise FunctionsError("invalid_request", f"end is one of {', '.join(_KEYS_ENDS)} (got {end!r})")
     return _with_state({"type": "call.keys", "keys": keys, "end": end, "from": sender, "turn": turn,
-                        "elapsed": elapsed}, state)
+                        "elapsed": elapsed, "channel": _call_channel(channel)}, state)
 
 
 def call_video_event(image: Any, sender: str = "22890000000", *, at: float = 0.0, turn: int = 1,
@@ -2390,14 +2406,15 @@ def callback_event(body: Any = None, data: Any = None, sender: str = "2289000000
 
 
 def call_end_event(sender: str = "22890000000", *, reason: str = "hangup", duration: int = 0, turns: int = 0,
-                   transcript: Sequence[Mapping[str, str]] = (), state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                   transcript: Sequence[Mapping[str, str]] = (), state: Optional[Mapping[str, Any]] = None,
+                   channel: Any = "whatsapp") -> Dict[str, Any]:
     """A ``call.end`` event to give to ``invoke``: the call is over (``@bot.on_call_end``).
 
     ``reason``: ``hangup``, ``silence``, ``bot``, ``handoff``, ``limit`` or ``error``.
     ``transcript``: ``[{"who": "caller", "text": "…"}, {"who": "bot", "text": "…"}]``.
     """
     return _with_state({"type": "call.end", "from": sender, "reason": reason, "duration": duration, "turns": turns,
-                        "transcript": [dict(line) for line in transcript]}, state)
+                        "transcript": [dict(line) for line in transcript], "channel": _call_channel(channel)}, state)
 
 
 def before_reply_event(text: str, sender: str = "22890000000", name: str = "Test", *,

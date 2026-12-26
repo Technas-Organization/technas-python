@@ -375,6 +375,7 @@ STEPS = [
     {"do": "Go back when a version misbehaves", "command": "technas rollback suivi_commande"},
     {"do": "See who the bot handed over to your team (then give a conversation back: technas handback <number>)",
      "command": "technas handoffs"},
+    {"do": "See the phone numbers your bot answers calls on", "command": "technas phone"},
 ]
 
 EXAMPLE = '''from technas.bot import Bot, Choice, Context, Language, Message, Reply, Timezone
@@ -591,6 +592,13 @@ CALLS = {
         "ctx.state is the same memory as for written messages (same person, same 4,096 bytes, one day). A call opens "
         "the 24 hours in which the bot may write to the caller on WhatsApp.",
         "Technas ends a call that lasts too long, with the reason \"limit\".",
+        "A call on a real phone number reaches the same four handlers: call.channel is Channel.PHONE (Channel.WHATSAPP "
+        "for a WhatsApp call, Channel.TECHNAS_CHAT for a call in Technas Chat). Nothing is declared in "
+        "Bot(channels=[…]). There, call.sender is the number of the caller, digits only, or tel-anonyme-… when the "
+        "number is hidden; nothing can be written to the person during the call (no text, link or file); Technas "
+        "itself says that an automatic assistant is speaking, after your greeting. t.phone.numbers.list() and "
+        "technas phone give the numbers of the account (Technas gives a number to an account for now). Try it: "
+        "bot.test_call_start(channel=Channel.PHONE).",
         "A key is confirmed by a short sound as soon as it is taken, before your code is called: "
         "bot.keypad(Keypad(max_keys=1, sound=KeySound.SOFT)) chooses it (KeySound.CLICK by default, SOFT, RISING, "
         "NONE for no sound). Keypad(max_keys=1): the entry reaches @bot.on_call_keys at the first key.",
@@ -800,9 +808,12 @@ WIRE = {
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},
-        {"event": {"type": "call.start", "call": "k3J9xQ2mLp", **_COMMON},
+        {"event": {"type": "call.start", "call": "k3J9xQ2mLp", "channel": "whatsapp | phone | technas_chat", **_COMMON},
          "answer": {"dire": "…", "etat": {}},
-         "rules": "dire: 3 to 400 characters, required."},
+         "rules": "dire: 3 to 400 characters, required. channel, in the four call events: where the call takes place "
+                  "(left out by an older Technas: whatsapp). On phone, from is the number of the caller in digits, or "
+                  "tel-anonyme-… when it is hidden, and the actions of an answer are not delivered: nothing can be "
+                  "written during a phone call."},
         {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
          "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only."},

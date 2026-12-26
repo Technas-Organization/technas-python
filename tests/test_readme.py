@@ -31,8 +31,8 @@ def _parts(name: str) -> "tuple[str, str, str]":
     return text, intro, first_example
 
 
-def test_the_guard_sees_the_nine_products():
-    assert PRODUCTS == ["accounts", "functions", "identity", "images", "llm", "pay", "social", "speech", "whatsapp"]
+def test_the_guard_sees_the_ten_products():
+    assert PRODUCTS == ["accounts", "functions", "identity", "images", "llm", "pay", "phone", "social", "speech", "whatsapp"]
     assert "chat" in _public(Llm) and "synthesize" in _public(Speech) and "deploy" in _public(Functions)
 
 
