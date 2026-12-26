@@ -46,6 +46,11 @@ _PLAY: Dict[str, Any] = {
     "keys_end": {"type": "string", "enum": ["terminator", "timeout", "max"],
                  "description": "With call_keys: how the keys ended, terminator (the caller pressed #, default), "
                                 "timeout (3 seconds without a key) or max (32 keys)"},
+    "call_video": {"type": "string", "description": "A video call: the bot receives this image of the camera of the "
+                                                    "caller, the path of a JPEG file of this machine "
+                                                    "(@bot.on_call_video). The image is never printed"},
+    "video_at": {"type": "number", "minimum": 0,
+                 "description": "With call_video: seconds since the call started when the image was taken"},
     "call_end": {"type": "boolean", "description": "The call is over (@bot.on_call_end)"},
     "due": {"description": "A reminder asked with ctx.later is due (@bot.on_due): its data, any JSON value, e.g. "
                            "{\"job\": \"a1\"} (null for none)"},
@@ -106,7 +111,7 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
-    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "reason", "channel", "key",
+    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "reason", "channel", "key",
                 "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"):
         value = arguments.get(key)
         if value is not None:
@@ -118,6 +123,10 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
             raise _Refused(f"`{key}` is true or false.")
         if arguments.get(key):
             argv.append(f"--{key.replace('_', '-')}")
+    if arguments.get("video_at") is not None:
+        if isinstance(arguments["video_at"], bool) or not isinstance(arguments["video_at"], (int, float)):
+            raise _Refused("`video_at` is a number of seconds.")
+        argv.append(f"--video-at={arguments['video_at']}")
     if "due" in arguments:
         argv.append("--due=" + json.dumps(arguments["due"], ensure_ascii=False))
     if "callback" in arguments:
@@ -201,7 +210,7 @@ TOOLS: List[Tool] = [
     Tool("technas_run",
          "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
          "`tool` with `arguments`; for a file a person sends, `media` (a path here), with `reply_to` and `location` "
-         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`) or `call_end`; "
+         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`) or `call_end`; "
          "for a step into the "
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder asked "
          "with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) "
@@ -247,7 +256,7 @@ TOOLS: List[Tool] = [
     Tool("technas_invoke",
          "Run the version in service once, as a person's message would, and read its answer. Sends nothing to anyone. Give "
          "`message` and/or `choice`, or `tool` with `arguments`; for a file a person sends, `media` (an https:// "
-         "address); for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`) or "
+         "address); for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`) or "
          "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
          "`unknown`; for a reminder asked with ctx.later, `due` (its data) with `attempt`; for a return address of "
          "ctx.callback, `callback` (the body) with `data`, or `expired`. No call is placed and no "

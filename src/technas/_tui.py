@@ -379,6 +379,11 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         return says(style, CALLER, text)
     if kind == "call.keys":
         return says(style, CALLER, _KEYS_SAID.get(str(event.get("end") or ""), "keys {}").format(event.get("keys") or ""))
+    if kind == "call.video":
+        # Never the image: its size and when it was taken, nothing of what it shows.
+        image = event.get("image") if isinstance(event.get("image"), Mapping) else {}
+        return says(style, CALLER, f"camera image {image.get('width') or 0}×{image.get('height') or 0} "
+                                   f"at {float(event.get('at') or 0):g} s")
     if kind == "call.end":
         return [style.state(style.bold("Call ended"), str(event.get("reason") or "hangup"), f"{event.get('duration') or 0} s",
                             f"{event.get('turns') or 0} turns")]
@@ -602,6 +607,18 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             lines.append(under + style.yellow("hangs up"))
         elif response.get("fin") == "humain":
             lines.extend(handed)
+        return kept()
+    if kind == "call.video":
+        if "dire" not in response:
+            if any(key not in ("etat", "profil") for key in response):
+                return raw
+            lines.append(under + style.dim("nothing said: the call goes on"))
+            return kept()
+        if not isinstance(response["dire"], str) or response.get("fin") not in (None, "raccrocher"):
+            return raw
+        lines.extend(says(style, VOICE, response["dire"]))
+        if response.get("fin") == "raccrocher":
+            lines.append(under + style.yellow("hangs up"))
         return kept()
     if kind == "call.end":
         actions = response.get("actions", [])

@@ -231,6 +231,23 @@
    }
   },
   {
+   "id": "bot.call_video",
+   "what": "Video calls: an image of the caller's camera at a regular interval (on_call_video(every=5)), and its local try.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_call_video",
+     "technas.bot:Bot.test_call_video",
+     "technas.bot:CallVideo",
+     "technas.bot:Watched",
+     "technas.functions:call_video_event"
+    ]
+   },
+   "node": {
+    "state": "planned"
+   }
+  },
+  {
    "id": "bot.keypad",
    "what": "How a keypad entry ends during a call (Keypad(max_keys=1)).",
    "python": {
