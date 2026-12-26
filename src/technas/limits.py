@@ -1037,7 +1037,7 @@ class _CountryBehaviour(str):
         country a message comes from, ``bot.countries``)."""
         if not isinstance(number, str):
             raise ValueError(f"Country.from_phone(number) takes the number as written, \"+22890000000\" (got {number!r}).")
-        if any(ch.isalpha() for ch in number):          # "telegram-22890…": the id of a channel, not a number
+        if any(ch.isalpha() for ch in number):          # "telegram-22890…", "tc-0b6e…": the id of a channel, not a number
             return None
         digits = "".join(ch for ch in number if ch.isdigit())
         best: Optional[str] = None

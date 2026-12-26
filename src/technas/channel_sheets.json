@@ -37,6 +37,15 @@
       "lien": {"mode": "bouton", "corps": 4096},
       "legende": {"mode": "jointe", "max": 1024},
       "citation": true, "documents": "tous", "stickers": "natifs", "accuses": false, "appels": false, "fenetre_h": null, "reponse_de_l_equipe": false
+    },
+    "technas_chat": {
+      "nom": "Technas Chat", "drapeau": "HUB_CANAL_TECHNAS_CHAT", "boite": null, "personne": "compte",
+      "texte": {"max": 4000, "unite": "signes"}, "marques": "gardees",
+      "boutons": {"max": 10, "titre": 100, "corps": 4000},
+      "liste": {"mode": "liste", "max": 30, "ecrire_les_choix": false},
+      "lien": {"mode": "bouton", "corps": 4000},
+      "legende": {"mode": "jointe", "max": 1000},
+      "citation": true, "documents": "tous", "stickers": "image", "accuses": false, "appels": false, "fenetre_h": null, "reponse_de_l_equipe": false
     }
   }
 }

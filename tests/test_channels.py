@@ -188,7 +188,7 @@ def test_a_photo_of_instagram_reaches_on_media(tmp_path):
 
 # ── 0.62.0: one sheet per channel, and Telegram ──────────────────────────────
 
-SHEET_SHA256 = "7202877349f40586c90d3199b769bd840271c280688684c1390d1cb2dfd5fab9"
+SHEET_SHA256 = "4d582544ca4917704892a5487244ca0340b7531de4a34c4760b751afcecea88c"
 
 
 def test_the_channel_sheets_are_the_file_technas_reads():
@@ -201,7 +201,7 @@ def test_the_channel_sheets_are_the_file_technas_reads():
 
     raw = Path(module.__file__).with_name("channel_sheets.json").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == SHEET_SHA256
-    assert list(module.SHEETS) == ["whatsapp", "instagram", "messenger", "telegram"]
+    assert list(module.SHEETS) == ["whatsapp", "instagram", "messenger", "telegram", "technas_chat"]
     assert [c.value for c in Channel if c.value in module.SHEETS] == list(module.SHEETS)
     assert (module.MAX_BUTTON_BODY, module.MAX_INSTAGRAM_BYTES, module.MAX_MESSENGER_TEXT) == (640, 1000, 2000)
 
@@ -254,9 +254,12 @@ def test_a_sheet_decides_not_the_name_of_the_channel(monkeypatch):
 
 def test_one_person_of_another_channel_is_named_by_its_id():
     from technas.functions import _number, _profile_number
-    for who in ("instagram-17841400000000000", "messenger-24010000000000009", "telegram-5550001234"):
+    for who in ("instagram-17841400000000000", "messenger-24010000000000009", "telegram-5550001234",
+                "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b"):
         assert _number(who) == _profile_number(who) == who
-    for wrong in ("signal-17841400000000000", "instagram-", "instagram-12/../x", "instagram-178414000\n", "instagram"):
+    for wrong in ("signal-17841400000000000", "instagram-", "instagram-12/../x", "instagram-178414000\n", "instagram",
+                  "technas_chat-17841400000000000", "tc-17841400000000000", "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b/x",
+                  "tc-0b6e4f1a2c3d4e5f8a9b0c1d2e3f4a5b", "tc-"):
         for read in (_number, _profile_number):
             with pytest.raises(FunctionsError):
                 read(wrong)
@@ -295,3 +298,116 @@ def test_a_payment_link_is_refused_on_telegram_only(reply):
 def test_another_link_and_a_price_in_a_lesson_leave_on_telegram():
     reply = Reply.text("This shirt costs $20.").link("La leçon", button="Ouvrir", url="https://technas.fr/lecon")
     assert _seller(reply).test_message("x", channel=Channel.TELEGRAM).reply == reply
+
+
+# ── 0.78.0: Technas Chat ─────────────────────────────────────────────────────
+
+CHAT_PERSON = "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
+
+
+def test_a_bot_declares_technas_chat_like_the_others():
+    from technas.functions import EventType
+
+    assert Channel.TECHNAS_CHAT == "technas_chat" and EventType.TECHNAS_CHAT_MESSAGE == "technas_chat.message"
+    bot = _bot([Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+    assert bot.channels == (Channel.WHATSAPP, Channel.TECHNAS_CHAT)
+    assert bot.manifest()["evenements"][:2] == ["whatsapp.message", "technas_chat.message"]
+    assert "technas_chat.message" in EVENTS
+    assert _manifest_defects({"runtime": "python", "entree": "bot.py", **bot.manifest()}) == []
+    turn = bot.test_message("menu", channel=Channel.TECHNAS_CHAT)
+    assert turn.reply.texts and turn.fallbacks == () and turn.channel == Channel.TECHNAS_CHAT
+    with pytest.raises(BotError, match="does not answer on Technas Chat: declare it, .*Channel.TECHNAS_CHAT"):
+        _bot([Channel.WHATSAPP]).test_message("menu", channel=Channel.TECHNAS_CHAT)
+
+
+def test_a_person_of_technas_chat_is_their_account_never_a_number():
+    """``tc-`` then the UUID of the account: no ``technas_chat-`` and digits, no country, no phone number."""
+    import re
+
+    from technas.bot import Country, _channel_of
+    from technas.functions import _number, _profile_number
+
+    uuid = r"tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    event = message_event("menu", channel=Channel.TECHNAS_CHAT)
+    assert event["type"] == "technas_chat.message" and re.fullmatch(uuid, event["from"])
+    seen = []
+    bot = _bot([Channel.WHATSAPP, Channel.TECHNAS_CHAT], lambda message: seen.append(message) or Reply.text("ok"))
+    bot.test_message("menu", channel=Channel.TECHNAS_CHAT)
+    bot.test_message("menu", channel=Channel.TECHNAS_CHAT, sender=CHAT_PERSON)
+    assert re.fullmatch(uuid, seen[0].sender) and seen[1].sender == CHAT_PERSON
+    assert [m.channel for m in seen] == [Channel.TECHNAS_CHAT] * 2 and [m.country for m in seen] == [None, None]
+    assert Country.from_phone(CHAT_PERSON) is None and Country.from_phone("tc-22890000-0000-4000-8000-000000000001") is None
+    assert _number(CHAT_PERSON) == _profile_number(CHAT_PERSON) == CHAT_PERSON
+    assert _channel_of(CHAT_PERSON) == "technas_chat" and _channel_of("22890000000") == "whatsapp"
+    assert _channel_of("telegram-5550001234") == "telegram" and _channel_of("technas_chat-5550001234") == "whatsapp"
+
+
+def test_the_hub_gives_the_channel_and_no_country_on_technas_chat():
+    """As Technas sends it: ``channel`` is ``technas_chat`` and ``country`` is null, under ``technas_chat.message`` for a bot
+    that declares the channel, under ``whatsapp.message`` for one that does not."""
+    seen = []
+    bot = _bot([Channel.WHATSAPP, Channel.TECHNAS_CHAT], lambda message: seen.append(message) or Reply.text("ok"))
+    for kind in ("technas_chat.message", "whatsapp.message"):
+        out = bot.handle({"type": kind, "text": "menu", "from": CHAT_PERSON, "name": "Awa", "channel": "technas_chat",
+                          "country": None, "state": {}})
+        assert out["actions"][0]["texte"] == "ok"
+    assert [(m.channel, m.sender, m.country) for m in seen] == [(Channel.TECHNAS_CHAT, CHAT_PERSON, None)] * 2
+
+
+@pytest.mark.parametrize("wire, said", [
+    ({"actions": [{"type": "texte", "texte": "*gras* et _italique_"}]}, ()),
+    ({"actions": [{"type": "choix", "texte": "Choisis", "options": [{"id": str(i), "titre": str(i)} for i in range(12)]}]},
+     ()),
+    ({"actions": [{"type": "texte", "texte": "x" * 4100}]},
+     ("Technas Chat takes 4,000 characters a message: the text leaves in several messages, cut between paragraphs.",)),
+    ({"actions": [{"type": "media", "genre": "document", "url": "https://x.fr/a.docx", "legende": "Le devis"}]}, ()),
+    ({"actions": [{"type": "media", "genre": "image", "url": "https://x.fr/a.jpg", "legende": "L" * 1100}]},
+     ("Technas Chat takes 1,000 characters in a caption: a longer one is a message of its own, right after the file.",)),
+    ({"actions": [{"type": "media", "genre": "sticker", "url": "https://x.fr/bravo.webp"}]},
+     ("Technas Chat has no sticker of your own: the file leaves as an image, or as its address when Technas Chat does "
+      "not take it.",)),
+    ({"actions": [{"type": "texte", "texte": "ok"}], "citer": "m-1"}, ()),
+    ({"actions": [{"type": "texte", "texte": "ok"}], "suivre": "k"},
+     ("Technas Chat sends no status: @bot.on_status is not called for this reply.",))])
+def test_what_technas_chat_replaces(wire, said):
+    assert fallbacks(wire, Channel.TECHNAS_CHAT) == said
+
+
+def test_technas_chat_has_no_window_no_status_and_no_calls():
+    import technas.channels as module
+
+    sheet = module.SHEETS["technas_chat"]
+    assert (sheet["fenetre_h"], sheet["accuses"], sheet["appels"], sheet["personne"]) == (None, False, False, "compte")
+    bot = Bot("suivi", channels=[Channel.TECHNAS_CHAT])
+    bot.on_message(lambda message: "ok")
+    bot.on_status(lambda status: None)
+    with pytest.raises(BotError, match="Messenger, Telegram and Technas Chat send no status"):
+        bot.manifest()
+
+
+def test_nothing_is_sold_in_stars_on_technas_chat_and_a_reminder_is_played_there():
+    from technas.sales import Kind, Product, RefusalReason, SalesView, choose
+
+    assert choose(Product("exam", "Exam", kind=Kind.DIGITAL, stars=77), "technas_chat", "open") == (
+        None, RefusalReason.DIGITAL_NOT_ALLOWED)
+
+    class _Ctx:
+        class user:
+            phone = CHAT_PERSON
+
+    assert SalesView(_Ctx(), None, None, None).channel == "technas_chat"
+    assert due_event("rappel", channel=Channel.TECHNAS_CHAT)["channel"] == "technas_chat"
+    assert callback_event("retour", channel=Channel.TECHNAS_CHAT)["channel"] == "technas_chat"
+
+
+def test_the_command_line_plays_a_message_on_technas_chat(tmp_path, capsys):
+    (tmp_path / "technas.json").write_text(json.dumps({"runtime": "python", "entree": "bot.py"}))
+    (tmp_path / "bot.py").write_text(
+        "from technas.bot import Bot, Channel, Reply\n"
+        "bot = Bot('accueil', channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])\n"
+        "@bot.on_message\n"
+        "def answer(message):\n"
+        "    return Reply.text(f'{message.channel} {message.sender[:3]} {message.country}')\n"
+        "handle = bot.handle\n")
+    assert main(["run", str(tmp_path), "--message", "menu", "--channel", "technas_chat"]) == 0
+    assert "technas_chat tc- None" in capsys.readouterr().out

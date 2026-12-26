@@ -1861,7 +1861,7 @@ def _parser() -> argparse.ArgumentParser:
                               "server sends, as JSON, e.g. --callback '{\"ok\": true}'; its data with --data")
         sub.add_argument("--expired", action="store_true",
                          help="with --callback: nobody called the address in time (no body)")
-        sub.add_argument("--channel", choices=("whatsapp", "instagram", "messenger", "telegram", "call"), default=None,
+        sub.add_argument("--channel", choices=("whatsapp", "instagram", "messenger", "telegram", "technas_chat", "call"), default=None,
                          help="where the person writes: whatsapp (default), instagram or messenger (a bot that declares "
                               "them: Bot(…, channels=[…])); what changes there is listed. With --due or --callback, also "
                               "call (the person is still on the call that asked it: the voice says the answer; "

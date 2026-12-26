@@ -397,6 +397,24 @@
    }
   },
   {
+   "id": "bot.channels.technas_chat",
+   "what": "Technas Chat next to the other channels: a bot declares it, a person there is their account (tc- then a UUID), no country, no phone number.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Channel.TECHNAS_CHAT",
+     "technas.functions:EventType.TECHNAS_CHAT_MESSAGE"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Channel.TECHNAS_CHAT",
+     "functions.js:EventType.TECHNAS_CHAT_MESSAGE"
+    ]
+   }
+  },
+  {
    "id": "bot.call_menu",
    "what": "The menu of a call as an object: the choice announced at once, a waiting sentence, the menu read again, a choice said aloud.",
    "python": {

@@ -171,7 +171,7 @@ def test_the_events_of_a_try_on_the_call():
     assert (due_event(None, channel="call")["channel"], due_event(None, channel="call")["call"]) == ("call", "essai")
     assert "channel" not in due_event(None)
     assert callback_event(None, channel="call")["channel"] == "call"
-    with pytest.raises(FunctionsError, match='"telegram" or "call"'):
+    with pytest.raises(FunctionsError, match='"telegram", "technas_chat" or "call"'):
         due_event(None, channel="sms")
 
 

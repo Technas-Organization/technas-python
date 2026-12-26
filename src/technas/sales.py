@@ -201,7 +201,8 @@ def choose(product: Optional[Product], channel: str, stars: str,
     return None, RefusalReason.SHARED_BOT if stars == RefusalReason.SHARED_BOT.value else RefusalReason.STARS_OFF
 
 
-_CHANNEL_NAMES = {"whatsapp": "WhatsApp", "instagram": "Instagram", "messenger": "Messenger", "telegram": "Telegram"}
+_CHANNEL_NAMES = {"whatsapp": "WhatsApp", "instagram": "Instagram", "messenger": "Messenger", "telegram": "Telegram",
+                  "technas_chat": "Technas Chat"}
 _NO = {"fr": "On ne peut pas payer ici, sur {channel}.", "en": "You can't pay here, on {channel}.",
        "es": "No se puede pagar aquí, en {channel}.", "pt": "Não é possível pagar aqui, no {channel}.",
        "de": "Hier auf {channel} kannst du nicht bezahlen.", "it": "Qui, su {channel}, non si può pagare."}
@@ -226,10 +227,9 @@ class SalesView:
 
     @property
     def channel(self) -> str:
-        """Where the person writes: their id says so (``telegram-…``), on every event."""
-        person = str(getattr(getattr(self._ctx, "user", None), "phone", "") or "")
-        found = person.split("-", 1)[0]
-        return found if found in _CHANNEL_NAMES else "whatsapp"
+        """Where the person writes: their id says so (``telegram-…``, ``tc-…`` on Technas Chat), on every event."""
+        from .bot import _channel_of
+        return _channel_of(str(getattr(getattr(self._ctx, "user", None), "phone", "") or ""))
 
     def method(self, product: Any) -> Optional[Method]:
         """How ``product`` is paid on this channel, or ``None``: do not show its price here. For an object or an

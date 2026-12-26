@@ -57,7 +57,7 @@ _PLAY: Dict[str, Any] = {
                                 "server sent, any JSON value, e.g. {\"ok\": true} (null for an empty body); its data in "
                                 "`data`"},
     "expired": {"type": "boolean", "description": "With callback (null): nobody called the address in time"},
-    "channel": {"type": "string", "enum": ["whatsapp", "instagram", "messenger", "telegram", "call"],
+    "channel": {"type": "string", "enum": ["whatsapp", "instagram", "messenger", "telegram", "technas_chat", "call"],
                 "description": "Where the person writes: whatsapp (default), instagram or messenger (a bot that declares "
                                "them with Bot(…, channels=[…])). With due or callback, also call (the person is still on "
                                "the call that asked it: the voice says the answer; technas_run only)"},

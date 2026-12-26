@@ -65,7 +65,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.77.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.78.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -473,6 +473,24 @@ There, `message.sender` is an id (`instagram-…`, `messenger-…`), never a pho
 `None`. Not available there: voice calls, `@bot.on_status`, referral links and limits by country.
 `technas handback` and `technas profile` take that id. As on WhatsApp, nothing leaves after the 24 hours that follow the
 last message of the person.
+
+##### Technas Chat
+
+```python
+bot = Bot("accueil", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+```
+
+The same bot answers on Technas Chat (chat.technas.fr): same `@bot.on_message`, `@bot.on_media` and `@bot.on_choice`,
+same `Reply`. `message.channel` is `Channel.TECHNAS_CHAT`, the event `EventType.TECHNAS_CHAT_MESSAGE`
+(`technas_chat.message`).
+
+- A person there is their account: `message.sender` is `tc-` then a UUID (`tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b`),
+  never a phone number, and `message.country` is `None`. Ask for the number or the country when you need it.
+- A text takes 4,000 characters, bold and italic are shown, up to 10 buttons, a list up to 30 choices, a caption up to
+  1,000 characters, any document, quotes. A sticker leaves as an image.
+- No 24-hour window. Not available there: `@bot.on_status`, voice calls, Telegram Stars.
+- Try it: `bot.test_message("menu", channel=Channel.TECHNAS_CHAT).fallbacks`, or
+  `technas run . --message menu --channel technas_chat`.
 
 ##### Connect an account with a link
 

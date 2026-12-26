@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
-from .bot import _WRITTEN, AccountChange, AccountChangeKind, AccountLink, Channel, LinkingError
+from .bot import _WRITTEN, _test_person, AccountChange, AccountChangeKind, AccountLink, Channel, LinkingError
 
 __all__ = ["LinkAnswer", "LinkingStep", "LinkingRehearsal"]
 
@@ -260,7 +260,7 @@ class LinkingRehearsal:
 
     def _sender(self, who: _Who) -> str:
         n = self._people.index(who[0])
-        return f"2289000{n:04d}" if who[1] == "whatsapp" else f"{who[1]}-1784000000{n:04d}"
+        return f"2289000{n:04d}" if who[1] == "whatsapp" else _test_person(who[1], f"1784000000{n:04d}")
 
     def _asleep(self, who: _Who) -> bool:
         return self._now - self._seen.get(who, self._now) > _LINK_SLEEPS

@@ -305,7 +305,9 @@ WRITING = {
                "instagram list what changes for one reply. Not there: voice calls, @bot.on_status, referral links, "
                "the limits by country. Telegram only allows its own Stars for digital goods: never write a price or a payment link "
                "by hand there (bot.test_message refuses the reply, Technas hides the link); see sales. technas handback and technas profile take that id. Nothing leaves after the 24 hours that follow the last "
-               "message of the person, as on WhatsApp. Channel.CALL is "
+               "message of the person, as on WhatsApp. Technas Chat: Channel.TECHNAS_CHAT in channels, same code; message.sender "
+               "is the account of the person (tc- then a UUID), message.country is None, no 24-hour window, no @bot.on_status, "
+               "no calls. Channel.CALL is "
                "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
                "(result.channel) played while the person is still on the call that asked it.",
     "sales": "Take a payment (technas.sales): bot.sell(Product(\"exam\", \"Mock exam\", stars=77), Product(\"book\", \"Workbook\", "
@@ -665,7 +667,8 @@ WIRE = {
             "you only need it for a bare handle(event, ctx).",
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
-                 "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
+                 "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
+                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
                                 "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
@@ -734,6 +737,13 @@ WIRE = {
            "rules": "Only for a function whose manifest lists it, on an account where Technas opened the channel. The same "
                     "event and the same answer as whatsapp.message; from is an id, never a phone number. suivre does "
                     "nothing here."} for where in ("instagram", "messenger", "telegram")),
+        {"event": {"type": "technas_chat.message", "channel": "technas_chat", "text": "42",
+                   "from": "tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b", "name": "Awa", "country": None, "timezone": "UTC"},
+         "answer": {"actions": [{"type": "texte", "texte": "…"}]},
+         "rules": "A message of Technas Chat. A function whose manifest lists technas_chat.message receives it under this "
+                  "type; another one under whatsapp.message, channel being technas_chat either way. from is the account "
+                  "of the person (tc- then a UUID), never a phone number; country is null. No 24-hour window, no status "
+                  "(suivre does nothing here), no calls."},
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},

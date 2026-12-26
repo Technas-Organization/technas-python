@@ -126,7 +126,8 @@ ACCOUNT_CHANGED_EVENT = "account.changed"
 LINK_CHANNELS = ("instagram", "messenger")
 #: How long a link of ``t.functions.channels.link`` may stay valid, in seconds: 5 minutes to 24 hours.
 MIN_LINK_SECONDS, MAX_LINK_SECONDS = 300, 86400
-MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message", "telegram.message")
+MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
+                  "technas_chat.message")
 EVENTS = MESSAGE_EVENTS + ("connector.tool",) + CALL_EVENTS + AI_EVENTS + (DUE_EVENT, CALLBACK_EVENT, STATUS_EVENT,
                                                                              CHANNEL_CONNECTED_EVENT,
                                                                              LIMIT_EVENT, SCHEDULE_EVENT, ENVELOPE_EVENT,
@@ -169,8 +170,10 @@ DEPLOY_TIMEOUT = 60.0
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 #: The number of a person, once its spaces are removed: its digits, with or without the "+".
 _NUMBER_RE = re.compile(r"\+?([0-9]{6,15})")
-#: A person who writes on another channel has no number there: Technas gives them an id (``instagram-1784…``).
-_CHANNEL_PERSON = re.compile(r"(?:instagram|messenger|telegram)-[0-9]{5,30}")
+#: A person who writes on another channel has no number there: Technas gives them an id (``instagram-1784…``), and
+#: on Technas Chat their account (``tc-`` then a UUID).
+_CHANNEL_PERSON = re.compile(r"(?:instagram|messenger|telegram)-[0-9]{5,30}"
+                             r"|tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 #: The address of a team: one address, nothing around it (the same rule as ``technas.bot.Team``).
 _EMAIL_RE = re.compile(r"[^@\s,;<>\"()]+@[^@\s,;<>\"()]+\.[^@\s,;<>\"().]+")
 MAX_TEAM_EMAIL = 254
@@ -478,6 +481,7 @@ class EventType(_Constant):
     INSTAGRAM_MESSAGE = "instagram.message"
     MESSENGER_MESSAGE = "messenger.message"
     TELEGRAM_MESSAGE = "telegram.message"
+    TECHNAS_CHAT_MESSAGE = "technas_chat.message"
     CONNECTOR_TOOL = "connector.tool"
     CALL_START = "call.start"
     CALL_SPEECH = "call.speech"
@@ -1113,7 +1117,7 @@ def _number(number: Any) -> str:
     if found is None:
         raise FunctionsError("invalid_request", "a number is 6 to 15 digits, with its country code, with or without "
                                                 "the +: +22890000001 (or the id of a person on another channel: "
-                                                "instagram-17841400000000000)")
+                                                "instagram-17841400000000000, tc- then a UUID on Technas Chat)")
     return found.group(1)
 
 
@@ -2118,13 +2122,15 @@ def message_event(text: str = "", sender: str = "22890000000", name: str = "Test
     ``https://`` address the hosted bot can read. ``reply_to``: the id of the message the person
     answers to. ``location``: a ``(latitude, longitude)`` pair the person shares. ``choice_typed``: with
     ``choice``, what the person wrote when Technas read it as that pick (``text`` is then the title).
-    ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER`` for a bot that declares it (``Bot(…, channels=[…])``).
+    ``channel``: ``Channel.INSTAGRAM``, ``Channel.MESSENGER``, ``Channel.TELEGRAM`` or ``Channel.TECHNAS_CHAT`` for a
+    bot that declares it (``Bot(…, channels=[…])``).
     """
     where = str(getattr(channel, "value", channel))
     if f"{where}.message" not in MESSAGE_EVENTS:
         raise FunctionsError("invalid_request", "channel is one of " + ", ".join(e.split(".")[0] for e in MESSAGE_EVENTS))
     if where != "whatsapp" and sender == "22890000000":
-        sender = f"{where}-17840000000000"             # as Technas names a person who has no phone number there
+        from . import bot as _names  # here: the names of the people of a test live with the bot
+        sender = _names._test_person(where)            # as Technas names a person who has no phone number there
     event: Dict[str, Any] = {"type": f"{where}.message", "text": text, "from": sender, "name": name}
     if choice is not None:
         event["choice"] = choice
@@ -2309,8 +2315,9 @@ def _attempt_and_key(attempt: Any, key: Any) -> None:
 def _on_channel(channel: str) -> Dict[str, Any]:
     """Where a reminder or a return address is played: written (``whatsapp``), or said during the call (``call``)."""
     channel = str(getattr(channel, "value", channel))
-    if channel not in ("whatsapp", "instagram", "messenger", "telegram", "call"):
-        raise FunctionsError("invalid_request", f"channel is \"whatsapp\", \"instagram\", \"messenger\", \"telegram\" or \"call\" (got {channel!r})")
+    if channel not in ("whatsapp", "instagram", "messenger", "telegram", "technas_chat", "call"):
+        raise FunctionsError("invalid_request", "channel is \"whatsapp\", \"instagram\", \"messenger\", \"telegram\", "
+                                                f"\"technas_chat\" or \"call\" (got {channel!r})")
     return {"channel": "call", "call": "essai"} if channel == "call" else {"channel": channel} if channel != "whatsapp" else {}
 
 
@@ -2443,7 +2450,8 @@ def web_event(method: str, path: str, *, query: Optional[Mapping[str, str]] = No
 _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "instagram.message": "Channel.INSTAGRAM to Bot(…, channels=[…]) and @bot.on_message",
                "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message",
-               "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
+               "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message",
+               "technas_chat.message": "Channel.TECHNAS_CHAT to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
                "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
                DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", ACCOUNT_CHANGED_EVENT: "@bot.on_account_change", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", SALE_PAID_EVENT: "bot.sell(…) and @bot.on_paid", SALE_REFUNDED_EVENT: "bot.sell(…) and @bot.on_refunded", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
@@ -2913,7 +2921,8 @@ def _profile_number(number: Any) -> str:
     written = re.sub(r"[\s().-]", "", str(number or ""))
     if not _PROFILE_NUMBER.match(written):
         raise FunctionsError("invalid_request", "number is a phone number with its country code, e.g. +22890000000, or "
-                                                "the id of a person on another channel, e.g. instagram-17841400000000000")
+                                                "the id of a person on another channel, e.g. instagram-17841400000000000 "
+                                                "(tc- then a UUID on Technas Chat)")
     return written.lstrip("+")
 
 

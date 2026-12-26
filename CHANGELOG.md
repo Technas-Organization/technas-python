@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.78.0
+
+- Technas Chat is a channel: `Channel.TECHNAS_CHAT` in `Bot(…, channels=[…])`, the event `EventType.TECHNAS_CHAT_MESSAGE`
+  (`technas_chat.message`). The same `@bot.on_message`, `@bot.on_media`, `@bot.on_choice` and `Reply` answer there.
+- A person of Technas Chat is their account: `message.sender` is `tc-` then a UUID, never a phone number, and `message.country`
+  is `None`. `technas handback`, `technas profile` and the calls that take a number take this id.
+- `technas.channels.SHEETS["technas_chat"]`, the sheet Technas sends with: 4,000 characters a text, 10 buttons, a list of 30,
+  a caption of 1,000, no 24-hour window, no status, no calls. `turn.fallbacks` says what a reply loses there.
+- Try it: `bot.test_message("menu", channel=Channel.TECHNAS_CHAT)`, `technas run . --message menu --channel technas_chat`,
+  `message_event("menu", channel=Channel.TECHNAS_CHAT)`.
+- Nothing changes for the other channels. technas-node 0.61.0 does the same.
+
 ## 0.77.0
 
 - `Model.CLAUDE_HAIKU_5_5` (the fewest credits) and `Model.CLAUDE_SONNET_5_6`: one exact model by its name, like the others. They think

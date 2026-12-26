@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.77.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.78.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -486,6 +486,24 @@ Là, `message.sender` est un identifiant (`instagram-…`, `messenger-…`), jam
 `None`. N'existent pas là : les appels, `@bot.on_status`, les liens de parrainage et les limites par pays.
 `technas handback` et `technas profile` prennent cet identifiant. Comme sur WhatsApp, rien ne part après les 24 heures qui suivent le
 dernier message de la personne.
+
+##### Technas Chat
+
+```python
+bot = Bot("accueil", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+```
+
+Le même bot répond sur Technas Chat (chat.technas.fr) : mêmes `@bot.on_message`, `@bot.on_media` et `@bot.on_choice`,
+même `Reply`. `message.channel` vaut `Channel.TECHNAS_CHAT`, l'événement `EventType.TECHNAS_CHAT_MESSAGE`
+(`technas_chat.message`).
+
+- Une personne y est son compte : `message.sender` vaut `tc-` puis un UUID (`tc-0b6e4f1a-2c3d-4e5f-8a9b-0c1d2e3f4a5b`),
+  jamais un numéro, et `message.country` vaut `None`. Demandez le numéro ou le pays quand il vous les faut.
+- Un texte prend 4 000 signes, le gras et l'italique s'affichent, jusqu'à 10 boutons, une liste jusqu'à 30 choix, une
+  légende jusqu'à 1 000 signes, tout document, les citations. Un sticker part en image.
+- Pas de fenêtre de 24 heures. N'existent pas là : `@bot.on_status`, les appels, les Telegram Stars.
+- Pour essayer : `bot.test_message("menu", channel=Channel.TECHNAS_CHAT).fallbacks`, ou
+  `technas run . --message menu --channel technas_chat`.
 
 ##### Connecter un compte par un lien
 

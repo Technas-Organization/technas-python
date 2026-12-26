@@ -710,6 +710,10 @@ class Channel(_Constant):
 
     ``Channel.TELEGRAM``: the private messages of a Telegram bot, same code again. Not open yet on Technas: a deploy
     that declares it is refused until it is. ``technas.channels.SHEETS`` says what each channel takes.
+
+    ``Channel.TECHNAS_CHAT``: the conversations of a bot on Technas Chat (chat.technas.fr), same code again.
+    ``message.sender`` is the account of the person there (``"tc-0b6e…"``, ``tc-`` then a UUID) and
+    ``message.country`` is ``None``. No 24-hour window, no ``@bot.on_status``, no calls there.
     """
 
     WHATSAPP = "whatsapp"
@@ -719,6 +723,8 @@ class Channel(_Constant):
     MESSENGER = "messenger"
     #: The private messages of a Telegram bot (groups and broadcast channels are not read). Not open yet.
     TELEGRAM = "telegram"
+    #: The conversations of a bot on Technas Chat (chat.technas.fr). A person is their account there: ``tc-`` and a UUID.
+    TECHNAS_CHAT = "technas_chat"
     #: A voice call still going on: what ``@bot.on_due`` or ``@bot.on_callback`` returns is SAID by the voice.
     #: Never the channel of a written message.
     CALL = "call"
@@ -736,8 +742,29 @@ class Track(_Constant):
     PRODUCTION = "production"
 
 
+_CHANNEL_NAMES = {"whatsapp": "WhatsApp", "instagram": "Instagram", "messenger": "Messenger", "telegram": "Telegram",
+                  "technas_chat": "Technas Chat"}
+#: What starts the id of a person, by channel. A person of WhatsApp has none: their number. On Technas Chat a person
+#: is the account they have there: ``tc-`` then its UUID, never ``technas_chat-`` and digits.
+_PERSON_PREFIXES = {Channel.INSTAGRAM.value: "instagram-", Channel.MESSENGER.value: "messenger-",
+                    Channel.TELEGRAM.value: "telegram-", Channel.TECHNAS_CHAT.value: "tc-"}
+
+
+def _channel_of(person: Any) -> str:
+    """The channel a person writes on, read on their id: ``"technas_chat"`` for ``tc-…``, ``"whatsapp"`` for a number."""
+    written = person if isinstance(person, str) else ""
+    return next((channel for channel, prefix in _PERSON_PREFIXES.items() if written.startswith(prefix)),
+                Channel.WHATSAPP.value)
+
+
+def _test_person(channel: str, digits: str = "17840000000000") -> str:
+    """The person of a test on ``channel``, as Technas names them: ``instagram-17840000000000``, and on Technas Chat a
+    UUID that ends with the same digits."""
+    if channel == Channel.TECHNAS_CHAT.value:
+        return "tc-00000000-0000-4000-8000-" + digits[-12:].rjust(12, "0")
+    return _PERSON_PREFIXES[channel] + digits
 #: The channels a person writes on, in the order a manifest lists them.
-_WRITTEN = (Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM)
+_WRITTEN = (Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT)
 
 
 def _channels(given: Any) -> Tuple[Channel, ...]:
@@ -2410,7 +2437,8 @@ class User:
     ``phone``: their number as Technas received it (``"22890000000"``); ``country``: ``Country.TG``, read on the
     calling code with the same table as the prices (``Country.from_phone``), ``None`` when no country has it.
     On Instagram, Messenger and Telegram, ``phone`` is the id of the person (``"telegram-123…"``) and ``country`` is
-    ``None``: ask for the number or the country when you need it.
+    ``None``: ask for the number or the country when you need it. On Technas Chat it is their account there
+    (``"tc-0b6e…"``, ``tc-`` then a UUID), and ``country`` is ``None`` too.
     ``ctx.user.country.name_in(Language.FR)``, ``ctx.user.country.timezones``. ``pays`` in French."""
 
     __slots__ = ("phone", "country")
@@ -5606,10 +5634,11 @@ class ToolCall:
 
 
 def _person_on(channel: Any, sender: str) -> str:
-    """The person of a test, as Technas names them: no phone number outside WhatsApp, an id (``telegram-…``)."""
+    """The person of a test, as Technas names them: no phone number outside WhatsApp, an id (``telegram-…``, and
+    ``tc-`` then a UUID on Technas Chat)."""
     where = _plain(channel)
     if sender == "22890000000" and where in [c.value for c in _WRITTEN if c is not Channel.WHATSAPP]:
-        return f"{where}-17840000000000"
+        return _test_person(where)
     return sender
 
 
@@ -5618,7 +5647,8 @@ def _test_channel(channel: Any, method: str) -> Channel:
     given = _plain(channel)
     if given not in [c.value for c in _WRITTEN] + [Channel.CALL.value]:
         raise BotError(f"{method}(channel={channel!r}): Channel.WHATSAPP (written, the default), Channel.INSTAGRAM, "
-                       "Channel.MESSENGER, Channel.TELEGRAM or Channel.CALL (the person is still on the call that asked it).")
+                       "Channel.MESSENGER, Channel.TELEGRAM, Channel.TECHNAS_CHAT or Channel.CALL (the person is still on the call "
+                       "that asked it).")
     return Channel(given)
 
 
@@ -7897,7 +7927,7 @@ class Bot:
             raise BotError(f"test_account_change({kind!r}): AccountChangeKind.LINKED, UNLINKED or CANCELLED.")
         if where not in [c.value for c in self._channels]:
             raise BotError(f"test_account_change(channel={channel!r}): the bot {self._name!r} does not answer there.")
-        who = sender or ("22890000000" if where == Channel.WHATSAPP.value else f"{where}-17841400000001")
+        who = sender or ("22890000000" if where == Channel.WHATSAPP.value else _test_person(where, "17841400000001"))
         if account is None:
             account = list(self._channels) if what == AccountChangeKind.LINKED.value else True
         context = self._local(state, secrets, now, technas, settings=settings, profile=profile, person=who)
@@ -8571,7 +8601,7 @@ class Bot:
                                "@bot.on_message above a function.")
             if Channel.WHATSAPP not in self._channels:
                 raise BotError(f"The bot {self._name!r} has @bot.on_status and no Channel.WHATSAPP: Instagram, "
-                               "Messenger and Telegram send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
+                               "Messenger, Telegram and Technas Chat send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
             events.append(_EVENT_STATUS)
         if self._on_channel_connected is not None:
             if Channel.INSTAGRAM not in self._channels and Channel.MESSENGER not in self._channels:
@@ -9104,7 +9134,7 @@ class Bot:
         where = _plain(channel)
         if where in [c.value for c in _WRITTEN if c is not Channel.WHATSAPP]:
             if where not in [c.value for c in self._channels]:
-                raise BotError(f"The bot {self._name!r} does not answer on {where.capitalize()}: declare it, "
+                raise BotError(f"The bot {self._name!r} does not answer on {_CHANNEL_NAMES[where]}: declare it, "
                                f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")
             sender = _person_on(channel, sender)
         quoted = None if reply_to is None else _quote_id(reply_to)

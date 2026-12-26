@@ -125,6 +125,7 @@
    "INSTAGRAM": "instagram",
    "MESSENGER": "messenger",
    "TELEGRAM": "telegram",
+   "TECHNAS_CHAT": "technas_chat",
    "CALL": "call"
   },
   "bot.DecisionKind": {
@@ -920,6 +921,7 @@
    "INSTAGRAM_MESSAGE": "instagram.message",
    "MESSENGER_MESSAGE": "messenger.message",
    "TELEGRAM_MESSAGE": "telegram.message",
+   "TECHNAS_CHAT_MESSAGE": "technas_chat.message",
    "CONNECTOR_TOOL": "connector.tool",
    "CALL_START": "call.start",
    "CALL_SPEECH": "call.speech",

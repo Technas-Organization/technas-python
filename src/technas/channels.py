@@ -1,4 +1,4 @@
-"""What changes when the same reply leaves on Instagram, Messenger or Telegram instead of WhatsApp.
+"""What changes when the same reply leaves on Instagram, Messenger, Telegram or Technas Chat instead of WhatsApp.
 
 The bot is written once. Technas renders each reply for the channel of the person; what the channel does not have
 is replaced, never dropped in silence. ``turn.fallbacks`` (after ``bot.test_message(…, channel=Channel.INSTAGRAM)``)
@@ -18,7 +18,8 @@ from typing import Any, Callable, Dict, List, Mapping, Tuple
 
 __all__ = ["fallbacks", "SHEETS", "MAX_BUTTON_BODY", "MAX_INSTAGRAM_BYTES", "MAX_MESSENGER_TEXT"]
 
-#: What each written channel takes, by its name (``"whatsapp"``, ``"instagram"``, ``"messenger"``, ``"telegram"``).
+#: What each written channel takes, by its name (``"whatsapp"``, ``"instagram"``, ``"messenger"``, ``"telegram"``,
+#: ``"technas_chat"``).
 SHEETS: Dict[str, Dict[str, Any]] = json.loads(
     Path(__file__).with_name("channel_sheets.json").read_text(encoding="utf-8"))["canaux"]
 
