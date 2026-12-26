@@ -51,7 +51,7 @@ class _Constant(str, Enum):
 class NumberMode(_Constant):
     """Whose number it is: ``number.mode is NumberMode.SHARED``."""
 
-    #: A number Technas lends: other accounts may be answered on it too.
+    #: A number Technas lends to your account: it stays with Technas.
     SHARED = "shared"
     #: Your own number, brought to Technas.
     OWN = "own"
