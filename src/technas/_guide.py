@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallEnd", "Line", "Spoken", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -484,6 +484,33 @@ def etat_commande(numero: str) -> dict:
 handle = bot.handle
 '''
 
+EXAMPLE_CALL_VIDEO = '''from typing import Optional
+
+from technas.bot import Bot, CallTurn, CallVideo, Context, Say
+
+bot = Bot("surveillant", fallback="Un instant, je vous passe quelqu'un.")
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:
+    return Say("Le test continue. Répondez à la question à l'écran.")
+
+@bot.on_call_video(every=5)                      # an image of the camera every 5 seconds, in a video call only
+def watch(image: CallVideo, ctx: Context) -> Optional[Say]:
+    looking = candidate_looks_at_the_screen(image.data)       # image.data: the bytes of a JPEG; your own check
+    ctx.state["away"] = 0 if looking else ctx.state.get("away", 0) + 1
+    ctx.log("call", image.id, "image at", image.at, "looking:", looking)     # never the image itself
+    if ctx.state["away"] >= 3:
+        return Say("Vous avez quitté l'écran trop longtemps. Le test s'arrête ici.").hangup()
+    if not looking:
+        return Say("Merci de regarder votre écran pendant le test.")
+    return None                                  # the usual case: nothing to say, the call goes on
+
+def candidate_looks_at_the_screen(jpeg: bytes) -> bool:
+    return bool(jpeg)                            # put your own detection here
+
+handle = bot.handle
+'''
+
 CALLS = {
     "summary": "The same bot answers the voice calls placed to your WhatsApp numbers: it returns what the voice says.",
     "status": "Voice calls are opened account by account by Technas. Until yours is open, no call reaches the bot: "
@@ -512,6 +539,7 @@ CALLS = {
             "the AI of the account is off or its credits are spent, the voice says the fallback of the bot and hangs up, "
             "and your team is told as for a failure.",
             "@bot.on_call_keys stays possible: your code answers the keys the caller presses, and our AI says your sentence.",
+            "@bot.on_call_video stays possible too: in a video call your code sees the images of the camera.",
             f"The same {_bot.MAX_CALL_TOOLS} tools at most as in writing (plus our hand-off to your team), at least one "
             "tool or instructions, "
             f"{_bot.MAX_TOOL_TIMEOUT} seconds per tool, {_bot.MAX_CALL_TOOL_CALLS} tool calls per call (past it, our AI "
@@ -535,6 +563,16 @@ CALLS = {
                  f"seconds without a key, KeysEnd.MAX at {_bot.MAX_KEYS} keys) and entry.digits. The same Say as "
                  "@bot.on_call_speech. Needs @bot.on_call_speech, or calls=Calls.AI. Without it, the keys reach nobody. "
                  "Never log entry.keys: it may be a code."},
+        {"decorator": "@bot.on_call_video", "receives": "a CallVideo", "returns": "None, a Say or a str",
+         "note": "An image of the camera of the caller, in a VIDEO call only (never an audio one), on a channel that "
+                 "carries the camera: Technas Chat today. The person agreed before the call that the bot sees their "
+                 "camera. image.data (the bytes of a JPEG), image.width, image.height, image.at (seconds since the call "
+                 f"started). @bot.on_call_video(every={_bot.VIDEO_EVERY}): seconds between two images, "
+                 f"{_bot.MIN_VIDEO_EVERY} to {_bot.MAX_VIDEO_EVERY} ({_bot.VIDEO_EVERY} when you set nothing). One image "
+                 "at a time: while your function has not returned, the next image is skipped. Return None (the usual "
+                 "case), a Say (the voice says the sentence) or Say(…).hangup(); nothing else (no hand-off, menu, live "
+                 "talk, file or written message). Needs @bot.on_call_speech, or calls=Calls.AI. The image is personal "
+                 "data: never log it, never keep it in ctx.state, do not keep it longer than you need."},
         {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
          "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts, links and files sent to the caller on WhatsApp, or "
                  "nothing. No choices, no hand-off."},
@@ -547,7 +585,7 @@ CALLS = {
         "There is no silence event during a call. A long silence ends the call, and arrives in @bot.on_call_end with "
         "the reason \"silence\".",
         "One bot per account answers calls: a second bot with a call handler is refused at deploy.",
-        "@bot.on_call_start, @bot.on_call_keys or @bot.on_call_end without @bot.on_call_speech is refused: nobody would "
+        "@bot.on_call_start, @bot.on_call_keys, @bot.on_call_video or @bot.on_call_end without @bot.on_call_speech is refused: nobody would "
         "answer the caller "
         "(except with calls=Calls.AI: our AI answers).",
         "ctx.state is the same memory as for written messages (same person, same 4,096 bytes, one day). A call opens "
@@ -595,7 +633,22 @@ CALLS = {
          "then": "the voice says the fallback and hangs up; @bot.on_call_end receives the reason \"error\""},
         {"when": "@bot.on_call_end crashes or is too slow", "then": "nothing is sent: the call is already over"},
     ],
+    "video": {
+        "summary": "In a video call, @bot.on_call_video gives your code an image of the camera of the caller at a "
+                   "regular interval: a bot that checks a candidate stays in front of the screen during a test.",
+        "example": EXAMPLE_CALL_VIDEO,
+        "manifest": {"evenements": ["call.speech", "call.video"], "camera": {"intervalle_s": 5}},
+        "rules": [
+            "A video call only, on Technas Chat today; the person agreed before the call that the bot sees their camera.",
+            "One image at a time: the next one is skipped while your function has not returned.",
+            "The image is personal data: read it, decide, let it go. repr(image) never shows it.",
+            "camera is absent from the manifest when you write @bot.on_call_video without every: an image every "
+            f"{_bot.VIDEO_EVERY} seconds.",
+        ],
+    },
     "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")", "bot.test_call_keys(\"1234\")",
+            "bot.test_call_video(Path(\"face.jpg\").read_bytes(), at=12.5)",
+            "technas run my_bot --call-video face.jpg --video-at 12.5",
             "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=CallEndReason.SILENCE, duration=95)",
             "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
             "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
@@ -668,13 +721,13 @@ WIRE = {
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
-                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.end",
-                                "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
+                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video",
+                                "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
-                 "consignes": "…", "medias": True, "equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"},
+                 "consignes": "…", "medias": True, "camera": {"intervalle_s": 5}, "equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"},
                  "reglages": [{"nom": "images", "type": "texte | nombre | booleen", "choix": ["noir_et_blanc", "couleur"],
                                "defaut": "noir_et_blanc", "description": "…"}]},
     "limits": "The manifest may declare limites: [{\"messages\": 50, \"periode\": \"jour | mois\", \"reglage\": "
@@ -758,6 +811,15 @@ WIRE = {
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
          "rules": "keys: 0-9, * and # in order, 32 at most, without the # that ended the entry (a # alone: \"\"); turn: "
                   "counted with the turns of speech. The answer is the one of call.speech."},
+        {"event": {"type": "call.video", "call": "k3J9xQ2mLp", "image": {"data": "<JPEG, base64>", "mime": "image/jpeg",
+                                                                          "width": 640, "height": 480},
+                   "at": 12.4, "turn": 4, "elapsed": 12, **_COMMON},
+         "answer": {"dire": "…", "fin": "raccrocher", "etat": {}},
+         "rules": "A video call only. image: one JPEG of the camera of the caller; at: seconds since the call started. "
+                  "The answer is usually {} (nothing to say); dire: 1 to 600 characters, said by the voice; fin: "
+                  "optional, raccrocher only. The manifest lists call.video, and may carry camera: {intervalle_s: 1 to "
+                  "60}, the seconds between two images (5 when absent). One image at a time: the next is skipped "
+                  "while the code has not answered."},
         {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
                    "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},
@@ -1113,6 +1175,9 @@ def limits() -> List[Dict[str, Any]]:
                  f"voice answers with 1 to {b.MAX_SAY} characters, as for a spoken turn."},
         {"name": "call_keys_silence", "value": b.KEYS_TIMEOUT, "unit": "seconds",
          "text": "Seconds without a key that end the keys a caller presses."},
+        {"name": "call_video_every", "value": [b.MIN_VIDEO_EVERY, b.MAX_VIDEO_EVERY], "unit": "seconds",
+         "text": f"@bot.on_call_video(every=…): {b.MIN_VIDEO_EVERY} to {b.MAX_VIDEO_EVERY} whole seconds between two "
+                 f"images of the camera in a video call, {b.VIDEO_EVERY} when you set nothing."},
         {"name": "later_delay", "value": [b.MIN_LATER, b.MAX_LATER], "unit": "seconds",
          "text": f"ctx.later(after=…): {b.MIN_LATER} seconds to 24 hours, whole seconds."},
         {"name": "later_data", "value": b.MAX_LATER_DATA, "unit": "bytes",

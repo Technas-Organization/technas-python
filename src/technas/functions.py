@@ -67,7 +67,7 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
-    "call_start_event", "call_speech_event", "call_keys_event", "call_end_event", "before_reply_event", "tool_call_event",
+    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
     "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ACCOUNT_CHANGED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
@@ -87,9 +87,11 @@ MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
 MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_FILES = 5000
 RUNTIMES = ("python", "node")
-#: Voice calls: what a bot with ``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys`` and
-#: ``@bot.on_call_end`` receives.
-CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.end")
+#: Voice calls: what a bot with ``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``,
+#: ``@bot.on_call_video`` (an image of the camera, in a video call) and ``@bot.on_call_end`` receives.
+CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.video", "call.end")
+#: Seconds between two images of the camera (``camera.intervalle_s``, ``@bot.on_call_video(every=…)``).
+MIN_VIDEO_EVERY, MAX_VIDEO_EVERY = 1, 60
 #: How an entry on the keypad ends (``call.keys``): ``#``, 3 seconds without a key, 32 keys.
 _KEYS_ENDS = ("terminator", "timeout", "max")
 #: The Technas AI: ``@bot.before_reply``, ``@bot.on_tool_call``, ``@bot.after_reply``, ``@bot.on_unknown``.
@@ -486,6 +488,7 @@ class EventType(_Constant):
     CALL_START = "call.start"
     CALL_SPEECH = "call.speech"
     CALL_KEYS = "call.keys"
+    CALL_VIDEO = "call.video"
     CALL_END = "call.end"
     AI_BEFORE_REPLY = "ai.before_reply"
     AI_TOOL_CALL = "ai.tool_call"
@@ -1213,7 +1216,7 @@ def _path(name: Any, suffix: str = "") -> str:
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "delai_hors_appel_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
-               "planifiees", "enveloppe", "mot_de_limite", "clavier", "personas", "precharge", "parrainage", "liaison",
+               "planifiees", "enveloppe", "mot_de_limite", "clavier", "camera", "personas", "precharge", "parrainage", "liaison",
                "mot_anti_abus", "pays", "regroupement", "limites_d_appel", "fiche", "ventes")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
@@ -1222,6 +1225,21 @@ def _for_calls(manifest: Mapping[str, Any]) -> bool:
     """Whether ``limit.reached`` may come from a CALL: limits of calls, and a call event the bot receives."""
     events = manifest.get("evenements") or []
     return "limites_d_appel" in manifest and isinstance(events, list) and any(e in CALL_EVENTS for e in events)
+
+
+def _camera_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """``camera``: how often the bot receives an image of the camera (``@bot.on_call_video(every=…)``)."""
+    if "camera" not in manifest:
+        return []
+    camera, events = manifest["camera"], manifest.get("evenements")
+    every = camera.get("intervalle_s") if isinstance(camera, Mapping) else None
+    if not isinstance(camera, Mapping) or set(camera) != {"intervalle_s"} or isinstance(every, bool) \
+            or not isinstance(every, int) or not MIN_VIDEO_EVERY <= every <= MAX_VIDEO_EVERY:
+        return [f"`camera` is {{\"intervalle_s\": n}}, the whole seconds between two images of the camera, from "
+                f"{MIN_VIDEO_EVERY} to {MAX_VIDEO_EVERY}: write @bot.on_call_video(every=5)"]
+    if not isinstance(events, list) or "call.video" not in events:
+        return ["`camera` goes with \"call.video\" in `evenements`: add @bot.on_call_video above a function"]
+    return []
 
 
 def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
@@ -1416,9 +1434,14 @@ def _manifest_defects(manifest: Any) -> List[str]:
             defects.append("`evenements` lists \"call.keys\" without \"call.speech\": nobody would answer what the "
                            "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
                            "calls=Calls.AI (our AI answers, your code answers the keys)")
+        elif not by_ai and not wrong_calls and "call.speech" not in events and "call.video" in events:
+            defects.append("`evenements` lists \"call.video\" without \"call.speech\": nobody would answer what the "
+                           "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
+                           "calls=Calls.AI (our AI answers, your code watches the camera)")
         elif not by_ai and not wrong_calls and "call.speech" not in events and ("call.start" in events or "call.end" in events):
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
+    defects += _camera_defects(manifest)
     defects += _limits_defects(manifest)
     defects += _call_limits_defects(manifest)
     defects += _schedules_defects(manifest)
@@ -2220,6 +2243,23 @@ def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "termi
                         "elapsed": elapsed}, state)
 
 
+def call_video_event(image: Any, sender: str = "22890000000", *, at: float = 0.0, turn: int = 1,
+                     elapsed: Optional[int] = None, width: Optional[int] = None, height: Optional[int] = None,
+                     state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``call.video`` event to give to ``invoke``: an image of the camera of the caller (``@bot.on_call_video``).
+
+    ``image``: the bytes of a JPEG, or the path of one on this machine. ``at``: seconds since the call started.
+    ``width`` and ``height``: read in the file unless you give them.
+    """
+    from . import bot as _bot  # here: only an image needs it
+
+    frame = _bot._frame(image, at=at, width=width, height=height, turn=turn, elapsed=elapsed,
+                        refuse=lambda said: FunctionsError("invalid_request", said.rstrip(".")),
+                        example="call_video_event(Path(\"face.jpg\").read_bytes())")
+    return _with_state({"type": "call.video", "image": frame.to_event(), "at": frame.at, "from": sender, "turn": frame.turn,
+                        "elapsed": frame.elapsed}, state)
+
+
 def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1, name: str = "Test",
               state: Optional[Mapping[str, Any]] = None, channel: str = "whatsapp",
               key: Optional[str] = None) -> Dict[str, Any]:
@@ -2452,7 +2492,7 @@ _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message",
                "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message",
                "technas_chat.message": "Channel.TECHNAS_CHAT to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
-               "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
+               "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.video": "@bot.on_call_video", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
                DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", ACCOUNT_CHANGED_EVENT: "@bot.on_account_change", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", SALE_PAID_EVENT: "bot.sell(…) and @bot.on_paid", SALE_REFUNDED_EVENT: "bot.sell(…) and @bot.on_refunded", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
@@ -2462,6 +2502,7 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "call.start": (("call", "essai"),),
     "call.speech": (("call", "essai"), ("text", ""), ("turn", 1), ("elapsed", 0)),
     "call.keys": (("call", "essai"), ("keys", ""), ("end", "terminator"), ("turn", 1), ("elapsed", 0)),
+    "call.video": (("call", "essai"), ("image", None), ("at", 0), ("turn", 1), ("elapsed", 0)),
     "call.end": (("call", "essai"), ("reason", "hangup"), ("duration", 0), ("turns", 0), ("transcript", [])),
     "ai.before_reply": (("text", ""),),
     LIMIT_EVENT: (("choice", None), ("limit", {"messages": 3, "period": "day"}), ("count", 3), ("resets_at", 0),
@@ -3127,7 +3168,7 @@ class Functions:
         """Run the function once with this event, as WhatsApp would, and read its answer. Sends nothing to anyone.
 
         ``event``: build it with ``message_event("42")`` or ``tool_event("etat_commande", {"numero": "42"})``;
-        for a call, ``call_start_event()``, ``call_speech_event("…")``, ``call_keys_event("12")``, ``call_end_event(reason="silence")``;
+        for a call, ``call_start_event()``, ``call_speech_event("…")``, ``call_keys_event("12")``, ``call_video_event(jpeg)``, ``call_end_event(reason="silence")``;
         for the Technas AI, ``before_reply_event("…")``, ``tool_call_event("rembourser", {"montant": 150})``,
         ``after_reply_event("…")``, ``unknown_event("…")``; for a reminder, ``due_event({"job": "a1"})``; for a return address,
         ``callback_event({"ok": True}, data={"job": "a1"})``. The server completes the country, the time

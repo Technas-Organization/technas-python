@@ -26,7 +26,8 @@ machine, with a sentence that says what to change. Try the bot without network o
 ``bot.test_message("42")`` and ``bot.test_tool("etat_commande", numero="42")``.
 
 The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``
-for the keys the caller types, ``@bot.on_call_end``; each returns a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
+for the keys the caller types, ``@bot.on_call_video`` for the images of the camera in a video call,
+``@bot.on_call_end``; each returns a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
 ``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
 ``bot.test_call_speech("…")``, ``bot.test_call_keys("12")``, ``bot.test_tool_call("rembourser", montant=150)``…
 
@@ -68,10 +69,12 @@ function does not have the SDK. It therefore imports the standard library only.
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import inspect
 import dataclasses
 import json
+import os
 import re
 import sys
 import time
@@ -138,7 +141,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -258,6 +261,9 @@ MAX_MENU_PHRASE = 200
 MIN_MENU_SILENCE, MAX_MENU_SILENCE, MAX_MENU_READINGS = 3, 120, 10
 #: Seconds without a key that end an entry on the keypad (``KeysEnd.TIMEOUT``).
 KEYS_TIMEOUT = 3
+#: Seconds between two images of the camera of a video call (``@bot.on_call_video(every=…)``): from 1 to 60, and
+#: 5 when the bot sets nothing.
+MIN_VIDEO_EVERY, MAX_VIDEO_EVERY, VIDEO_EVERY = 1, 60, 5
 #: Seconds ``ctx.later(after=…)`` waits at least, and at most (24 hours).
 MIN_LATER, MAX_LATER = 5, 24 * 3600
 #: Bytes of the ``data`` of ``ctx.later``, as compact JSON: it comes back as it is, in ``due.data``.
@@ -334,6 +340,10 @@ _EVENT_MESSAGE, _EVENT_TOOL = "whatsapp.message", "connector.tool"
 #: Every channel sends its messages under a type that ends like this: ``whatsapp.message``, and the next ones.
 _MESSAGE_SUFFIX = ".message"
 _CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END = "call.start", "call.speech", "call.keys", "call.end"
+#: An image of the camera of the caller, during a video call: ``@bot.on_call_video`` receives it.
+_CALL_VIDEO = "call.video"
+#: What an image of the camera is: a JPEG.
+_JPEG_MIME, _JPEG_START = "image/jpeg", b"\xff\xd8"
 #: The keys of a phone keypad, as ``CallKeys.keys`` holds them.
 _KEYS_RE = re.compile(r"[0-9*#]*")
 _AI_BEFORE, _AI_TOOL, _AI_AFTER, _AI_UNKNOWN = "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown"
@@ -373,6 +383,7 @@ _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_START: ("on_call_start", "call: CallStart, ctx: Context) -> Say"),
     _CALL_SPEECH: ("on_call_speech", "turn: CallTurn, ctx: Context) -> Say"),
     _CALL_KEYS: ("on_call_keys", "entry: CallKeys, ctx: Context) -> Say"),
+    _CALL_VIDEO: ("on_call_video", "image: CallVideo, ctx: Context) -> Optional[Say]"),
     _CALL_END: ("on_call_end", "call: CallEnd, ctx: Context) -> Optional[Reply]"),
     _AI_BEFORE: ("before_reply", "message: Message, ctx: Context) -> Optional[Reply]"),
     _AI_TOOL: ("on_tool_call", "call: ToolCall, ctx: Context) -> Optional[Decision]"),
@@ -1534,6 +1545,110 @@ class CallKeys:
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"), spoken=event.get("spoken") is True,
                         usage=CallUsage.from_event(event.get("usage")), silent=event.get("silent") is True)
+
+
+def _jpeg_size(data: bytes) -> Tuple[int, int]:
+    """(width, height) of a JPEG, read in its header; ``(0, 0)`` when it does not say."""
+    at = 2
+    while data[:2] == _JPEG_START and at + 9 <= len(data) and data[at] == 0xFF:
+        marker, length = data[at + 1], int.from_bytes(data[at + 2:at + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):       # a start of frame: it holds the size
+            return int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big")
+        if length < 2:
+            break
+        at += 2 + length
+    return 0, 0
+
+
+def _seconds(event: Mapping[str, Any], key: str) -> float:
+    value = event.get(key)
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else 0.0
+
+
+@dataclass(frozen=True, repr=False)
+class CallVideo:
+    """An image of the camera of the caller, during a video call: what ``@bot.on_call_video`` receives.
+
+        image.data                              # the bytes of the JPEG: Image.open(io.BytesIO(image.data))
+        image.width, image.height               # its size, in pixels
+        image.at                                # seconds since the call started: 12.4
+
+    The image is personal data: read it, decide, and let it go. Never log it, never keep it in ``ctx.state``;
+    ``repr(image)`` and ``str(image)`` never show it.
+    """
+
+    #: The image, as the bytes of a JPEG. ``b""`` when Technas sent none that could be read.
+    data: bytes = b""
+    #: Its MIME type: ``"image/jpeg"``.
+    mime: str = _JPEG_MIME
+    #: Its width and its height, in pixels.
+    width: int = 0
+    height: int = 0
+    #: Seconds since the call started when the image was taken: ``12.4``.
+    at: float = 0.0
+    #: The call: the same ``id`` as in ``CallStart`` and ``CallEnd``.
+    id: str = ""
+    #: The turn of the call the image was taken in, from 1.
+    turn: int = 1
+    #: Seconds since the call started, whole.
+    elapsed: int = 0
+    #: The caller: a number, digits only, or the id of the person on Technas Chat (``tc-…``).
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: What the voice of the call has used so far, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
+
+    def __repr__(self) -> str:  # never the image: it shows a person
+        return (f"CallVideo(data=<{len(self.data):,} bytes hidden>, mime={self.mime!r}, width={self.width!r}, "
+                f"height={self.height!r}, at={self.at!r}, id={self.id!r}, turn={self.turn!r}, elapsed={self.elapsed!r}, "
+                f"sender={self.sender!r}, country={self.country!r}, language={self.language!r}, usage={self.usage!r})")
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallVideo":
+        raw = event.get("image")
+        image: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+        try:
+            data = base64.b64decode(image.get("data") or "", validate=True) if isinstance(image.get("data"), str) else b""
+        except ValueError:                      # not base64: an image that cannot be read is no image
+            data = b""
+        return CallVideo(data=data, mime=str(image.get("mime") or _JPEG_MIME), width=_count(image, "width"),
+                         height=_count(image, "height"), at=_seconds(event, "at"), id=str(event.get("call") or ""),
+                         turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
+                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
+                         language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+
+    def to_event(self) -> Dict[str, Any]:
+        """The ``image`` of a ``call.video`` event, as Technas sends it."""
+        return {"data": base64.b64encode(self.data).decode("ascii"), "mime": self.mime, "width": self.width,
+                "height": self.height}
+
+
+def _frame(image: Any, *, at: Any = 0.0, width: Optional[int] = None, height: Optional[int] = None, turn: int = 1,
+           elapsed: Optional[int] = None, sender: str = "", country: Optional[str] = None, call: str = "essai",
+           language: Optional[str] = None, refuse: Callable[[str], Exception], example: str) -> CallVideo:
+    """The image a try plays: the bytes of a JPEG, or the path of one. ``refuse`` builds the error of the caller."""
+    data = image
+    if isinstance(image, (str, os.PathLike)):
+        try:
+            with open(image, "rb") as file:
+                data = file.read()
+        except OSError:
+            raise refuse(f"{os.fspath(image)} is not a file of this machine: give the bytes of a JPEG or the path "
+                         f"of one, e.g. {example}.") from None
+    if not isinstance(data, (bytes, bytearray)) or bytes(data[:2]) != _JPEG_START:
+        raise refuse(f"An image of the camera is a JPEG: give its bytes or the path of a .jpg file, e.g. {example}.")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or at < 0:
+        raise refuse(f"at={at!r}: the seconds since the call started when the image was taken, 0 or more, e.g. at=12.5.")
+    found = _jpeg_size(bytes(data))
+    for name, given in (("width", width), ("height", height)):
+        if given is not None and (isinstance(given, bool) or not isinstance(given, int) or given < 1):
+            raise refuse(f"{name}={given!r}: the {name} of the image in pixels, a whole number from 1.")
+    return CallVideo(data=bytes(data), width=found[0] if width is None else width,
+                     height=found[1] if height is None else height, at=float(at), id=call, turn=turn,
+                     elapsed=int(at) if elapsed is None else elapsed, sender=sender, country=country, language=language)
 
 
 @dataclass(frozen=True)
@@ -5930,6 +6045,22 @@ class Spoken:
 
 
 @dataclass(frozen=True)
+class Watched:
+    """What ``bot.test_call_video`` returns: what the bot did with one image of the camera."""
+
+    #: What the voice says, or ``None`` when the bot only looked (the usual case). ``.say.hangs_up`` ends the call.
+    say: Optional[Say] = None
+    #: The memory of the conversation after this image: give it to the next ``test_…(state=…)``.
+    state: Dict[str, Any] = field(default_factory=dict)
+    #: What the handler logged.
+    logs: Tuple[str, ...] = ()
+    #: The exact answer sent to Technas: ``{}`` when the bot says nothing.
+    wire: Dict[str, Any] = field(default_factory=dict)
+    #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
+    profile: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class AfterCall:
     """What ``bot.test_call_end`` returns."""
 
@@ -7427,6 +7558,8 @@ class Bot:
         self._countries: Optional[dict] = None
         self._bursts: Optional[BurstGrouping] = None
         self._keypad: Optional[Keypad] = None
+        #: ``@bot.on_call_video(every=…)``: seconds between two images, or None when the bot sets nothing.
+        self._video_every: Optional[int] = None
         self._personas: Tuple[Persona, ...] = ()
         self._default_persona: Optional[str] = None
         self._personas_live = False
@@ -7637,6 +7770,47 @@ class Bot:
         a code.
         """
         return self._declare(_CALL_KEYS, function)
+
+    def on_call_video(self, function: Optional[F] = None, *, every: Optional[int] = None) -> Any:
+        """Decorator: an image of the camera of the caller, during a VIDEO call. Return ``None``, or a ``Say``.
+
+            @bot.on_call_video(every=5)                      # or @bot.on_call_video: an image every 5 seconds
+            def watch(image: CallVideo, ctx: Context) -> Optional[Say]:
+                if not candidate_looks_at_the_screen(image.data):       # image.data: the bytes of a JPEG
+                    return Say("Merci de regarder votre écran pendant le test.")
+                return None                                             # nothing to say: the call goes on
+
+        When it comes: during a video call only, never an audio one, and only on a channel that carries the
+        camera, which is Technas Chat today. The person agreed, before the call, that the bot sees their
+        camera; without that agreement no image is sent.
+
+        One image at a time: while your function has not returned, the next image is skipped, not queued.
+        ``every``: seconds between two images, a whole number from 1 to 60 (5 when you set nothing).
+
+        The image is personal data: read it, decide, and do not keep it longer than you need. Never log it,
+        never put it in ``ctx.state``; ``repr(image)`` never shows it.
+
+        Return ``None`` (the usual case: most images need no reaction), a ``Say`` or a ``str`` (the voice
+        says the sentence), or ``Say("…").hangup()`` (it says it, then ends the call). Nothing else: no
+        hand-off, menu, live talk, file, silence or written message here. Needs ``@bot.on_call_speech``,
+        or ``Bot(…, calls=Calls.AI)``.
+        """
+        if every is not None and (isinstance(every, bool) or not isinstance(every, int)
+                                  or not MIN_VIDEO_EVERY <= every <= MAX_VIDEO_EVERY):
+            raise BotError(f"@bot.on_call_video(every={every!r}): every is a whole number of seconds between two "
+                           f"images, from {MIN_VIDEO_EVERY} to {MAX_VIDEO_EVERY} ({VIDEO_EVERY} when you set nothing), "
+                           f"e.g. @bot.on_call_video(every={VIDEO_EVERY}).")
+
+        if function is not None and not callable(function):
+            raise BotError(f"@bot.on_call_video({function!r}): write @bot.on_call_video right above a function, or "
+                           f"name the seconds between two images, @bot.on_call_video(every={VIDEO_EVERY}).")
+
+        def declare(handler: F) -> F:
+            declared = self._declare(_CALL_VIDEO, handler)
+            self._video_every = every
+            return declared
+
+        return declare if function is None else declare(function)
 
     def on_call_end(self, function: F) -> F:
         """Decorator: the call is over (``call.reason``, ``call.duration``, ``call.transcript``).
@@ -8615,7 +8789,7 @@ class Bot:
                            "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
         # As Technas reads it: for calls, @bot.on_limit needs a call event (@bot.on_call_speech…) in the manifest.
         for_calls = self._call_wire is not None and any(event in answered for event in
-                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END))
+                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_END))
         if self._on_limit is not None:
             if not self._limits and not for_calls:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and no limit: declare them with "
@@ -8654,7 +8828,7 @@ class Bot:
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
         if _CALL_SPEECH not in answered and not by_ai:
-            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_END) if event in self._hooks), None)
+            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_END) if event in self._hooks), None)
             if alone:
                 raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
                                "would answer the caller. Add @bot.on_call_speech above a function that returns a Say.")
@@ -8693,6 +8867,8 @@ class Bot:
             manifest["regroupement"] = self._bursts.to_wire()
         if self._keypad is not None:
             manifest["clavier"] = self._keypad.to_wire()
+        if self._video_every is not None:
+            manifest["camera"] = {"intervalle_s": self._video_every}     # absent: an image every 5 seconds
         if self._personas:
             manifest["personas"] = {"liste": [p.to_wire() for p in self._personas], "defaut": self._default_persona,
                                     **({"en_appel": True} if self._personas_live else {})}
@@ -8766,6 +8942,8 @@ class Bot:
             return self._speak(kind, CallTurn.from_event(event), context).wire
         if kind == _CALL_KEYS:
             return self._speak(kind, CallKeys.from_event(event), context).wire
+        if kind == _CALL_VIDEO:
+            return self._watch(CallVideo.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
         if kind == _EVENT_DUE and event.get("referral_reward") is not None:
@@ -9034,6 +9212,22 @@ class Bot:
         wire, state = self._closed(self._with_later(say.to_wire(), context), context)
         return _profiled(Spoken(say, state, context.lines, wire, tuple(context._later), tuple(context._callbacks),
                       tuple(context._cancelled), context._cancelled_all), context)
+
+    def _watch(self, image: CallVideo, context: Context) -> Watched:
+        value = self._play(_CALL_VIDEO, image, context)
+        say = None if value is None else Say.of(value)
+        if say is not None:
+            refused = ((say.hands_off, ".handoff()"), (say.menu is not None, "a Menu"),
+                       (say.direct is not None, ".live(…) or .end_live()"), (say.silent, "Say.silence()"),
+                       (bool(say.plays), ".play(…)"), (bool(say.messages), "a written message or a file"),
+                       (say.no_voice_line, ".without_voice_line()"), (say.no_sounds, ".without_sounds()"))
+            wrong = next((what for there, what in refused if there), None)
+            if wrong:
+                raise ReplyError(f"@bot.on_call_video returned {wrong}: after an image, the voice says a sentence "
+                                 "(Say(\"…\")), says it and hangs up (Say(\"…\").hangup()), or the bot returns None "
+                                 "and the call goes on. The rest belongs to @bot.on_call_speech and @bot.on_call_keys.")
+        wire, state = self._closed({} if say is None else say.to_wire(), context)
+        return _profiled(Watched(say, state, context.lines, wire), context)
 
     def _after_call(self, call: CallEnd, context: Context) -> AfterCall:
         value = self._play(_CALL_END, call, context)
@@ -9646,6 +9840,26 @@ class Bot:
         subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
                            country=country, language=self._language, spoken=spoken, silent=silent)
         return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+
+    def test_call_video(self, image: Any, *, at: float = 0.0, width: Optional[int] = None, height: Optional[int] = None,
+                        turn: int = 1, elapsed: Optional[int] = None, sender: str = "22890000000",
+                        state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
+                        secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
+                        settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Watched:
+        """Play one image of the camera of the caller, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
+
+            watched = bot.test_call_video(Path("face.jpg").read_bytes())       # the bytes of a JPEG
+            assert watched.say is None                                         # the bot looked, and said nothing
+            watched = bot.test_call_video("empty_chair.jpg", at=42.5)          # or the path of a JPEG of this machine
+            assert watched.say.sentence == "Merci de regarder votre écran pendant le test."
+
+        ``image``: the bytes of a JPEG, or the path of one. ``at``: seconds since the call started (``image.at``).
+        ``width`` and ``height``: read in the file unless you give them. No call is placed and no camera is opened.
+        """
+        subject = _frame(image, at=at, width=width, height=height, turn=turn, elapsed=elapsed, sender=sender,
+                         country=country, call=call, language=self._language, refuse=BotError,
+                         example="bot.test_call_video(Path(\"face.jpg\").read_bytes())")
+        return self._watch(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",

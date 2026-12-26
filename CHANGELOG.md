@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 0.79.0
+
+- `@bot.on_call_video`: during a VIDEO call, the bot receives an image of the camera of the caller at a regular interval.
+  `def watch(image: CallVideo, ctx) -> Optional[Say]`, with `image.data` (the bytes of a JPEG), `image.width`, `image.height`
+  and `image.at` (seconds since the call started). A bot can check that a candidate stays in front of the screen during a test.
+- `@bot.on_call_video(every=5)`: seconds between two images, from 1 to 60 (5 when you set nothing); a value outside is refused
+  when the bot is declared. The manifest lists `call.video`, and carries `camera: {"intervalle_s": n}` only when `every` is set.
+- It comes in a video call only, on a channel that carries the camera (Technas Chat today), when the person agreed before the
+  call that the bot sees their camera. One image at a time: the next one is skipped while the handler has not returned.
+- The handler returns `None` (the usual case), a `Say` or a `str` (the voice says it), or `Say("…").hangup()`. A hand-off, a
+  menu, a live talk, a file, a silence or a written message is refused there. Needs `@bot.on_call_speech`, or `calls=Calls.AI`.
+- The image is personal data: `repr(image)` never shows it, and `technas run` prints its size and its time, never the image.
+- Try it: `bot.test_call_video(jpeg, at=12.5)` returns a `Watched`; `technas run . --call-video face.jpg --video-at 12.5`;
+  `call_video_event(jpeg)`; `EventType.CALL_VIDEO`. `technas check` says how often the code sees the camera.
+- Nothing changes for a bot without `@bot.on_call_video`. technas-node does not have it yet (`planned` in `capabilities.json`).
+
 ## 0.78.1
 
 - `technas handback tc-…` (and `instagram-…`, `messenger-…`, `telegram-…`) gives the conversation back: the command put a

@@ -67,7 +67,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.78.1"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.79.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -984,8 +984,20 @@ Ce qui est vrai aujourd'hui, dit simplement :
 - **Le silence arrive à la fin.** Il n'y a pas d'événement de silence pendant l'appel : un long
   silence termine l'appel, et `@bot.on_call_end` reçoit la raison `silence`.
 - **Un seul bot par compte répond aux appels.** Un second bot qui déclare une fonction d'appel est
-  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys` ou `@bot.on_call_end` sans
+  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video` ou `@bot.on_call_end` sans
   `@bot.on_call_speech` est refusé aussi : personne ne répondrait (sauf avec `calls=Calls.AI`, plus bas).
+- **La caméra, en appel vidéo** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
+  remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ;
+  `@bot.on_call_video` seul : 5) : `def watch(image: CallVideo, ctx: Context) -> Optional[Say]`, avec
+  `image.data` (les octets d'un JPEG), `image.width`, `image.height` et `image.at` (secondes depuis le début
+  de l'appel). Elle n'arrive qu'en appel vidéo, jamais en appel audio, sur un canal qui porte la caméra
+  (Technas Chat aujourd'hui), et seulement si la personne a accepté avant l'appel que le bot voie sa caméra.
+  Une image à la fois : la suivante est sautée tant que votre fonction n'a pas rendu. Rendez `None` (le cas
+  normal : la plupart des images ne demandent rien), un `Say` (la voix le dit) ou `Say("…").hangup()` ; rien
+  d'autre n'y est accepté. L'image est une donnée personnelle : ne la journalisez jamais, ne la gardez pas
+  dans `ctx.state`, ni plus longtemps que nécessaire ; `repr(image)` ne la montre jamais. À essayer :
+  `bot.test_call_video(Path("face.jpg").read_bytes(), at=12.5)` rend un `Watched` (`.say` vaut `None` quand
+  le bot n'a fait que regarder), et `technas run . --call-video face.jpg --video-at 12.5` joue un fichier.
 - **Le clavier seulement si vous le demandez.** Sans `@bot.on_call_keys`, les touches tapées
   n'arrivent à personne. Avec, une saisie finit sur `#`, après 3 secondes sans touche, ou à 32
   touches. Une touche peut être un code ou un numéro de carte : ne journalisez jamais `entry.keys`
