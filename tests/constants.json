@@ -932,6 +932,7 @@
    "CALL_SPEECH": "call.speech",
    "CALL_KEYS": "call.keys",
    "CALL_VIDEO": "call.video",
+   "CALL_CAMERA": "call.camera",
    "CALL_END": "call.end",
    "AI_BEFORE_REPLY": "ai.before_reply",
    "AI_TOOL_CALL": "ai.tool_call",

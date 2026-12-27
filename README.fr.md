@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.81.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.82.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -986,7 +986,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
 - **Le silence arrive à la fin.** Il n'y a pas d'événement de silence pendant l'appel : un long
   silence termine l'appel, et `@bot.on_call_end` reçoit la raison `silence`.
 - **Un seul bot par compte répond aux appels.** Un second bot qui déclare une fonction d'appel est
-  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video` ou `@bot.on_call_end` sans
+  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera` ou `@bot.on_call_end` sans
   `@bot.on_call_speech` est refusé aussi : personne ne répondrait (sauf avec `calls=Calls.AI`, plus bas).
 - **La caméra, en appel vidéo** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
   remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ;
@@ -1000,6 +1000,14 @@ Ce qui est vrai aujourd'hui, dit simplement :
   dans `ctx.state`, ni plus longtemps que nécessaire ; `repr(image)` ne la montre jamais. À essayer :
   `bot.test_call_video(Path("face.jpg").read_bytes(), at=12.5)` rend un `Watched` (`.say` vaut `None` quand
   le bot n'a fait que regarder), et `technas run . --call-video face.jpg --video-at 12.5` joue un fichier.
+- **La caméra coupée, ou rallumée** (0.82.0). `@bot.on_call_camera` (`from technas.bot import CallCamera`) prévient
+  votre code quand l'appelant coupe ou rallume sa caméra pendant un appel vidéo :
+  `def camera_changed(camera: CallCamera, ctx: Context) -> Optional[Say]`, avec `camera.on` (`False` : coupée ;
+  `True` : rallumée) et `camera.at` (secondes depuis le début de l'appel). Ce n'est pas un tour de conversation.
+  Rendez `None`, un `Say` (la voix le dit) ou `Say("…").hangup()` ; rien d'autre n'y est accepté. Il exige
+  `@bot.on_call_speech` ou `calls=Calls.AI`, et se passe de `@bot.on_call_video`. À essayer :
+  `bot.test_call_camera(on=False, at=12.5)` rend un `Watched`, et
+  `technas run . --call-camera off --camera-at 12.5` le joue.
 - **Le clavier seulement si vous le demandez.** Sans `@bot.on_call_keys`, les touches tapées
   n'arrivent à personne. Avec, une saisie finit sur `#`, après 3 secondes sans touche, ou à 32
   touches. Une touche peut être un code ou un numéro de carte : ne journalisez jamais `entry.keys`
