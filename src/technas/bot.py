@@ -160,7 +160,7 @@ __all__ = [
     "MAX_ATTACHMENTS", "MAX_CAPTION", "MAX_MEDIA_URL", "MAX_MEDIA_NAME", "MAX_QUOTE", "MAX_MEDIA_BYTES",
     "MEDIA_LINK_MINUTES", "MEDIA_KEPT_HOURS", "TEST_MESSAGE_ID", "MAX_TEAM_EMAIL", "MAX_SILENCE",
     "MAX_ACTIONS", "MAX_TEXT", "MAX_LINKS", "MAX_BUTTON", "MAX_CHOICES", "MAX_BUTTONS", "MAX_CHOICE_TEXT",
-    "MAX_CHOICE_TITLE", "MAX_LIST_ROW",
+    "MAX_CHOICE_TITLE", "MAX_LIST_ROW", "MAX_LIST_DESCRIPTION", "MAX_LIST_BUTTON",
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MAX_PROFILE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_PLAYS", "MAX_PLAY_SECONDS",
@@ -190,6 +190,10 @@ MAX_CHOICES = 10
 MAX_BUTTONS = 3
 #: A choice title in a list, counted as WhatsApp counts it (UTF-16 units: an emoji outside the basic plane is 2).
 MAX_LIST_ROW = 24
+#: The grey line under a choice of a list, counted the same way.
+MAX_LIST_DESCRIPTION = 72
+#: The button that opens a list, when the bot names it (counted the same way).
+MAX_LIST_BUTTON = 20
 #: Characters of the question above the buttons.
 MAX_CHOICE_TEXT = 1000
 #: Characters on a choice button.
@@ -3858,6 +3862,11 @@ class Link:
         return {"texte": self.text, "bouton": self.button, "url": self.url}
 
 
+def _utf16(text: str) -> int:
+    """The length WhatsApp counts: an emoji outside the basic plane is 2."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 @dataclass(frozen=True)
 class Choice:
     """One choice of a question: ``Choice("oui", "Oui")``, a button (or a line of a list, beyond 3 choices).
@@ -3867,16 +3876,25 @@ class Choice:
     id: str
     #: What the button says, 20 characters at most.
     title: str
+    #: A grey line under the title, ``MAX_LIST_DESCRIPTION`` UTF-16 units at most. Only a list shows it: with a
+    #: description on any choice, the choices are sent as a list, even 3 or fewer.
+    description: Optional[str] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "id", _plain(self.id))
+        if self.description is not None:
+            if not isinstance(self.description, str) or not self.description.strip() \
+                    or _utf16(self.description.strip()) > MAX_LIST_DESCRIPTION:
+                raise ReplyError(f"The description of the choice {self.id!r} is a text of 1 to {MAX_LIST_DESCRIPTION} "
+                                 "UTF-16 units (an emoji counts 2), or nothing.")
+            object.__setattr__(self, "description", self.description.strip())
         if not isinstance(self.id, str) or not _CHOICE_RE.fullmatch(self.id):
             raise ReplyError(f"The id of a choice is 1 to 40 lowercase letters, digits or underscores (got {self.id!r}): "
                              "write e.g. Choice(\"oui\", \"Oui\").")
         _text(self.title, f"The title of the choice {self.id!r}", MAX_CHOICE_TITLE)
 
     def to_wire(self) -> Dict[str, str]:
-        return {"id": self.id, "titre": self.title}
+        return {"id": self.id, "titre": self.title, **({"description": self.description} if self.description else {})}
 
 
 @dataclass(frozen=True)
@@ -3906,20 +3924,33 @@ class _Ask:
     text: str
     choices: Tuple[Choice, ...]
     free_text: bool = False
+    list_button: Optional[str] = None
+
+    @property
+    def as_list(self) -> bool:
+        """Sent as a list: beyond ``MAX_BUTTONS`` choices, or as soon as one of them has a description."""
+        return len(self.choices) > MAX_BUTTONS or any(isinstance(c, Choice) and c.description for c in self.choices)
 
     def __post_init__(self) -> None:
         _text(self.text, "The question above the choices", MAX_CHOICE_TEXT)
+        if self.list_button is not None:
+            if not isinstance(self.list_button, str) or not self.list_button.strip() \
+                    or _utf16(self.list_button.strip()) > MAX_LIST_BUTTON:
+                raise ReplyError(f"list_button is what the button that opens the list says: 1 to {MAX_LIST_BUTTON} "
+                                 "UTF-16 units (an emoji counts 2), or nothing for the usual one.")
+            object.__setattr__(self, "list_button", self.list_button.strip())
         if any(not isinstance(choice, Choice) for choice in self.choices):
             raise ReplyError("Each choice is a Choice(id, title), or a keyword: .choices(\"…\", oui=\"Oui\", non=\"Non\").")
         if not 1 <= len(self.choices) <= MAX_CHOICES:
             raise ReplyError(f"A question has 1 to {MAX_CHOICES} choices (up to {MAX_BUTTONS} buttons, then a WhatsApp "
                              f"list); this one has {len(self.choices)}. For more, list them in a text and read the answer "
                              "typed.")
-        if len(self.choices) > MAX_BUTTONS:
-            long = next((c for c in self.choices if len(c.title.encode("utf-16-le")) // 2 > MAX_LIST_ROW), None)
+        if self.as_list:
+            long = next((c for c in self.choices if _utf16(c.title) > MAX_LIST_ROW), None)
             if long is not None:
-                raise ReplyError(f"Beyond {MAX_BUTTONS} choices WhatsApp shows a list, whose lines hold {MAX_LIST_ROW} "
-                                 f"units (an emoji counts 2): the title of {long.id!r} is too long there.")
+                raise ReplyError(f"Beyond {MAX_BUTTONS} choices, or with a description, WhatsApp shows a list, whose "
+                                 f"lines hold {MAX_LIST_ROW} units (an emoji counts 2): the title of {long.id!r} is "
+                                 "too long there.")
         ids = [choice.id for choice in self.choices]
         twice = sorted({i for i in ids if ids.count(i) > 1})
         if twice:
@@ -3927,7 +3958,8 @@ class _Ask:
 
     def to_wire(self) -> Dict[str, Any]:
         return {"type": "choix", "texte": self.text, "options": [choice.to_wire() for choice in self.choices],
-                **({"libre": True} if self.free_text else {})}
+                **({"libre": True} if self.free_text else {}),
+                **({"bouton": self.list_button} if self.list_button else {})}
 
 
 #: The kinds of file a bot sends, and those that take a caption under them.
@@ -4534,7 +4566,8 @@ class _TextCall(typing.Protocol):
 
 
 class _ChoicesCall(typing.Protocol):
-    def __call__(self, text: str, *choices: Choice, free_text: bool = False, **titles: str) -> "Reply": ...
+    def __call__(self, text: str, *choices: Choice, free_text: bool = False, list_button: Optional[str] = None,
+                 **titles: str) -> "Reply": ...
 
 
 class _CaptionedCall(typing.Protocol):
@@ -4659,7 +4692,8 @@ class Reply:
         """
         return self._then(_Handoff(text))
 
-    def _add_choices(self, text: str, *choices: Choice, free_text: bool = False, **titles: str) -> "Reply":
+    def _add_choices(self, text: str, *choices: Choice, free_text: bool = False, list_button: Optional[str] = None,
+                     **titles: str) -> "Reply":
         """Ask a question with 1 to 3 buttons. Ends the reply.
 
         ``.choices("On vous livre ?", Choice("oui", "Oui"), Choice("non", "Non"))`` or, shorter,
@@ -4670,12 +4704,17 @@ class Reply:
         as a tap: same ``message.choice``, and what they wrote in ``message.choice_typed``. ``free_text=True``
         turns that off for this question: the answer is written (a conversation, a dictation, a sentence to
         correct) and the buttons are only a way out, so what is typed always arrives as it is.
+
+        Beyond 3 choices, or as soon as a choice has a description (``Choice("solde", "Mon solde",
+        "Messages et date de fin")``), the choices are a list: one button opens it, each line shows its title and,
+        in grey, its description. ``list_button="Voir les raccourcis"`` names that button (20 at most);
+        without it, it says « Choisir » in the language of the bot. A reply sent as buttons ignores it.
         """
         if not isinstance(free_text, bool):
             raise ReplyError("free_text is True or False: True when the person answers this question in their own "
                              "words (no typed text is read as one of the buttons).")
         return self._then(_Ask(text, tuple(choices) + tuple(Choice(key, title) for key, title in titles.items()),
-                               free_text))
+                               free_text, list_button))
 
     def _add_image(self, url: str, *, caption: Optional[str] = None) -> "Reply":
         """Send an image, by its address (``https://``). ``caption``: the sentence under it, 1,000 characters at most.

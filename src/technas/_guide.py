@@ -1308,6 +1308,9 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "choices", "value": b.MAX_CHOICES, "unit": "per question",
          "text": f"Choices: 1 to {b.MAX_CHOICES}; up to {b.MAX_BUTTONS} they are buttons, beyond that a WhatsApp list "
                  f"(its lines: {b.MAX_LIST_ROW} UTF-16 units, an emoji counts 2) whose pick comes back like a button; "
+                 f"a choice may have a description ({b.MAX_LIST_DESCRIPTION} units), which makes the choices a list "
+                 f"even at {b.MAX_BUTTONS} or fewer, and list_button= names the button that opens it "
+                 f"({b.MAX_LIST_BUTTON} units); "
                  f"a title of {b.MAX_CHOICE_TITLE} characters at most, a question "
                  f"of {b.MAX_CHOICE_TEXT:,} characters at most, an id of 1 to 40 lowercase letters, digits or "
                  "underscores, each id once. Choices end the reply."},
