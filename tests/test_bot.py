@@ -585,3 +585,57 @@ def test_the_object_api_is_typed_all_the_way():
             if name.startswith("_") or not inspect.isfunction(function):
                 continue
             assert "return" in function.__annotations__, f"{cls.__name__}.{name} has no return annotation"
+
+
+# ── 0.83.0 : a described line, a named list button ───────────────────────────
+
+def test_a_described_choice_makes_a_list_and_the_bot_names_its_button():
+    from technas.bot import MAX_LIST_BUTTON, MAX_LIST_DESCRIPTION
+    assert (MAX_LIST_DESCRIPTION, MAX_LIST_BUTTON) == (72, 20)
+    reply = Reply.choices("Pour aller vite :", Choice("avancement", "Mon avancement", "Où en est mon dossier"),
+                          Choice("solde", "Mon solde"), list_button=" Voir les raccourcis ")
+    assert reply.to_wire() == {"actions": [{"type": "choix", "texte": "Pour aller vite :", "bouton": "Voir les raccourcis",
+                                            "options": [{"id": "avancement", "titre": "Mon avancement",
+                                                         "description": "Où en est mon dossier"},
+                                                        {"id": "solde", "titre": "Mon solde"}]}]}
+    assert reply.offered[0].description == "Où en est mon dossier" and reply.offered[1].description is None
+
+
+def test_without_a_description_nor_a_button_the_wire_is_what_it_was():
+    wire = Reply.choices("Alors ?", Choice("oui", "Oui"), non="Non").to_wire()["actions"][0]
+    assert set(wire) == {"type", "texte", "options"} and all(set(o) == {"id", "titre"} for o in wire["options"])
+    assert Choice("oui", "Oui") == Choice("oui", "Oui", None)
+
+
+@pytest.mark.parametrize("description", ["", "   ", "x" * 73, "🙂" * 37, 5])
+def test_a_description_out_of_bounds_is_refused_before_it_leaves(description):
+    with pytest.raises(ReplyError, match="description"):
+        Choice("a", "A", description)
+
+
+def test_a_description_and_a_button_at_their_bounds_pass():
+    assert Choice("a", "A", "x" * 72).description == "x" * 72 and Choice("a", "A", "🙂" * 36).description
+    assert Choice("a", "A", "  Où en est mon dossier \n").to_wire()["description"] == "Où en est mon dossier"
+    assert Reply.choices("?", Choice("a", "A", "d"), list_button="🙂" * 10).to_wire()["actions"][0]["bouton"] == "🙂" * 10
+
+
+@pytest.mark.parametrize("button", ["", "  ", "x" * 21, "🙂" * 11, 3])
+def test_a_list_button_out_of_bounds_is_refused(button):
+    with pytest.raises(ReplyError, match="list_button"):
+        Reply.choices("?", Choice("a", "A", "d"), list_button=button)
+
+
+def test_a_description_makes_the_titles_follow_the_rule_of_a_list():
+    assert len(Reply.choices("q", *[Choice(f"c{i}", "🙂" * 13) for i in range(3)]).offered) == 3      # buttons: as before
+    with pytest.raises(ReplyError, match="list"):
+        Reply.choices("q", Choice("a", "🙂" * 13, "described"), Choice("b", "B"))
+
+
+def test_technas_dev_shows_the_described_list_and_its_button():
+    from technas import _tui
+    wire = Reply.choices("Pour aller vite :", Choice("solde", "Mon solde", "Messages et date de fin"),
+                         list_button="Voir les raccourcis").to_wire()
+    shown = "\n".join(_tui.answer(_tui.Style(), wire))
+    assert "list (Voir les raccourcis):" in shown and "1. Mon solde  Messages et date de fin" in shown
+    plain = "\n".join(_tui.answer(_tui.Style(), Reply.choices("?", oui="Oui", non="Non").to_wire()))
+    assert "list" not in plain                                             # two bare choices stay buttons

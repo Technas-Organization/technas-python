@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.83.0
+
+- A line of a list can be described, and the bot names the button that opens its list:
+  `Reply.choices("Pour aller vite :", Choice("solde", "Mon solde", "Messages et date de fin"), …,
+  list_button="Voir les raccourcis")`. `Choice(id, title, description)`: a grey line under the title,
+  `MAX_LIST_DESCRIPTION` (72) UTF-16 units at most. `list_button`: `MAX_LIST_BUTTON` (20) at most; without it the button
+  says « Choisir » in the language of the bot.
+- Only a list shows a description: as soon as one choice has one, the choices are sent as a list, even 3 or fewer, and
+  their titles follow the rule of a list (`MAX_LIST_ROW`, 24 units). A list refused by the channel leaves as text,
+  each line with its description. Without a description nor `list_button`, nothing changes.
+- On the wire: `"description"` on an option, `"bouton"` on the action `choix`. `technas dev` shows both.
+
 ## 0.82.0
 
 - `@bot.on_call_camera`: during a VIDEO call, the bot is told when the caller turns the camera off, or back on.

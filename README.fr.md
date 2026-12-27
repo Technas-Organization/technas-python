@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.82.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.83.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1791,6 +1791,9 @@ Quand une reprise échoue, c'est Technas qui décide :
   signes) ; 3 fichiers (une adresse `https://` de 2 000 signes, une légende de 1 000) ; une citation ;
   1 à 10 choix (un titre de 20 signes), qui terminent la réponse : jusqu'à 3, des boutons ; au-delà,
   une liste WhatsApp (une ligne tient 24 unités UTF-16, un émoji compte 2) ; le choix revient pareil.
+  Un choix peut porter une description, `Choice("solde", "Mon solde", "Messages et date de fin")` (72 unités) : seule
+  une liste la montre, les choix partent donc en liste même à 3 ou moins. `list_button="Voir les raccourcis"`
+  (20 unités) nomme le bouton qui ouvre la liste.
 - Un fichier reçu : 16 Mo au plus, gardé 24 heures, lu par un lien qui vit 15 minutes ; seulement
   pour un bot qui a `@bot.on_media` ou `Bot(…, media=True)`.
 - `ctx.state` : 4 096 octets de JSON, gardés un jour après le dernier message.

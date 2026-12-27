@@ -8,7 +8,7 @@ Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comp
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. S'il manque, demandez-le à l'utilisateur. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.82.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.83.0"`.
 
 ```python
 # technas_client.py
@@ -380,7 +380,7 @@ handle = bot.handle
 |---|---|
 | `Bot(name, fallback=None, timeout=3, timezone=Timezone.AFRICA_LOME, language=Language.FR, network=(), sdk=False, media=False, team=None, settings=())` | `@bot.on_message`, `@bot.on_choice("oui", …)`, `@bot.on_media`, `@bot.tool`, `bot.handle`, `bot.manifest()`, `bot.test_message(text, choice=, state=, sender=, secrets=, settings=, technas=, id=, reply_to=, location=, after=)`, `bot.test_media(path, text)`, `bot.test_tool(name, **arguments)` |
 | `Message` | `.text`, `.sender`, `.name`, `.choice`, `.choice_typed`, `.id`, `.country`, `.language`, `.channel`, `.media`, `.media_refused`, `.reply_to`, `.location` |
-| `Reply` | `Reply.text(…)`, `.text(…)`, `.link(text, button=, url=)`, `.choices(question, Choice(YES, "Oui"), Choice(NO, "Non"), free_text=False)`, `.handoff(…)`, `.image(url, caption=)`, `.document(url, name=, caption=)`, `.audio(url)`, `.video(url, caption=)`, `.quote(message)` ; lecture : `.texts`, `.links`, `.attachments`, `.quoted`, `.offered`, `.free_text`, `.hands_off` |
+| `Reply` | `Reply.text(…)`, `.text(…)`, `.link(text, button=, url=)`, `.choices(question, Choice(YES, "Oui"), Choice(NO, "Non"), free_text=False)` (une liste au-delà de 3 choix, ou dès qu'un choix a sa description : `Choice(id, titre, "ligne grise de 72 au plus")` ; `list_button="Voir les raccourcis"` nomme le bouton qui l'ouvre, 20 au plus), `.handoff(…)`, `.image(url, caption=)`, `.document(url, name=, caption=)`, `.audio(url)`, `.video(url, caption=)`, `.quote(message)` ; lecture : `.texts`, `.links`, `.attachments`, `.quoted`, `.offered`, `.free_text`, `.hands_off` |
 | `Context` | `ctx.secret(name)`, `ctx.state`, `ctx.profile`, `ctx.db`, `ctx.media`, `ctx.now()`, `ctx.timezone`, `ctx.log(…)`, `ctx.remaining()`, `ctx.function`, `ctx.version`, `ctx.technas` |
 | `ToolResult(content, links=(Link(text, button=, url=),))`, `Choice(id, title)` | Le résultat d'un outil avec des boutons (`content` : une dataclass, un `dict`, une `list` ou un `str`) ; un choix nommé |
 | `BotError` : `ReplyError`, `ToolError`, `StateError`, `MissingSecret`, `MediaError` | Levées à la construction, avec la phrase qui dit quoi faire |
