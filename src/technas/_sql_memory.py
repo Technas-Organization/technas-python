@@ -58,6 +58,11 @@ def serve_cache(keys: Dict[str, Any], now: float, demand: Dict[str, Any]) -> Dic
         return {"found": key in keys, "value": copy.deepcopy(keys[key][0]) if key in keys else None}
     if op == "ttl":
         return {"found": key in keys, "ttl_s": int(keys[key][1] - now) if key in keys else None}
+    if op == "unlock" and demand.get("token") is not None:
+        mine = key in keys and keys[key][0] == {"lock": demand["token"]}
+        if mine:
+            del keys[key]
+        return {"deleted": mine, "released": mine}
     if op in ("delete", "unlock"):
         return {"deleted": keys.pop(key, None) is not None}
     if op == "set":
@@ -70,13 +75,37 @@ def serve_cache(keys: Dict[str, Any], now: float, demand: Dict[str, Any]) -> Dic
     if op == "lock":
         if key in keys:
             return {"acquired": False}
-        keys[key] = (True, now + ttl)
+        keys[key] = ({"lock": demand["token"]} if demand.get("token") else True, now + ttl)
         return {"acquired": True}
     value, end = keys.get(key, (0, now + ttl))
     if isinstance(value, bool) or not isinstance(value, int):
         raise QueryError("incr: the value of this key is not a whole number", "conflict")
-    keys[key] = (value + int(demand.get("by", 1)), end)
+    keys[key] = (value + int(demand.get("by", 1)), now + ttl if demand.get("renew") else end)
     return {"value": keys[key][0]}
+
+
+def serve_history(kept: Dict[str, Any], person: str, now: float, demand: Dict[str, Any]) -> Dict[str, Any]:
+    """``ctx.history`` in memory, with the same limits as Technas. ``kept``: person → {"turns": […], "end": …}."""
+    from .db import (HISTORY_KEEP_DEFAULT, HISTORY_KEEP_MAX, HISTORY_TTL_DEFAULT_S, NoConversation)
+
+    if not person or person == "schedule":
+        raise NoConversation("this turn has no person (a scheduled task, a web request): no history", "no_conversation")
+    if person in kept and kept[person]["end"] <= now:
+        del kept[person]
+    op = demand["op"]
+    if op == "read":
+        turns = kept.get(person, {"turns": []})["turns"]
+        return {"turns": copy.deepcopy(turns[-int(demand.get("limit") or HISTORY_KEEP_MAX):])}
+    if op == "clear":
+        return {"deleted": kept.pop(person, None) is not None}
+    if op == "replace":
+        kept.pop(person, None)
+    new = [{"role": t["role"], "text": t["text"], "at": int(now)} for t in demand.get("turns") or []]
+    if new:
+        turns = kept.get(person, {"turns": []})["turns"] + new
+        kept[person] = {"turns": turns[-int(demand.get("keep") or HISTORY_KEEP_DEFAULT):],
+                        "end": now + int(demand.get("ttl_s") or HISTORY_TTL_DEFAULT_S)}
+    return {"count": len(kept.get(person, {"turns": []})["turns"])}
 
 
 GRAPH_NODES_PER_BOT = 100_000

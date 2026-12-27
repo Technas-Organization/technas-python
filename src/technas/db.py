@@ -61,7 +61,9 @@ __all__ = [
     "Gt", "Gte", "Lt", "Lte", "Ne", "In", "NotIn", "Exists",
     "Set", "Unset", "Inc", "Push", "Sql", "Rows", "Transaction", "Graph", "Node", "Path", "Direction",
     "DatabaseError", "QueryError", "DocumentTooLarge", "LimitReached", "QuotaExceeded", "DatabaseUnavailable",
-    "DatabaseNotAvailable", "MemoryDatabase",
+    "DatabaseNotAvailable", "MemoryDatabase", "Cache", "Lock", "History", "Entry", "Author", "NoConversation",
+    "HISTORY_KEEP_DEFAULT", "HISTORY_KEEP_MAX", "HISTORY_TURNS_PER_CALL", "HISTORY_TEXT_MAX",
+    "HISTORY_TTL_DEFAULT_S", "HISTORY_TTL_MAX_S",
     "MAX_DOCUMENT_BYTES", "MAX_RESULTS", "MAX_COLLECTIONS", "MAX_DOCUMENTS_PER_COLLECTION", "MAX_TTL_DAYS",
 ]
 
@@ -151,7 +153,14 @@ class DatabaseNotAvailable(DatabaseError):
     code = "not_available"
 
 
+class NoConversation(DatabaseError):
+    """This turn has no person (a scheduled task, a web request): there is no conversation to read or write."""
+
+    code = "no_conversation"
+
+
 _ERRORS: Dict[str, Type[DatabaseError]] = {
+    "no_conversation": NoConversation,
     "invalid_request": QueryError, "document_too_large": DocumentTooLarge, "limit_reached": LimitReached,
     "quota_exceeded": QuotaExceeded, "unavailable": DatabaseUnavailable, "timeout": DatabaseUnavailable,
     "unauthorized": DatabaseNotAvailable, "not_found": DatabaseNotAvailable, "request_too_large": DocumentTooLarge,
@@ -623,12 +632,69 @@ def _ttl_s(ttl: Union[int, float, timedelta, None]) -> Optional[int]:
     return int(seconds)
 
 
+class Lock:
+    """A named lock, as ``ctx.db.cache.acquire("report")`` returns it. True when THIS turn holds it::
+
+        with ctx.db.cache.acquire(f"file:{message.sender}", ttl=15) as lock:
+            if not lock:
+                return Reply.text("One moment, I am already on it.")
+            build_the_file()                       # released at the end of the block
+
+    Only its owner releases it: a turn that ran past ``ttl`` does not free the lock another turn took since.
+    ``keep()`` leaves it held until ``ttl`` (a message sent: nobody sends it again before then)."""
+
+    def __init__(self, cache: "Cache", key: str, token: str, acquired: bool) -> None:
+        self._cache = cache
+        #: Whether ``keep()`` was asked.
+        self.kept = False
+        #: The name of the lock.
+        self.key = key
+        #: What proves this turn owns it. Never shown to the person.
+        self.token = token
+        #: Whether this turn holds the lock.
+        self.acquired = acquired
+
+    def __bool__(self) -> bool:
+        return self.acquired
+
+    def release(self) -> bool:
+        """Give the lock back. True when it was still held by this turn."""
+        if not self.acquired:
+            return False
+        self.acquired = False
+        return bool(self._cache._call({"op": "unlock", "key": self.key, "token": self.token})["deleted"])
+
+    def keep(self) -> "Lock":
+        """Leave the lock held until its ``ttl``, even at the end of a ``with`` block."""
+        self.kept = True
+        return self
+
+    def __enter__(self) -> "Lock":
+        return self
+
+    def __exit__(self, kind: Any, error: Any, trace: Any) -> bool:
+        if not self.kept:
+            self.release()
+        return False
+
+    def __repr__(self) -> str:
+        return f"Lock({self.key!r}, acquired={self.acquired})"
+
+
 class Cache:
     """``ctx.db.cache``: fast key → value of the bot. Expires (1 day by default, 30 at most); 64 KB a value,
     10,000 live keys."""
 
-    def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]) -> None:
+    def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]], prefix: str = "") -> None:
         self._transport = transport
+        self._prefix = prefix
+
+    def scoped(self, prefix: str) -> "Cache":
+        """The same cache, every key under ``prefix``: ``mine = ctx.db.cache.scoped(f"person:{message.sender}:")``,
+        then ``mine.get("step")`` reads ``person:…:step``. Scopes nest."""
+        if not isinstance(prefix, str) or not prefix:
+            raise QueryError(f"A scope is a text that is not empty (got {prefix!r}).")
+        return Cache(self._transport, self._prefix + prefix)
 
     def get(self, key: str, default: Any = None) -> Any:
         """The value, or ``default`` when the key is missing or expired."""
@@ -644,15 +710,28 @@ class Cache:
     def delete(self, key: str) -> bool:
         return bool(self._call({"op": "delete", "key": key})["deleted"])
 
-    def incr(self, key: str, by: int = 1, *, ttl: Union[int, float, timedelta, None] = None) -> int:
-        """Add ``by`` atomically, return the new value; a new key starts at 0 with ``ttl``."""
-        return int(self._call({"op": "incr", "key": key, "by": by, "ttl_s": _ttl_s(ttl)})["value"])
+    def incr(self, key: str, by: int = 1, *, ttl: Union[int, float, timedelta, None] = None,
+             renew: bool = False) -> int:
+        """Add ``by`` atomically, return the new value; a new key starts at 0 with ``ttl``. ``renew``: ``ttl``
+        starts again at each call (a counter that lives as long as it is used), not only at the first."""
+        return int(self._call({"op": "incr", "key": key, "by": by, "ttl_s": _ttl_s(ttl),
+                               "renew": True if renew else None})["value"])
 
     def lock(self, key: str, *, ttl: Union[int, float, timedelta] = 30) -> bool:
-        """Take a short lock: True for the one turn that gets it, until ``unlock`` or ``ttl``."""
+        """Take a short lock: True for the one turn that gets it, until ``unlock`` or ``ttl``. Anyone can
+        ``unlock`` it: for a lock only its owner gives back, ``acquire``."""
         return bool(self._call({"op": "lock", "key": key, "ttl_s": _ttl_s(ttl)})["acquired"])
 
+    def acquire(self, key: str, *, ttl: Union[int, float, timedelta] = 30) -> Lock:
+        """Take a named lock and get it as an object: ``lock.acquired`` says whether THIS turn holds it,
+        ``lock.release()`` gives it back, ``with ctx.db.cache.acquire("k") as lock:`` releases it at the end."""
+        import secrets
+        token = secrets.token_hex(8)
+        said = self._call({"op": "lock", "key": key, "ttl_s": _ttl_s(ttl), "token": token})
+        return Lock(self, key, token, bool(said["acquired"]))
+
     def unlock(self, key: str) -> bool:
+        """Free a lock whoever holds it. Prefer ``acquire`` and ``lock.release()``: only the owner frees its lock."""
         return bool(self._call({"op": "unlock", "key": key})["deleted"])
 
     def ttl(self, key: str) -> Optional[int]:
@@ -662,14 +741,168 @@ class Cache:
 
     def _call(self, demand: Dict[str, Any]) -> Dict[str, Any]:
         key = demand.get("key")
-        if not isinstance(key, str) or not 1 <= len(key) <= CACHE_KEY_MAX:
-            raise QueryError(f"A cache key is a text of 1 to {CACHE_KEY_MAX} characters (got {key!r}).")
+        if not isinstance(key, str) or not key or not len(self._prefix) + len(key) <= CACHE_KEY_MAX:
+            raise QueryError(f"A cache key is a text of 1 to {CACHE_KEY_MAX} characters, its scope included "
+                             f"(got {key!r}).")
         if self._transport is None:
             raise DatabaseNotAvailable("This run has no cache: deploy the bot again, or ask Technas to open it.")
+        return self._transport({k: v for k, v in dict(demand, key=self._prefix + key).items() if v is not None})
+
+    def __repr__(self) -> str:
+        return f"Cache({self._prefix!r})" if self._prefix else "Cache()"
+
+
+# ── The history of the conversation (``ctx.history``) ────────────────────────
+
+#: The limits of ``ctx.history``, the same as Technas keeps them.
+HISTORY_KEEP_DEFAULT = 50
+HISTORY_KEEP_MAX = 200
+HISTORY_TURNS_PER_CALL = 50
+HISTORY_TEXT_MAX = 16_000
+HISTORY_TTL_DEFAULT_S = 7 * 86_400
+HISTORY_TTL_MAX_S = 30 * 86_400
+
+
+class Author(_Constant):
+    """Who said a turn of the conversation."""
+
+    #: The person who writes to the bot.
+    USER = "user"
+    #: The bot.
+    ASSISTANT = "assistant"
+
+
+class Entry:
+    """One thing said in the conversation: ``Entry.user("Bonjour")``, ``Entry.assistant("Bonjour Awa")``.
+    ``at`` is when Technas kept it (an aware ``datetime``; ``None`` on a turn you have just built)."""
+
+    __slots__ = ("author", "text", "at")
+
+    def __init__(self, author: Union[Author, str], text: str, at: Optional[datetime] = None) -> None:
+        try:
+            self.author = Author(author)
+        except ValueError:
+            raise QueryError(f"An entry is said by Author.USER or Author.ASSISTANT (got {author!r}).") from None
+        if not isinstance(text, str):
+            raise QueryError(f"The text of a turn is a str (got {type(text).__name__}).")
+        if len(text) > HISTORY_TEXT_MAX:
+            raise DocumentTooLarge(f"The text of a turn is {HISTORY_TEXT_MAX} characters at most (got {len(text)}): "
+                                   "keep a summary, or put the long text in ctx.db.", "too_large")
+        self.text, self.at = text, at
+
+    @classmethod
+    def user(cls, text: str) -> "Entry":
+        """What the person said."""
+        return cls(Author.USER, text)
+
+    @classmethod
+    def assistant(cls, text: str) -> "Entry":
+        """What the bot said."""
+        return cls(Author.ASSISTANT, text)
+
+    @classmethod
+    def _from_wire(cls, wire: Mapping[str, Any]) -> "Entry":
+        at = wire.get("at")
+        return cls(wire["role"], wire["text"],
+                   datetime.fromtimestamp(at, timezone.utc) if isinstance(at, (int, float)) else None)
+
+    def _wire(self) -> Dict[str, str]:
+        return {"role": self.author.value, "text": self.text}
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, Entry) and (self.author, self.text) == (other.author, other.text)
+
+    def __hash__(self) -> int:
+        return hash((self.author, self.text))
+
+    def __repr__(self) -> str:
+        return f"Entry.{self.author.value}({self.text!r})"
+
+
+def _keep(keep: Any) -> Optional[int]:
+    if keep is None:
+        return None
+    if isinstance(keep, bool) or not isinstance(keep, int) or not 1 <= keep <= HISTORY_KEEP_MAX:
+        raise QueryError(f"keep is from 1 to {HISTORY_KEEP_MAX} turns (got {keep!r}).")
+    return keep
+
+
+class History:
+    """``ctx.history``: what the person and the bot said, turn after turn, kept by Technas for THIS person and
+    THIS bot. Another bot cannot read it, and this bot cannot read the conversation of another person::
+
+        ctx.history.add(Entry.user(message.text), Entry.assistant(answer))
+        for turn in ctx.history.read(limit=20):            # the 20 last, the oldest first
+            ...
+        if not ctx.history:                                # nothing kept: a person the bot has not met
+
+    A sliding window, not an archive: the ``keep`` last turns stay (50 by default, 200 at most), 7 days after
+    the last write (``ttl``: 30 days at most). A turn is 16,000 characters at most, a call 50 turns at most:
+    past that the call is refused, nothing is cut. Each call is synchronous: no ``await``. A turn nobody wrote
+    (``@bot.on_schedule``, a web request) has no history: ``NoConversation``. In your tests:
+    ``bot.test_db.history_of("22890000000")``."""
+
+    def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]]) -> None:
+        self._transport = transport
+
+    def read(self, limit: Optional[int] = None) -> List[Entry]:
+        """The last turns kept, the oldest first (all of them, or the ``limit`` last)."""
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int)
+                                  or not 1 <= limit <= HISTORY_KEEP_MAX):
+            raise QueryError(f"limit is from 1 to {HISTORY_KEEP_MAX} turns (got {limit!r}).")
+        return [Entry._from_wire(t) for t in self._call({"op": "read", "limit": limit})["turns"]]
+
+    def last(self, author: Union[Author, str, None] = None) -> Optional[Entry]:
+        """The last turn kept, or the last one said by ``author``; ``None`` when there is none."""
+        wanted = None if author is None else Entry(author, "").author
+        for turn in reversed(self.read()):
+            if wanted is None or turn.author is wanted:
+                return turn
+        return None
+
+    def add(self, *turns: Entry, keep: Optional[int] = None,
+            ttl: Union[int, float, timedelta, None] = None) -> int:
+        """Add turns at the end, in one go (two turns written by two messages at once are both kept). Returns
+        how many turns the history holds."""
+        return self._write("append", turns, keep, ttl)
+
+    def replace(self, turns: Sequence[Entry], *, keep: Optional[int] = None,
+                ttl: Union[int, float, timedelta, None] = None) -> int:
+        """Put these turns in place of the whole history (a summary in place of a long exchange)."""
+        return self._write("replace", tuple(turns), keep, ttl)
+
+    def clear(self) -> bool:
+        """Forget the conversation. True when there was one."""
+        return bool(self._call({"op": "clear"})["deleted"])
+
+    def _write(self, op: str, turns: Sequence[Entry], keep: Any, ttl: Any) -> int:
+        if any(not isinstance(turn, Entry) for turn in turns):
+            raise QueryError("The history takes Entry objects: Entry.user(\"…\"), Entry.assistant(\"…\").")
+        if len(turns) > HISTORY_TURNS_PER_CALL:
+            raise QueryError(f"{HISTORY_TURNS_PER_CALL} turns at most in one call (got {len(turns)}).")
+        seconds = _ttl_s(ttl)
+        if seconds is not None and seconds > HISTORY_TTL_MAX_S:
+            raise QueryError(f"ttl is from 1 second to 30 days (got {ttl!r}).")
+        return int(self._call({"op": op, "turns": [turn._wire() for turn in turns], "keep": _keep(keep),
+                               "ttl_s": seconds})["count"])
+
+    def __iter__(self) -> Iterator[Entry]:
+        return iter(self.read())
+
+    def __len__(self) -> int:
+        return len(self.read())
+
+    def __bool__(self) -> bool:
+        return bool(self.read(limit=1))
+
+    def _call(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        if self._transport is None:
+            raise DatabaseNotAvailable("This run has no history: the turn has no person, or the bot was deployed "
+                                       "before ctx.history existed (deploy it again), or Technas has not opened it.")
         return self._transport({k: v for k, v in demand.items() if v is not None})
 
     def __repr__(self) -> str:
-        return "Cache()"
+        return "History()"
 
 
 # ── SQL: a relational database of the bot (``ctx.db.sql``) ───────────────────
@@ -888,8 +1121,10 @@ class Database:
     def __init__(self, transport: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]],
                  cache: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
                  sql: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
-                 graph: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
+                 graph: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+                 history: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None) -> None:
         self._transport = transport
+        self._history = History(history)
         self._cache = Cache(cache)
         self._sql = Sql(sql)
         self._graph = Graph(graph)
@@ -903,6 +1138,11 @@ class Database:
     def cache(self) -> Cache:
         """The fast key → value store of the bot (Redis at Technas)."""
         return self._cache
+
+    @property
+    def history(self) -> History:
+        """The conversation with the person of this turn (``ctx.history`` is the same)."""
+        return self._history
 
     @property
     def sql(self) -> Sql:
@@ -971,7 +1211,8 @@ def _from_context(access: Any) -> Database:
         return access
     if isinstance(access, Mapping) and isinstance(access.get("url"), str) and isinstance(access.get("jeton"), str):
         j = access["jeton"]
-        more = [_over_http(access.get(k), j) if isinstance(access.get(k), str) else None for k in ("cache", "sql", "graph")]
+        more = [_over_http(access.get(k), j) if isinstance(access.get(k), str) else None
+                for k in ("cache", "sql", "graph", "historique")]
         return Database(_over_http(access["url"], j), *more)
     return Database(None)
 
@@ -1098,7 +1339,8 @@ class MemoryDatabase(Database):
     ``now`` moves the clock (a document past its ``ttl_days`` is gone)."""
 
     def __init__(self) -> None:
-        super().__init__(self._serve, self._serve_cache, self._serve_sql, self._serve_graph)
+        super().__init__(self._serve, self._serve_cache, self._serve_sql, self._serve_graph, self._serve_history)
+        self._turns: Dict[str, Dict[str, Any]] = {}             # the histories: person → {"turns": […], "end": …}
         self._graph_store: Dict[str, Any] = {"nodes": {}, "edges": {}}
         self._keys: Dict[str, Tuple[Any, float]] = {}          # the cache: key → (value, expires at)
         self._sqlite: Any = self._new_sqlite()                  # ``ctx.db.sql``: SQLite in memory, shared by the views
@@ -1112,6 +1354,7 @@ class MemoryDatabase(Database):
         """Forget every document and every cache key."""
         self._rows.clear()
         self._keys.clear()
+        self._turns.clear()
         self._sqlite.close()
         self._sqlite = self._new_sqlite()
         self._graph_store = {"nodes": {}, "edges": {}}
@@ -1139,12 +1382,23 @@ class MemoryDatabase(Database):
 
         return serve_cache(self._keys, self._time(), demand)
 
+    def _serve_history(self, demand: Dict[str, Any]) -> Dict[str, Any]:
+        """``ctx.history`` in memory, for tests only: kept out of the deployed archive."""
+        from ._sql_memory import serve_history  # test-only module, never needed on Technas
+
+        return serve_history(self._turns, self._person, self._time(), demand)
+
+    def history_of(self, person: str) -> History:
+        """The history a person has with the bot in your tests: ``bot.test_db.history_of("22890000000").read()``."""
+        return self._for(str(person)).history
+
     def _for(self, person: str) -> "MemoryDatabase":
         """The same documents, seen by the turn of one person (``forget_person`` forgets hers)."""
         view = copy.copy(self)
         view._person = person
         view._transport = view._serve
         view._cache = Cache(view._serve_cache)
+        view._history = History(view._serve_history)
         view._sql = Sql(view._serve_sql)
         view._graph = Graph(view._serve_graph)
         return view

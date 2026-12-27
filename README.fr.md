@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.80.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.81.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1561,6 +1561,36 @@ top = sql.query("select client, sum(total) as t from commandes group by client o
   (`:nom`), une instruction par appel, 2 s et 1 000 lignes au plus, 50 tables ; place et requêtes du jour comptées
   sur le compte, visibles dans la Console. Ouvert compte par compte.
 - Essais : `bot.test_db.cache` et `bot.test_db.sql` (SQLite en mémoire).
+
+### La conversation : `ctx.history` (0.81.0)
+
+```python
+from technas.db import Author, Entry
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    avant = ctx.history.read(limit=20)                     # des Entry, la plus ancienne d'abord
+    texte = mon_modele(avant, message.text)
+    ctx.history.add(Entry.user(message.text), Entry.assistant(texte))
+    return Reply.text(texte)
+```
+
+- `ctx.history` (`History`) garde ce que la personne et le bot se sont dit, pour CETTE personne et CE bot : un autre
+  bot ne le lit pas, et le bot ne lit pas la conversation d'une autre personne. Pour un bot qui parle à son propre
+  modèle, ou qui a besoin de ce qui s'est dit avant (`ctx.history.last(Author.ASSISTANT)`, `if not ctx.history:` pour
+  une personne qu'il n'a jamais vue).
+- `read(limit=)`, `last(author)`, `add(*entries, keep=, ttl=)` (un seul appel : deux messages arrivés ensemble ne
+  perdent rien), `replace(entries)` (un résumé à la place d'un long échange), `clear()`. Une `Entry` a `author`
+  (`Author.USER`, `Author.ASSISTANT`), `text` et `at`.
+- Une fenêtre glissante, pas une archive : les 50 dernières entrées restent (`keep` : 200 au plus), 7 jours après la
+  dernière écriture (`ttl` : 30 jours au plus). Une entrée fait 16 000 signes au plus, un appel 50 entrées au plus :
+  au-delà l'appel est refusé (`DocumentTooLarge`, `QueryError`), rien n'est coupé. Un tour que personne n'a écrit
+  (`@bot.on_schedule`) n'en a pas : `NoConversation`.
+- Le cache gagne ce qui va avec : `with ctx.db.cache.acquire("rapport", ttl=15) as lock:` rend un `Lock` que seul son
+  propriétaire rend (`lock.acquired`, `lock.release()`, `lock.keep()`), `incr(cle, ttl=60, renew=True)` fait repartir
+  la durée d'un compteur à chaque appel, `ctx.db.cache.scoped(f"personne:{message.sender}:")` range chaque clé sous
+  un préfixe.
+- Essais : `bot.test_db.history_of("22890000000").read()`. Un bot déployé avant 0.81.0 se redéploie pour s'en servir.
 
 ### Un graphe : `ctx.db.graph` (0.43.0)
 

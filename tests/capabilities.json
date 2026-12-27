@@ -1317,19 +1317,54 @@
   },
   {
    "id": "ctx.db.cache",
-   "what": "A cache with expiry, counters and locks.",
+   "what": "A cache with expiry, counters, locks only their owner releases, and scopes.",
    "python": {
     "state": "present",
     "where": [
      "technas.db:Database.cache",
-     "technas.db:Cache"
+     "technas.db:Cache",
+     "technas.db:Cache.acquire",
+     "technas.db:Cache.scoped",
+     "technas.db:Lock"
     ]
    },
    "node": {
     "state": "present",
     "where": [
      "db.mjs:Database#cache",
-     "db.mjs:Cache"
+     "db.mjs:Cache",
+     "db.mjs:Cache#acquire",
+     "db.mjs:Cache#withLock",
+     "db.mjs:Cache#scoped",
+     "db.mjs:Lock"
+    ]
+   }
+  },
+  {
+   "id": "ctx.history",
+   "what": "The conversation of one person with the bot, entry after entry: read, add, replace, clear. A sliding window that expires.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Context.history",
+     "technas.db:Database.history",
+     "technas.db:History",
+     "technas.db:Entry",
+     "technas.db:Author",
+     "technas.db:NoConversation",
+     "technas.db:MemoryDatabase.history_of"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Context#history",
+     "db.mjs:Database#history",
+     "db.mjs:History",
+     "db.mjs:Entry",
+     "db.mjs:Author",
+     "db.mjs:NoConversation",
+     "db.mjs:MemoryDatabase#historyOf"
     ]
    }
   },

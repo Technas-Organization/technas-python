@@ -898,6 +898,10 @@
    "IN": "in",
    "BOTH": "both"
   },
+  "db.Author": {
+   "USER": "user",
+   "ASSISTANT": "assistant"
+  },
   "files.FileType": {
    "MP3": "audio/mpeg",
    "OGG": "audio/ogg",
