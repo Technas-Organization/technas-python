@@ -55,6 +55,15 @@ _PLAY: Dict[str, Any] = {
                     "description": "A video call: the caller turns the camera off, or back on (@bot.on_call_camera)"},
     "camera_at": {"type": "number", "minimum": 0,
                   "description": "With call_camera: seconds since the call started when the camera changed"},
+    "call_stream": {"type": "boolean",
+                    "description": "technas_run only: a call starts (@bot.on_call_start) and its live stream is "
+                                   "served on this machine for the reader of the user's server (bot.call_stream). "
+                                   "The call returns when the reader has read the stream to its end, or left"},
+    "stream_audio": {"type": "string", "description": "With call_stream: a WAV file to replay (16-bit PCM, mono, "
+                                                       "16,000 Hz); silence without it"},
+    "stream_video": {"type": "string", "description": "With call_stream: a JPEG to repeat; a small grey image without it"},
+    "stream_seconds": {"type": "number", "exclusiveMinimum": 0,
+                       "description": "With call_stream: how long the stream plays once a reader connects"},
     "call_end": {"type": "boolean", "description": "The call is over (@bot.on_call_end)"},
     "due": {"description": "A reminder asked with ctx.later is due (@bot.on_due): its data, any JSON value, e.g. "
                            "{\"job\": \"a1\"} (null for none)"},
@@ -115,14 +124,14 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
-    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "reason", "channel", "key",
+    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "stream_audio", "stream_video", "reason", "channel", "key",
                 "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"):
         value = arguments.get(key)
         if value is not None:
             if not isinstance(value, str):
                 raise _Refused(f"`{key}` is a string.")
             argv.append(f"--{key.replace('_', '-')}={value}")
-    for key in ("call_start", "call_end"):
+    for key in ("call_start", "call_stream", "call_end"):
         if arguments.get(key) is not None and not isinstance(arguments[key], bool):
             raise _Refused(f"`{key}` is true or false.")
         if arguments.get(key):
@@ -135,6 +144,10 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
         if isinstance(arguments["camera_at"], bool) or not isinstance(arguments["camera_at"], (int, float)):
             raise _Refused("`camera_at` is a number of seconds.")
         argv.append(f"--camera-at={arguments['camera_at']}")
+    if arguments.get("stream_seconds") is not None:
+        if isinstance(arguments["stream_seconds"], bool) or not isinstance(arguments["stream_seconds"], (int, float)):
+            raise _Refused("`stream_seconds` is a number of seconds.")
+        argv.append(f"--stream-seconds={arguments['stream_seconds']}")
     if "due" in arguments:
         argv.append("--due=" + json.dumps(arguments["due"], ensure_ascii=False))
     if "callback" in arguments:
@@ -218,7 +231,7 @@ TOOLS: List[Tool] = [
     Tool("technas_run",
          "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
          "`tool` with `arguments`; for a file a person sends, `media` (a path here), with `reply_to` and `location` "
-         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`) or `call_end`; "
+         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_stream` (the live stream of a call, served here for a reader) or `call_end`; "
          "for a step into the "
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder asked "
          "with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) "

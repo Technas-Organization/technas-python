@@ -1,5 +1,38 @@
 # Journal des versions
 
+## 0.84.0
+
+- `bot.call_stream(audio=True, video=False, fps=5, announce=None)`: the live stream of each call, read by YOUR
+  server while the call is on. The sound of the caller (16-bit PCM, mono, 16,000 Hz, 20 ms a frame) and, in a
+  video call on Technas Chat whose caller agreed that the bot sees the camera, the images (JPEG, `fps` a second,
+  1 to 15). At least one of `audio` and `video`. The manifest lists `call.stream` (`EventType.CALL_STREAM`) and
+  carries `flux: {audio, video, images_par_s, annonce?}`.
+- The caller is always told: when the sound is streamed, the first words of the call say that the call is listened
+  to. Technas says them itself. `announce="…"` only changes the words (10 to 300 characters): an empty one is
+  refused, the announcement is mandatory.
+- `@bot.on_call_start` receives `call.stream` (a `CallStream`: `url`, `secret`, `audio`, `video`, `fps`; `None`
+  for a bot without `bot.call_stream`). The bot gives `url` and `secret` to its server. The secret is never
+  shown: `repr`, `str` and `ctx.log` write `***`, `technas run` hides it, and a `CallStream` is neither JSON nor
+  pickled.
+- `technas.stream`, for your server (`pip install "technas[stream]"`, the `websockets` package): `async with
+  connect(url, secret) as stream:` then `async for frame in stream:` yields `Audio(pcm, at_ms)`, `Video(jpeg,
+  at_ms)` and `Camera(on, at_ms)` until the call ends; `stream.format` is the first message of the stream. The
+  secret goes in `Authorization: Bearer`, never in the address (an address that holds it is refused, as is one
+  that is not `wss://`); a redirection is never followed. `StreamRefused`: unknown or finished stream, wrong
+  secret. `decode(frame)` and `encode(frame)` read and write one frame with no network.
+- On a real call: `call.stream` can be `None` even for a bot that declares a stream; the sound starts after the
+  announcement (its first instant is above 0); a `Camera` frame says the current state, said again to each new
+  reader; one reader at a time, the replaced one is closed with 4000; a close 1000 with no end frame is the end
+  of the call too; nothing is kept for a reader that connects late.
+- Try it without a call: `technas run . --call-stream [--stream-audio hello.wav] [--stream-video face.jpg]
+  [--stream-seconds 10] [--stream-port 8788]` plays `@bot.on_call_start` with a stream served on this machine, in
+  the very format of Technas; `technas.stream.replay(…)` does it in a test; `bot.test_call_start()` and
+  `technas run . --call-start` offer an address that nothing serves; `call_start_event(stream=…)`; the MCP tool
+  `technas_run` takes `call_stream`. `technas check` says that your server reads the stream.
+- Not open on every Technas yet: where it is not, a bot that declares a stream is refused at deploy. Nothing
+  changes for a bot without `bot.call_stream`. The `test` extra now installs `websockets`. technas-node has
+  `bot.callStream` and `technas/stream` too (`capabilities.json`).
+
 ## 0.83.0
 
 - A line of a list can be described, and the bot names the button that opens its list:

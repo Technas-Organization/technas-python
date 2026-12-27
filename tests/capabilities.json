@@ -277,6 +277,32 @@
    }
   },
   {
+   "id": "bot.call_stream",
+   "what": "Calls: the live stream of a call (the sound of the caller, the images of the camera) declared by the bot, offered when the call is answered, read by the owner's server over a WebSocket; and a replay on the machine to write a reader.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.call_stream",
+     "technas.bot:CallStream",
+     "technas.stream:connect",
+     "technas.stream:decode",
+     "technas.stream:encode",
+     "technas.stream:replay"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#callStream",
+     "bot.mjs:CallStream",
+     "stream.js:connect",
+     "stream.js:decode",
+     "stream.js:encode",
+     "stream.js:replay"
+    ]
+   }
+  },
+  {
    "id": "bot.keypad",
    "what": "How a keypad entry ends during a call (Keypad(max_keys=1)).",
    "python": {

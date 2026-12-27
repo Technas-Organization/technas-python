@@ -302,14 +302,14 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
-           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-video face.jpg [--video-at 12.5], --call-camera off [--camera-at 12.5], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
+           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-video face.jpg [--video-at 12.5], --call-camera off [--camera-at 12.5], --call-stream [--stream-audio hello.wav] (run only), --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
            "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1], --channel-connected instagram, --schedule morning; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
-_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_end", "before_reply", "tool_call",
+_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
               "expired", "channel", "key", "status", "schedule", "channel_connected")
 
@@ -363,6 +363,7 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("call_start", args.call_start), ("call_speech", args.call_speech is not None),
         ("call_keys", args.call_keys is not None), ("call_video", args.call_video is not None),
         ("call_camera", args.call_camera is not None),
+        ("call_stream", bool(getattr(args, "call_stream", False))),
         ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
         ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
@@ -386,6 +387,16 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--video-at goes with --call-video: --call-video face.jpg --video-at 12.5")
     if args.camera_at is not None and kind != "call_camera":
         raise _Usage("--camera-at goes with --call-camera: --call-camera off --camera-at 12.5")
+    for flag in ("stream_audio", "stream_video", "stream_seconds", "stream_port"):
+        if getattr(args, flag, None) is not None and kind != "call_stream":
+            option = "--" + flag.replace("_", "-")
+            raise _Usage(f"{option} goes with --call-stream: technas run . --call-stream {option} "
+                         + {"stream_audio": "hello.wav", "stream_video": "face.jpg", "stream_seconds": "10",
+                            "stream_port": "8788"}[flag])
+    if kind == "call_stream" and hasattr(args, "event"):
+        raise _Usage("--call-stream serves the stream of a call on THIS machine, for a reader you write: it goes "
+                     "with technas run, e.g. technas run . --call-stream. In production the stream comes with each "
+                     "real call (call.stream in @bot.on_call_start)")
     if args.attempt is not None and kind not in ("due", "callback"):
         raise _Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2")
     if getattr(args, "key", None) is not None and kind not in ("due", "callback", "status"):
@@ -417,8 +428,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
     if kind == "tool":
         return tool_event(args.tool, _pairs(args.arg, "--arg"), args.sender)
     state = _object(args.state, "--state") if args.state is not None else None
-    if kind == "call_start":
-        return call_start_event(args.sender, state=state)
+    if kind in ("call_start", "call_stream"):
+        return call_start_event(args.sender, state=state)      # --call-stream: _run adds the stream it serves
     if kind == "call_speech":
         return call_speech_event(args.call_speech, args.sender, state=state)
     if kind == "call_keys":
@@ -751,6 +762,24 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
             _keep_profile(root, sender, profile)
         else:
             profile = _profiles(root).get(sender) or {}
+    if event.get("type") == "call.start" and "stream" not in event and not getattr(args, "call_stream", False):
+        # As Technas offers it to a bot with bot.call_stream(…): on example.com here. Its secret is never shown.
+        manifest = _functions.read_manifest(root)
+        if _functions.STREAM_EVENT in (manifest.get("evenements") or []) and isinstance(manifest.get("flux"), Mapping):
+            from .bot import _local_stream
+
+            event["stream"] = _local_stream(manifest["flux"])
+            out.hide(event["stream"]["secret"])
+            out.hide(event["stream"]["id"])
+    if getattr(args, "call_stream", False):
+        return _run_stream(args, out, root, event,
+                           lambda offered: _run_once(args, out, root, offered, secrets, settings, profile, conversation, sender))
+    return _run_once(args, out, root, event, secrets, settings, profile, conversation, sender)
+
+
+def _run_once(args: argparse.Namespace, out: _Out, root: Path, event: Dict[str, Any], secrets: Dict[str, str],
+              settings: Any, profile: Any, conversation: bool, sender: str) -> int:
+    """Play ``event`` once on this machine, show it, keep the memory and the profile for the next run."""
     before = _database_marks(root)
     run = run_local(root, event, secrets=secrets, settings=settings, profile=profile)
     more = []
@@ -775,6 +804,94 @@ def _run(args: argparse.Namespace, out: _Out) -> int:
     return _show_run(out, args, event, run, "local", more, lambda: _functions.read_manifest(root).get("equipe") or False)
 
 
+#: How long `technas run . --call-stream` waits for a reader before it gives up, in seconds.
+_STREAM_WAIT = 120.0
+
+
+def _run_stream(args: argparse.Namespace, out: _Out, root: Path, event: Dict[str, Any],
+                play: Callable[[Dict[str, Any]], int]) -> int:
+    """`technas run . --call-stream`: a call starts, and its live stream is served on this machine, in the very
+    format of Technas, for the reader your server runs. The bot receives call.stream as in a real call."""
+    import asyncio
+
+    from . import stream as _stream
+
+    manifest = _functions.read_manifest(root)
+    declared = manifest.get("flux") if _functions.STREAM_EVENT in (manifest.get("evenements") or []) else None
+    if not isinstance(declared, Mapping):
+        raise _Usage("this bot declares no stream: add bot.call_stream(audio=True) (and video=True for the images), "
+                     "then technas run . --call-stream")
+    if args.stream_audio is not None and not declared.get("audio", True):
+        raise _Usage("--stream-audio: this bot asks for no sound, bot.call_stream(audio=False). Write audio=True")
+    if args.stream_video is not None and not declared.get("video"):
+        raise _Usage("--stream-video: this bot asks for no image. Write bot.call_stream(video=True)")
+    style = out.style
+    audio: Any = True if declared.get("audio", True) else None
+    video: Any = True if declared.get("video") else None
+    try:
+        # Read here, so that what is wrong is said under the name of its option.
+        option = "--stream-audio"
+        if args.stream_audio is not None:
+            _stream._wav_pcm(args.stream_audio)
+            audio = args.stream_audio
+        option = "--stream-video"
+        if args.stream_video is not None:
+            _stream._jpeg(args.stream_video)
+            video = args.stream_video
+    except _stream.StreamError as error:
+        raise _Usage(f"{option}: {error.message}") from None
+    if args.stream_seconds is not None and not 0 < args.stream_seconds <= 3600:
+        raise _Usage("--stream-seconds is how long the stream plays, more than 0 and an hour at most, e.g. "
+                     "--stream-seconds 10")
+    if args.stream_port is not None and not 0 < args.stream_port < 65536:
+        raise _Usage("--stream-port is a port of this machine, e.g. --stream-port 8788")
+
+    async def serve() -> int:
+        replayed = _stream.replay(audio=audio, video=video, fps=declared.get("images_par_s") or _stream.DEFAULT_FPS,
+                                  seconds=args.stream_seconds, port=args.stream_port or 0)
+        async with replayed as played:
+            out.hide(played.secret)
+            out.hide(played.id)
+            loop = asyncio.get_running_loop()
+            code = await loop.run_in_executor(None, play, {**event, "stream": played.to_event()})
+            if code != 0:
+                return code
+            carried = " and ".join(what for what, there in (("the sound", played.audio),
+                                                            (f"{played.fps} images a second", played.video)) if there)
+            out.beside("\n".join([
+                style.state(style.bold("stream"), f"served at {played.url}", "on this machine only"),
+                style.dim(f"It carries {carried}, for {played.seconds:g} s once your reader connects: "
+                          "technas.stream.connect(url, secret), with the url and the secret your @bot.on_call_start "
+                          "just received in call.stream. Ctrl-C stops."), ""]))
+            give_up = loop.time() + _STREAM_WAIT
+            while not played.finished.is_set():
+                if not played.reading and (played.connections or loop.time() > give_up):
+                    break                                   # the reader left before the end, or none came
+                await asyncio.sleep(0.05)
+            if not played.connections:
+                out.beside(style.yellow(f"{style.sign('warning')} no reader came"
+                                        + (f" ({played.refused} refused: wrong address or secret)" if played.refused else "")
+                                        + ": in @bot.on_call_start, give call.stream.url and call.stream.secret to "
+                                          "your server, which calls technas.stream.connect(url, secret).") + "\n")
+                return 1
+            out.beside(style.state("stream ended" if played.finished.is_set() else "stream stopped",
+                                   f"{played.connections} reader{'' if played.connections == 1 else 's'}, "
+                                   f"{played.audio_frames:,} frames of sound, "
+                                   f"{played.images:,} image{'' if played.images == 1 else 's'}") + "\n")
+            return 0
+
+    try:
+        return asyncio.run(serve())
+    except KeyboardInterrupt:
+        return 0
+    except _stream.StreamError as error:
+        return out.fail(error.code, error.message,
+                        fix="pip install \"technas[stream]\"" if error.code == "not_installed" else None)
+    except OSError as error:
+        raise _Usage(f"--stream-port {args.stream_port}: this port cannot be used here ({error.strerror or error}). "
+                     "Leave it out and a free one is taken") from None
+
+
 def _serve_forever(server: Any) -> None:
     """Answer requests until Ctrl-C. Apart, so that a test serves a few requests and stops."""
     server.serve_forever()
@@ -795,7 +912,7 @@ def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str,
     """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
     style = out.style
     given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_keys",
-                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_end", "due", "attempt", "callback", "expired",
+                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "due", "attempt", "callback", "expired",
                                "before_reply", "tool_call", "after_reply", "unknown", "data", "origin", "raw", *_WEB_FLAGS)
              if getattr(args, flag, None) not in (None, False)]
     if given:
@@ -1230,6 +1347,12 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
              f"{camera.get('intervalle_s', 5)} s (on_call_video)" if "call.video" in (manifest.get("evenements") or []) else "")
     video += ("; your code is told when the caller turns the camera off or back on (on_call_camera)"
               if "call.camera" in (manifest.get("evenements") or []) else "")
+    stream = manifest.get("flux") if isinstance(manifest.get("flux"), Mapping) else {}
+    if "call.stream" in (manifest.get("evenements") or []):
+        carried = " and ".join(what for what, there in (("the sound", stream.get("audio", True)),
+                                                        (f"{stream.get('images_par_s', 5)} images a second", stream.get("video"))) if there)
+        video += (f"; your server reads {carried or 'the stream'} of each call live (call_stream), and the caller "
+                  "is told first that the call is listened to")
     if _by_ai(manifest):
         tools = len(manifest.get("outils") or [])
         carried = ([f"your {tools} tool{'' if tools == 1 else 's'}"] if tools else []) \
@@ -1365,6 +1488,8 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "--call-end [--reason silence]\n"
          "a video call, an image of the camera: --call-video FILE.jpg [--video-at 12.5]\n"
          "a video call, the camera turned off or back on: --call-camera off [--camera-at 12.5]\n"
+         "the live stream of a call, served here for your reader: --call-stream [--stream-audio hello.wav]\n"
+         "[--stream-video face.jpg] [--stream-seconds 10] [--stream-port 8788] (run only)\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
          "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
          "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--channel call]\n"
@@ -1908,6 +2033,20 @@ def _parser() -> argparse.ArgumentParser:
                               "No camera is opened")
         sub.add_argument("--camera-at", metavar="SECONDS", type=float, default=None,
                          help="with --call-camera: seconds since the call started when the camera changed (camera.at)")
+        sub.add_argument("--call-stream", action="store_true",
+                         help="run only: a call starts (@bot.on_call_start) and its live stream is served on this "
+                              "machine, as Technas sends it, for the reader of your server (bot.call_stream). "
+                              "Needs the websockets package: pip install \"technas[stream]\"")
+        sub.add_argument("--stream-audio", metavar="FILE.wav", default=None,
+                         help="with --call-stream: the sound to replay, a WAV file (16-bit PCM, mono, 16,000 Hz). "
+                              "Silence without it")
+        sub.add_argument("--stream-video", metavar="FILE.jpg", default=None,
+                         help="with --call-stream: the image to repeat, a JPEG. A small grey image without it")
+        sub.add_argument("--stream-seconds", metavar="SECONDS", type=float, default=None,
+                         help="with --call-stream: how long the stream plays once a reader connects (the length of "
+                              "the WAV file, else 10)")
+        sub.add_argument("--stream-port", metavar="PORT", type=int, default=None,
+                         help="with --call-stream: the port of this machine to serve on (a free one without it)")
         sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
         sub.add_argument("--schedule", metavar="TASK", default=None,
                          help="a scheduled task runs now (@bot.on_schedule): its name, e.g. --schedule morning. "
@@ -1997,6 +2136,7 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
                "technas run my_bot --call-video face.jpg --video-at 12.5",
                "technas run my_bot --call-camera off --camera-at 12.5",
+               "technas run my_bot --call-stream --stream-audio hello.wav",
                "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
                "technas run my_bot --tool-call rembourser --arg montant=150",
                "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",

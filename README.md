@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.83.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.84.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -983,6 +983,67 @@ What is true today, said plainly:
   `@bot.on_call_speech` or `calls=Calls.AI`, and it does not need `@bot.on_call_video`. Try it:
   `bot.test_call_camera(on=False, at=12.5)` returns a `Watched`, and
   `technas run . --call-camera off --camera-at 12.5` plays it.
+- **The live stream of a call, read by your server** (0.84.0). `bot.call_stream(audio=True, video=False, fps=5,
+  announce=None)` asks for the sound of the caller and, in a video call, the images of the camera, as bytes, while
+  the call is on: a server of yours that transcribes, scores or records what is said. When a call is answered,
+  `@bot.on_call_start` receives `call.stream` (`url`, `secret`, `audio`, `video`, `fps`; `None` for a bot that
+  declares no stream), and your code gives `url` and `secret` to your server, in the body of a request:
+
+  ```python
+  bot.call_stream(audio=True, video=True, fps=5)
+
+  @bot.on_call_start
+  def greet(call: CallStart, ctx: Context) -> Say:
+      if call.stream is not None:
+          httpx.post("https://api.example.com/calls", json={"url": call.stream.url, "secret": call.stream.secret}, timeout=2)
+      return Say("Bonjour, je vous écoute.")
+  ```
+
+  Your server (not the hosted bot) reads the stream with `technas.stream` (`pip install "technas[stream]"`):
+
+  ```python
+  from technas.stream import Audio, Camera, Video, connect
+
+  async def follow(url: str, secret: str) -> None:
+      seconds, images = 0.0, 0
+      async with connect(url, secret) as stream:            # the secret goes in Authorization: Bearer
+          async for frame in stream:
+              if isinstance(frame, Audio):
+                  seconds += len(frame.pcm) / 2 / stream.format.audio.rate     # 16-bit PCM, mono, 16 kHz, 20 ms
+              elif isinstance(frame, Video):
+                  images += 1                               # frame.jpeg: one whole JPEG
+              elif isinstance(frame, Camera):
+                  print("camera on" if frame.on else "camera off", frame.at_ms)
+      print(f"call over: {seconds:.1f} s of sound, {images} images")
+  ```
+
+  - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is
+    listened to. Technas says them itself, in the language of the call, before your greeting. `announce="…"` only
+    changes the words (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it
+    cannot be said, no sound is streamed.
+  - At least one of `audio` and `video`; `fps` is the images a second, 1 to 15. `call.stream.video` is `True`
+    only in a video call on Technas Chat whose caller agreed that the bot sees the camera; otherwise no image is
+    sent. Needs `@bot.on_call_start`, and `@bot.on_call_speech` or `calls=Calls.AI`. Not open on every Technas
+    yet: where it is not, the deploy is refused.
+  - The secret is never shown: `repr`, `str` and `ctx.log` write `***`, and `technas run` hides it. It travels in
+    the header `Authorization: Bearer` of the WebSocket, followed by the secret, never in an address; `connect(url, secret)`
+    refuses an address that holds it, and an address that is not `wss://`.
+  - `connect(url, secret)` yields `Audio(pcm, at_ms)`, `Video(jpeg, at_ms)` and `Camera(on, at_ms)` until the call
+    ends; `stream.format` is the first message of the stream (`audio.rate`, `audio.frame_ms`, `video.fps`);
+    `StreamRefused` means an unknown or finished stream or a wrong secret. On a real call: `call.stream` can be
+    `None` even for a bot that declares a stream; the sound starts after the announcement (its first instant is
+    above 0); a `Camera` frame says the current state, said again to each new reader; nothing is kept for a reader
+    that connects late; a refused connection means no stream for this call, never retry it in a loop. One reader at
+    a time: a new connection replaces the old one. A reader too slow loses frames, the images first. `decode(frame)`
+    reads one frame with
+    no network (5 bytes: the type, then the milliseconds since the call started, big-endian; then the payload),
+    `encode(frame)` writes one.
+  - The sound and the images show a person: never log them, keep them no longer than you need.
+  - Try it without a call: `technas run . --call-stream` plays `@bot.on_call_start` with a stream served on this
+    machine, in the very format of Technas (`--stream-audio hello.wav` replays a WAV file, 16-bit PCM, mono,
+    16,000 Hz, else silence; `--stream-video face.jpg` repeats a JPEG; `--stream-seconds 10`; `--stream-port
+    8788`). In a test, `async with replay(audio="hello.wav", video=True, seconds=2) as played:` serves the same
+    and gives `played.url` and `played.secret`; `bot.test_call_start()` offers an address that nothing serves.
 - **The keypad only if you ask.** Without `@bot.on_call_keys`, the keys a caller types reach nobody.
   With it, an entry ends on `#`, after 3 seconds without a key, or at 32 keys. A key may be a code or
   a card number: never log `entry.keys` (log `len(entry.keys)`); Technas logs how many, never which.

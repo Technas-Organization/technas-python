@@ -28,6 +28,7 @@ machine, with a sentence that says what to change. Try the bot without network o
 The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``
 for the keys the caller types, ``@bot.on_call_video`` for the images of the camera in a video call, ``@bot.on_call_camera`` when the caller
 turns the camera off or back on,
+``bot.call_stream(…)`` for the live sound and images of a call, read by your own server,
 ``@bot.on_call_end``; each returns a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
 ``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
 ``bot.test_call_speech("…")``, ``bot.test_call_keys("12")``, ``bot.test_tool_call("rembourser", montant=150)``…
@@ -142,7 +143,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallStream", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -349,6 +350,13 @@ _CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END = "call.start", "call.speech", 
 _CALL_VIDEO = "call.video"
 #: The caller turned the camera off, or back on, during a video call: ``@bot.on_call_camera`` receives it.
 _CALL_CAMERA = "call.camera"
+#: The live stream of a call, read by the server of the bot's owner: declared with ``bot.call_stream(…)``. Not an
+#: event the code receives: Technas then offers ``call.stream`` in ``@bot.on_call_start``.
+_CALL_STREAM = "call.stream"
+#: Images a second of the stream of a call (``bot.call_stream(fps=…)``): least, most, and when the bot sets nothing.
+MIN_STREAM_FPS, MAX_STREAM_FPS, STREAM_FPS = 1, 15, 5
+#: Characters of the announcement a bot writes (``bot.call_stream(announce=…)``), once stripped.
+MIN_STREAM_ANNOUNCE, MAX_STREAM_ANNOUNCE = 10, 300
 #: What an image of the camera is: a JPEG.
 _JPEG_MIME, _JPEG_START = "image/jpeg", b"\xff\xd8"
 #: The keys of a phone keypad, as ``CallKeys.keys`` holds them.
@@ -1449,6 +1457,121 @@ def _test_call_channel(channel: Any, method: str) -> Channel:
     return Channel(given)
 
 
+class CallStream:
+    """The live stream Technas offers when a call is answered: ``call.stream`` in ``@bot.on_call_start``, for a bot
+    that declared ``bot.call_stream(…)``.
+
+        @bot.on_call_start
+        def greet(call: CallStart, ctx: Context) -> Say:
+            if call.stream is not None:                 # give the two to YOUR server, in the body of a request
+                httpx.post(MY_SERVER, json={"url": call.stream.url, "secret": call.stream.secret}, timeout=3)
+            return Say("Bonjour, je vous écoute.")
+
+    ``url``: where your server opens a WebSocket (``technas.stream.connect(url, secret)`` reads it). ``secret``:
+    what it sends as ``Authorization: Bearer <secret>``, never in an address. ``audio``, ``video``: what the
+    stream carries for THIS call (``video`` is ``True`` only in a video call on Technas Chat whose caller agreed
+    that the bot sees the camera). ``fps``: images a second. The stream lives as long as the call.
+
+    The secret is never shown: ``repr``, ``str`` and ``ctx.log`` write ``***`` in its place, and the object is
+    neither JSON nor pickled (give ``stream.url`` and ``stream.secret`` yourself, where you mean to). Read only.
+    """
+
+    __slots__ = ("_url", "_secret", "_audio", "_video", "_fps", "_id")
+
+    def __init__(self, url: str, secret: str, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
+                 id: str = "") -> None:
+        put = object.__setattr__
+        put(self, "_url", str(url))
+        put(self, "_secret", str(secret))
+        put(self, "_audio", audio is True)
+        put(self, "_video", video is True)
+        put(self, "_fps", fps if isinstance(fps, int) and not isinstance(fps, bool) and fps > 0 else STREAM_FPS)
+        put(self, "_id", str(id or ""))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("A CallStream is read only.")
+
+    @property
+    def url(self) -> str:
+        """Where your server opens the WebSocket: ``wss://bot.technas.fr/fonctions/flux/…``."""
+        return self._url
+
+    @property
+    def secret(self) -> str:
+        """What your server sends as ``Authorization: Bearer <secret>``. Never log it, never put it in an address."""
+        return self._secret
+
+    @property
+    def audio(self) -> bool:
+        """True when the stream carries the sound of the caller."""
+        return self._audio
+
+    @property
+    def video(self) -> bool:
+        """True when the stream carries the images of the camera, for this call."""
+        return self._video
+
+    @property
+    def fps(self) -> int:
+        """Images a second, when ``video`` is true."""
+        return self._fps
+
+    @property
+    def id(self) -> str:
+        """The public name of the stream, the last part of ``url``. Not a secret."""
+        return self._id
+
+    @staticmethod
+    def from_event(raw: Any) -> Optional["CallStream"]:
+        """The ``stream`` of a ``call.start`` event, or ``None`` when the event offers none."""
+        if not isinstance(raw, Mapping) or not all(isinstance(raw.get(key), str) and raw.get(key)
+                                                   for key in ("url", "secret")):
+            return None
+        return CallStream(raw["url"], raw["secret"], audio=raw.get("audio") is True, video=raw.get("video") is True,
+                          fps=cast(int, raw.get("images_par_s")), id=raw["id"] if isinstance(raw.get("id"), str) else "")
+
+    def to_event(self) -> Dict[str, Any]:
+        """The ``stream`` of a ``call.start`` event, as Technas sends it. It holds the secret: for an event you
+        build for a try, never for a log."""
+        return {"id": self._id, "url": self._url, "secret": self._secret, "audio": self._audio, "video": self._video,
+                "images_par_s": self._fps}
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, CallStream) and other.to_event() == self.to_event()
+
+    def __hash__(self) -> int:
+        return hash((self._url, self._id))
+
+    def __repr__(self) -> str:
+        return (f"CallStream(url={self._url!r}, secret='***', audio={self._audio!r}, video={self._video!r}, "
+                f"fps={self._fps!r})")
+
+    def __copy__(self) -> "CallStream":
+        return self
+
+    def __deepcopy__(self, memo: Any) -> "CallStream":
+        return self
+
+    def __reduce__(self) -> Any:
+        raise TypeError("A CallStream is not pickled: it holds a secret. Give stream.url and stream.secret yourself.")
+
+
+#: Where the stream of a call played on this machine points: nothing listens there.
+LOCAL_STREAM_URL = "wss://example.com/technas/streams/"
+
+
+def _local_stream(declared: Mapping[str, Any]) -> Dict[str, Any]:
+    """The stream Technas would offer for a bot that declares ``declared`` (its ``flux``), for a run on this
+    machine: on example.com, never served. ``technas run . --call-stream`` serves a real one here."""
+    import secrets as _random      # here: the file imports the same few modules at the top, wherever it runs
+
+    ident = _random.token_urlsafe(32)
+    fps = declared.get("images_par_s")
+    return {"id": ident, "url": LOCAL_STREAM_URL + ident, "secret": _random.token_urlsafe(32),
+            "audio": declared.get("audio", True) is True, "video": declared.get("video") is True,
+            "images_par_s": fps if isinstance(fps, int) and not isinstance(fps, bool) else STREAM_FPS}
+
+
 @dataclass(frozen=True)
 class CallStart:
     """A person calls the number of the bot: what ``@bot.on_call_start`` receives.
@@ -1458,6 +1581,8 @@ class CallStart:
     On ``Channel.PHONE``, ``sender`` is the number of the caller, digits only, or ``"tel-anonyme-…"`` (then a
     fingerprint) when the caller hides their number; nothing can be WRITTEN to the person during the call (no text,
     link or file), and Technas itself says that an automatic assistant is speaking, after your greeting.
+
+        call.stream                          # the live stream of the call (bot.call_stream(…)), or None
     """
 
     #: The call, an opaque text of 10 characters: the same in every event of this call.
@@ -1471,12 +1596,15 @@ class CallStart:
     #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
     #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
     channel: Union[Channel, str] = Channel.WHATSAPP
+    #: The live stream of this call (``CallStream``: ``url``, ``secret``, ``audio``, ``video``, ``fps``), for a bot
+    #: that declared ``bot.call_stream(…)``: give ``url`` and ``secret`` to your server. ``None`` otherwise.
+    stream: Optional[CallStream] = None
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallStart":
         return CallStart(id=str(event.get("call") or ""), sender=str(event.get("from") or ""),
                          country=_optional(event, "country"), language=_optional(event, "language"),
-                         channel=_call_channel(event))
+                         channel=_call_channel(event), stream=CallStream.from_event(event.get("stream")))
 
 
 @dataclass(frozen=True)
@@ -2861,7 +2989,7 @@ class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
-                 "_technas", "_later", "_later_refused", "_offers", "_callbacks", "_callback_refused", "_cancelled",
+                 "_technas", "_later", "_later_refused", "_offers", "_concealed", "_callbacks", "_callback_refused", "_cancelled",
                  "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
@@ -2904,6 +3032,9 @@ class Context:
         self._later_refused: Optional[str] = _LATER_ELSEWHERE
         #: The return addresses Technas prepared for this run (``None``: it prepared none), and those asked.
         self._offers: Optional[List[Dict[str, str]]] = _offers(event)
+        #: What ``ctx.log`` never writes: the secret and the name of the stream of the call (``call.stream``).
+        offered = CallStream.from_event(event.get("stream"))
+        self._concealed: List[str] = [] if offered is None else [text for text in (offered.secret, offered.id) if text]
         self._callbacks: List[Callback] = []
         self._callback_refused: Optional[str] = _CALLBACK_ELSEWHERE
         #: What ``ctx.cancel`` asked: keys, or everything.
@@ -3256,8 +3387,9 @@ class Context:
     def log(self, *parts: Any) -> None:
         """Write a line that ``technas logs`` shows. Never log a secret or a full message.
 
-        The address of a return address (``ctx.callback``) is written ``…/***``, and its secret ``***``."""
-        hidden = [one[key] for one in self._offers or () for key in ("id", "secret") if one.get(key)]
+        The address of a return address (``ctx.callback``) is written ``…/***``, and its secret ``***``; the
+        same for the stream of a call (``call.stream``)."""
+        hidden = [one[key] for one in self._offers or () for key in ("id", "secret") if one.get(key)] + self._concealed
         if hidden:
             parts = tuple(self._masked(str(part), hidden) for part in parts)
         self._lines.append(" ".join(str(part) for part in parts))
@@ -7715,6 +7847,8 @@ class Bot:
         self._keypad: Optional[Keypad] = None
         #: ``@bot.on_call_video(every=…)``: seconds between two images, or None when the bot sets nothing.
         self._video_every: Optional[int] = None
+        #: bot.call_stream(…): the ``flux`` of the manifest, or None when the bot declares no stream.
+        self._stream: Optional[Dict[str, Any]] = None
         self._personas: Tuple[Persona, ...] = ()
         self._default_persona: Optional[str] = None
         self._personas_live = False
@@ -7985,6 +8119,65 @@ class Bot:
         ``@bot.on_call_video``: a bot may follow the state of the camera without seeing its images.
         """
         return self._declare(_CALL_CAMERA, function)
+
+    def call_stream(self, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
+                    announce: Optional[str] = None) -> None:
+        """Ask for the live stream of each call, read by YOUR server: the sound of the caller, the images of the
+        camera, as bytes, while the call is on::
+
+            bot.call_stream(audio=True, video=True, fps=5)
+
+            @bot.on_call_start
+            def greet(call: CallStart, ctx: Context) -> Say:
+                if call.stream is not None:                 # url, secret, audio, video, fps
+                    httpx.post(MY_SERVER, json={"url": call.stream.url, "secret": call.stream.secret}, timeout=3)
+                return Say("Bonjour, je vous écoute.")
+
+        Technas offers the stream when it answers a call: ``call.stream`` in ``@bot.on_call_start``. Your code
+        gives ``url`` and ``secret`` to your server, which reads the stream with ``technas.stream.connect(url,
+        secret)`` (a WebSocket; the secret goes in ``Authorization: Bearer``, never in an address).
+
+        ``audio``: the sound of the caller (16-bit PCM, mono, 16,000 Hz, 20 ms a frame). ``video``: the images of
+        the camera (JPEG), sent only in a video call on Technas Chat whose caller agreed that the bot sees the
+        camera; ``call.stream.video`` says it for each call. At least one of the two. ``fps``: images a second, a
+        whole number from 1 to 15 (5 when you set nothing).
+
+        The caller is always told: when the sound is streamed, the first words of the call say that the call is
+        listened to. Technas says them itself, in the language of the call. ``announce`` only changes the words
+        (10 to 300 characters): it cannot be empty, the announcement is not optional.
+
+        Needs ``@bot.on_call_start`` (the stream arrives there), and ``@bot.on_call_speech`` or
+        ``Bot(…, calls=Calls.AI)``. Called once. Not open on every Technas yet: where it is not, the deploy
+        is refused.
+        """
+        example = "bot.call_stream(audio=True, video=True, fps=5)"
+        if self._stream is not None:
+            raise BotError("bot.call_stream(…) is called once.")
+        for name, value in (("audio", audio), ("video", video)):
+            if not isinstance(value, bool):
+                raise BotError(f"bot.call_stream({name}=…): True or False, received {value!r}. E.g. {example}.")
+        if not audio and not video:
+            raise BotError("bot.call_stream(…): a stream carries the sound, the images, or both. Write audio=True, "
+                           f"video=True, or the two, e.g. {example}.")
+        if isinstance(fps, bool) or not isinstance(fps, int) or not MIN_STREAM_FPS <= fps <= MAX_STREAM_FPS:
+            raise BotError(f"bot.call_stream(fps=…): images a second, a whole number from {MIN_STREAM_FPS} to "
+                           f"{MAX_STREAM_FPS} ({STREAM_FPS} when you set nothing), received {fps!r}. E.g. {example}.")
+        declared: Dict[str, Any] = {"audio": audio, "video": video, "images_par_s": fps}
+        if announce is not None:
+            if not isinstance(announce, str):
+                raise BotError("bot.call_stream(announce=…): the words that tell the caller the call is listened to, "
+                               f"a text, received {announce!r}.")
+            words = " ".join(announce.split())                  # as Technas keeps it: spaces folded, then measured
+            if not words:
+                raise BotError("bot.call_stream(announce=…) is empty. The announcement is mandatory: the caller is "
+                               "always told that the call is listened to, only its words are yours. Write them, or "
+                               "leave announce out and Technas says its own.")
+            if not MIN_STREAM_ANNOUNCE <= len(words) <= MAX_STREAM_ANNOUNCE:
+                raise BotError(f"bot.call_stream(announce=…): {MIN_STREAM_ANNOUNCE} to {MAX_STREAM_ANNOUNCE} "
+                               f"characters, this one has {len(words):,}. E.g. announce=\"Cet appel est écouté par "
+                               "notre assistant.\"")
+            declared["annonce"] = words
+        self._stream = declared
 
     def on_call_end(self, function: F) -> F:
         """Decorator: the call is over (``call.reason``, ``call.duration``, ``call.transcript``).
@@ -9043,6 +9236,16 @@ class Bot:
             manifest["clavier"] = self._keypad.to_wire()
         if self._video_every is not None:
             manifest["camera"] = {"intervalle_s": self._video_every}     # absent: an image every 5 seconds
+        if self._stream is not None:
+            if _CALL_START not in self._hooks:
+                raise BotError(f"The bot {self._name!r} has bot.call_stream(…) and no @bot.on_call_start: the stream "
+                               "of a call is offered there (call.stream), and nobody would give it to your server. "
+                               "Add @bot.on_call_start above a function that returns a Say.")
+            if not takes_calls:
+                raise BotError(f"The bot {self._name!r} has bot.call_stream(…) and nothing that answers a call: add "
+                               "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
+            events.append(_CALL_STREAM)                 # not an event the code receives: what Technas then offers
+            manifest["flux"] = dict(self._stream)
         if self._personas:
             manifest["personas"] = {"liste": [p.to_wire() for p in self._personas], "defaut": self._default_persona,
                                     **({"en_appel": True} if self._personas_live else {})}
@@ -9352,6 +9555,10 @@ class Bot:
     def _speak(self, event: str, subject: Any, context: Context) -> Spoken:
         # A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.
         self._may_come_back(context)
+        offered = getattr(subject, "stream", None)
+        if isinstance(offered, CallStream):
+            # ctx.log never writes the secret of the stream, nor its name.
+            context._concealed.extend(text for text in (offered.secret, offered.id) if text and text not in context._concealed)
         say = Say.of(self._play(event, subject, context) if self._tree is None
                      else self._tree.speak(event, subject, context))
         if say.no_voice_line and event != _CALL_START:
@@ -9964,15 +10171,28 @@ class Bot:
     def test_call_start(self, *, sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                         now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
-                        channel: Union[Channel, str] = Channel.WHATSAPP) -> Spoken:
+                        channel: Union[Channel, str] = Channel.WHATSAPP,
+                        stream: Optional[CallStream] = None) -> Spoken:
         """Play the start of a call, here: ``bot.test_call_start().say.sentence`` is the greeting.
 
         Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``. No call is placed, nothing is heard.
         ``channel=Channel.PHONE`` plays a call on a real phone number (``call.channel``); the same on
         ``test_call_speech``, ``test_call_keys`` and ``test_call_end``.
+
+        A bot with ``bot.call_stream(…)`` receives ``call.stream``: an address on example.com that nothing serves,
+        unless you give ``stream=CallStream(url, secret, audio=True)`` (the one of ``technas.stream.replay(…)``,
+        to read a real stream on this machine).
         """
+        if stream is not None and not isinstance(stream, CallStream):
+            raise BotError("bot.test_call_start(stream=…): a CallStream, e.g. CallStream(played.url, played.secret, "
+                           f"audio=True), received {stream!r}.")
+        if stream is not None and self._stream is None:
+            raise BotError(f"The bot {self._name!r} declares no stream: Technas would offer none. Add "
+                           "bot.call_stream(audio=True).")
+        if stream is None and self._stream is not None:
+            stream = CallStream.from_event(_local_stream(self._stream))
         subject = CallStart(id=call, sender=sender, country=country, language=self._language,
-                            channel=_test_call_channel(channel, "test_call_start"))
+                            channel=_test_call_channel(channel, "test_call_start"), stream=stream)
         return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_speech(self, text: str, *, turn: int = 1, elapsed: int = 0, sender: str = "22890000000",

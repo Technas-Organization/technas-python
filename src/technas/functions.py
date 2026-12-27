@@ -67,7 +67,7 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
-    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_camera_event", "call_end_event", "before_reply_event", "tool_call_event",
+    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_camera_event", "STREAM_EVENT", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
     "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ACCOUNT_CHANGED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
@@ -91,6 +91,13 @@ RUNTIMES = ("python", "node")
 #: ``@bot.on_call_video`` (an image of the camera, in a video call), ``@bot.on_call_camera`` (the camera turned off
 #: or back on) and ``@bot.on_call_end`` receives.
 CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.end")
+#: The live stream of a call (``bot.call_stream(…)``): listed in ``evenements`` to ask for it, never received as
+#: an event. Technas then offers ``stream`` in ``call.start``.
+STREAM_EVENT = "call.stream"
+#: Images a second of the stream of a call (``flux.images_par_s``), and the characters of its announcement
+#: (``flux.annonce``, once stripped).
+MIN_STREAM_FPS, MAX_STREAM_FPS = 1, 15
+MIN_STREAM_ANNOUNCE, MAX_STREAM_ANNOUNCE = 10, 300
 #: Seconds between two images of the camera (``camera.intervalle_s``, ``@bot.on_call_video(every=…)``).
 MIN_VIDEO_EVERY, MAX_VIDEO_EVERY = 1, 60
 #: How an entry on the keypad ends (``call.keys``): ``#``, 3 seconds without a key, 32 keys.
@@ -493,6 +500,7 @@ class EventType(_Constant):
     CALL_KEYS = "call.keys"
     CALL_VIDEO = "call.video"
     CALL_CAMERA = "call.camera"
+    CALL_STREAM = "call.stream"
     CALL_END = "call.end"
     AI_BEFORE_REPLY = "ai.before_reply"
     AI_TOOL_CALL = "ai.tool_call"
@@ -1220,7 +1228,7 @@ def _path(name: Any, suffix: str = "") -> str:
 
 _KNOWN_KEYS = ("nom", "runtime", "entree", "evenements", "outils", "delai_s", "delai_hors_appel_s", "memoire_mo", "reseau", "repli",
                "fuseau", "langue", "consignes", "medias", "equipe", "appels", "web", "statuts", "reglages", "limites",
-               "planifiees", "enveloppe", "mot_de_limite", "clavier", "camera", "personas", "precharge", "parrainage", "liaison",
+               "planifiees", "enveloppe", "mot_de_limite", "clavier", "camera", "flux", "personas", "precharge", "parrainage", "liaison",
                "mot_anti_abus", "pays", "regroupement", "limites_d_appel", "fiche", "ventes")
 _EXTENSIONS = {"python": ".py", "node": ".mjs"}
 
@@ -1244,6 +1252,39 @@ def _camera_defects(manifest: Mapping[str, Any]) -> List[str]:
     if not isinstance(events, list) or "call.video" not in events:
         return ["`camera` goes with \"call.video\" in `evenements`: add @bot.on_call_video above a function"]
     return []
+
+
+def _stream_defects(manifest: Mapping[str, Any]) -> List[str]:
+    """``flux``: the live stream of each call, read by the server of the bot's owner (``bot.call_stream(…)``)."""
+    events = manifest.get("evenements")
+    listed = isinstance(events, list) and STREAM_EVENT in events
+    if "flux" not in manifest:
+        return (["`evenements` lists \"call.stream\" without `flux`: say what the stream carries, "
+                 "bot.call_stream(audio=True, video=True, fps=5)"] if listed else [])
+    stream = manifest["flux"]
+    shape = ("`flux` is {\"audio\": true or false, \"video\": true or false, \"images_par_s\": n, \"annonce\": "
+             "\"…\"}: write bot.call_stream(audio=True, video=True, fps=5)")
+    if not isinstance(stream, Mapping) or not set(stream) <= {"audio", "video", "images_par_s", "annonce"} \
+            or not isinstance(stream.get("audio", False), bool) or not isinstance(stream.get("video", False), bool):
+        return [shape]
+    defects: List[str] = []
+    if stream.get("audio", True) is False and not stream.get("video"):     # the sound is carried when nothing says no
+        defects.append("`flux` carries neither the sound nor the images: \"audio\" or \"video\" is true "
+                       "(bot.call_stream(audio=True))")
+    rate = stream.get("images_par_s", MIN_STREAM_FPS)
+    if isinstance(rate, bool) or not isinstance(rate, int) or not MIN_STREAM_FPS <= rate <= MAX_STREAM_FPS:
+        defects.append(f"`flux.images_par_s` is the images a second, a whole number from {MIN_STREAM_FPS} to "
+                       f"{MAX_STREAM_FPS}: write bot.call_stream(fps=5)")
+    if "annonce" in stream:
+        words = stream["annonce"]
+        if not isinstance(words, str) or not MIN_STREAM_ANNOUNCE <= len(" ".join(words.split())) <= MAX_STREAM_ANNOUNCE:
+            defects.append(f"`flux.annonce` has {MIN_STREAM_ANNOUNCE} to {MAX_STREAM_ANNOUNCE} characters: the caller "
+                           "is always told that the call is listened to, only the words are yours. Leave it out for "
+                           "the words of Technas")
+    if not listed:
+        defects.append("`flux` goes with \"call.stream\" in `evenements`: write bot.call_stream(…) and let the "
+                       "manifest be built from the code")
+    return defects
 
 
 def _limits_defects(manifest: Mapping[str, Any]) -> List[str]:
@@ -1415,7 +1456,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
         events = manifest["evenements"]
         if events == [WEB_EVENT]:
             pass                                   # a web app: its one event, checked with `web` below
-        elif not isinstance(events, list) or not events or any(e not in EVENTS for e in events):
+        elif not isinstance(events, list) or not events or any(e not in EVENTS + (STREAM_EVENT,) for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
         elif DUE_EVENT in events and not _hears(events):
@@ -1450,6 +1491,7 @@ def _manifest_defects(manifest: Any) -> List[str]:
             defects.append("`evenements` lists \"call.start\" or \"call.end\" without \"call.speech\": nobody would "
                            "answer the caller. Add @bot.on_call_speech above a function that returns a Say")
     defects += _camera_defects(manifest)
+    defects += _stream_defects(manifest)
     defects += _limits_defects(manifest)
     defects += _call_limits_defects(manifest)
     defects += _schedules_defects(manifest)
@@ -2232,13 +2274,25 @@ def _call_channel(channel: Any) -> str:
 
 
 def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str, Any]] = None,
-                     channel: Any = "whatsapp") -> Dict[str, Any]:
+                     channel: Any = "whatsapp", stream: Any = None) -> Dict[str, Any]:
     """A ``call.start`` event to give to ``invoke``: a person calls the number (``@bot.on_call_start``).
 
     ``channel``: where the call takes place, ``whatsapp`` (the default), ``phone`` (a real phone number) or
     ``technas_chat``, or a ``Channel``. The same on the three other call events.
+
+    ``stream``: the live stream the event offers (``call.stream``), for a bot with ``bot.call_stream(…)``: a
+    ``CallStream``, or what ``technas.stream.replay(…)`` gives (``played.to_event()``). Left out, ``run_local``
+    offers one on example.com that nothing serves. The event then holds a secret: never log it.
     """
-    return _with_state({"type": "call.start", "from": sender, "channel": _call_channel(channel)}, state)
+    event = {"type": "call.start", "from": sender, "channel": _call_channel(channel)}
+    if stream is not None:
+        offered = stream.to_event() if callable(getattr(stream, "to_event", None)) else stream
+        if not isinstance(offered, Mapping) or not all(isinstance(offered.get(key), str) and offered.get(key)
+                                                       for key in ("url", "secret")):
+            raise FunctionsError("invalid_request", "stream is a CallStream, e.g. CallStream(played.url, "
+                                                    "played.secret, audio=True) with what technas.stream.replay(…) gives")
+        event["stream"] = dict(offered)
+    return _with_state(event, state)
 
 
 def call_speech_event(text: str, sender: str = "22890000000", *, turn: int = 1, elapsed: int = 0,
@@ -2696,6 +2750,16 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
         from .bot import _local_callbacks
 
         played["callbacks"] = _local_callbacks()
+    if played["type"] == "call.start":
+        declared = manifest.get("flux") if STREAM_EVENT in manifest.get("evenements", []) else None
+        if "stream" in played and not isinstance(declared, Mapping):
+            raise FunctionsError("invalid_request", "this bot declares no stream: Technas would offer none. Add "
+                                                    "bot.call_stream(audio=True)")
+        if isinstance(declared, Mapping) and "stream" not in played:
+            # As Technas offers it to a bot with bot.call_stream(…): here on example.com, served by nobody.
+            from .bot import _local_stream
+
+            played["stream"] = _local_stream(declared)
     if played["type"] == WEB_EVENT:
         # As Technas hands it over: three headers and no more, every value of the query a text.
         given_headers = played.get("headers") if isinstance(played.get("headers"), Mapping) else {}
