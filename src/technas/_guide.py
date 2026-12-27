@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallStream", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -532,6 +532,49 @@ def camera_changed(camera: CallCamera, ctx: Context) -> Optional[Say]:
 handle = bot.handle
 '''
 
+EXAMPLE_CALL_STREAM = '''import json
+import urllib.request
+
+from technas.bot import Bot, CallStart, CallTurn, Context, Say
+
+bot = Bot("ecoute", fallback="Un instant, je vous passe quelqu'un.", network=["api.example.com"])
+bot.call_stream(audio=True, video=True, fps=5)   # announce="…" changes the words that tell the caller
+
+@bot.on_call_start
+def greet(call: CallStart, ctx: Context) -> Say:
+    if call.stream is not None:                  # url, secret, audio, video, fps: for YOUR server
+        handed = json.dumps({"call": call.id, "url": call.stream.url, "secret": call.stream.secret}).encode()
+        request = urllib.request.Request("https://api.example.com/calls", handed,
+                                         {"Content-Type": "application/json", "Authorization": "Bearer " + ctx.secret("API_KEY")})
+        urllib.request.urlopen(request, timeout=2).close()
+    return Say("Bonjour, je vous écoute.")
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:
+    return Say("Je note. Autre chose ?")
+
+handle = bot.handle
+'''
+
+EXAMPLE_STREAM_READER = '''import asyncio
+
+from technas.stream import Audio, Camera, Video, connect      # pip install "technas[stream]"
+
+
+async def follow(url: str, secret: str) -> None:              # what your bot handed over, for one call
+    seconds, images = 0.0, 0
+    async with connect(url, secret) as stream:                # the secret goes in Authorization: Bearer
+        rate = stream.format.audio.rate if stream.format.audio else 16000
+        async for frame in stream:
+            if isinstance(frame, Audio):
+                seconds += len(frame.pcm) / 2 / rate          # frame.pcm: 16-bit PCM, mono, 16 kHz, 20 ms
+            elif isinstance(frame, Video):
+                images += 1                                   # frame.jpeg: one whole JPEG
+            elif isinstance(frame, Camera):
+                print("camera on" if frame.on else "camera off", "at", frame.at_ms, "ms")
+    print(f"call over: {seconds:.1f} s of sound, {images} images")
+'''
+
 CALLS = {
     "summary": "The same bot answers the voice calls placed to your WhatsApp numbers: it returns what the voice says.",
     "status": "Voice calls are opened account by account by Technas. Until yours is open, no call reaches the bot: "
@@ -692,7 +735,53 @@ CALLS = {
             "The manifest lists call.camera and carries nothing else for it; without it the event is not sent.",
         ],
     },
-    "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")", "bot.test_call_keys(\"1234\")",
+    "stream": {
+        "summary": "bot.call_stream(…) asks for the live stream of each call: the sound of the caller and, in a "
+                   "video call, the images of the camera, as bytes, read by YOUR server while the call is on. A "
+                   "server that transcribes, scores or records what is said.",
+        "status": "Not open on every Technas yet: where it is not, a bot that declares a stream is refused at "
+                  "deploy.",
+        "example": EXAMPLE_CALL_STREAM,
+        "reader": EXAMPLE_STREAM_READER,
+        "manifest": {"evenements": ["call.start", "call.speech", "call.stream"],
+                     "flux": {"audio": True, "video": True, "images_par_s": 5}},
+        "rules": [
+            f"bot.call_stream(audio=True, video=False, fps={_bot.STREAM_FPS}, announce=None): at least one of audio "
+            f"and video; fps is the images a second, {_bot.MIN_STREAM_FPS} to {_bot.MAX_STREAM_FPS}. Called once. "
+            "Needs @bot.on_call_start, and @bot.on_call_speech or calls=Calls.AI.",
+            "The caller is always told. When the sound is streamed, the first words of the call say that the call "
+            "is listened to; Technas says them itself, in the language of the call, before your greeting. "
+            f"announce=\"…\" only changes the words ({_bot.MIN_STREAM_ANNOUNCE} to {_bot.MAX_STREAM_ANNOUNCE} "
+            "characters): an empty one is refused, the announcement is not optional. If it cannot be said, no "
+            "sound is streamed.",
+            "When a call is answered, @bot.on_call_start receives call.stream (None for a bot without "
+            "bot.call_stream): url, secret, audio, video, fps. Your code gives url and secret to your server by "
+            "its own means, in the body of a request.",
+            "call.stream.video is True only in a video call on Technas Chat whose caller agreed that the bot sees "
+            "the camera. Otherwise no image is sent. The sound is streamed on every channel of calls.",
+            "The secret is never shown: repr, str and ctx.log write ***. It goes in the header Authorization: "
+            "Bearer <secret> of the WebSocket, never in an address.",
+            "Your server reads the stream with technas.stream.connect(url, secret) (pip install "
+            "\"technas[stream]\"): Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms), until the call ends. "
+            "stream.format says what the frames carry. decode(frame) reads one frame with no network.",
+            "The sound is 16-bit signed little-endian PCM, mono, 16,000 Hz, 20 ms a frame (640 bytes); an image "
+            "is one whole JPEG, 640 pixels at most on its long side.",
+            "The stream lives as long as the call. One reader at a time: a new connection replaces the old one. "
+            "A reader too slow loses frames, the images first: Technas never holds the call for it. Nothing is kept "
+            "for a reader that connects late.",
+            "On a real call: call.stream can be None even for a bot that declares a stream; the sound starts after "
+            "the announcement, so its first instant is above 0; a Camera frame says the current state, said again to "
+            "each new reader; StreamRefused means no stream for this call, never retry it in a loop.",
+            "The sound and the images show a person: never log them, keep them no longer than you need.",
+            "Try it without a call: technas run my_bot --call-stream serves the same stream on this machine "
+            "(silence or a WAV file, a JPEG repeated), and your @bot.on_call_start receives its url and secret; "
+            "in a test, technas.stream.replay(…).",
+        ],
+        "frame": "5 bytes then the payload: the type (1 the sound, 2 an image, 3 the camera turned on (1) or off "
+                 "(0), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian).",
+    },
+    "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")",
+            "technas run my_bot --call-stream --stream-audio hello.wav --stream-video face.jpg", "bot.test_call_keys(\"1234\")",
             "bot.test_call_video(Path(\"face.jpg\").read_bytes(), at=12.5)",
             "technas run my_bot --call-video face.jpg --video-at 12.5",
             "bot.test_call_camera(on=False, at=12.5)",
@@ -770,12 +859,13 @@ WIRE = {
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
                                 "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera",
-                                "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
+                                "call.stream", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
                  "delai_s": 3, "reseau": ["api.example.com"], "repli": "…", "fuseau": "Africa/Lome", "langue": "fr",
-                 "consignes": "…", "medias": True, "camera": {"intervalle_s": 5}, "equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"},
+                 "consignes": "…", "medias": True, "camera": {"intervalle_s": 5},
+                 "flux": {"audio": True, "video": True, "images_par_s": 5, "annonce": "…"}, "equipe": {"email": "team@example.com", "whatsapp": "22890000000", "avis": "le_premier"},
                  "reglages": [{"nom": "images", "type": "texte | nombre | booleen", "choix": ["noir_et_blanc", "couleur"],
                                "defaut": "noir_et_blanc", "description": "…"}]},
     "limits": "The manifest may declare limites: [{\"messages\": 50, \"periode\": \"jour | mois\", \"reglage\": "
@@ -853,7 +943,11 @@ WIRE = {
          "rules": "dire: 3 to 400 characters, required. channel, in the four call events: where the call takes place "
                   "(left out by an older Technas: whatsapp). On phone, from is the number of the caller in digits, or "
                   "tel-anonyme-… when it is hidden, and the actions of an answer are not delivered: nothing can be "
-                  "written during a phone call."},
+                  "written during a phone call. For a bot whose manifest lists call.stream (with flux: {audio, video, "
+                  "images_par_s: 1 to 15, annonce: 10 to 300 characters, optional}), the event also carries stream: "
+                  "{id, url: \"wss://bot.technas.fr/fonctions/flux/<id>\", secret, audio, video, images_par_s}: the "
+                  "live stream of the call, read by a WebSocket that sends the secret in its Authorization header. call.stream "
+                  "is never sent as an event."},
         {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
          "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only."},
@@ -1236,6 +1330,13 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "call_video_every", "value": [b.MIN_VIDEO_EVERY, b.MAX_VIDEO_EVERY], "unit": "seconds",
          "text": f"@bot.on_call_video(every=…): {b.MIN_VIDEO_EVERY} to {b.MAX_VIDEO_EVERY} whole seconds between two "
                  f"images of the camera in a video call, {b.VIDEO_EVERY} when you set nothing."},
+        {"name": "call_stream_fps", "value": [b.MIN_STREAM_FPS, b.MAX_STREAM_FPS], "unit": "images a second",
+         "text": f"bot.call_stream(fps=…): {b.MIN_STREAM_FPS} to {b.MAX_STREAM_FPS} images a second in the live stream "
+                 f"of a video call, {b.STREAM_FPS} when you set nothing."},
+        {"name": "call_stream_announce", "value": [b.MIN_STREAM_ANNOUNCE, b.MAX_STREAM_ANNOUNCE], "unit": "characters",
+         "text": f"bot.call_stream(announce=…): {b.MIN_STREAM_ANNOUNCE} to {b.MAX_STREAM_ANNOUNCE} characters, the words "
+                 "that tell the caller the call is listened to. The announcement itself is mandatory: left out, "
+                 "Technas says its own."},
         {"name": "later_delay", "value": [b.MIN_LATER, b.MAX_LATER], "unit": "seconds",
          "text": f"ctx.later(after=…): {b.MIN_LATER} seconds to 24 hours, whole seconds."},
         {"name": "later_data", "value": b.MAX_LATER_DATA, "unit": "bytes",
@@ -1598,6 +1699,12 @@ def text(parser: argparse.ArgumentParser) -> str:
     out.append("Why a call ended (call.reason): " + "; ".join(f"{k} ({v})" for k, v in calls["reasons"].items()) + ".")
     out += ["", "When the bot fails during a call (Technas decides, never the caller):"]
     out += [f"- {f['when']}: {f['then']}." for f in calls["fallbacks"]]
+    stream = calls["stream"]
+    out += ["", "The live stream of a call, read by your server", stream["summary"], stream["status"], "",
+            *("    " + line if line else "" for line in stream["example"].splitlines()), "",
+            "Your server (not the hosted bot):", "",
+            *("    " + line if line else "" for line in stream["reader"].splitlines()), ""]
+    out += [f"  - {rule}" for rule in stream["rules"]] + [f"  - A frame: {stream['frame']}"]
     out += ["", "Try it, with no call placed:"] + [f"    {line}" for line in calls["try"]]
 
     title("6. Steps into the Technas AI")

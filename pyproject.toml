@@ -21,9 +21,12 @@ keywords = ["technas", "payments", "mobile money", "accounts", "users", "sign-in
 classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
 
 [project.optional-dependencies]
-test = ["pytest>=7"]
+# websockets: the tests of technas.stream read a stream served on the machine.
+test = ["pytest>=7", "websockets>=13"]
 # t.speech.realtime() (voice to voice) opens a WebSocket.
 realtime = ["websockets>=13"]
+# technas.stream (the live stream of a call, read on your server) opens a WebSocket.
+stream = ["websockets>=13"]
 
 [project.scripts]
 # The command line: technas init, technas deploy, technas secrets set… (hosted functions).

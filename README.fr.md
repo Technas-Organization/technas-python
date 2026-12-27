@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.83.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.84.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1008,6 +1008,69 @@ Ce qui est vrai aujourd'hui, dit simplement :
   `@bot.on_call_speech` ou `calls=Calls.AI`, et se passe de `@bot.on_call_video`. À essayer :
   `bot.test_call_camera(on=False, at=12.5)` rend un `Watched`, et
   `technas run . --call-camera off --camera-at 12.5` le joue.
+- **Le flux d'un appel en direct, lu par votre serveur** (0.84.0). `bot.call_stream(audio=True, video=False, fps=5,
+  announce=None)` demande le son de l'appelant et, en appel vidéo, les images de sa caméra, en octets, pendant
+  l'appel : un serveur à vous qui transcrit, note ou enregistre ce qui se dit. Au décroché, `@bot.on_call_start`
+  reçoit `call.stream` (`url`, `secret`, `audio`, `video`, `fps` ; `None` pour un bot qui ne déclare pas de flux),
+  et votre code donne `url` et `secret` à votre serveur, dans le corps d'une requête :
+
+  ```python
+  bot.call_stream(audio=True, video=True, fps=5)
+
+  @bot.on_call_start
+  def greet(call: CallStart, ctx: Context) -> Say:
+      if call.stream is not None:
+          httpx.post("https://api.example.com/calls", json={"url": call.stream.url, "secret": call.stream.secret}, timeout=2)
+      return Say("Bonjour, je vous écoute.")
+  ```
+
+  Votre serveur (pas le bot hébergé) lit le flux avec `technas.stream` (`pip install "technas[stream]"`) :
+
+  ```python
+  from technas.stream import Audio, Camera, Video, connect
+
+  async def follow(url: str, secret: str) -> None:
+      seconds, images = 0.0, 0
+      async with connect(url, secret) as stream:            # le secret part dans Authorization: Bearer
+          async for frame in stream:
+              if isinstance(frame, Audio):
+                  seconds += len(frame.pcm) / 2 / stream.format.audio.rate     # PCM 16 bits, mono, 16 kHz, 20 ms
+              elif isinstance(frame, Video):
+                  images += 1                               # frame.jpeg : un JPEG entier
+              elif isinstance(frame, Camera):
+                  print("caméra allumée" if frame.on else "caméra coupée", frame.at_ms)
+      print(f"appel fini : {seconds:.1f} s de son, {images} images")
+  ```
+
+  - **L'appelant est toujours prévenu.** Quand le son part, les premiers mots de l'appel disent que l'appel est
+    écouté. Technas les dit lui-même, dans la langue de l'appel, avant votre accueil. `announce="…"` ne change que
+    les mots (10 à 300 signes) : un texte vide est refusé, l'annonce est obligatoire. Si elle ne peut pas être
+    dite, aucun son ne part.
+  - Au moins un de `audio` et `video` ; `fps` est le nombre d'images par seconde, de 1 à 15. `call.stream.video`
+    vaut `True` seulement en appel vidéo sur Technas Chat, quand la personne a accepté que le bot voie sa caméra ;
+    sinon aucune image ne part. Exige `@bot.on_call_start`, et `@bot.on_call_speech` ou `calls=Calls.AI`. Pas
+    encore ouvert partout : là où il ne l'est pas, le déploiement est refusé.
+  - Le secret ne s'affiche jamais : `repr`, `str` et `ctx.log` écrivent `***`, et `technas run` le cache. Il
+    voyage dans l'en-tête `Authorization: Bearer` du WebSocket, suivi du secret, jamais dans une adresse ;
+    `connect(url, secret)` refuse une adresse qui le contient, et une adresse qui n'est pas en `wss://`.
+  - `connect(url, secret)` rend des `Audio(pcm, at_ms)`, `Video(jpeg, at_ms)` et `Camera(on, at_ms)` jusqu'à la
+    fin de l'appel ; `stream.format` est le premier message du flux (`audio.rate`, `audio.frame_ms`,
+    `video.fps`) ; `StreamRefused` veut dire un flux inconnu ou fini, ou un mauvais secret. Sur un vrai appel :
+    `call.stream` peut valoir `None` même pour un bot qui déclare un flux ; le son commence après l'annonce (son
+    premier instant est au-dessus de 0) ; une trame `Camera` dit l'état courant, redit à chaque nouveau lecteur ;
+    rien n'est gardé pour un lecteur qui arrive tard ; une connexion refusée veut dire pas de flux pour cet appel,
+    ne jamais la réessayer en boucle. Un seul lecteur à la fois : une nouvelle connexion remplace l'ancienne. Un
+    lecteur trop lent perd des trames, les images d'abord.
+    `decode(frame)` lit une trame sans réseau (5 octets : le type, puis les millisecondes depuis le début de
+    l'appel, gros-boutiste ; puis la charge), `encode(frame)` en écrit une.
+  - Le son et les images montrent une personne : ne les journalisez jamais, ne les gardez pas plus longtemps que
+    nécessaire.
+  - À essayer sans appel : `technas run . --call-stream` joue `@bot.on_call_start` avec un flux servi sur cette
+    machine, au format même de Technas (`--stream-audio hello.wav` rejoue un fichier WAV, PCM 16 bits, mono,
+    16 000 Hz, sinon du silence ; `--stream-video face.jpg` répète un JPEG ; `--stream-seconds 10` ;
+    `--stream-port 8788`). Dans un test, `async with replay(audio="hello.wav", video=True, seconds=2) as played:`
+    sert le même flux et donne `played.url` et `played.secret` ; `bot.test_call_start()` offre une adresse que
+    personne ne sert.
 - **Le clavier seulement si vous le demandez.** Sans `@bot.on_call_keys`, les touches tapées
   n'arrivent à personne. Avec, une saisie finit sur `#`, après 3 secondes sans touche, ou à 32
   touches. Une touche peut être un code ou un numéro de carte : ne journalisez jamais `entry.keys`
