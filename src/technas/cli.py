@@ -12,6 +12,7 @@
     technas logs my_bot -n 20
     technas rollback my_bot
     technas handoffs                         # who the bot handed over to your team
+    technas phone                            # the phone numbers your bot answers calls on
     technas handback +22890000001            # the bot answers this person again
     technas init my_api --web                # a JSON API instead of a bot (technas.web)
     technas run my_api --web                 # serve it HERE: http://127.0.0.1:8787
@@ -48,6 +49,7 @@ from .functions import (CACHE_DIR, DB_FILE, CALL_EVENTS, KEY_SECRET, MANIFEST, M
                         before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, callback_event, channel_connected_event, due_event, message_event, status_event,
                         _track, run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
+from .phone import NumberMode, Phone, PhoneError
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -1395,6 +1397,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("logs <name> [-n 20] [--follow]", "the last runs of a bot; --follow keeps watching"),
         ("handoffs", "who the bot handed over to your team, and whether it is silent for them"),
         ("handback <number> | --all", "give a conversation back to the bot: it answers this person again"),
+        ("phone", "the phone numbers your bot answers calls on"),
         ("upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"))),
 )
 _HELP_EXAMPLES = ("technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"",
@@ -1750,6 +1753,38 @@ def _handoffs(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     waiting = next((handoff.number for handoff in found.waiting if handoff.number.isdigit()), None)
     if waiting:
         lines.append(style.dim(f"Hand a conversation back: technas handback +{waiting}"))
+    out.say("\n".join(lines), raw)
+    return 0
+
+
+def _phone_remedy(error: PhoneError) -> Optional[str]:
+    """What to do about an error of ``technas phone``: the remedies of the guide speak of hosted bots, not of numbers."""
+    if error.code == "not_found":
+        return "Ask Technas to open phone numbers for your account."
+    if error.code == "unavailable":
+        return ("Phone numbers could not be read at Technas. Run the same command again in a moment." if error.status
+                else "Check your connection, then run the same command again.")
+    return _guide.remedy(error.code, error.status)
+
+
+_NUMBER_MODES = {NumberMode.SHARED.value: "shared (lent by Technas)", NumberMode.OWN.value: "own (your number)"}
+
+
+def _phone(args: argparse.Namespace, out: _Out, phone: Phone) -> int:
+    """``technas phone``: the phone numbers of the account, one per line."""
+    style = out.style
+    found = phone.numbers.list()
+    # With --json: the numbers as the two SDK read them, the same in technas-node.
+    raw = {"numbers": [{"number": number.number, "mode": str(number.mode)} for number in found.numbers]}
+    lines = [f"{style.bold(number.number)}  {_NUMBER_MODES.get(str(number.mode), str(number.mode))}"
+             for number in found.numbers]
+    if lines:
+        lines.append(style.dim("A call to this number reaches the call handlers of your bot (call.channel is Channel.PHONE)."
+                               if len(lines) == 1 else
+                               "A call to one of these numbers reaches the call handlers of your bot "
+                               "(call.channel is Channel.PHONE)."))
+    else:
+        lines = ["No phone number on this account. Technas gives a number to an account for now: ask Technas for one."]
     out.say("\n".join(lines), raw)
     return 0
 
@@ -2145,6 +2180,10 @@ def _parser() -> argparse.ArgumentParser:
              "--message is then its caption")
     track(invoke, "run the version of a test (internal or external) instead of production")
 
+    add(commands, "phone", "the real phone numbers your bot answers calls on, one per line: the number, then whose it "
+                           "is (shared: lent by Technas; own: yours). A call there reaches the call handlers of the "
+                           "bot (call.channel is Channel.PHONE). Technas gives a number to an account for now",
+        ["technas phone", "technas phone --json"])
     add(commands, "handoffs", "who the bot handed over to your team, the most recent first: the number, when, what handed "
                               "over (bot, AI, call, failure), what the person wrote, and whether the bot is still silent "
                               "for them", ["technas handoffs", "technas handoffs --json"])
@@ -2240,17 +2279,17 @@ _REMOTE = {"deploy": _deploy, "list": _list, "versions": _versions, "rollback": 
            "logs": _logs, "invoke": _invoke, "handoffs": _handoffs, "handback": _handback}
 
 
-def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions] = None,
+def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions] = None, phone: Optional[Phone] = None,
          stdin: Optional[TextIO] = None, stdout: Optional[TextIO] = None, stderr: Optional[TextIO] = None,
          ask: Callable[[str], str] = getpass.getpass, keys: Optional[Iterable[str]] = None,
          sleep: Callable[[float], None] = time.sleep, plain: bool = False) -> int:
     """Run the command and return its exit code. The keyword arguments are for tests.
 
-    ``keys``: the keys pressed, given in advance. ``sleep``: how ``logs --follow`` waits. ``plain``: no
+    ``phone``: the ``Phone`` client of ``technas phone``. ``keys``: the keys pressed, given in advance. ``sleep``: how ``logs --follow`` waits. ``plain``: no
     colour and nothing that moves, whatever the environment says (the MCP server asks for it).
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
-    code = _main(arguments, functions, stdin, stdout, stderr, ask, keys, sleep, plain)
+    code = _main(arguments, functions, stdin, stdout, stderr, ask, keys, sleep, plain, phone)
     # After the command, never before: say when a newer version exists (at most one look a day).
     _update.notice(next((a for a in arguments if not a.startswith("-")), None), "--json" in arguments, stderr or sys.stderr)
     return code
@@ -2258,7 +2297,7 @@ def main(argv: Optional[Sequence[str]] = None, *, functions: Optional[Functions]
 
 def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[TextIO], stdout: Optional[TextIO],
           stderr: Optional[TextIO], ask: Callable[[str], str], keys: Optional[Iterable[str]],
-          sleep: Callable[[float], None], plain: bool) -> int:
+          sleep: Callable[[float], None], plain: bool, phone: Optional[Phone] = None) -> int:
     as_json, cut = "--json" in arguments, {"no_color": "--no-color" in arguments, "plain": plain}
     out = _Out(stdout or sys.stdout, stderr or sys.stderr, as_json,
                _tui.Style.of(stdout or sys.stdout, as_json=as_json, **cut),
@@ -2283,6 +2322,14 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
             from .mcp import serve  # imported here: only an agent needs it
 
             return serve(stdin or sys.stdin, stdout or sys.stdout, functions=functions)
+        if args.command == "phone":
+            # Its own client: the numbers are not read through the hosted bots.
+            numbers = phone or Phone()
+            try:
+                return _phone(args, out, numbers)
+            finally:
+                if phone is None:
+                    numbers.close()
         client = functions or Functions()
         try:
             if args.command == "secrets":
@@ -2299,7 +2346,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
                 client.close()
     except _Usage as usage:
         command = next((a for a in arguments if not a.startswith("-")), None)
-        known = command if command in {**_LOCAL, **_REMOTE, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "menus": 0, "mcp": 0} else None
+        known = command if command in {**_LOCAL, **_REMOTE, "phone": 0, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "menus": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         if not arguments:
             # `technas` alone: the help follows, where the error went.
@@ -2307,6 +2354,8 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         return 2
     except FunctionsError as error:
         return out.fail(error.code, error.message, error.defects, fix=_guide.remedy(error.code, error.status))
+    except PhoneError as error:
+        return out.fail(error.code, error.message, fix=_phone_remedy(error))
     except OSError as error:
         return out.fail("io", error.strerror or "the file or folder could not be read or written",
                         fix=_guide.remedy("io"))

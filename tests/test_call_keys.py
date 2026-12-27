@@ -178,9 +178,9 @@ def test_an_ai_call_takes_the_eight_tools_of_writing():
 
 def test_the_event_builder_writes_the_wire_and_refuses_what_a_keypad_cannot_send():
     assert call_keys_event("12") == {"type": "call.keys", "keys": "12", "end": "terminator", "from": "22890000000", "turn": 1,
-                                     "elapsed": 0}
+                                     "elapsed": 0, "channel": "whatsapp"}
     assert call_keys_event("", "228", end=KeysEnd.TIMEOUT, turn=2, elapsed=9, state={"a": 1}) == {
-        "type": "call.keys", "keys": "", "end": "timeout", "from": "228", "turn": 2, "elapsed": 9, "state": {"a": 1}}
+        "type": "call.keys", "keys": "", "end": "timeout", "from": "228", "turn": 2, "elapsed": 9, "channel": "whatsapp", "state": {"a": 1}}
     for keys, end in (("12#", "terminator"), ("1" * 33, "terminator"), ("1", "hash"), (None, "max")):
         with pytest.raises(FunctionsError) as caught:
             call_keys_event(keys, end=end)
@@ -252,7 +252,7 @@ def test_invoke_sends_the_keys_to_the_version_in_service():
     code, out, _, seen = _run(["invoke", NAME, "--call-keys", "1234", "--keys-end", "timeout", "--sender", "22891111111"])
     assert code == 0 and seen[0].url.path == f"/v1/functions/{NAME}/invoke"
     assert json.loads(seen[0].content)["event"] == {"type": "call.keys", "keys": "1234", "end": "timeout",
-                                                    "from": "22891111111", "turn": 1, "elapsed": 0}
+                                                    "from": "22891111111", "turn": 1, "elapsed": 0, "channel": "whatsapp"}
     assert _lines(out)[0] == "Caller › keys 1234 (then 3 s without a key)"
 
 

@@ -22,7 +22,7 @@ import technas
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = json.loads((ROOT / "tests" / "constants.json").read_text(encoding="utf-8"))
 #: The same in test/constants.test.mjs of technas-node: changing the file means changing both repositories.
-CONTRACT_SHA256 = "ad106383fc52a58c01805e8c8170dd9204011eec3532843052d2591dcaa7d3d9"
+CONTRACT_SHA256 = "f1f559f94fe16491853d6d156d32a385071940b67ec528ddcd1c97c7a5243a4f"
 #: French names of the same constants, and one that is gone and only kept for the old imports.
 ALIASES = {"bot.Langue", "limits.Pays", "limits.Periode", "limits.Portee", "functions.Zone"}
 DOCS = ("README.md", "README.fr.md", "AGENTS.md", "llms.txt")
