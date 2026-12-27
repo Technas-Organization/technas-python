@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 0.82.0
+
+- `@bot.on_call_camera`: during a VIDEO call, the bot is told when the caller turns the camera off, or back on.
+  `def camera_changed(camera: CallCamera, ctx) -> Optional[Say]`, with `camera.on` (`False`: turned off; `True`: back on)
+  and `camera.at` (seconds since the call started). A bot can ask a candidate to turn the camera back on during a test.
+- It is not a turn of the conversation. The handler returns `None`, a `Say` or a `str` (the voice says it), or
+  `Say("…").hangup()`. A hand-off, a menu, a live talk, a file, a silence or a written message is refused there, as for
+  `@bot.on_call_video`. Needs `@bot.on_call_speech`, or `calls=Calls.AI`; it does not need `@bot.on_call_video`.
+- The manifest lists `call.camera` (`EventType.CALL_CAMERA`) and carries nothing else for it: Technas sends the event only
+  to a bot that declares it.
+- Try it: `bot.test_call_camera(on=False, at=12.5)` returns a `Watched`; `technas run . --call-camera off --camera-at 12.5`
+  (and `technas invoke`); `call_camera_event(False)`. `technas check` says that the code follows the camera.
+- Nothing changes for a bot without `@bot.on_call_camera`. technas-node has `onCallVideo` and `onCallCamera` too
+  (`capabilities.json`).
 ## 0.81.0
 
 - `ctx.history` (`technas.db`: `History`, `Entry`, `Author`, `NoConversation`): the conversation of one person with the

@@ -244,7 +244,36 @@
     ]
    },
    "node": {
-    "state": "planned"
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallVideo",
+     "bot.mjs:Bot#testCallVideo",
+     "bot.mjs:CallVideo",
+     "bot.mjs:Watched",
+     "functions.js:callVideoEvent"
+    ]
+   }
+  },
+  {
+   "id": "bot.call_camera",
+   "what": "Video calls: the caller turned the camera off or back on (on_call_camera), and its local try.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_call_camera",
+     "technas.bot:Bot.test_call_camera",
+     "technas.bot:CallCamera",
+     "technas.functions:call_camera_event"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallCamera",
+     "bot.mjs:Bot#testCallCamera",
+     "bot.mjs:CallCamera",
+     "functions.js:callCameraEvent"
+    ]
    }
   },
   {

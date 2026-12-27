@@ -384,6 +384,10 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         image = event.get("image") if isinstance(event.get("image"), Mapping) else {}
         return says(style, CALLER, f"camera image {image.get('width') or 0}×{image.get('height') or 0} "
                                    f"at {float(event.get('at') or 0):g} s")
+    if kind == "call.camera":
+        camera = event.get("camera") if isinstance(event.get("camera"), Mapping) else {}
+        return says(style, CALLER, f"camera {'on' if camera.get('on') is True else 'off'} "
+                                   f"at {float(event.get('at') or 0):g} s")
     if kind == "call.end":
         return [style.state(style.bold("Call ended"), str(event.get("reason") or "hangup"), f"{event.get('duration') or 0} s",
                             f"{event.get('turns') or 0} turns")]
@@ -608,7 +612,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
         elif response.get("fin") == "humain":
             lines.extend(handed)
         return kept()
-    if kind == "call.video":
+    if kind in ("call.video", "call.camera"):
         if "dire" not in response:
             if any(key not in ("etat", "profil") for key in response):
                 return raw

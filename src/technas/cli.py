@@ -46,7 +46,7 @@ from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, DB_FILE, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, TestTrack, Tracks, qr_text, after_reply_event,
-                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, callback_event, channel_connected_event, due_event, message_event, status_event,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, call_camera_event, callback_event, channel_connected_event, due_event, message_event, status_event,
                         _track, run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 from .phone import NumberMode, Phone, PhoneError
@@ -302,14 +302,14 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
-           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-video face.jpg [--video-at 12.5], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
+           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-video face.jpg [--video-at 12.5], --call-camera off [--camera-at 12.5], --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
            "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1], --channel-connected instagram, --schedule morning; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
-_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_end", "before_reply", "tool_call",
+_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
               "expired", "channel", "key", "status", "schedule", "channel_connected")
 
@@ -362,6 +362,7 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("event", raw is not None), ("message", message), ("tool", args.tool is not None),
         ("call_start", args.call_start), ("call_speech", args.call_speech is not None),
         ("call_keys", args.call_keys is not None), ("call_video", args.call_video is not None),
+        ("call_camera", args.call_camera is not None),
         ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
         ("after_reply", args.after_reply is not None), ("unknown", args.unknown is not None),
@@ -383,6 +384,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--keys-end goes with --call-keys: --call-keys 1234 --keys-end timeout")
     if args.video_at is not None and kind != "call_video":
         raise _Usage("--video-at goes with --call-video: --call-video face.jpg --video-at 12.5")
+    if args.camera_at is not None and kind != "call_camera":
+        raise _Usage("--camera-at goes with --call-camera: --call-camera off --camera-at 12.5")
     if args.attempt is not None and kind not in ("due", "callback"):
         raise _Usage("--attempt goes with --due or --callback: --due '{\"job\": \"a1\"}' --attempt 2")
     if getattr(args, "key", None) is not None and kind not in ("due", "callback", "status"):
@@ -428,6 +431,11 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             return call_video_event(args.call_video, args.sender, at=args.video_at or 0.0, state=state)
         except FunctionsError as error:
             raise _Usage(f"--call-video: {error.message}") from None
+    if kind == "call_camera":
+        try:
+            return call_camera_event(args.call_camera == "on", args.sender, at=args.camera_at or 0.0, state=state)
+        except FunctionsError as error:
+            raise _Usage(f"--call-camera: {error.message}") from None
     if kind == "call_end":
         return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
     if kind == "schedule":
@@ -787,7 +795,7 @@ def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str,
     """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
     style = out.style
     given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_keys",
-                               "keys_end", "call_video", "video_at", "call_end", "due", "attempt", "callback", "expired",
+                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_end", "due", "attempt", "callback", "expired",
                                "before_reply", "tool_call", "after_reply", "unknown", "data", "origin", "raw", *_WEB_FLAGS)
              if getattr(args, flag, None) not in (None, False)]
     if given:
@@ -1220,6 +1228,8 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
     camera = manifest.get("camera") if isinstance(manifest.get("camera"), Mapping) else {}
     video = ("; in a video call your code sees an image of the camera every "
              f"{camera.get('intervalle_s', 5)} s (on_call_video)" if "call.video" in (manifest.get("evenements") or []) else "")
+    video += ("; your code is told when the caller turns the camera off or back on (on_call_camera)"
+              if "call.camera" in (manifest.get("evenements") or []) else "")
     if _by_ai(manifest):
         tools = len(manifest.get("outils") or [])
         carried = ([f"your {tools} tool{'' if tools == 1 else 's'}"] if tools else []) \
@@ -1354,6 +1364,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "a voice call: --call-start, --call-speech \"TEXT\", --call-keys 1234 [--keys-end timeout],\n"
          "--call-end [--reason silence]\n"
          "a video call, an image of the camera: --call-video FILE.jpg [--video-at 12.5]\n"
+         "a video call, the camera turned off or back on: --call-camera off [--camera-at 12.5]\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
          "--after-reply \"ANSWER\" [--message \"QUESTION\"], --unknown \"TEXT\" [--reason off]\n"
          "a reminder asked with ctx.later: --due '{\"job\": \"a1\"}' [--attempt 2] [--channel call]\n"
@@ -1892,6 +1903,11 @@ def _parser() -> argparse.ArgumentParser:
                               "this machine (@bot.on_call_video). No camera is opened, the image is never printed")
         sub.add_argument("--video-at", metavar="SECONDS", type=float, default=None,
                          help="with --call-video: seconds since the call started when the image was taken (image.at)")
+        sub.add_argument("--call-camera", choices=("on", "off"), default=None,
+                         help="a video call: the caller turns the camera off, or back on (@bot.on_call_camera). "
+                              "No camera is opened")
+        sub.add_argument("--camera-at", metavar="SECONDS", type=float, default=None,
+                         help="with --call-camera: seconds since the call started when the camera changed (camera.at)")
         sub.add_argument("--call-end", action="store_true", help="the call is over (@bot.on_call_end)")
         sub.add_argument("--schedule", metavar="TASK", default=None,
                          help="a scheduled task runs now (@bot.on_schedule): its name, e.g. --schedule morning. "
@@ -1980,6 +1996,7 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
                "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
                "technas run my_bot --call-video face.jpg --video-at 12.5",
+               "technas run my_bot --call-camera off --camera-at 12.5",
                "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
                "technas run my_bot --tool-call rembourser --arg montant=150",
                "technas run my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",
@@ -2165,6 +2182,7 @@ def _parser() -> argparse.ArgumentParser:
                   "technas invoke my_bot --call-start",
                   "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
                   "technas invoke my_bot --call-video face.jpg",
+                  "technas invoke my_bot --call-camera off",
                   "technas invoke my_bot --call-end --reason silence",
                   "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
                   "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",

@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.81.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.82.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -962,7 +962,7 @@ What is true today, said plainly:
 - **Silence arrives at the end.** There is no silence event during a call: a long silence ends the
   call, and `@bot.on_call_end` receives the reason `silence`.
 - **One bot per account answers calls.** A second bot with a call handler is refused at deploy.
-  `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video` or `@bot.on_call_end` without
+  `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera` or `@bot.on_call_end` without
   `@bot.on_call_speech` is refused too: nobody would answer the caller (except with `calls=Calls.AI`, below).
 - **The camera, in a video call** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
   gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `@bot.on_call_video`
@@ -975,6 +975,14 @@ What is true today, said plainly:
   log it, never keep it in `ctx.state`, and do not keep it longer than you need; `repr(image)` never shows it.
   Try it: `bot.test_call_video(Path("face.jpg").read_bytes(), at=12.5)` returns a `Watched` (`.say` is `None`
   when the bot only looked), and `technas run . --call-video face.jpg --video-at 12.5` plays a file.
+- **The camera turned off, or back on** (0.82.0). `@bot.on_call_camera` (`from technas.bot import CallCamera`) tells
+  your code when the caller turns the camera off or back on during a video call:
+  `def camera_changed(camera: CallCamera, ctx: Context) -> Optional[Say]`, with `camera.on` (`False`: turned
+  off; `True`: back on) and `camera.at` (seconds since the call started). It is not a turn of the conversation.
+  Return `None`, a `Say` (the voice says it) or `Say("…").hangup()`; nothing else is accepted there. It needs
+  `@bot.on_call_speech` or `calls=Calls.AI`, and it does not need `@bot.on_call_video`. Try it:
+  `bot.test_call_camera(on=False, at=12.5)` returns a `Watched`, and
+  `technas run . --call-camera off --camera-at 12.5` plays it.
 - **The keypad only if you ask.** Without `@bot.on_call_keys`, the keys a caller types reach nobody.
   With it, an entry ends on `#`, after 3 seconds without a key, or at 32 keys. A key may be a code or
   a card number: never log `entry.keys` (log `len(entry.keys)`); Technas logs how many, never which.
