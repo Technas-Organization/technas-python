@@ -3268,6 +3268,17 @@ class Context:
         return self._db
 
     @property
+    def history(self) -> "History":
+        """The conversation with the person of this turn, kept by Technas: ``ctx.history.add(Entry.user(message.text),
+        Entry.assistant(answer))``, ``ctx.history.read(limit=20)`` (the oldest first), ``ctx.history.last(Author.ASSISTANT)``,
+        ``.replace([...])``, ``.clear()`` (see ``technas.db``). For a bot that talks to its OWN model, or that needs
+        what was said before. A sliding window: the 50 last turns (``keep``: 200 at most), 7 days after the last
+        write (``ttl``: 30 at most). Another bot cannot read it; this bot cannot read another person's. A turn
+        nobody wrote has none (``NoConversation``). Synchronous: no ``await``. In your tests:
+        ``bot.test_db.history_of("22890000000")``."""
+        return self.db.history
+
+    @property
     def media(self) -> "Files":
         """The files the bot makes, kept by Technas: ``link = ctx.media.put(audio.audio,
         content_type=FileType.MP3, ttl_days=3)``, then ``Reply.audio(link)`` (see ``technas.files``). For a file

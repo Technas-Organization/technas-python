@@ -1,5 +1,22 @@
 # Journal des versions
 
+## 0.81.0
+
+- `ctx.history` (`technas.db`: `History`, `Entry`, `Author`, `NoConversation`): the conversation of one person with the
+  bot, kept by Technas. `ctx.history.add(Entry.user(message.text), Entry.assistant(answer))`, `ctx.history.read(limit=20)`
+  (the oldest first), `.last(Author.ASSISTANT)`, `.replace([...])`, `.clear()`, `if not ctx.history:`. For a bot that talks
+  to its own model, or that needs what was said before. Another bot cannot read it; a bot cannot read another person's.
+- A sliding window: the 50 last entries (`keep`: 200 at most), 7 days after the last write (`ttl`: 30 days at most);
+  16,000 characters an entry, 50 entries a call. Past a bound the call is refused, nothing is cut. A turn nobody wrote
+  has no history (`NoConversation`).
+- `ctx.db.cache.acquire(key, ttl=)` returns a `Lock` only its owner releases (`lock.acquired`, `lock.release()`,
+  `lock.keep()`, usable in `with`): a turn that ran past `ttl` no longer frees the lock another turn took. `lock` and
+  `unlock` by name are unchanged.
+- `ctx.db.cache.incr(key, ttl=, renew=True)`: the life of the counter starts again at each call.
+  `ctx.db.cache.scoped(prefix)`: the same cache, every key under a prefix.
+- Try it: `bot.test_db.history_of("22890000000")`; `technas run` and `technas chat` keep the history in `.technas/db.json`.
+- A bot deployed before 0.81.0 is deployed again to use `ctx.history`. technas-node 0.63.0 does the same.
+
 ## 0.80.0
 
 - Phone calls are a channel: a bot picks up on a real phone number, and the call reaches the same `@bot.on_call_start`,

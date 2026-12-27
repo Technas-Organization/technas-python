@@ -44,6 +44,7 @@ class LocalDatabase:
                 kept = json.load(file)
             rows = {name: list(found) for name, found in kept["documents"].items()}
             keys = {key: (one["value"], one["end"]) for key, one in kept["cache"].items()}
+            turns = dict(kept.get("history") or {})
             nodes = {(label, key): props for label, key, props in kept["nodes"]}
             edges = {(tuple(s), kind, tuple(t)): props for s, kind, t, props in kept["edges"]}
             last = max((int(row["id"][8:], 16) for found in rows.values() for row in found), default=0)
@@ -52,6 +53,7 @@ class LocalDatabase:
         memory = self._memory
         memory._rows.update(rows)
         memory._keys.update(keys)
+        memory._turns.update(turns)
         memory._graph_store = {"nodes": nodes, "edges": edges}
         memory._ids = itertools.count(last + 1)     # the ids keep growing from one run to the next
 
@@ -60,6 +62,7 @@ class LocalDatabase:
         return json.dumps({
             "documents": {name: rows for name, rows in memory._rows.items() if rows},
             "cache": {key: {"value": value, "end": end} for key, (value, end) in memory._keys.items()},
+            "history": memory._turns,
             "nodes": [[label, key, props] for (label, key), props in memory._graph_store["nodes"].items()],
             "edges": [[list(s), kind, list(t), props] for (s, kind, t), props in memory._graph_store["edges"].items()],
         }, ensure_ascii=False, indent=2)
