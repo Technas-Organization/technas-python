@@ -29,7 +29,18 @@ only chooses the words (``announce=``).
 
 The sound and the images show a person: never log them. ``repr`` of a frame shows sizes, never bytes.
 
-``connect`` needs the ``websockets`` package: ``pip install "technas[stream]"``. ``decode`` and ``encode`` need
+Your server may also SEND, on the same connection, when the bot declared it
+(``bot.call_stream(send_audio=True, send_video=True)``) and Technas granted it for this call
+(``call.stream.send``, ``stream.format.send``): the sound is played in the call as the voice of the assistant, the
+images are shown as its video.
+
+    async with connect(url, secret) as stream:
+        await stream.send_audio(pcm)                    # 16-bit signed little-endian PCM, mono, 16 kHz, any length
+        await stream.send_video(jpeg)                   # one whole JPEG, 300,000 bytes at most
+        await stream.flush()                            # drop the sound not played yet: the caller cut in
+
+``connect`` needs the ``websockets`` package: ``pip install "technas[stream]"`` (it also installs ``certifi``, the
+certificates a Python without a certificate store needs to reach Technas). ``decode`` and ``encode`` need
 nothing. To write a reader without a real call, ``replay(…)`` serves the same stream on this machine
 (``technas run . --call-stream`` does it from the command line).
 """
@@ -42,6 +53,7 @@ import hmac
 import io
 import json
 import secrets as _random
+import ssl
 import struct
 import wave
 
@@ -55,14 +67,18 @@ from ._version import __version__
 
 __all__ = [
     "connect", "decode", "encode", "replay", "Stream", "Audio", "Video", "Camera", "End", "Unknown", "Frame",
-    "Format", "AudioTrack", "VideoTrack", "Replay", "StreamError", "StreamRefused",
-    "FRAME_END", "FRAME_AUDIO", "FRAME_VIDEO", "FRAME_CAMERA", "HEADER_BYTES", "AUDIO_RATE", "AUDIO_FRAME_MS",
-    "AUDIO_FRAME_BYTES", "MIN_FPS", "MAX_FPS", "DEFAULT_FPS", "MIN_ANNOUNCE", "MAX_ANNOUNCE", "STREAM_PATH",
-    "REPLACED_CLOSE",
+    "Flush", "Format", "AudioTrack", "VideoTrack", "SendFormat", "SendVideoTrack", "Replay", "StreamError",
+    "StreamRefused",
+    "FRAME_END", "FRAME_AUDIO", "FRAME_VIDEO", "FRAME_CAMERA", "FRAME_FLUSH", "HEADER_BYTES", "AUDIO_RATE",
+    "AUDIO_FRAME_MS", "AUDIO_FRAME_BYTES", "MIN_FPS", "MAX_FPS", "DEFAULT_FPS", "MIN_ANNOUNCE", "MAX_ANNOUNCE",
+    "STREAM_PATH", "REPLACED_CLOSE", "SEND_AUDIO_MIN_BYTES", "SEND_AUDIO_MAX_BYTES", "SEND_IMAGE_MAX_BYTES",
+    "SEND_MAX_FPS", "SEND_AUDIO_AHEAD",
 ]
 
 #: The first byte of a frame: what it carries.
 FRAME_END, FRAME_AUDIO, FRAME_VIDEO, FRAME_CAMERA = 0, 1, 2, 3
+#: A frame your server sends, and only it: drop the sound sent and not played yet (``stream.flush()``).
+FRAME_FLUSH = 4
 #: A frame starts with its type (1 byte) and its instant (4 bytes, unsigned, big-endian).
 HEADER_BYTES = 5
 #: The sound: 16-bit signed little-endian PCM, mono, 16,000 Hz, 20 ms a frame (640 bytes).
@@ -76,6 +92,19 @@ MIN_ANNOUNCE, MAX_ANNOUNCE = 10, 300
 STREAM_PATH = "/fonctions/flux/"
 #: The close code a reader receives when another connection to the same stream takes its place.
 REPLACED_CLOSE = 4000
+#: What your server may send. One frame of sound: 20 to 100 ms (640 to 3,200 bytes, whole samples);
+#: ``stream.send_audio`` cuts a longer buffer for you. One image: a JPEG of 300,000 bytes at most, 15 a second
+#: at most.
+SEND_AUDIO_MIN_BYTES, SEND_AUDIO_MAX_BYTES = AUDIO_FRAME_BYTES, AUDIO_FRAME_BYTES * 5
+SEND_IMAGE_MAX_BYTES = 300_000
+SEND_MAX_FPS = 15
+#: Seconds of sound ``stream.send_audio`` lets you be ahead of the clock: past it, it waits. Technas takes the
+#: sound at 1.5 times the pace of a call with 3 seconds ahead at most, and drops the rest without a word.
+SEND_AUDIO_AHEAD = 1.0
+#: What Technas takes of the sound and the images sent to it (``replay`` counts the rest as dropped).
+_TAKEN_AUDIO_PACE, _TAKEN_AUDIO_AHEAD, _TAKEN_IMAGES_BURST = 1.5, 3.0, 3
+#: A text message of more than this closes the connection (1009), whatever the stream takes.
+_MAX_TEXT_BYTES = 1024
 #: The largest instant a frame can carry (4 bytes).
 _MAX_AT_MS = 0xFFFFFFFF
 _JPEG_START = b"\xff\xd8"
@@ -92,7 +121,10 @@ class StreamError(Exception):
     ``invalid_request`` (a wrong address or secret, caught before any network), ``not_installed`` (the
     ``websockets`` package is missing), ``refused`` (``StreamRefused``), ``unavailable`` (Technas could not be
     reached), ``closed`` (the connection broke before the end of the call: ``close_code`` says how),
-    ``invalid_frame`` (bytes that are not a frame).
+    ``invalid_frame`` (bytes that are not a frame, or a sound or an image Technas would not take),
+    ``not_granted`` (``send_audio``, ``send_video`` or ``flush`` on a stream that does not take it for this call),
+    ``certificates`` (this Python could not check the certificate of the address: nothing is wrong at Technas, the
+    message says what to install).
     """
 
     def __init__(self, code: str, message: str, close_code: Optional[int] = None) -> None:
@@ -174,7 +206,16 @@ class Unknown:
         return f"Unknown(type={self.type}, data={_size(self.data)}, at_ms={self.at_ms})"
 
 
-Frame = Union[Audio, Video, Camera, End, Unknown]
+@dataclass(frozen=True)
+class Flush:
+    """What ``stream.flush()`` sends: drop the sound sent and not played yet. Your server sends it, Technas never
+    does (``replay`` reads it)."""
+
+    #: Milliseconds since the stream opened, for information.
+    at_ms: int = 0
+
+
+Frame = Union[Audio, Video, Camera, End, Flush, Unknown]
 
 
 def decode(frame: Union[bytes, bytearray, memoryview]) -> Frame:
@@ -212,6 +253,8 @@ def decode(frame: Union[bytes, bytearray, memoryview]) -> Frame:
         return Camera(payload == b"\x01", at_ms)
     if kind == FRAME_END:
         return End(at_ms)
+    if kind == FRAME_FLUSH and not payload:
+        return Flush(at_ms)
     return Unknown(kind, payload, at_ms)
 
 
@@ -225,6 +268,8 @@ def encode(frame: Frame) -> bytes:
         kind, payload = FRAME_CAMERA, b"\x01" if frame.on else b"\x00"
     elif isinstance(frame, End):
         kind, payload = FRAME_END, b""
+    elif isinstance(frame, Flush):
+        kind, payload = FRAME_FLUSH, b""
     elif isinstance(frame, Unknown):
         kind, payload = frame.type, bytes(frame.data)
     else:
@@ -257,17 +302,39 @@ class VideoTrack:
 
 
 @dataclass(frozen=True)
+class SendVideoTrack:
+    """The images your server may send, as the first message of a stream says it."""
+
+    format: str = "jpeg"
+    #: Images a second Technas takes, at most: the rest is dropped.
+    max_fps: int = SEND_MAX_FPS
+
+
+@dataclass(frozen=True)
+class SendFormat:
+    """What your server may send on this stream (``stream.format.send``): ``None`` for what it may not."""
+
+    #: The sound Technas takes (16-bit PCM, mono, 16,000 Hz), or ``None``: ``stream.send_audio`` is refused.
+    audio: Optional[AudioTrack] = None
+    #: The images Technas takes (JPEG), or ``None``: ``stream.send_video`` is refused.
+    video: Optional[SendVideoTrack] = None
+
+
+@dataclass(frozen=True)
 class Format:
     """The first message of a stream, the only one that is text: what the frames carry (``stream.format``).
 
         stream.format.audio.rate        # 16000
         stream.format.video             # None when no image is sent (an audio call, or no agreement for the camera)
+        stream.format.send.audio        # None when your server may not send sound on this stream
     """
 
     #: The version of the format: 1.
     version: int = 1
     audio: Optional[AudioTrack] = None
     video: Optional[VideoTrack] = None
+    #: What your server may send. Nothing (``SendFormat(None, None)``) when the first message says nothing of it.
+    send: SendFormat = SendFormat()
 
     @staticmethod
     def parse(text: Union[str, bytes]) -> "Format":
@@ -285,7 +352,16 @@ class Format:
             return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
 
         audio, video = raw.get("audio"), raw.get("video")
+        send = raw.get("send") if isinstance(raw.get("send"), Mapping) else {}      # absent, or null: nothing
+        taken, shown = send.get("audio"), send.get("video")
+        granted = SendFormat(
+            audio=AudioTrack(format=str(taken.get("format") or AUDIO_FORMAT), rate=number(taken, "rate", AUDIO_RATE),
+                             channels=number(taken, "channels", AUDIO_CHANNELS),
+                             frame_ms=number(taken, "frame_ms", AUDIO_FRAME_MS)) if isinstance(taken, Mapping) else None,
+            video=SendVideoTrack(format=str(shown.get("format") or "jpeg"),
+                                 max_fps=number(shown, "max_fps", SEND_MAX_FPS)) if isinstance(shown, Mapping) else None)
         return Format(
+            send=granted,
             version=raw["v"],
             audio=AudioTrack(format=str(audio.get("format") or AUDIO_FORMAT), rate=number(audio, "rate", AUDIO_RATE),
                              channels=number(audio, "channels", AUDIO_CHANNELS),
@@ -294,12 +370,19 @@ class Format:
                              fps=number(video, "fps", DEFAULT_FPS)) if isinstance(video, Mapping) else None)
 
     def to_wire(self) -> Dict[str, Any]:
-        """The header as Technas sends it."""
-        return {"v": self.version,
-                "audio": None if self.audio is None else {"format": self.audio.format, "rate": self.audio.rate,
-                                                          "channels": self.audio.channels,
-                                                          "frame_ms": self.audio.frame_ms},
-                "video": None if self.video is None else {"format": self.video.format, "fps": self.video.fps}}
+        """The header as Technas sends it. ``send`` is there only when your server may send something."""
+        def track(audio: Optional[AudioTrack]) -> Optional[Dict[str, Any]]:
+            return None if audio is None else {"format": audio.format, "rate": audio.rate,
+                                               "channels": audio.channels, "frame_ms": audio.frame_ms}
+
+        wire: Dict[str, Any] = {
+            "v": self.version, "audio": track(self.audio),
+            "video": None if self.video is None else {"format": self.video.format, "fps": self.video.fps}}
+        if self.send.audio is not None or self.send.video is not None:
+            wire["send"] = {"audio": track(self.send.audio),
+                            "video": None if self.send.video is None else {"format": self.send.video.format,
+                                                                          "max_fps": self.send.video.max_fps}}
+        return wire
 
 
 def _checked(url: Any, secret: Any) -> Tuple[str, str]:
@@ -331,6 +414,47 @@ def _checked(url: Any, secret: Any) -> Tuple[str, str]:
     return url, secret
 
 
+def _certifi_file() -> Optional[str]:
+    """Where the certificates of the ``certifi`` package are, or ``None`` when it is not installed."""
+    try:
+        import certifi
+
+        found = certifi.where()
+    except Exception:           # not installed, or broken: this machine's own certificates are all there is
+        return None
+    return found if isinstance(found, str) and found else None
+
+
+def _tls() -> ssl.SSLContext:
+    """What ``connect`` checks a ``wss://`` address with: the certificates of this machine (and ``SSL_CERT_FILE``),
+    and those of ``certifi`` when it is installed. A Python with no certificate store of its own (the one of
+    python.org on macOS) reaches Technas with the second."""
+    context = ssl.create_default_context()
+    extra = _certifi_file()
+    if extra is not None:
+        try:
+            context.load_verify_locations(extra)
+        except (OSError, ssl.SSLError):
+            pass
+    return context
+
+
+def _certificates(host: str, error: BaseException) -> "StreamError":
+    """The error of a certificate this Python could not check: what happened, and what to do about it."""
+    reason = getattr(error, "verify_message", None) or "the check failed"
+    said = (f"This Python could not check the certificate of {host} ({reason}). Nothing is wrong at Technas: the "
+            "stream is there, this machine did not open it. ")
+    if _certifi_file() is None:
+        said += ("This Python has no certificates of its own (the Python of python.org on macOS comes without): "
+                 "pip install \"technas[stream]\", which brings certifi (or pip install certifi; or run "
+                 "\"Install Certificates.command\" in the Python folder of Applications), then connect again.")
+    else:
+        said += ("certifi is installed and the check still fails: something on this network answers in the place of "
+                 "the address (a proxy or an antivirus that opens TLS), or the clock of this machine is wrong. Set "
+                 "SSL_CERT_FILE to the certificates of your network, then connect again.")
+    return StreamError("certificates", said)
+
+
 class Stream:
     """A stream being read: what ``connect(url, secret)`` gives. Use it with ``async with`` and ``async for``.
 
@@ -340,6 +464,10 @@ class Stream:
         stream.ended                            # True: Technas said the call is over
 
     ``stream.format`` is the first message of the stream (``Format``), known once the stream is open.
+
+    When the bot declared it and Technas granted it for this call (``stream.format.send``), the same connection
+    sends: ``await stream.send_audio(pcm)``, ``await stream.send_video(jpeg)``, ``await stream.flush()``, from
+    another task than the one that reads.
     """
 
     def __init__(self, url: str, secret: str, *, open_timeout: float = 10.0) -> None:
@@ -348,6 +476,11 @@ class Stream:
         self._socket: Any = None
         self._format: Optional[Format] = None
         self._done = False
+        #: When the stream opened, and until when the sound already sent lasts (the clock of the loop).
+        self._opened_at = 0.0
+        self._audio_until = 0.0
+        #: How many times flush() was called: a send_audio in progress stops when it changes.
+        self._flushes = 0
         #: True once Technas sent the frame that ends the stream: the call is over.
         self.ended = False
         #: The WebSocket close code once the connection is closed (1000 after the end of a call), else ``None``.
@@ -380,10 +513,14 @@ class Stream:
             def process_redirect(self, exc: Exception) -> Any:
                 return exc
 
+        secure = {"ssl": _tls()} if self._url.startswith("wss:") else {}
         try:
             socket = await _Direct(self._url, additional_headers={"Authorization": f"Bearer {self._secret}"},
                                    user_agent_header=_USER_AGENT, open_timeout=self._open_timeout,
-                                   max_size=4 * 1024 * 1024)
+                                   max_size=4 * 1024 * 1024, **secure)
+        except ssl.SSLCertVerificationError as error:
+            # Not "unavailable": Technas answers, it is this Python that cannot check who answers.
+            raise _certificates(urlsplit(self._url).hostname or "the address", error) from None
         except InvalidStatus as error:
             status = getattr(getattr(error, "response", None), "status_code", 0)
             if status in (401, 403, 404):
@@ -415,6 +552,7 @@ class Stream:
         except StreamError:
             await self.close()
             raise
+        self._opened_at = asyncio.get_running_loop().time()
         return self
 
     def _closed(self) -> int:
@@ -435,6 +573,128 @@ class Stream:
             if self.close_code is None:
                 code = getattr(socket, "close_code", None)
                 self.close_code = code if isinstance(code, int) else None
+
+    def _granted(self, what: str, call: str) -> Any:
+        """The open connection, when this stream takes ``what`` (``audio``, ``video``) from your server; else a
+        ``StreamError`` that says why not."""
+        if self._socket is None or self._format is None:
+            if self._done:
+                raise StreamError("closed", f"stream.{call}: the stream is closed, nothing can be sent any more.",
+                                  self.close_code)
+            raise StreamError("invalid_request", f"stream.{call}: the stream is not open yet. Send inside "
+                                                 "`async with connect(url, secret) as stream:`.")
+        if getattr(self._format.send, what) is None:
+            asked = "send_audio=True" if what == "audio" else "send_video=True"
+            why = ("Technas takes the images only in a video call on Technas Chat. " if what == "video" else "")
+            raise StreamError("not_granted", (
+                f"stream.{call}: this stream does not take {'sound' if what == 'audio' else 'images'} from your "
+                f"server (stream.format.send.{what} is None). The bot declares it with bot.call_stream({asked}), and "
+                f"call.stream.send.{what} says, for each call, whether Technas grants it. {why}Nothing was sent."))
+        return self._socket
+
+    async def _send(self, kind: int, payload: bytes) -> None:
+        socket = self._socket
+        if socket is None:
+            raise StreamError("closed", "The stream closed: nothing can be sent any more.", self.close_code)
+        from websockets.exceptions import ConnectionClosed
+
+        at_ms = min(_MAX_AT_MS, max(0, int((asyncio.get_running_loop().time() - self._opened_at) * 1000)))
+        try:
+            await socket.send(struct.pack(">BI", kind, at_ms) + payload)
+        except ConnectionClosed:
+            code = getattr(socket, "close_code", None)
+            raise StreamError("closed", "The stream closed: nothing can be sent any more "
+                                        f"(code {code if isinstance(code, int) else 1006}).",
+                              code if isinstance(code, int) else 1006) from None
+
+    async def send_audio(self, pcm: Union[bytes, bytearray, memoryview]) -> None:
+        """Send sound into the call: it is played as the voice of the assistant, in the order sent.
+
+            await stream.send_audio(pcm)        # 16-bit signed little-endian PCM, mono, 16,000 Hz
+
+        ``pcm``: 20 ms at least (640 bytes), whole samples (an even number of bytes), as long as you like. A buffer
+        longer than 20 ms is cut for you in frames of 20 ms (the last one carries what is left, less than 40 ms),
+        and sent at the pace of a call: the call returns once the last frame left, about one second
+        (``SEND_AUDIO_AHEAD``) before the sound ends in the call. Sent faster, Technas would drop the excess
+        without a word. One ``send_audio`` at a time.
+
+        ``stream.flush()``, from another task, stops it: what was not sent yet is not sent.
+
+        What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call
+        is there, nor while another connection replaces this one); what is sent while the assistant says something
+        else waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in.
+
+        Raises ``StreamError``: ``not_granted`` (this stream takes no sound from you), ``invalid_frame`` (half a
+        sample, or less than 20 ms), ``closed``. Nothing is sent when it raises ``not_granted`` or
+        ``invalid_frame``.
+        """
+        self._granted("audio", "send_audio(pcm)")
+        if not isinstance(pcm, (bytes, bytearray, memoryview)):
+            raise StreamError("invalid_frame", "stream.send_audio(pcm): pcm is bytes, 16-bit signed little-endian "
+                                               f"PCM, mono, {AUDIO_RATE:,} Hz, received {type(pcm).__name__}.")
+        data = bytes(pcm)
+        if len(data) % 2:
+            raise StreamError("invalid_frame", f"stream.send_audio(pcm): {len(data):,} bytes is half a sample. The "
+                                               "sound is 16-bit PCM, 2 bytes a sample: send an even number of bytes. "
+                                               "Nothing was sent.")
+        if len(data) < SEND_AUDIO_MIN_BYTES:
+            raise StreamError("invalid_frame", (
+                f"stream.send_audio(pcm): {len(data):,} bytes is less than {AUDIO_FRAME_MS} ms of sound "
+                f"({SEND_AUDIO_MIN_BYTES} bytes at {AUDIO_RATE:,} Hz), the least Technas takes. Gather "
+                f"{AUDIO_FRAME_MS} ms or more, then send. Nothing was sent."))
+        loop = asyncio.get_running_loop()
+        flushes = self._flushes
+        for chunk in _cut(data):
+            now = loop.time()
+            self._audio_until = max(self._audio_until, now)
+            ahead = self._audio_until - now
+            if ahead > SEND_AUDIO_AHEAD:
+                await asyncio.sleep(ahead - SEND_AUDIO_AHEAD)
+            if self._flushes != flushes:
+                return                              # flush() was called meanwhile: the rest is not sent
+            await self._send(FRAME_AUDIO, chunk)
+            self._audio_until += len(chunk) / (AUDIO_RATE * 2)
+
+    async def send_video(self, jpeg: Union[bytes, bytearray, memoryview]) -> None:
+        """Send one image into the call: it is shown as the video of the assistant.
+
+            await stream.send_video(jpeg)       # one whole JPEG, 300,000 bytes at most
+
+        Technas takes 15 images a second at most and drops the excess, the oldest first; it brings the image down
+        to 640 pixels. Two seconds without an image, and the face of the assistant comes back. Granted only in
+        a video call on Technas Chat (``call.stream.send.video``).
+
+        Raises ``StreamError``: ``not_granted``, ``invalid_frame`` (not a JPEG, or more than 300,000 bytes),
+        ``closed``. Nothing is sent when it raises ``not_granted`` or ``invalid_frame``.
+        """
+        self._granted("video", "send_video(jpeg)")
+        if not isinstance(jpeg, (bytes, bytearray, memoryview)):
+            raise StreamError("invalid_frame", "stream.send_video(jpeg): jpeg is the bytes of one whole JPEG, "
+                                               f"received {type(jpeg).__name__}.")
+        data = bytes(jpeg)
+        if not data.startswith(_JPEG_START):
+            raise StreamError("invalid_frame", f"stream.send_video(jpeg): these {len(data):,} bytes are not a JPEG "
+                                               "(a JPEG starts with FF D8). Encode the image as JPEG, then send. "
+                                               "Nothing was sent.")
+        if len(data) > SEND_IMAGE_MAX_BYTES:
+            raise StreamError("invalid_frame", (
+                f"stream.send_video(jpeg): this image has {len(data):,} bytes, Technas takes "
+                f"{SEND_IMAGE_MAX_BYTES:,} at most. Make it smaller (640 pixels wide is all the call shows) or "
+                "lower its quality. Nothing was sent."))
+        await self._send(FRAME_VIDEO, data)
+
+    async def flush(self) -> None:
+        """Drop the sound sent and not played yet: the assistant stops talking. For when the caller cuts in.
+
+        It also stops a ``send_audio`` in progress, and drops the sound that waits at Technas: sound sent right
+        before a flush may never be played. Never count on "what came before a flush was heard".
+
+        Raises ``StreamError`` (``not_granted``) on a stream that takes no sound from you.
+        """
+        self._granted("audio", "flush()")
+        self._flushes += 1
+        self._audio_until = 0.0
+        await self._send(FRAME_FLUSH, b"")
 
     async def __aenter__(self) -> "Stream":
         return await self.open()
@@ -482,6 +742,14 @@ class Stream:
             return frame
 
 
+def _cut(pcm: bytes) -> List[bytes]:
+    """A buffer of sound (640 bytes or more, whole samples) in frames of 20 ms; the last one carries what is left,
+    so that none is shorter than 20 ms nor longer than 100 ms."""
+    count = len(pcm) // AUDIO_FRAME_BYTES
+    return [pcm[index * AUDIO_FRAME_BYTES:(index + 1) * AUDIO_FRAME_BYTES if index < count - 1 else len(pcm)]
+            for index in range(count)]
+
+
 def connect(url: str, secret: str, *, open_timeout: float = 10.0) -> Stream:
     """Read the stream of a call: ``url`` and ``secret`` are those of ``call.stream`` (``@bot.on_call_start``).
 
@@ -493,7 +761,8 @@ def connect(url: str, secret: str, *, open_timeout: float = 10.0) -> Stream:
     holds it is refused before any network. One reader at a time: a second connection replaces the first.
 
     Raises ``StreamRefused`` when Technas refuses the connection (unknown or finished stream, wrong secret),
-    ``StreamError`` otherwise (``code``: ``unavailable``, ``closed``, ``invalid_frame``, ``not_installed``).
+    ``StreamError`` otherwise (``code``: ``unavailable``, ``closed``, ``invalid_frame``, ``not_installed``,
+    ``certificates`` when this Python cannot check the certificate of the address: install ``certifi``).
     A reader too slow loses frames, the images first: Technas never holds the call for it.
     """
     return Stream(url, secret, open_timeout=open_timeout)
@@ -552,6 +821,7 @@ class Replay:
 
         played.url, played.secret                   # give them to your reader, as your bot would
         played.connections, played.audio_frames, played.images
+        played.received_audio_frames, played.received_images, played.received_flushes     # what your server sent
 
     ``repr`` never shows the secret.
     """
@@ -573,6 +843,18 @@ class Replay:
         #: Frames of sound and images sent so far, to every reader.
         self.audio_frames = 0
         self.images = 0
+        #: What readers SENT and Technas would take (``replay(send_audio=True, send_video=True)``): frames of
+        #: sound, their length in seconds, images, and flushes.
+        self.received_audio_frames = 0
+        self.received_audio_seconds = 0.0
+        self.received_images = 0
+        self.received_flushes = 0
+        #: Messages Technas would ignore: a sound or an image this stream does not take, a sound outside 20 to
+        #: 100 ms or with half a sample, an image that is not a JPEG, a text, a type it does not know.
+        self.received_ignored = 0
+        #: Sound and images sent too fast, that Technas would drop: sound past 1.5 times the pace of a call with
+        #: 3 seconds ahead, images past 15 a second.
+        self.received_dropped = 0
         #: Set once a reader received the whole stream, to its end.
         self.finished = asyncio.Event()
 
@@ -593,15 +875,30 @@ class Replay:
     def fps(self) -> int:
         return self.format.video.fps if self.format.video is not None else DEFAULT_FPS
 
+    @property
+    def send_audio(self) -> bool:
+        """True when this replay takes the sound a reader sends."""
+        return self.format.send.audio is not None
+
+    @property
+    def send_video(self) -> bool:
+        """True when this replay takes the images a reader sends."""
+        return self.format.send.video is not None
+
     def to_event(self) -> Dict[str, Any]:
         """The ``stream`` of a ``call.start`` event that offers this replay, as Technas writes it. It holds the
         secret: for an event you play (``call_start_event(stream=played.to_event())``), never for a log."""
-        return {"id": self.id, "url": self.url, "secret": self.secret, "audio": self.audio, "video": self.video,
-                "images_par_s": self.fps}
+        offered: Dict[str, Any] = {"id": self.id, "url": self.url, "secret": self.secret, "audio": self.audio,
+                                   "video": self.video, "images_par_s": self.fps}
+        if self.send_audio or self.send_video:
+            offered["send"] = {"audio": self.send_audio, "video": self.send_video}
+        return offered
 
     def __repr__(self) -> str:
+        sent = (f", received_audio_frames={self.received_audio_frames}, received_images={self.received_images}, "
+                f"received_flushes={self.received_flushes}" if self.send_audio or self.send_video else "")
         return (f"Replay(url={self.url!r}, secret='***', seconds={self.seconds:g}, connections={self.connections}, "
-                f"audio_frames={self.audio_frames}, images={self.images})")
+                f"audio_frames={self.audio_frames}, images={self.images}{sent})")
 
 
 def _frames(pcm: Optional[bytes], jpeg: Optional[bytes], fps: int, seconds: float,
@@ -635,7 +932,8 @@ def _frames(pcm: Optional[bytes], jpeg: Optional[bytes], fps: int, seconds: floa
 @asynccontextmanager
 async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEFAULT_FPS,
                  seconds: Optional[float] = None, camera_off: Optional[Tuple[float, float]] = None,
-                 host: str = "127.0.0.1", port: int = 0, speed: float = 1.0) -> AsyncIterator[Replay]:
+                 host: str = "127.0.0.1", port: int = 0, speed: float = 1.0,
+                 send_audio: bool = False, send_video: bool = False) -> AsyncIterator[Replay]:
     """Serve a stream on this machine, in the very format of Technas: write and test a reader without a real call.
 
         async with replay(audio="hello.wav", video="face.jpg", seconds=5) as played:
@@ -649,18 +947,31 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
     stream plays for each reader (the length of the WAV file when one is given, else 10). ``camera_off=(2, 3)``:
     the caller turns the camera off at 2 s and back on at 3 s. ``speed=0`` sends everything at once (a test).
 
+    ``send_audio=True``, ``send_video=True``: the replay takes what the reader SENDS (``stream.send_audio``,
+    ``stream.send_video``, ``stream.flush``), with the bounds of Technas, and counts it: ``played.received_audio_frames``,
+    ``played.received_audio_seconds``, ``played.received_images``, ``played.received_flushes``,
+    ``played.received_ignored`` (what Technas would ignore) and ``played.received_dropped`` (sent too fast). It
+    plays none of it. ``audio=False`` with ``send_audio=True`` is a stream your server only talks on: it stays
+    open for ``seconds``.
+
     As at Technas: the address is ``…/fonctions/flux/<id>``, the secret goes in ``Authorization: Bearer``, a wrong
     one is answered 404, one reader at a time (a new one replaces the old), one text message then frames, the
-    end frame then a close 1000. It listens on this machine only. Needs ``websockets`` (``technas[stream]``).
+    end frame then a close 1000; a message too big closes the connection (1009): more than 1 KB for a reader that
+    may send nothing and for any text, 5 + 3,200 bytes when only the sound is taken, 5 + 300,000 with the images.
+    It listens on this machine only. Needs ``websockets`` (``technas[stream]``).
     """
     try:
         from websockets.asyncio.server import serve
         from websockets.exceptions import ConnectionClosed
     except ImportError as error:
         raise StreamError("not_installed", _INSTALL.replace("Reading", "Replaying")) from error
-    if audio in (False, None) and video in (False, None):
+    for name, value in (("send_audio", send_audio), ("send_video", send_video)):
+        if not isinstance(value, bool):
+            raise StreamError("invalid_request", f"replay({name}=…): True or False, received {value!r}.")
+    if audio in (False, None) and video in (False, None) and not send_audio and not send_video:
         raise StreamError("invalid_request", "replay(…): a stream carries the sound, the images, or both: "
-                                             "audio=True, or video=True.")
+                                             "audio=True, or video=True (or send_audio=True for a stream your "
+                                             "server only talks on).")
     if isinstance(fps, bool) or not isinstance(fps, int) or not MIN_FPS <= fps <= MAX_FPS:
         raise StreamError("invalid_request", f"replay(fps=…): images a second, a whole number from {MIN_FPS} to "
                                              f"{MAX_FPS}, received {fps!r}.")
@@ -676,7 +987,11 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
                                              "with video=….")
     ident, secret = _random.token_urlsafe(32), _random.token_urlsafe(32)
     path = STREAM_PATH + ident
-    shape = Format(1, AudioTrack() if pcm is not None else None, VideoTrack(fps=fps) if jpeg is not None else None)
+    shape = Format(1, AudioTrack() if pcm is not None else None, VideoTrack(fps=fps) if jpeg is not None else None,
+                   SendFormat(AudioTrack() if send_audio else None, SendVideoTrack() if send_video else None))
+    # One message, at most, as at Technas: 1 KB for a reader that sends nothing, else a frame of what is taken.
+    limit = (HEADER_BYTES + SEND_IMAGE_MAX_BYTES if send_video else HEADER_BYTES + SEND_AUDIO_MAX_BYTES
+             if send_audio else _MAX_TEXT_BYTES)
     frames = _frames(pcm, jpeg, fps, float(seconds), camera_off)
     current: List[Any] = []
     played: Replay
@@ -689,6 +1004,47 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
             return connection.respond(404, "Not Found\n")       # the same for a wrong address and a wrong secret
         return None
 
+    async def listen(connection: Any) -> None:
+        """What the reader sends: counted as Technas would take it, never played."""
+        loop = asyncio.get_running_loop()
+        seen = loop.time()
+        sound, pictures = _TAKEN_AUDIO_AHEAD, float(_TAKEN_IMAGES_BURST)     # what may still be taken right now
+        try:
+            async for message in connection:
+                now = loop.time()
+                sound = min(_TAKEN_AUDIO_AHEAD, sound + (now - seen) * _TAKEN_AUDIO_PACE)
+                pictures = min(float(_TAKEN_IMAGES_BURST), pictures + (now - seen) * SEND_MAX_FPS)
+                seen = now
+                if isinstance(message, str):
+                    if len(message.encode("utf-8")) > _MAX_TEXT_BYTES:
+                        await connection.close(1009, "too big")      # a text stays bounded to 1 KB
+                        return
+                    played.received_ignored += 1
+                    continue
+                kind, payload = (message[0], message[HEADER_BYTES:]) if len(message) >= HEADER_BYTES else (-1, b"")
+                if kind == FRAME_AUDIO and send_audio and len(payload) % 2 == 0 \
+                        and SEND_AUDIO_MIN_BYTES <= len(payload) <= SEND_AUDIO_MAX_BYTES:
+                    lasts = len(payload) / (AUDIO_RATE * 2)
+                    if lasts > sound + 1e-9:
+                        played.received_dropped += 1
+                        continue
+                    sound -= lasts
+                    played.received_audio_frames += 1
+                    played.received_audio_seconds += lasts
+                elif kind == FRAME_VIDEO and send_video and payload.startswith(_JPEG_START) \
+                        and len(payload) <= SEND_IMAGE_MAX_BYTES:
+                    if pictures < 1:
+                        played.received_dropped += 1
+                        continue
+                    pictures -= 1
+                    played.received_images += 1
+                elif kind == FRAME_FLUSH and send_audio and not payload:
+                    played.received_flushes += 1
+                else:
+                    played.received_ignored += 1
+        except ConnectionClosed:
+            pass
+
     async def play(connection: Any) -> None:
         for former in current:                                   # one reader at a time: the new one replaces the old
             await former.close(REPLACED_CLOSE, "replaced")
@@ -697,6 +1053,7 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
         played.reading += 1
         loop = asyncio.get_running_loop()
         started = loop.time()
+        heard = asyncio.ensure_future(listen(connection))
         try:
             await connection.send(json.dumps(shape.to_wire()))
             for at_ms, frame in frames:
@@ -709,18 +1066,23 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
                     played.audio_frames += 1
                 elif frame[0] == FRAME_VIDEO:
                     played.images += 1
+            if speed > 0:                                        # a stream that carries nothing lasts as long
+                wait = started + float(seconds) / speed - loop.time()
+                if wait > 0:
+                    await asyncio.sleep(wait)
             await connection.send(encode(End(int(float(seconds) * 1000))))
             played.finished.set()
             await connection.close(1000)
         except ConnectionClosed:
             pass                                                 # the reader left, or was replaced
         finally:
+            heard.cancel()
             played.reading -= 1
             if connection in current:
                 current.remove(connection)
 
-    # A reader sends nothing: a message of more than 1 KB closes its connection, as at Technas.
-    server = await serve(play, host, port, process_request=gate, max_size=1024)
+    # A message too big closes the connection (1009), as at Technas: 1 KB for a reader that may send nothing.
+    server = await serve(play, host, port, process_request=gate, max_size=limit)
     try:
         bound = next(iter(server.sockets)).getsockname()[1]
         where = f"[{host}]" if ":" in host else host

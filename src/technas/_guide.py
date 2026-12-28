@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallStream", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -581,6 +581,22 @@ async def follow(url: str, secret: str) -> None:              # what your bot ha
     print(f"call over: {seconds:.1f} s of sound, {images} images")
 '''
 
+EXAMPLE_STREAM_SENDER = '''import asyncio
+
+from technas.stream import StreamError, connect               # pip install "technas[stream]"
+
+
+async def talk(url: str, secret: str, pcm: bytes) -> None:    # pcm: 16-bit PCM, mono, 16 kHz, any length
+    async with connect(url, secret) as stream:
+        if stream.format.send.audio is None:                  # not declared by the bot, or not granted for this call
+            return
+        try:
+            await stream.send_audio(pcm)                      # cut in frames of 20 ms, sent at the pace of a call
+        except StreamError as error:                          # error.code: not_granted, invalid_frame, closed
+            print("not sent:", error.code)
+        # await stream.flush()                                # from another task: the caller cut in, stop talking
+'''
+
 CALLS = {
     "summary": "The same bot answers the voice calls placed to your WhatsApp numbers: it returns what the voice says.",
     "status": "Voice calls are opened account by account by Technas. Until yours is open, no call reaches the bot: "
@@ -749,11 +765,13 @@ CALLS = {
                   "deploy.",
         "example": EXAMPLE_CALL_STREAM,
         "reader": EXAMPLE_STREAM_READER,
+        "sender": EXAMPLE_STREAM_SENDER,
         "manifest": {"evenements": ["call.start", "call.speech", "call.stream"],
                      "flux": {"audio": True, "video": True, "images_par_s": 5}},
         "rules": [
-            f"bot.call_stream(audio=True, video=False, fps={_bot.STREAM_FPS}, announce=None): at least one of audio "
-            f"and video; fps is the images a second, {_bot.MIN_STREAM_FPS} to {_bot.MAX_STREAM_FPS}. Called once. "
+            f"bot.call_stream(audio=True, video=False, fps={_bot.STREAM_FPS}, announce=None, send_audio=False, "
+            "send_video=False): at least one of the four; "
+            f"fps is the images a second, {_bot.MIN_STREAM_FPS} to {_bot.MAX_STREAM_FPS}. Called once. "
             "Needs @bot.on_call_start, and @bot.on_call_speech or calls=Calls.AI.",
             "The caller is always told. When the sound is streamed, the first words of the call say that the call "
             "is listened to; Technas says them itself, in the language of the call, before your greeting. "
@@ -782,9 +800,44 @@ CALLS = {
             "Try it without a call: technas run my_bot --call-stream serves the same stream on this machine "
             "(silence or a WAV file, a JPEG repeated), and your @bot.on_call_start receives its url and secret; "
             "in a test, technas.stream.replay(…).",
+            "Your server may also SEND into the call, on the same connection. send_audio=True: its sound is played "
+            "as the voice of the assistant. send_video=True: its images are shown as the video of the assistant, in "
+            "a video call on Technas Chat only. call.stream.send (.audio, .video) says what Technas grants for each "
+            "call, stream.format.send says it again on the connection (None for what is not taken); both are "
+            "False when the event says nothing.",
+            "audio is True when you leave it out, with send_audio too: the bot then listens and the caller hears "
+            "the announcement. A bot whose server only talks writes audio=False in full: "
+            "bot.call_stream(audio=False, send_audio=True). Nothing is listened to, nothing is announced, and "
+            "call.stream is None on a call where nothing is granted.",
+            "await stream.send_audio(pcm): 16-bit signed little-endian PCM, mono, 16,000 Hz, 640 bytes (20 ms) at "
+            "least, an even number of bytes, as long as you like. A longer buffer is cut for you in frames of 20 ms "
+            "and sent at the pace of a call, one second ahead at most: Technas drops, without a word, what comes "
+            "faster than 1.5 times the pace of a call with 3 seconds ahead. One send_audio at a time.",
+            "await stream.send_video(jpeg): one whole JPEG (it starts with FF D8), 300,000 bytes at most, 15 a "
+            "second at most; Technas brings it down to 640 pixels. Two seconds without an image and the face of "
+            "the assistant comes back.",
+            "await stream.flush(): drop the sound sent and not played yet, when the caller cuts in. It stops a "
+            "send_audio in progress, and takes with it the sound that waits at Technas: sound sent right before a "
+            "flush may never be played.",
+            "What is refused is refused on your server, before anything is sent, with a StreamError: not_granted "
+            "(this stream does not take it for this call), invalid_frame (half a sample, less than 20 ms, not a "
+            "JPEG, an image too big), closed.",
+            "What you cannot count on when you send. The very first frames can be lost: nothing is kept before the "
+            "voice of the call is there, nor while a new connection replaces yours. Sound sent while the assistant "
+            "says something else waits for the end of its sentence, 3 seconds at most. The sound stops when the "
+            "caller cuts in. Technas tells your server none of this.",
+            "Try what you send without a call: for a bot that declares send_audio or send_video, technas run "
+            "my_bot --call-stream takes what your server sends with the bounds of Technas, plays none of it and "
+            "counts it (received: seconds of sound, images, flushes, ignored, sent too fast); in a test, "
+            "replay(send_audio=True, send_video=True) and played.received_audio_frames, played.received_images, "
+            "played.received_flushes, played.received_ignored, played.received_dropped.",
+            "StreamError code certificates: this Python could not check the certificate of the address (the Python "
+            "of python.org on macOS has no certificates of its own). Nothing is wrong at Technas. pip install "
+            "\"technas[stream]\" brings certifi, which connect then uses.",
         ],
         "frame": "5 bytes then the payload: the type (1 the sound, 2 an image, 3 the camera turned on (1) or off "
-                 "(0), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian).",
+                 "(0), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian). "
+                 "What your server sends has the same shape: 1 the sound, 2 an image, 4 a flush (no payload).",
     },
     "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")",
             "technas run my_bot --call-stream --stream-audio hello.wav --stream-video face.jpg", "bot.test_call_keys(\"1234\")",
@@ -953,7 +1006,8 @@ WIRE = {
                   "images_par_s: 1 to 15, annonce: 10 to 300 characters, optional}), the event also carries stream: "
                   "{id, url: \"wss://bot.technas.fr/fonctions/flux/<id>\", secret, audio, video, images_par_s}: the "
                   "live stream of the call, read by a WebSocket that sends the secret in its Authorization header. call.stream "
-                  "is never sent as an event."},
+                  "is never sent as an event. When flux carries entrant: {audio, video} (what the server of the bot "
+                  "may send into the call), stream also carries send: {audio, video}, what is granted for this call."},
         {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
          "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only."},
@@ -1343,6 +1397,11 @@ def limits() -> List[Dict[str, Any]]:
          "text": f"bot.call_stream(announce=…): {b.MIN_STREAM_ANNOUNCE} to {b.MAX_STREAM_ANNOUNCE} characters, the words "
                  "that tell the caller the call is listened to. The announcement itself is mandatory: left out, "
                  "Technas says its own."},
+        {"name": "call_stream_send_audio", "value": [640, 3200], "unit": "bytes",
+         "text": "stream.send_audio(pcm): one frame of sound Technas takes is 20 to 100 ms of 16-bit PCM, mono, "
+                 "16,000 Hz (640 to 3,200 bytes); a longer buffer is cut for you, a shorter one is refused."},
+        {"name": "call_stream_send_image", "value": 300000, "unit": "bytes",
+         "text": "stream.send_video(jpeg): one JPEG of 300,000 bytes at most, 15 a second at most."},
         {"name": "later_delay", "value": [b.MIN_LATER, b.MAX_LATER], "unit": "seconds",
          "text": f"ctx.later(after=…): {b.MIN_LATER} seconds to 24 hours, whole seconds."},
         {"name": "later_data", "value": b.MAX_LATER_DATA, "unit": "bytes",
@@ -1714,7 +1773,9 @@ def text(parser: argparse.ArgumentParser) -> str:
     out += ["", "The live stream of a call, read by your server", stream["summary"], stream["status"], "",
             *("    " + line if line else "" for line in stream["example"].splitlines()), "",
             "Your server (not the hosted bot):", "",
-            *("    " + line if line else "" for line in stream["reader"].splitlines()), ""]
+            *("    " + line if line else "" for line in stream["reader"].splitlines()), "",
+            "Your server talks in the call (bot.call_stream(send_audio=True)):", "",
+            *("    " + line if line else "" for line in stream["sender"].splitlines()), ""]
     out += [f"  - {rule}" for rule in stream["rules"]] + [f"  - A frame: {stream['frame']}"]
     out += ["", "Try it, with no call placed:"] + [f"    {line}" for line in calls["try"]]
 

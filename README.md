@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.86.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.87.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1030,7 +1030,7 @@ What is true today, said plainly:
     listened to. Technas says them itself, in the language of the call, before your greeting. `announce="…"` only
     changes the words (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it
     cannot be said, no sound is streamed.
-  - At least one of `audio` and `video`; `fps` is the images a second, 1 to 15. `call.stream.video` is `True`
+  - At least one of `audio` and `video` (or of `send_audio` and `send_video`, below); `fps` is the images a second, 1 to 15. `call.stream.video` is `True`
     only in a video call on Technas Chat whose caller agreed that the bot sees the camera; otherwise no image is
     sent. Needs `@bot.on_call_start`, and `@bot.on_call_speech` or `calls=Calls.AI`. Not open on every Technas
     yet: where it is not, the deploy is refused.
@@ -1053,6 +1053,53 @@ What is true today, said plainly:
     16,000 Hz, else silence; `--stream-video face.jpg` repeats a JPEG; `--stream-seconds 10`; `--stream-port
     8788`). In a test, `async with replay(audio="hello.wav", video=True, seconds=2) as played:` serves the same
     and gives `played.url` and `played.secret`; `bot.test_call_start()` offers an address that nothing serves.
+  - **Your server may also talk and show images in the call** (0.87.0), on the same connection.
+    `bot.call_stream(send_audio=True)`: the sound your server sends is played as the voice of the assistant.
+    `bot.call_stream(send_video=True)`: its images are shown as the video of the assistant, in a video call on
+    Technas Chat only. `call.stream.send` (`.audio`, `.video`) says what Technas grants for each call, and
+    `stream.format.send` says it again on the connection (`None` for what is not taken); both are `False` for a
+    bot that declares neither.
+
+    ```python
+    bot.call_stream(send_audio=True)                    # your server listens AND talks
+    bot.call_stream(audio=False, send_audio=True)       # your server only talks: audio=False, in full
+    ```
+
+    ```python
+    async with connect(url, secret) as stream:
+        await stream.send_audio(pcm)                    # 16-bit PCM, mono, 16,000 Hz, any length from 20 ms
+        await stream.send_video(jpeg)                   # one whole JPEG, 300,000 bytes at most
+        await stream.flush()                            # the caller cut in: drop the sound not played yet
+    ```
+
+    - **`audio` is `True` when you leave it out**, with `send_audio` too: the bot then listens to the caller, and
+      the call opens with the announcement. A bot whose server only talks writes `audio=False` in full: nothing
+      is listened to, nothing is announced, and `call.stream` is `None` on a call where nothing is granted.
+    - `stream.send_audio(pcm)`: 640 bytes (20 ms) at least, an even number of bytes, as long as you like. A longer
+      buffer is cut for you in frames of 20 ms (the last one carries what is left) and sent at the pace of a
+      call, one second ahead at most: Technas drops, without a word, what comes faster than 1.5 times the pace
+      of a call with 3 seconds ahead. One `send_audio` at a time.
+    - `stream.send_video(jpeg)`: one whole JPEG (it starts with `FF D8`), 300,000 bytes at most, 15 a second at
+      most; Technas brings it down to 640 pixels. Two seconds without an image and the face of the assistant
+      comes back.
+    - `stream.flush()` drops the sound sent and not played yet. It stops a `send_audio` in progress and takes
+      with it the sound that waits at Technas: sound sent right before a flush may never be played.
+    - What Technas would not take is refused on your server, before anything is sent, with a `StreamError`:
+      `not_granted` (this stream does not take it for this call), `invalid_frame` (half a sample, less than
+      20 ms, not a JPEG, an image too big), `closed`.
+    - What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call
+      is there, nor while a new connection replaces yours); sound sent while the assistant says something else
+      waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in. Technas
+      tells your server none of this.
+    - Try it without a call: for a bot that declares `send_audio` or `send_video`, `technas run . --call-stream`
+      takes what your server sends with the bounds of Technas, plays none of it and counts it (`received`:
+      seconds of sound, images, flushes, ignored, sent too fast). In a test,
+      `replay(send_audio=True, send_video=True)` then `played.received_audio_frames`, `played.received_images`,
+      `played.received_flushes`, `played.received_ignored` and `played.received_dropped`.
+  - **A Python without certificates** (0.87.0). On the Python of python.org on macOS, `connect` used to fail with
+    `unavailable`, as if Technas were down. `pip install "technas[stream]"` now brings `certifi`, which `connect`
+    uses; when the certificate still cannot be checked, the `StreamError` has the code `certificates` and its
+    message says what to install.
 - **The keypad only if you ask.** Without `@bot.on_call_keys`, the keys a caller types reach nobody.
   With it, an entry ends on `#`, after 3 seconds without a key, or at 32 keys. A key may be a code or
   a card number: never log `entry.keys` (log `len(entry.keys)`); Technas logs how many, never which.

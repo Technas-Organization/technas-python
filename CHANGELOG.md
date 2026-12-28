@@ -1,5 +1,49 @@
 # Journal des versions
 
+## 0.87.0
+
+- Your server may now SEND into a call, on the stream it already reads.
+  `bot.call_stream(..., send_audio=False, send_video=False)`: with `send_audio=True` the sound your server sends is
+  played as the voice of the assistant; with `send_video=True` its images are shown as the video of the assistant,
+  in a video call on Technas Chat only. The manifest carries `flux.entrant: {audio, video}` only when one of the
+  two is true: nothing changes for a bot that only listens.
+- `audio` is still `True` when you leave it out, with `send_audio` too: the bot then listens and the caller hears
+  the announcement. A bot whose server only talks writes `audio=False` in full,
+  `bot.call_stream(audio=False, send_audio=True)`: nothing is listened to, nothing is announced, and `call.stream`
+  is `None` on a call where nothing is granted. `bot.call_stream(audio=False)` alone is refused, as before.
+- `call.stream.send` (a `CallStreamSend`: `.audio`, `.video`) says what Technas grants for each call; both are
+  `False` when the event says nothing. `stream.format.send` (`SendFormat`: `.audio`, `.video`, `None` for what is
+  not taken) says it again on the connection.
+- On the connection: `await stream.send_audio(pcm)`, `await stream.send_video(jpeg)`, `await stream.flush()`.
+  `send_audio` takes 16-bit PCM, mono, 16,000 Hz, 640 bytes (20 ms) at least and an even number of bytes; a longer
+  buffer is cut in frames of 20 ms (the last one carries what is left) and sent at the pace of a call, one second
+  ahead at most (`SEND_AUDIO_AHEAD`), because Technas drops without a word what comes faster than 1.5 times the
+  pace of a call with 3 seconds ahead. `send_video` takes one JPEG (it starts with `FF D8`) of 300,000 bytes at
+  most. `flush` (a frame of type 4, `Flush`, `FRAME_FLUSH`) drops the sound not played yet and stops a `send_audio`
+  in progress.
+- Refused on your server before anything is sent, with a `StreamError`: `not_granted` (a new code: the stream does
+  not take it for this call), `invalid_frame` (half a sample, less than 20 ms, not a JPEG, an image too big),
+  `closed`, `invalid_request` (the stream is not open yet).
+- What you cannot count on when you send: the very first frames can be lost (nothing is kept before the voice of
+  the call is there, nor while a new connection replaces yours); sound sent right before a `flush` may never be
+  played; sound sent while the assistant says something else waits for the end of its sentence, 3 seconds at
+  most; the sound stops when the caller cuts in.
+- Try it without a call: `replay(send_audio=True, send_video=True)` takes what a reader sends with the bounds of
+  Technas and counts it (`played.received_audio_frames`, `played.received_audio_seconds`, `played.received_images`,
+  `played.received_flushes`, `played.received_ignored`, `played.received_dropped`); a message past the bound closes
+  the connection with 1009 (1 KB for a text and for a stream that takes nothing, 5 + 3,200 bytes with the sound,
+  5 + 300,000 with the images). `replay(audio=False, send_audio=True)` is a stream your server only talks on.
+  `technas run . --call-stream` does the same for a bot that declares it, and prints what it received;
+  `technas check` says what your server may send.
+- A Python without certificates (the one of python.org on macOS) made `connect` fail with `unavailable` and "The
+  stream could not be reached (SSLCertVerificationError)", as if Technas were down. `connect` now also checks the
+  address with the certificates of `certifi` when it is installed, and `pip install "technas[stream]"` installs it.
+  When the certificate still cannot be checked, the `StreamError` has the new code `certificates` and its message
+  says what to do.
+- Not in this version: the addresses a stream may be read from (`allow`). Technas does not take them yet.
+- Sending is not open on every Technas yet: where it is not, `call.stream.send` is `False` and `False`, and
+  `send_audio` raises `not_granted`. technas-node 0.69.0 has `sendAudio`, `sendVideo` and `flush` too.
+
 ## 0.86.0
 
 - `Bubbles.PER_TEXT`: each text of a reply leaves as its own WhatsApp message, in the order written, then the

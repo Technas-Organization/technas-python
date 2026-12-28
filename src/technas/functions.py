@@ -1264,12 +1264,19 @@ def _stream_defects(manifest: Mapping[str, Any]) -> List[str]:
                  "bot.call_stream(audio=True, video=True, fps=5)"] if listed else [])
     stream = manifest["flux"]
     shape = ("`flux` is {\"audio\": true or false, \"video\": true or false, \"images_par_s\": n, \"annonce\": "
-             "\"…\"}: write bot.call_stream(audio=True, video=True, fps=5)")
-    if not isinstance(stream, Mapping) or not set(stream) <= {"audio", "video", "images_par_s", "annonce"} \
+             "\"…\", \"entrant\": {\"audio\": true or false, \"video\": true or false}}: write "
+             "bot.call_stream(audio=True, video=True, fps=5)")
+    if not isinstance(stream, Mapping) or not set(stream) <= {"audio", "video", "images_par_s", "annonce", "entrant"} \
             or not isinstance(stream.get("audio", False), bool) or not isinstance(stream.get("video", False), bool):
         return [shape]
+    incoming = stream.get("entrant", {})
+    if not isinstance(incoming, Mapping) or not set(incoming) <= {"audio", "video"} \
+            or not all(isinstance(value, bool) for value in incoming.values()):
+        return ["`flux.entrant` is {\"audio\": true or false, \"video\": true or false}, what your server may send "
+                "into the call: write bot.call_stream(send_audio=True, send_video=True)"]
     defects: List[str] = []
-    if stream.get("audio", True) is False and not stream.get("video"):     # the sound is carried when nothing says no
+    sends = incoming.get("audio") is True or incoming.get("video") is True
+    if stream.get("audio", True) is False and not stream.get("video") and not sends:     # the sound is carried when nothing says no
         defects.append("`flux` carries neither the sound nor the images: \"audio\" or \"video\" is true "
                        "(bot.call_stream(audio=True))")
     rate = stream.get("images_par_s", MIN_STREAM_FPS)

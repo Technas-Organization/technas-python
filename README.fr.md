@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.86.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.87.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1081,6 +1081,53 @@ Ce qui est vrai aujourd'hui, dit simplement :
     `--stream-port 8788`). Dans un test, `async with replay(audio="hello.wav", video=True, seconds=2) as played:`
     sert le même flux et donne `played.url` et `played.secret` ; `bot.test_call_start()` offre une adresse que
     personne ne sert.
+  - **Votre serveur peut aussi parler et montrer des images dans l'appel** (0.87.0), sur la même connexion.
+    `bot.call_stream(send_audio=True)` : le son que votre serveur envoie est joué comme la voix de l'assistant.
+    `bot.call_stream(send_video=True)` : ses images sont montrées comme la vidéo de l'assistant, en appel vidéo
+    sur Technas Chat seulement. `call.stream.send` (`.audio`, `.video`) dit ce que Technas accorde pour chaque
+    appel, et `stream.format.send` le redit sur la connexion (`None` pour ce qui n'est pas pris) ; les deux valent
+    `False` pour un bot qui ne déclare ni l'un ni l'autre.
+
+    ```python
+    bot.call_stream(send_audio=True)                    # votre serveur écoute ET parle
+    bot.call_stream(audio=False, send_audio=True)       # votre serveur ne fait que parler : audio=False, en toutes lettres
+    ```
+
+    ```python
+    async with connect(url, secret) as stream:
+        await stream.send_audio(pcm)                    # PCM 16 bits, mono, 16 000 Hz, toute longueur à partir de 20 ms
+        await stream.send_video(jpeg)                   # un JPEG entier, 300 000 octets au plus
+        await stream.flush()                            # l'appelant coupe la parole : jeter le son pas encore joué
+    ```
+
+    - **`audio` vaut `True` quand vous ne l'écrivez pas**, avec `send_audio` aussi : le bot écoute alors
+      l'appelant, et l'appel s'ouvre sur l'annonce. Un bot dont le serveur ne fait que parler écrit `audio=False`
+      en toutes lettres : rien n'est écouté, rien n'est annoncé, et `call.stream` vaut `None` sur un appel où
+      rien n'est accordé.
+    - `stream.send_audio(pcm)` : 640 octets (20 ms) au moins, un nombre pair d'octets, aussi long que vous voulez.
+      Un tampon plus long est découpé pour vous en trames de 20 ms (la dernière porte le reste) et envoyé à la
+      cadence d'un appel, avec une seconde d'avance au plus : Technas jette, sans rien dire, ce qui arrive plus
+      vite que 1,5 fois la cadence d'un appel avec 3 secondes d'avance. Un seul `send_audio` à la fois.
+    - `stream.send_video(jpeg)` : un JPEG entier (il commence par `FF D8`), 300 000 octets au plus, 15 par seconde
+      au plus ; Technas le ramène à 640 points. Deux secondes sans image et le visage de l'assistant revient.
+    - `stream.flush()` jette le son envoyé et pas encore joué. Il arrête un `send_audio` en cours et emporte le son
+      qui attend chez Technas : du son envoyé juste avant un `flush` peut ne jamais être joué.
+    - Ce que Technas ne prendrait pas est refusé sur votre serveur, avant tout envoi, par une `StreamError` :
+      `not_granted` (ce flux ne le prend pas pour cet appel), `invalid_frame` (un demi-échantillon, moins de
+      20 ms, pas un JPEG, une image trop lourde), `closed`.
+    - Ce sur quoi vous ne pouvez pas compter : les toutes premières trames peuvent se perdre (rien n'est gardé
+      avant que la voix de l'appel soit là, ni pendant qu'une nouvelle connexion remplace la vôtre) ; le son envoyé
+      pendant que l'assistant dit autre chose attend la fin de sa phrase, 3 secondes au plus ; le son se tait
+      quand l'appelant coupe la parole. Technas n'en dit rien à votre serveur.
+    - À essayer sans appel : pour un bot qui déclare `send_audio` ou `send_video`, `technas run . --call-stream`
+      prend ce que votre serveur envoie avec les bornes de Technas, n'en joue rien et le compte (`received` :
+      secondes de son, images, `flush`, ignorés, envoyés trop vite). Dans un test,
+      `replay(send_audio=True, send_video=True)` puis `played.received_audio_frames`, `played.received_images`,
+      `played.received_flushes`, `played.received_ignored` et `played.received_dropped`.
+  - **Un Python sans certificats** (0.87.0). Sur le Python de python.org sous macOS, `connect` échouait avec
+    `unavailable`, comme si Technas était en panne. `pip install "technas[stream]"` installe maintenant `certifi`,
+    que `connect` emploie ; quand le certificat ne peut toujours pas être vérifié, la `StreamError` porte le code
+    `certificates` et son message dit quoi installer.
 - **Le clavier seulement si vous le demandez.** Sans `@bot.on_call_keys`, les touches tapées
   n'arrivent à personne. Avec, une saisie finit sur `#`, après 3 secondes sans touche, ou à 32
   touches. Une touche peut être un code ou un numéro de carte : ne journalisez jamais `entry.keys`
