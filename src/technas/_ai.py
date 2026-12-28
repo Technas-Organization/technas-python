@@ -15,6 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from ._version import __version__
+from .login import resolve_secret as _resolve_secret
 from . import limits as _limits
 from .limits import LimitReached
 
@@ -138,11 +139,11 @@ class Transport:
         if self.__api_key is None:
             raw = self.__raw
             if raw is None:
-                raw = next((os.environ[name] for name in SECRET_ENVS if os.environ.get(name)), None)
+                raw = _resolve_secret()
             match = _SECRET_RE.match(raw or "")
             if not match:
                 # Never quote the value received: it would end up in logs.
-                raise AIError("invalid_secret", f"Technas secret missing or malformed. Check the {SECRET_ENVS[0]} variable.")
+                raise AIError("invalid_secret", f"Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the {SECRET_ENVS[0]} variable.")
             self.mode, self.__api_key = match.group(1), match.group(2)
         return self.__api_key
 

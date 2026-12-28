@@ -1,5 +1,27 @@
 # Journal des versions
 
+## 0.85.0
+
+- `technas login <code>`: connect your machine with one line copied from the Console (Developers › Keys). The
+  page shows `technas login 4821-7391-0264`; its code changes every 30 seconds, works once, and is never your
+  secret. The command exchanges it for a NEW key, named after the machine (`--device NAME` to choose the name),
+  kept in `~/.technas/credentials.json`, readable by you alone (mode 600, folder at 700). You see that key in
+  the Console, with the name of the machine.
+- Every command (`deploy`, `logs`, `secrets`, `settings`, `invoke`, `phone`…) and every client (`Technas()`,
+  `Functions()`, `Llm()`…) reads the secret in this order: `secret=` in your code, `TECHNAS_SECRET` (a CI, a
+  server: it always wins), then the key of `technas login`. `export TECHNAS_SECRET=…` still works as before.
+- `technas logout` revokes the key of this machine at Technas and forgets it. When a hosted bot may run with it
+  (a bot with `sdk=True` keeps `TECHNAS_SECRET`), the key is only forgotten here and the command names the bots;
+  `--revoke` revokes it anyway, `--keep-key` never calls Technas.
+- From your code: `technas.login.Session` (`Session.open(code)`, `Session.current()`, `Session.close()`,
+  `session.app`, `session.test_mode`, `session.device`), `resolve_secret()`, `secret_source()` (a
+  `SecretSource`), and `LoginError` (`invalid_code`, `rate_limited`, `unreachable`, `key_unrestricted`).
+- Neither the code nor the key is printed, logged or put in an address: the code travels in the body of one
+  POST, and what is not twelve digits never leaves the machine (a secret pasted by mistake is not echoed).
+- `TECHNAS_CONFIG_DIR` moves `~/.technas` elsewhere (a container, a test).
+- `technas guide`, `technas --help` and the `invalid_secret` error now teach `technas login` first; the
+  variable stays described for a CI.
+
 ## 0.84.0
 
 - `bot.call_stream(audio=True, video=False, fps=5, announce=None)`: the live stream of each call, read by YOUR

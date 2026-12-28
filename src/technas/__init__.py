@@ -27,6 +27,7 @@ import os
 from typing import TYPE_CHECKING, Any, Optional
 
 from ._version import __version__
+from .login import resolve_secret as _resolve_secret
 from .limits import (AutoTopUp, EnvelopeAlert, Allowed, Autorises, Blocked, Country, CountryMessage, MessageDePays, Interdits, MaxPricePerMessage, Pays, PrixMaxParMessage, Limit, LimitMessage, LimitReached, MessageDeLimite, PerUser, Period,
                      RechargeAuto, Seuil, Threshold, TopUpMethod, BurstGrouping, Regroupement,
                      AlerteDeLimite, DureeMaxDAppel, LimitAlert, LimitScope, MaxCallDuration, MaxPricePerMinute, ParBot,
@@ -96,7 +97,7 @@ class Technas:
     def _resolved_secret(self) -> Optional[str]:
         if self.__secret is not None:
             return self.__secret
-        return next((os.environ[name] for name in _SECRET_ENVS if os.environ.get(name)), None)
+        return _resolve_secret()
 
     @property
     def pay(self) -> "Pay":

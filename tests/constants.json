@@ -1466,6 +1466,11 @@
    "PAYMENT": "paiement",
    "HUMAN": "humain",
    "AI": "ia"
+  },
+  "login.SecretSource": {
+   "ENVIRONMENT": "environment",
+   "LOGIN": "login",
+   "NONE": "none"
   }
  },
  "parameters": {

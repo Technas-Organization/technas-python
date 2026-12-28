@@ -513,7 +513,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     lines = out.splitlines()
     assert "  handoffs                        who the bot handed over to your team, and whether it is silent for them" in lines
     assert "  handback <number> | --all       give a conversation back to the bot: it answers this person again" in lines
-    assert lines.index("Watch  at Technas, with TECHNAS_SECRET") < lines.index(
+    assert lines.index("Watch  at Technas, once connected") < lines.index(
         "  handoffs                        who the bot handed over to your team, and whether it is silent for them")
     alone = _run([])[2]
     assert "  handoffs " in alone and "  handback <number> | --all " in alone
@@ -532,7 +532,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     assert "handoff" in data["writing"] and data["wire"]["manifest"]["equipe"] == {"email": "team@example.com", "whatsapp": "22890000000",
                                                                                  "avis": "le_premier"}
     assert next(limit for limit in data["limits"] if limit["name"] == "team_email")["value"] == 254
-    assert "—" not in guide and technas.__version__ == "0.84.0"
+    assert "—" not in guide and technas.__version__ == "0.85.0"
 
 
 def test_the_docstrings_say_exactly_what_a_hand_off_does():

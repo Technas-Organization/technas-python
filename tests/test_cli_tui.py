@@ -253,14 +253,15 @@ def test_help_prints_the_commands_by_group_and_technas_alone_is_a_usage_error_fo
     lines = out.splitlines()
     assert lines[0] == f"Technas {technas.__version__} · host the code of your bot · New here? Run: technas guide"
     assert lines[1] == "usage: technas [--json] [--no-color] <command>"
-    assert [line.split("  ")[0] for line in lines if line[:1].isupper() and "  " in line] == ["Write", "Try", "Ship", "Watch"]
-    assert "Write  on this machine, no secret" in lines and "Ship  at Technas, with TECHNAS_SECRET" in lines
+    assert [line.split("  ")[0] for line in lines if line[:1].isupper() and "  " in line] == ["Write", "Try", "Connect", "Ship", "Watch"]
+    assert "Write  on this machine, no secret" in lines and "Ship  at Technas, once connected" in lines
+    assert "Connect  this machine to your app, once" in lines
     assert "  guide                           the whole guide: steps, classes, commands, limits, errors" in lines
     assert "  init [directory] [--runtime node|python] [--name NAME] [--more|--menu]" in lines
     assert "                                  Without argument, on a terminal: it asks" in lines
     assert "  logs <name> [-n 20] [--follow]  the last runs of a bot; --follow keeps watching" in lines
-    assert lines[lines.index("Examples") + 1:lines.index("Examples") + 9] == [
-        "  technas init my_bot --more", "  technas chat my_bot", '  technas run my_bot --message "42"',
+    assert lines[lines.index("Examples") + 1:lines.index("Examples") + 10] == [
+        "  technas init my_bot --more", "  technas chat my_bot", "  technas login 4821-7391-0264", '  technas run my_bot --message "42"',
         '  technas run my_bot --media ./photo.jpg --message "Ma facture"',
         '  technas run my_bot --call-speech "Où est ma commande ?"', "  technas run my_bot --tool-call rembourser --arg montant=150",
         "  technas deploy my_bot", "  technas logs my_bot --follow"]

@@ -154,7 +154,7 @@ def _sends(*messages: Any, close: Optional[int] = 1000) -> Callable[[Any], Any]:
 # ── One frame, with no network ───────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.84.0"
+    assert technas.__version__ == "0.85.0"
     assert EventType.CALL_STREAM == "call.stream" and module.STREAM_EVENT == "call.stream"
     assert "call.stream" not in module.EVENTS and "call.stream" not in module.CALL_EVENTS      # never received
     for name in ("CallStream", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE"):
@@ -1069,4 +1069,5 @@ def test_the_docs_say_that_the_caller_is_always_told(name, said):
 
 def test_the_changelog_tells_the_version():
     text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert text.split("## ", 2)[1].startswith("0.84.0\n") and "bot.call_stream" in text.split("## ", 2)[1]
+    section = next(part for part in text.split("## ") if part.startswith("0.84.0\n"))
+    assert "bot.call_stream" in section

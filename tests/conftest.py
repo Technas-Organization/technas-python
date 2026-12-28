@@ -84,3 +84,11 @@ def pip_stays_here(wheelhouse: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PIP_EXTRA_INDEX_URL", raising=False)
     # And the command never looks for a newer version of itself, unless a test simulates the source.
     monkeypatch.setenv("TECHNAS_NO_UPDATE_CHECK", "1")
+
+
+@pytest.fixture(autouse=True)
+def no_login_of_this_machine(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No test reads (or writes) the key that `technas login` keeps for the person who runs the tests."""
+    folder = tmp_path_factory.mktemp("technas-home")
+    monkeypatch.setenv("TECHNAS_CONFIG_DIR", str(folder))
+    return folder

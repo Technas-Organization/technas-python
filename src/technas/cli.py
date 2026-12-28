@@ -5,6 +5,7 @@
     technas run my_bot --message "42"        # play it HERE: no key, no deploy
     technas run my_bot --call-speech "Allô"  # a turn of a voice call, or a step into the AI (--before-reply…)
     technas check my_bot                     # everything deploy verifies, nothing sent
+    technas login 4821-7391-0264             # connect this machine: the line is in the Console (Developers › Keys)
     technas deploy my_bot                    # a new version in service
     technas secrets set my_bot CLE_API       # the value is read on standard input, never an argument
     technas settings set my_bot images couleur   # a setting of the bot, changed without deploying
@@ -19,7 +20,8 @@
     technas invoke my_api --get /api/tarifs  # one request to the version in service
     technas mcp                              # the same commands for an agent (MCP server on stdio)
 
-The secret comes from ``TECHNAS_SECRET``, like the rest of the SDK. ``--json`` prints the result as
+The secret is the key kept by ``technas login`` (``~/.technas/credentials.json``, readable by you alone);
+``TECHNAS_SECRET`` wins when it is set (a CI, a server). ``--json`` prints the result as
 data, for a program. The exit code is 0 when it worked, 1 on an error, 2 on a wrong command line.
 An error says what is wrong, then what to do. Neither your Technas secret nor the value of a
 function secret is ever printed.
@@ -41,6 +43,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO, Tuple
 
 from . import _guide, _serve, _templates, _tui, _typed_choice, _update
+from . import login as _login
 from ._version import __version__
 from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
@@ -1508,7 +1511,11 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "--media https://… for a file, and the same --reply-to, --location, --call-*, --due, --callback and AI\n"
          "options as run)\n"
          "a web app: --get PATH, --post PATH --data '{…}' (also --put, --patch, --delete)"))),
-    ("Ship", f"at Technas, with {SECRET_ENVS[0]}", (
+    ("Connect", "this machine to your app, once", (
+        ("login <code>", "paste the line of the Console (Developers › Keys): a key for this machine is kept\n"
+                         f"in ~/.technas, readable by you alone. In a CI, set {SECRET_ENVS[0]} instead: it always wins"),
+        ("logout", "revoke the key of this machine and forget it (--keep-key: only forget it here)"))),
+    ("Ship", "at Technas, once connected", (
         ("deploy [directory]", "put the code of a folder in service, as a new version"),
         ("secrets set <name> <KEY>", "set a secret: the value is read on standard input, never an argument"),
         ("secrets unset <name> <KEY>", "remove a secret"),
@@ -1526,7 +1533,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("promote <name> --from internal|external", "move a tested version up: internal, external, then production"),
         ("rollback <name> [version]", "put an earlier version back in service (default: the previous one)"),
         ("remove <name>", "delete a bot, its versions and its secrets"))),
-    ("Watch", f"at Technas, with {SECRET_ENVS[0]}", (
+    ("Watch", "at Technas, once connected", (
         ("list", "your bots"),
         ("versions <name>", "the versions kept for a bot"),
         ("tracks <name> [--add NUMBER]", "the tests of a bot: versions, testers, link, what the testers wrote"),
@@ -1536,7 +1543,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("phone", "the phone numbers your bot answers calls on"),
         ("upgrade [--check]", "install the latest version of technas (--check: only say whether one exists)"))),
 )
-_HELP_EXAMPLES = ("technas init my_bot --more", "technas chat my_bot", "technas run my_bot --message \"42\"",
+_HELP_EXAMPLES = ("technas init my_bot --more", "technas chat my_bot", "technas login 4821-7391-0264", "technas run my_bot --message \"42\"",
                   "technas run my_bot --media ./photo.jpg --message \"Ma facture\"",
                   "technas run my_bot --call-speech \"Où est ma commande ?\"",
                   "technas run my_bot --tool-call rembourser --arg montant=150", "technas deploy my_bot",
@@ -1983,8 +1990,9 @@ def _parser() -> argparse.ArgumentParser:
                         help="no colour (the same as NO_COLOR=1; TECHNAS_PLAIN=1 also stops what moves)")
     parser = _Parser(prog="technas", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
                      description="New here? Run `technas guide`: everything, offline, from the empty folder to the rollback.\n\n"
-                                 "Write, try and host the code of your bot at Technas. The secret is read from "
-                                 f"{SECRET_ENVS[0]}.\nPilot: access opens on request.",
+                                 "Write, try and host the code of your bot at Technas. Connect this machine once with "
+                                 f"`technas login <code>` (the line is in the Console); {SECRET_ENVS[0]} wins when it is set."
+                                 "\nPilot: access opens on request.",
                      epilog="examples:\n  technas init my_bot\n  technas run my_bot --message \"42\"\n  technas check my_bot\n"
                             "  technas deploy my_bot\n  technas <command> --help")
     parser.add_argument("--version", action="version", version=f"technas {__version__}")
@@ -2353,12 +2361,110 @@ def _parser() -> argparse.ArgumentParser:
 
     add(commands, "remove", "delete a bot, its versions and its secrets", ["technas remove my_bot"]) \
         .add_argument("name", help="the name of the bot")
+    login = add(commands, "login", "connect this machine to your app with the code shown in the Console "
+                                   "(Developers › Keys): it changes every 30 seconds and works once. A new key, named "
+                                   "after this machine, is kept in ~/.technas/credentials.json, readable by you alone. "
+                                   f"{SECRET_ENVS[0]} still wins when it is set (a CI, a server)",
+                ["technas login 4821-7391-0264", "technas login 4821-7391-0264 --device \"laptop of Ama\""])
+    login.add_argument("code", nargs="?", help="the code of the Console, as pasted (dashes and spaces accepted)")
+    login.add_argument("--device", metavar="NAME", help="the name of this machine in the Console (default: its host name)")
+    logout = add(commands, "logout", "revoke the key of this machine at Technas and forget it here. When a hosted bot "
+                                     f"may run with it (a bot with sdk=True keeps {KEY_SECRET}), the key is only "
+                                     "forgotten here and the command says so",
+                 ["technas logout", "technas logout --keep-key", "technas logout --revoke"])
+    choice = logout.add_mutually_exclusive_group()
+    choice.add_argument("--keep-key", action="store_true", help="forget the key on this machine without revoking it")
+    choice.add_argument("--revoke", action="store_true", help="revoke it even when a hosted bot may run with it")
     upgrade = add(commands, "upgrade", "install the latest version of technas, with the Python that runs this command",
                   ["technas upgrade", "technas upgrade --check"])
     upgrade.add_argument("--check", action="store_true", help="only say whether a newer version exists (exit code 0)")
     add(commands, "mcp", "serve these commands to an agent: an MCP server on standard input and output "
                          "(no tool sets a secret)", ["technas mcp"])
     return parser
+
+
+#: What to do about a refused login, by code. Never quotes the code that was typed.
+_LOGIN_REMEDIES = {
+    "invalid_code": "Copy a new line from the Console (Developers › Keys) and paste it right away: a code lasts "
+                    "30 seconds and works once.",
+    "rate_limited": "Wait a minute, then copy a new line from the Console.",
+    "too_many_codes": "Wait a minute, then copy a new line from the Console.",
+    "key_unrestricted": "A production key must be limited first: in the Console, open API access and add an IP "
+                        "address or a domain. Or log in with the test mode.",
+    "unreachable": "Check your connection, then copy a new line from the Console.",
+    "unavailable": "Run the same command in a moment, with a new line from the Console.",
+    "last_live_key": "This is the last production key of the app: create another one in the Console first, or "
+                     "run: technas logout --keep-key",
+    "not_a_login_key": "Revoke it in the Console (Developers › Keys).",
+}
+
+
+def _login_fail(out: _Out, error: _login.LoginError) -> int:
+    return out.fail(error.code, error.message, fix=_LOGIN_REMEDIES.get(error.code, _LOGIN_REMEDIES["unavailable"]))
+
+
+def _login_command(args: argparse.Namespace, out: _Out) -> int:
+    out.hide(args.code)                     # never printed back, whatever comes next
+    if not args.code:
+        raise _Usage("the code is missing. Copy the whole line from the Console (Developers › Keys): "
+                     "technas login 4821-7391-0264")
+    try:
+        session = _login.Session.open(args.code, device=args.device)
+    except _login.LoginError as error:
+        return _login_fail(out, error)
+    out.hide(session.secret)
+    place = str(_login.credentials_path())
+    lines = [f"{out.style.done()} Connected to {session.app or 'your app'} ({session.mode})"
+             + (f", account {session.account}" if session.account else ""),
+             f"The key of this machine ({session.device}) is kept in {place}, readable by you alone.",
+             "Revoke it: technas logout, or the Console (Developers › Keys)."]
+    if _login.secret_source() is _login.SecretSource.ENVIRONMENT:
+        lines.append(f"{out.style.warning()} {SECRET_ENVS[0]} is set in this terminal and wins over the login: "
+                     f"unset {SECRET_ENVS[0]}")
+    out.say("\n".join(lines), {"app": session.app, "account": session.account, "mode": session.mode,
+                               "device": session.device, "key_id": session.key_id, "stored_in": place})
+    return 0
+
+
+def _logout_command(args: argparse.Namespace, out: _Out, functions: Optional[Functions] = None) -> int:
+    session = _login.Session.current()
+    if session is None:
+        out.say("Nobody is logged in on this machine: nothing to do.", {"logged_out": False, "revoked": False})
+        return 0
+    out.hide(session.secret)
+    result: Dict[str, Any] = {"logged_out": True, "revoked": False, "app": session.app, "mode": session.mode,
+                              "device": session.device, "bots": []}
+    bots: List[str] = []
+    if not args.keep_key and not args.revoke:
+        # Read with the key itself, whatever the environment holds: it is THIS key we are about to revoke.
+        try:
+            client = functions or Functions(session.secret)
+            try:
+                bots = sorted(fn.name for fn in client.list() if KEY_SECRET in fn.secrets)
+            finally:
+                if functions is None:
+                    client.close()
+        except FunctionsError:
+            bots = []                       # no access to hosted bots: no bot can hold the key
+    if args.keep_key or bots:
+        _login.Session.forget()
+        result["bots"] = bots
+        why = (f"{', '.join(bots)} may run with it ({KEY_SECRET} of a bot with sdk=True). Once they have another "
+               "key, revoke it in the Console (Developers › Keys), or: technas login <code>, then "
+               "technas logout --revoke" if bots else "Revoke it in the Console (Developers › Keys) when you want.")
+        out.say(f"{out.style.done()} Logged out of {session.app or 'your app'} ({session.mode}) on this machine.\n"
+                f"{out.style.warning()} The key is still valid. {why}", result)
+        return 0
+    try:
+        _login.Session.close()
+    except _login.LoginError as error:
+        # The file is gone already; the key may still be valid.
+        out.beside(f"{out.err_style.done()} Logged out on this machine, but the key is not revoked.\n")
+        return _login_fail(out, error)
+    result["revoked"] = True
+    out.say(f"{out.style.done()} Logged out of {session.app or 'your app'} ({session.mode}): the key of this "
+            f"machine ({session.device}) is revoked and forgotten.", result)
+    return 0
 
 
 def _upgrade(args: argparse.Namespace, out: _Out) -> int:
@@ -2467,6 +2573,8 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
         out.keys = _tui.ScriptedKeys(keys) if keys is not None else (_tui.keyboard(out.stdin) if out.style.animate else None)
     for name in SECRET_ENVS:
         out.hide(os.environ.get(name))
+    kept = _login.Session.current()
+    out.hide(kept.secret if kept else None)
     parser = _parser()
     try:
         if [a for a in arguments if a not in ("--json", "--no-color")] in (["--help"], ["-h"]):
@@ -2476,6 +2584,10 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
             raise _Usage("a command is missing. Try: technas --help (or: technas guide)")
         if args.command in _LOCAL:
             return _LOCAL[args.command](args, out)
+        if args.command == "login":
+            return _login_command(args, out)
+        if args.command == "logout":
+            return _logout_command(args, out, functions)
         if args.command == "mcp":
             from .mcp import serve  # imported here: only an agent needs it
 
@@ -2504,7 +2616,7 @@ def _main(arguments: List[str], functions: Optional[Functions], stdin: Optional[
                 client.close()
     except _Usage as usage:
         command = next((a for a in arguments if not a.startswith("-")), None)
-        known = command if command in {**_LOCAL, **_REMOTE, "phone": 0, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "menus": 0, "mcp": 0} else None
+        known = command if command in {**_LOCAL, **_REMOTE, "login": 0, "logout": 0, "phone": 0, "secrets": 0, "settings": 0, "channels": 0, "profile": 0, "menus": 0, "mcp": 0} else None
         out.fail("usage", str(usage), fix=f"See the examples: technas {known} --help." if known else "See: technas --help, or technas guide.")
         if not arguments:
             # `technas` alone: the help follows, where the error went.
