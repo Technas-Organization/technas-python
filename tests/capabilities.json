@@ -2687,6 +2687,30 @@
      "mcp.js:serve"
     ]
    }
+  },
+  {
+   "id": "cli.login",
+   "what": "Connect a machine with the one-use code of the Console, and disconnect it: the key is kept in a file readable by its owner alone, and read when TECHNAS_SECRET is not set.",
+   "python": {
+    "state": "present",
+    "where": [
+     "cli:login",
+     "cli:logout",
+     "technas.login:Session",
+     "technas.login:LoginError",
+     "technas.login:SecretSource"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "cli:login",
+     "cli:logout",
+     "login.js:Session",
+     "login.js:LoginError",
+     "login.js:SecretSource"
+    ]
+   }
   }
  ]
 }

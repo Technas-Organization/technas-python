@@ -312,7 +312,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
                                                      "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list",
                                                      "profile get", "profile delete", "profile export", "profile erase", "menus record",
                                                      "logs", "invoke", "phone", "handoffs", "handback",
-                                                     "remove", "upgrade", "mcp"]
+                                                     "remove", "login", "logout", "upgrade", "mcp"]
     deploy = next(c for c in data["commands"] if c["name"] == "deploy")
     assert {"usage", "summary", "arguments", "options", "examples", "needs_secret"} <= set(deploy) and deploy["needs_secret"] is True
     assert {flag for o in deploy["options"] for flag in o["flags"]} >= {"--no-cache", "--no-key", "--json"}

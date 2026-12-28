@@ -54,6 +54,7 @@ from typing import Any, Callable, ClassVar, Dict, Generic, Iterable, Iterator, L
 import httpx
 
 from ._version import __version__
+from .login import resolve_secret as _resolve_secret
 from . import limits as _limits
 from .limits import LimitReached
 
@@ -2774,7 +2775,7 @@ def run_local(directory: Union[str, "os.PathLike[str]"], event: Mapping[str, Any
     given = dict(secrets or {})
     if folder.sdk and not given.get(KEY_SECRET):
         # ctx.technas connects with the key of this environment (a tps_test_… key is the safe one here).
-        key = next((os.environ[name] for name in SECRET_ENVS if os.environ.get(name)), None)
+        key = _resolve_secret()
         if key:
             given[KEY_SECRET] = key
     from . import _local
@@ -3126,11 +3127,11 @@ class Functions:
         if self.__api_key is None:
             raw = self.__raw
             if raw is None:
-                raw = next((os.environ[name] for name in SECRET_ENVS if os.environ.get(name)), None)
+                raw = _resolve_secret()
             match = _SECRET_RE.match(raw or "")
             if not match:
                 # Never quote the value received: it would end up in logs.
-                raise FunctionsError("invalid_secret", f"Technas secret missing or malformed. Check the {SECRET_ENVS[0]} variable.")
+                raise FunctionsError("invalid_secret", f"Technas secret missing or malformed. Run `technas login <code>` (the line is in the Console), or check the {SECRET_ENVS[0]} variable.")
             self.__mode, self.__api_key, self.__value = match.group(1), match.group(2), raw
         return self.__api_key
 

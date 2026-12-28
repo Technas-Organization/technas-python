@@ -68,11 +68,19 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.84.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.85.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
-bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET`.
+bac à sable), `tps_live_…` pour la production. Posez-le dans `TECHNAS_SECRET` sur un serveur ou dans une CI.
+
+Sur votre machine, vous ne recopiez plus le secret. La même page affiche une ligne, `technas login
+4821-7391-0264`, dont le code change toutes les 30 secondes : copiez-la, collez-la dans votre terminal.
+Ce code n'est pas votre secret, vit moins d'une minute et ne sert qu'une fois. `technas` l'échange contre
+une clé neuve, au nom de votre machine, rangée dans `~/.technas/credentials.json`, lisible par vous seul
+(droits 600). `deploy`, `logs`, `secrets` et `Technas()` dans un script local la lisent ensuite d'eux-mêmes.
+`TECHNAS_SECRET` garde toujours la priorité. `technas logout` révoque cette clé et l'oublie ; vous la
+voyez aussi, avec le nom de la machine, dans la Console.
 
 ## Ce qu'il y a dedans
 
@@ -293,7 +301,7 @@ Du dossier vide au bot qui répond :
 technas init suivi_commande                            # technas.json et bot.py ; ne remplace jamais un fichier. --more : tous les cas, commentés, avec leurs tests
 technas run suivi_commande --message "42"              # le joue sur VOTRE machine : ni clé, ni déploiement
 technas check suivi_commande                           # tout ce que deploy vérifie, et rien n'est envoyé
-export TECHNAS_SECRET=tps_test_…                       # le même secret que le reste du SDK
+technas login 4821-7391-0264                           # la ligne affichée dans la Console (Développeurs › Clés) ; en CI : export TECHNAS_SECRET=tps_test_…
 technas deploy suivi_commande                          # met la version 1 en service
 technas secrets set suivi_commande CLE_API < cle.txt   # la valeur arrive sur l'entrée standard, jamais en argument
 technas invoke suivi_commande --message "42"           # lance une fois la version en service, comme WhatsApp le ferait

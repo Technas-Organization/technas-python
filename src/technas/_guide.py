@@ -362,7 +362,11 @@ STEPS = [
            "place: --location 6.13,1.22)", "command": "technas run suivi_commande --message \"42\""},
     {"do": "Or talk with it in the terminal, as on WhatsApp, until Ctrl-C", "command": "technas chat suivi_commande"},
     {"do": "Verify everything deploy verifies, without sending anything", "command": "technas check suivi_commande"},
-    {"do": "Set your Technas secret (tps_test_… for the sandbox)", "command": "export TECHNAS_SECRET=tps_test_…"},
+    {"do": "Connect this machine to your app: in the Console (Developers › Keys), copy the line shown and paste it. "
+           "Its code changes every 30 seconds and works once; it is not your secret. A new key, named after this "
+           "machine, is kept in ~/.technas/credentials.json, readable by you alone (technas logout revokes it). "
+           "In a CI or on a server, set the variable instead, and it always wins: export TECHNAS_SECRET=tps_test_…",
+     "command": "technas login 4821-7391-0264"},
     {"do": "Put it in service, as a new version", "command": "technas deploy suivi_commande"},
     {"do": "Set the secrets the code reads with ctx.secret (the value on standard input, never an argument)",
      "command": "technas secrets set suivi_commande CLE_API < cle.txt"},
@@ -1465,8 +1469,13 @@ def limits() -> List[Dict[str, Any]]:
 ERRORS = [
     {"code": "usage", "where": "command", "meaning": "The command line is wrong (exit code 2).",
      "fix": "Read the examples: technas <command> --help"},
-    {"code": "invalid_secret", "where": "command, SDK", "meaning": "TECHNAS_SECRET is missing or malformed.",
-     "fix": "Set it: export TECHNAS_SECRET=tps_test_… (the secret of your app, from your Technas space)"},
+    {"code": "invalid_secret", "where": "command, SDK",
+     "meaning": "No secret on this machine: nobody ran technas login, and TECHNAS_SECRET is missing or malformed.",
+     "fix": "Run: technas login <code> (copy the line from the Console: Developers › Keys). In a CI: export "
+            "TECHNAS_SECRET=tps_test_…"},
+    {"code": "invalid_code", "where": "technas login",
+     "meaning": "The login code is wrong, older than 30 seconds, or already used (it works once).",
+     "fix": "Copy a new line from the Console (Developers › Keys) and paste it right away"},
     {"code": "invalid_function", "where": "command, SDK, server",
      "meaning": "The folder cannot be deployed: read each defect (bot that does not load, manifest, limits, packages).",
      "fix": "Fix each line listed, then run: technas check"},
@@ -1572,7 +1581,7 @@ def _class(name: str, module: Any = _bot) -> Dict[str, Any]:
 
 
 #: The commands that work with no key: everything on your machine. (The tools of `mcp` that call Technas need one.)
-NO_SECRET = ("guide", "init", "run", "chat", "check", "upgrade", "mcp")
+NO_SECRET = ("guide", "init", "run", "chat", "check", "upgrade", "mcp", "login", "logout")
 
 
 def commands(parser: argparse.ArgumentParser, prefix: str = "") -> List[Dict[str, Any]]:
