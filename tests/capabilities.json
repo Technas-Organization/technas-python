@@ -303,6 +303,29 @@
    }
   },
   {
+   "id": "bot.call_stream_send",
+   "what": "Calls: the owner's server sends into the call on the stream it reads (sound played as the voice of the assistant, images shown as its video, a flush that drops the sound not played yet), declared by the bot, granted call by call; the replay on the machine takes and counts what is sent.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:CallStreamSend",
+     "technas.stream:Stream.send_audio",
+     "technas.stream:Stream.send_video",
+     "technas.stream:Stream.flush",
+     "technas.stream:Flush"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "stream.js:Stream#sendAudio",
+     "stream.js:Stream#sendVideo",
+     "stream.js:Stream#flush",
+     "stream.js:Flush"
+    ]
+   }
+  },
+  {
    "id": "bot.keypad",
    "what": "How a keypad entry ends during a call (Keypad(max_keys=1)).",
    "python": {

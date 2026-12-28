@@ -831,6 +831,8 @@ def _run_stream(args: argparse.Namespace, out: _Out, root: Path, event: Dict[str
     style = out.style
     audio: Any = True if declared.get("audio", True) else None
     video: Any = True if declared.get("video") else None
+    incoming = declared.get("entrant") if isinstance(declared.get("entrant"), Mapping) else {}
+    send_audio, send_video = incoming.get("audio") is True, incoming.get("video") is True
     try:
         # Read here, so that what is wrong is said under the name of its option.
         option = "--stream-audio"
@@ -851,7 +853,8 @@ def _run_stream(args: argparse.Namespace, out: _Out, root: Path, event: Dict[str
 
     async def serve() -> int:
         replayed = _stream.replay(audio=audio, video=video, fps=declared.get("images_par_s") or _stream.DEFAULT_FPS,
-                                  seconds=args.stream_seconds, port=args.stream_port or 0)
+                                  seconds=args.stream_seconds, port=args.stream_port or 0,
+                                  send_audio=send_audio, send_video=send_video)
         async with replayed as played:
             out.hide(played.secret)
             out.hide(played.id)
@@ -861,11 +864,16 @@ def _run_stream(args: argparse.Namespace, out: _Out, root: Path, event: Dict[str
                 return code
             carried = " and ".join(what for what, there in (("the sound", played.audio),
                                                             (f"{played.fps} images a second", played.video)) if there)
+            taken = " and ".join(what for what, there in (("sound (stream.send_audio, stream.flush)", send_audio),
+                                                          ("images (stream.send_video)", send_video)) if there)
             out.beside("\n".join([
                 style.state(style.bold("stream"), f"served at {played.url}", "on this machine only"),
-                style.dim(f"It carries {carried}, for {played.seconds:g} s once your reader connects: "
+                style.dim(f"It {'carries ' + carried if carried else 'carries nothing, your server only sends'}, "
+                          f"for {played.seconds:g} s once your reader connects: "
                           "technas.stream.connect(url, secret), with the url and the secret your @bot.on_call_start "
-                          "just received in call.stream. Ctrl-C stops."), ""]))
+                          "just received in call.stream. "
+                          + (f"It takes the {taken} your server sends, with the bounds of Technas, and counts "
+                             "them; it plays none. " if taken else "") + "Ctrl-C stops."), ""]))
             give_up = loop.time() + _STREAM_WAIT
             while not played.finished.is_set():
                 if not played.reading and (played.connections or loop.time() > give_up):
@@ -881,6 +889,14 @@ def _run_stream(args: argparse.Namespace, out: _Out, root: Path, event: Dict[str
                                    f"{played.connections} reader{'' if played.connections == 1 else 's'}, "
                                    f"{played.audio_frames:,} frames of sound, "
                                    f"{played.images:,} image{'' if played.images == 1 else 's'}") + "\n")
+            if send_audio or send_video:
+                out.beside(style.state(
+                    "received",
+                    f"{played.received_audio_seconds:.2f} s of sound in {played.received_audio_frames:,} "
+                    f"frame{'' if played.received_audio_frames == 1 else 's'}, "
+                    f"{played.received_images:,} image{'' if played.received_images == 1 else 's'}, "
+                    f"{played.received_flushes:,} flush{'' if played.received_flushes == 1 else 'es'}",
+                    f"{played.received_ignored:,} ignored, {played.received_dropped:,} sent too fast") + "\n")
             return 0
 
     try:
@@ -1354,8 +1370,13 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
     if "call.stream" in (manifest.get("evenements") or []):
         carried = " and ".join(what for what, there in (("the sound", stream.get("audio", True)),
                                                         (f"{stream.get('images_par_s', 5)} images a second", stream.get("video"))) if there)
-        video += (f"; your server reads {carried or 'the stream'} of each call live (call_stream), and the caller "
-                  "is told first that the call is listened to")
+        incoming = stream.get("entrant") if isinstance(stream.get("entrant"), Mapping) else {}
+        sent = " and ".join(what for what, there in (("sound", incoming.get("audio")), ("images", incoming.get("video"))) if there)
+        if carried or not sent:
+            video += (f"; your server reads {carried or 'the stream'} of each call live (call_stream)"
+                      + (", and the caller is told first that the call is listened to" if stream.get("audio", True) else ""))
+        if sent:
+            video += f"; your server may send {sent} into each call (call_stream)"
     if _by_ai(manifest):
         tools = len(manifest.get("outils") or [])
         carried = ([f"your {tools} tool{'' if tools == 1 else 's'}"] if tools else []) \

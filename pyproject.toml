@@ -22,11 +22,12 @@ classifiers = ["Programming Language :: Python :: 3", "Typing :: Typed"]
 
 [project.optional-dependencies]
 # websockets: the tests of technas.stream read a stream served on the machine.
-test = ["pytest>=7", "websockets>=13"]
+test = ["pytest>=7", "websockets>=13", "certifi"]
 # t.speech.realtime() (voice to voice) opens a WebSocket.
 realtime = ["websockets>=13"]
-# technas.stream (the live stream of a call, read on your server) opens a WebSocket.
-stream = ["websockets>=13"]
+# technas.stream (the live stream of a call, read on your server) opens a WebSocket. certifi: the certificates
+# a Python without a certificate store (python.org on macOS) needs to reach Technas.
+stream = ["websockets>=13", "certifi"]
 
 [project.scripts]
 # The command line: technas init, technas deploy, technas secrets set… (hosted functions).

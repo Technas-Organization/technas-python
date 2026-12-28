@@ -154,7 +154,7 @@ def _sends(*messages: Any, close: Optional[int] = 1000) -> Callable[[Any], Any]:
 # ── One frame, with no network ───────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.86.0"
+    assert technas.__version__ == "0.87.0"
     assert EventType.CALL_STREAM == "call.stream" and module.STREAM_EVENT == "call.stream"
     assert "call.stream" not in module.EVENTS and "call.stream" not in module.CALL_EVENTS      # never received
     for name in ("CallStream", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE"):
@@ -276,7 +276,7 @@ def test_without_the_websockets_package_the_reader_says_what_to_install(monkeypa
         asyncio.run(served())
     assert missing.value.code == "not_installed" and 'pip install "technas[stream]"' in missing.value.message
     pyproject = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'stream = ["websockets>=13"]' in pyproject
+    assert 'stream = ["websockets>=13", "certifi"]' in pyproject          # 0.87.0: certifi too
 
 
 # ── The reader, against a server on this machine ─────────────────────────────────────────────
@@ -992,7 +992,7 @@ def test_the_guide_tells_the_stream_and_its_examples_run():
     manifest = scope["bot"].manifest()
     assert {"evenements": manifest["evenements"], "flux": manifest["flux"]} == told["manifest"]
     rules = " ".join(told["rules"])
-    for said in ("bot.call_stream(audio=True, video=False, fps=5, announce=None)", "1 to 15", "10 to 300 characters",
+    for said in ("bot.call_stream(audio=True, video=False, fps=5, announce=None, send_audio=False, send_video=False)", "1 to 15", "10 to 300 characters",
                  "The caller is always told", "the announcement is not optional", "call.stream (None for a bot without",
                  "Authorization: Bearer <secret>", "never in an address", "technas.stream.connect(url, secret)",
                  'pip install "technas[stream]"', "One reader at a time", "technas run my_bot --call-stream",

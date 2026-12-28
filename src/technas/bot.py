@@ -143,7 +143,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallStream", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -1464,6 +1464,21 @@ def _test_call_channel(channel: Any, method: str) -> Channel:
     return Channel(given)
 
 
+@dataclass(frozen=True)
+class CallStreamSend:
+    """What your server may SEND into this call, on the stream: ``call.stream.send``.
+
+        call.stream.send.audio      # True: stream.send_audio(pcm) is played as the voice of the assistant
+        call.stream.send.video      # True: stream.send_video(jpeg) is shown as its video
+
+    Both are ``False`` for a bot that did not declare it (``bot.call_stream(send_audio=True, send_video=True)``),
+    and where Technas does not grant it: ``video`` is granted only in a video call on Technas Chat.
+    """
+
+    audio: bool = False
+    video: bool = False
+
+
 class CallStream:
     """The live stream Technas offers when a call is answered: ``call.stream`` in ``@bot.on_call_start``, for a bot
     that declared ``bot.call_stream(…)``.
@@ -1477,16 +1492,18 @@ class CallStream:
     ``url``: where your server opens a WebSocket (``technas.stream.connect(url, secret)`` reads it). ``secret``:
     what it sends as ``Authorization: Bearer <secret>``, never in an address. ``audio``, ``video``: what the
     stream carries for THIS call (``video`` is ``True`` only in a video call on Technas Chat whose caller agreed
-    that the bot sees the camera). ``fps``: images a second. The stream lives as long as the call.
+    that the bot sees the camera). ``fps``: images a second. ``send``: what your server may send into THIS call
+    (``send.audio``, ``send.video``; both ``False`` unless the bot declared ``send_audio`` or ``send_video``). The
+    stream lives as long as the call.
 
     The secret is never shown: ``repr``, ``str`` and ``ctx.log`` write ``***`` in its place, and the object is
     neither JSON nor pickled (give ``stream.url`` and ``stream.secret`` yourself, where you mean to). Read only.
     """
 
-    __slots__ = ("_url", "_secret", "_audio", "_video", "_fps", "_id")
+    __slots__ = ("_url", "_secret", "_audio", "_video", "_fps", "_id", "_send")
 
     def __init__(self, url: str, secret: str, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
-                 id: str = "") -> None:
+                 id: str = "", send_audio: bool = False, send_video: bool = False) -> None:
         put = object.__setattr__
         put(self, "_url", str(url))
         put(self, "_secret", str(secret))
@@ -1494,6 +1511,7 @@ class CallStream:
         put(self, "_video", video is True)
         put(self, "_fps", fps if isinstance(fps, int) and not isinstance(fps, bool) and fps > 0 else STREAM_FPS)
         put(self, "_id", str(id or ""))
+        put(self, "_send", CallStreamSend(audio=send_audio is True, video=send_video is True))
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError("A CallStream is read only.")
@@ -1524,6 +1542,12 @@ class CallStream:
         return self._fps
 
     @property
+    def send(self) -> CallStreamSend:
+        """What your server may send into this call: ``send.audio``, ``send.video``. Both ``False`` when the event
+        says nothing of it."""
+        return self._send
+
+    @property
     def id(self) -> str:
         """The public name of the stream, the last part of ``url``. Not a secret."""
         return self._id
@@ -1534,14 +1558,19 @@ class CallStream:
         if not isinstance(raw, Mapping) or not all(isinstance(raw.get(key), str) and raw.get(key)
                                                    for key in ("url", "secret")):
             return None
+        send = raw.get("send") if isinstance(raw.get("send"), Mapping) else {}      # absent: nothing may be sent
         return CallStream(raw["url"], raw["secret"], audio=raw.get("audio") is True, video=raw.get("video") is True,
-                          fps=cast(int, raw.get("images_par_s")), id=raw["id"] if isinstance(raw.get("id"), str) else "")
+                          fps=cast(int, raw.get("images_par_s")), id=raw["id"] if isinstance(raw.get("id"), str) else "",
+                          send_audio=send.get("audio") is True, send_video=send.get("video") is True)
 
     def to_event(self) -> Dict[str, Any]:
         """The ``stream`` of a ``call.start`` event, as Technas sends it. It holds the secret: for an event you
         build for a try, never for a log."""
-        return {"id": self._id, "url": self._url, "secret": self._secret, "audio": self._audio, "video": self._video,
-                "images_par_s": self._fps}
+        event: Dict[str, Any] = {"id": self._id, "url": self._url, "secret": self._secret, "audio": self._audio,
+                                 "video": self._video, "images_par_s": self._fps}
+        if self._send.audio or self._send.video:        # as Technas: no "send" for a stream that takes nothing
+            event["send"] = {"audio": self._send.audio, "video": self._send.video}
+        return event
 
     def __eq__(self, other: Any) -> bool:
         return isinstance(other, CallStream) and other.to_event() == self.to_event()
@@ -1550,8 +1579,10 @@ class CallStream:
         return hash((self._url, self._id))
 
     def __repr__(self) -> str:
+        send = (f", send_audio={self._send.audio!r}, send_video={self._send.video!r}"
+                if self._send.audio or self._send.video else "")
         return (f"CallStream(url={self._url!r}, secret='***', audio={self._audio!r}, video={self._video!r}, "
-                f"fps={self._fps!r})")
+                f"fps={self._fps!r}{send})")
 
     def __copy__(self) -> "CallStream":
         return self
@@ -1574,9 +1605,14 @@ def _local_stream(declared: Mapping[str, Any]) -> Dict[str, Any]:
 
     ident = _random.token_urlsafe(32)
     fps = declared.get("images_par_s")
-    return {"id": ident, "url": LOCAL_STREAM_URL + ident, "secret": _random.token_urlsafe(32),
-            "audio": declared.get("audio", True) is True, "video": declared.get("video") is True,
-            "images_par_s": fps if isinstance(fps, int) and not isinstance(fps, bool) else STREAM_FPS}
+    offered: Dict[str, Any] = {
+        "id": ident, "url": LOCAL_STREAM_URL + ident, "secret": _random.token_urlsafe(32),
+        "audio": declared.get("audio", True) is True, "video": declared.get("video") is True,
+        "images_par_s": fps if isinstance(fps, int) and not isinstance(fps, bool) else STREAM_FPS}
+    incoming = declared.get("entrant")
+    if isinstance(incoming, Mapping):                   # as Technas: "send" only for a bot that declares it
+        offered["send"] = {"audio": incoming.get("audio") is True, "video": incoming.get("video") is True}
+    return offered
 
 
 @dataclass(frozen=True)
@@ -1603,7 +1639,7 @@ class CallStart:
     #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
     #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
     channel: Union[Channel, str] = Channel.WHATSAPP
-    #: The live stream of this call (``CallStream``: ``url``, ``secret``, ``audio``, ``video``, ``fps``), for a bot
+    #: The live stream of this call (``CallStream``: ``url``, ``secret``, ``audio``, ``video``, ``fps``, ``send``), for a bot
     #: that declared ``bot.call_stream(…)``: give ``url`` and ``secret`` to your server. ``None`` otherwise.
     stream: Optional[CallStream] = None
 
@@ -8132,11 +8168,14 @@ class Bot:
         return self._declare(_CALL_CAMERA, function)
 
     def call_stream(self, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
-                    announce: Optional[str] = None) -> None:
+                    announce: Optional[str] = None, send_audio: bool = False, send_video: bool = False) -> None:
         """Ask for the live stream of each call, read by YOUR server: the sound of the caller, the images of the
-        camera, as bytes, while the call is on::
+        camera, as bytes, while the call is on; and, with ``send_audio`` or ``send_video``, let your server talk
+        and show images in the call on the same connection::
 
             bot.call_stream(audio=True, video=True, fps=5)
+            bot.call_stream(send_audio=True)                    # your server listens AND talks
+            bot.call_stream(audio=False, send_audio=True)       # your server only talks: audio=False, in full
 
             @bot.on_call_start
             def greet(call: CallStart, ctx: Context) -> Say:
@@ -8153,6 +8192,16 @@ class Bot:
         camera; ``call.stream.video`` says it for each call. At least one of the two. ``fps``: images a second, a
         whole number from 1 to 15 (5 when you set nothing).
 
+        ``send_audio``: your server may send sound, played as the voice of the assistant
+        (``stream.send_audio(pcm)``, ``stream.flush()``). ``send_video``: it may send images, shown as the video
+        of the assistant, in a video call on Technas Chat (``stream.send_video(jpeg)``). ``call.stream.send``
+        says, for each call, what Technas grants. Both are ``False`` when you set nothing.
+
+        ``audio`` is ``True`` when you leave it out, with ``send_audio`` too: the bot then LISTENS to the caller,
+        and the call opens with the announcement. A bot whose server only talks writes ``audio=False`` in full:
+        nothing is listened to, nothing is announced, and ``call.stream`` is ``None`` on a call where Technas
+        grants nothing to send.
+
         The caller is always told: when the sound is streamed, the first words of the call say that the call is
         listened to. Technas says them itself, in the language of the call. ``announce`` only changes the words
         (10 to 300 characters): it cannot be empty, the announcement is not optional.
@@ -8164,12 +8213,13 @@ class Bot:
         example = "bot.call_stream(audio=True, video=True, fps=5)"
         if self._stream is not None:
             raise BotError("bot.call_stream(…) is called once.")
-        for name, value in (("audio", audio), ("video", video)):
+        for name, value in (("audio", audio), ("video", video), ("send_audio", send_audio), ("send_video", send_video)):
             if not isinstance(value, bool):
                 raise BotError(f"bot.call_stream({name}=…): True or False, received {value!r}. E.g. {example}.")
-        if not audio and not video:
+        if not audio and not video and not send_audio and not send_video:
             raise BotError("bot.call_stream(…): a stream carries the sound, the images, or both. Write audio=True, "
-                           f"video=True, or the two, e.g. {example}.")
+                           f"video=True, or the two, e.g. {example} (or send_audio=True for a server that only "
+                           "talks).")
         if isinstance(fps, bool) or not isinstance(fps, int) or not MIN_STREAM_FPS <= fps <= MAX_STREAM_FPS:
             raise BotError(f"bot.call_stream(fps=…): images a second, a whole number from {MIN_STREAM_FPS} to "
                            f"{MAX_STREAM_FPS} ({STREAM_FPS} when you set nothing), received {fps!r}. E.g. {example}.")
@@ -8188,6 +8238,8 @@ class Bot:
                                f"characters, this one has {len(words):,}. E.g. announce=\"Cet appel est écouté par "
                                "notre assistant.\"")
             declared["annonce"] = words
+        if send_audio or send_video:                    # absent: nothing changes for a bot that only listens
+            declared["entrant"] = {"audio": send_audio, "video": send_video}
         self._stream = declared
 
     def on_call_end(self, function: F) -> F:
