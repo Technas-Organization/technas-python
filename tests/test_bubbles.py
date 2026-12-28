@@ -97,3 +97,66 @@ def test_un_texte_seul_n_ajoute_rien():
 
     turn = bot.test_message("x")
     assert turn.bubbles_sent == 1
+
+
+# ── Bubbles.PER_TEXT (0.86.0) : un message par texte, sur demande ──────────────────────────────────────────────────
+
+TWO = Reply.text("Voici ce que ça rapporte.").text("Transfère ce message : https://wa.me/33700000000")
+
+
+def _two(**kwargs):
+    bot = Bot("essai_par_texte", fallback="Désolé.", **kwargs)
+
+    @bot.on_message
+    def answer(message, ctx):
+        if message.text == "run":
+            ctx.bubbles = Bubbles.PER_TEXT
+        if message.text == "reply":
+            return TWO.with_bubbles(Bubbles.PER_TEXT)
+        if message.text == "team":
+            return TWO.with_bubbles(Bubbles.PER_TEXT).handoff("Je passe la main.")
+        if message.text == "question":
+            return TWO.choices("Et ensuite ?", a="A", b="B").with_bubbles(Bubbles.PER_TEXT)
+        return TWO
+
+    return bot
+
+
+def test_sans_demande_deux_textes_font_un_message():
+    turn = _two().test_message("x")
+    assert "bulles" not in turn.wire and turn.bubbles_sent == 1
+    assert _two(bubbles=Bubbles.SEPARATE).test_message("x").bubbles_sent == 1
+    assert _two(bubbles=Bubbles.JOINED).test_message("x").bubbles_sent == 1
+
+
+def test_par_texte_se_demande_pour_la_reponse_le_tour_ou_le_bot():
+    assert Bubbles.PER_TEXT.value == "par_texte"
+    for turn in (_two().test_message("reply"), _two().test_message("run"), _two(bubbles=Bubbles.PER_TEXT).test_message("x"),
+                 _two(bubbles="par_texte").test_message("x")):
+        assert turn.wire["bulles"] == "par_texte" and turn.bubbles_sent == 2
+        assert [a["texte"] for a in turn.wire["actions"]] == list(TWO.texts)        # deux actions, dans l'ordre écrit
+
+
+def test_par_texte_compte_chaque_texte_puis_la_question():
+    assert _two().test_message("question").bubbles_sent == 3
+    assert bubbles_sent({"bulles": "par_texte", "actions": [{"type": "texte", "texte": "a"}] * 3}) == 3
+    assert bubbles_sent({"bulles": "par_texte", "actions": [{"type": "texte", "texte": "a"}]}) == 1
+
+
+def test_par_texte_un_passage_a_l_equipe_reste_un_message():
+    turn = _two().test_message("team")
+    assert turn.wire["bulles"] == "par_texte" and turn.bubbles_sent == 1
+
+
+def test_la_reponse_l_emporte_encore_sur_le_bot():
+    assert _two(bubbles=Bubbles.PER_TEXT).test_message("x").bubbles_sent == 2
+    separate = Bot("essai_separe", fallback="Désolé.", bubbles=Bubbles.PER_TEXT)
+    separate.on_message(lambda message, ctx: TWO.with_bubbles(Bubbles.SEPARATE))
+    assert separate.test_message("x").bubbles_sent == 1
+
+
+def test_une_valeur_inconnue_est_refusee_avec_les_trois_noms():
+    with pytest.raises(ReplyError) as refus:
+        TWO.with_bubbles("par-texte")
+    for nom in ("Bubbles.SEPARATE", "Bubbles.JOINED", "Bubbles.PER_TEXT", "'par-texte'"):
+        assert nom in str(refus.value)

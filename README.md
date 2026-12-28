@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.85.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.86.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -375,9 +375,10 @@ Five things to know before you write:
   call ended (`call.reason`), why the AI did not answer (`message.reason`) and the names of the tools
   you guard: `technas init --more` writes them as `CallEndReason.SILENCE`, `UnknownReason.UNKNOWN`,
   `Tools.ORDER_STATE`.
-- **Each `.text(…)` is a separate message**, sent in the order written:
-  `Reply.text("A").text("B")` sends two messages. For one message on two lines, write one text with a
-  line break: `Reply.text("A\nB")`. A `Reply` never changes: each call gives back a new one.
+- **The texts of a reply reach the person in ONE message**, in the order written, a blank line between them:
+  `Reply.text("A").text("B")` sends one message. For one message per text, ask for it:
+  `Reply.text("A").text("B").with_bubbles(Bubbles.PER_TEXT)` sends two, each one billed by Meta and counted in
+  your envelope. For two lines without a blank one, write one text with a line break: `Reply.text("A\nB")`. A `Reply` never changes: each call gives back a new one.
 - **A bot can be several files and folders**: the whole folder is packed. Put a folder next to
   `bot.py` and import it (`from boutique.livraison import delivery_fees`); for Node, import your files
   with a relative path (`import { deliveryFees } from "./boutique/livraison.mjs"`). `technas init --more` shows it,
@@ -1167,6 +1168,10 @@ With `Calls.AI`:
   it without redeploying) or one reply (`reply.with_bubbles(Bubbles.SEPARATE)`); the reply wins over the run, the run
   over the bot. An image, video or document without a caption takes the texts as its caption. Over 1,000 characters, or before an audio, a card or a captioned file, Technas sends separate bubbles and logs it.
   `turn.bubbles_sent` counts the bubbles of a test exchange.
+- **One bubble per text** (0.86.0): `Bubbles.PER_TEXT` sends each text of a reply as its own message, in the order
+  written, then the links, files and question: `Reply.text("Here is your link.").text("Forward this message: …")
+  .with_bubbles(Bubbles.PER_TEXT)` is two messages, the second one ready to forward. Same three places (bot, run,
+  reply). Each message is billed by Meta and counts in your account's envelope; a hand-off stays one message.
 - **Listing** (0.47.0, `technas.listing`): what a bot store shows of your bot, declared as objects.
   `from technas.listing import Listing, Texts, Price, PriceUnit, Category, Publisher`, then
   `bot.listing(Listing(slug="my-bot", name="My bot", icon="https://example.com/icon.png", tagline=Texts(fr=…, en=…, pt=…, es=…, de=…, it=…), description=Texts(…), category=Category.EDUCATION, prices=[Price(500, "XOF", per=PriceUnit.MONTH, countries=[Country.TG])], countries=[Country.TG], publisher=Publisher("My company", website="https://example.com")))`.

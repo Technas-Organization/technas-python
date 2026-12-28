@@ -1,5 +1,18 @@
 # Journal des versions
 
+## 0.86.0
+
+- `Bubbles.PER_TEXT`: each text of a reply leaves as its own WhatsApp message, in the order written, then the
+  links, files and question. `Reply.text("Here is your link.").text("Forward this message: …")
+  .with_bubbles(Bubbles.PER_TEXT)` is two messages, the second one ready to forward as it is. For the whole bot
+  (`Bot(…, bubbles=Bubbles.PER_TEXT)`), one run (`ctx.bubbles`) or one reply (`reply.with_bubbles(…)`). Each message
+  is billed by Meta and counts in the account's envelope; a hand-off stays one message. `turn.bubbles_sent` and
+  `bubbles_sent(wire)` count them.
+- Nothing changes without it, and the documentation now says what happens: the texts of a reply reach the person in
+  ONE message, a blank line between them. The guide (`technas guide`), the README and the model of
+  `technas init --more` said that each `.text(…)` was a separate message; it never was. The model now asks for
+  `Bubbles.PER_TEXT` where it wants two messages.
+
 ## 0.85.0
 
 - `technas login <code>`: connect your machine with one line copied from the Console (Developers › Keys). The

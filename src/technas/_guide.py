@@ -106,10 +106,12 @@ WRITING = {
                "leaves. A dict, a list and a str are still accepted and give the same answer as before. What travels "
                "stays JSON: the object is unfolded in your own code, and that costs nothing you can measure next to "
                "one exchange on the network.",
-    "messages": "Each .text(…) is a separate message, and they are sent in the order written: "
-                "Reply.text(\"A\").text(\"B\") sends two messages. For ONE message on two lines, write one text with a "
-                "line break: Reply.text(\"A\\nB\"). A Reply never changes: each call (.text, .link, .choices, .handoff) "
-                "gives back a NEW Reply, so keep what the call returns.",
+    "messages": "The texts of a reply reach the person in ONE message, in the order written, a blank line between "
+                "them: Reply.text(\"A\").text(\"B\") sends one message. For one message PER text, ask for it: "
+                "Reply.text(\"A\").text(\"B\").with_bubbles(Bubbles.PER_TEXT) sends two, each one billed. For two "
+                "lines without a blank one, write one text with a line break: Reply.text(\"A\\nB\"). A Reply never "
+                "changes: each call (.text, .link, .choices, .handoff) gives back a NEW Reply, so keep what the call "
+                "returns.",
     "media": "A photo, a voice note, a video, a document or a sticker a person sends arrives in @bot.on_media: "
              "message.media is a Media (.kind, a constant of MediaKind: IMAGE, AUDIO, VIDEO, DOCUMENT, STICKER; .mime; "
              ".size in bytes; .name for a document; .expires_at), message.text is its caption, and "
