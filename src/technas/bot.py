@@ -822,11 +822,17 @@ def _channels(given: Any) -> Tuple[Channel, ...]:
 
 
 class Bubbles(_Constant):
-    """How the texts of a reply reach the person: each in its own bubble, or inside the bubble that follows.
+    """How the texts of a reply reach the person: together in one bubble of their own, inside the bubble that
+    follows, or one bubble per text.
 
     WhatsApp counts (and Meta bills) every bubble sent. ``Reply.text("Bravo !").choices("Question 2 ?", a="A")``
     is two bubbles with ``SEPARATE``; with ``JOINED`` the texts go at the top of the bubble of the buttons (or
     of the link) that follows: one bubble, the same words.
+
+    Several texts in one reply (``Reply.text("A").text("B")``) reach the person as ONE message, a blank line
+    between them, with ``SEPARATE`` and ``JOINED``. ``PER_TEXT`` sends one message per text, in the order written,
+    then the links, files and question: for a message the person forwards as it is. Each of these messages is
+    billed and counts in your account's envelope.
 
     Set it once for the whole bot (``Bot(…, bubbles=Bubbles.JOINED)``), for one run (``ctx.bubbles = …``, e.g.
     from a setting, so it changes without redeploying) or for one reply (``reply.with_bubbles(…)``): the reply
@@ -840,6 +846,7 @@ class Bubbles(_Constant):
 
     SEPARATE = "separees"
     JOINED = "jointes"
+    PER_TEXT = "par_texte"
 
 
 class Calls(_Constant):
@@ -3424,7 +3431,7 @@ class Context:
 
     @property
     def bubbles(self) -> Optional[Bubbles]:
-        """How the texts of THIS run's replies reach the person (``Bubbles.JOINED`` or ``Bubbles.SEPARATE``), or
+        """How the texts of THIS run's replies reach the person (a ``Bubbles``: ``JOINED``, ``SEPARATE``, ``PER_TEXT``), or
         ``None``: the bot's choice (``Bot(…, bubbles=…)``). Set it from a setting to change it without redeploying::
 
             ctx.bubbles = Bubbles(ctx.settings["bulles"])
@@ -4671,8 +4678,9 @@ def _bubbles(value: Any, where: str) -> "Bubbles":
     try:
         return value if isinstance(value, Bubbles) else Bubbles(value)
     except ValueError:
-        raise ReplyError(f"{where}: Bubbles.JOINED (texts inside the next bubble) or Bubbles.SEPARATE (one bubble "
-                         f"each), not {value!r}.") from None
+        raise ReplyError(f"{where}: Bubbles.SEPARATE (the texts in one bubble of their own), Bubbles.JOINED (the "
+                         "texts inside the next bubble) or Bubbles.PER_TEXT (one bubble per text, each one billed), "
+                         f"not {value!r}.") from None
 
 
 def _quote_id(value: Any) -> Optional[str]:
@@ -4767,7 +4775,7 @@ class Reply:
     #: The key given to ``.track(key)``: WhatsApp's statuses of the last message of this reply reach
     #: ``@bot.on_status`` with it. ``None``: not tracked.
     tracked: Optional[str] = None
-    #: ``Bubbles.JOINED``, ``Bubbles.SEPARATE``, or ``None``: the run's or the bot's choice (``with_bubbles``).
+    #: ``Bubbles.JOINED``, ``Bubbles.SEPARATE``, ``Bubbles.PER_TEXT``, or ``None``: the run's or the bot's choice.
     bubbles: Optional[Bubbles] = None
 
     def __post_init__(self) -> None:
@@ -4968,7 +4976,8 @@ class Reply:
 
     def with_bubbles(self, bubbles: Union[Bubbles, str]) -> "Reply":
         """This reply only: ``Bubbles.JOINED`` (the texts inside the bubble of the buttons or link that follows: one
-        bubble billed instead of two) or ``Bubbles.SEPARATE`` (one bubble each). Wins over ``ctx.bubbles`` and
+        bubble billed instead of two), ``Bubbles.SEPARATE`` (the texts in one bubble of their own) or
+        ``Bubbles.PER_TEXT`` (one bubble per text, each one billed). Wins over ``ctx.bubbles`` and
         ``Bot(…, bubbles=…)``."""
         return Reply(self.actions, self.quoted, self.tracked, _bubbles(bubbles, "Reply.with_bubbles(…)"))
 
@@ -6170,12 +6179,14 @@ def bubbles_sent(wire: Mapping[str, Any]) -> int:
     """The bubbles an answer (``turn.wire``) makes on WhatsApp, the way Technas sends it: every text together in
     ONE bubble, then one per link, file, card and question; with ``"bulles": "jointes"``, the texts go inside the
     first of them when it is a question or a link (the whole fits ``MAX_JOINED_BODY``), or become its caption when it
-    is an image, a video or a document without one."""
+    is an image, a video or a document without one; with ``"bulles": "par_texte"``, one bubble per text."""
     actions = [a for a in (wire.get("actions") or []) if isinstance(a, Mapping)]
     texts = [a["texte"].strip() for a in actions if a.get("type") in ("texte", "humain")]
     others = [a for a in actions if a.get("type") not in ("texte", "humain")]
     if any(a.get("type") == "humain" for a in actions):
         return 1                                    # a hand-off: the texts and its sentence, one bubble
+    if wire.get("bulles") == Bubbles.PER_TEXT.value:
+        return len(texts) + len(others)
     first = others[0] if others else {}
     if texts and others and wire.get("bulles") == Bubbles.JOINED.value:
         if first.get("type") in ("choix", "lien") and len(

@@ -572,7 +572,8 @@ def test_the_complete_model_has_no_magic_string_and_explains_every_parameter(tmp
                      "Prefer a city (Timezone.EUROPE_PARIS): it follows summer"):
         assert sentence in call, sentence
     # Several messages: said in plain words where the model does it.
-    assert "each .text(…) is a separate message, and they are sent in this order" in source
+    assert "The texts of a reply reach the person in ONE WhatsApp message" in source
+    assert ".with_bubbles(Bubbles.PER_TEXT))" in source and "each .text(…) is a separate message" not in source
     assert "Each call gives back a new Reply" in source and 'Reply.text("first line\\nsecond line")' in source
 
 
@@ -630,7 +631,8 @@ def test_the_guide_says_the_name_the_timeout_the_constants_the_messages_and_the_
     code, out, _, _ = _run(["guide"])
     for said in ("you create ANOTHER bot", "never see it", "how long one answer may take, in seconds: you choose, from 1 to 30",
                  "the most you can choose is 6, for the whole bot (messages included)", "Timezone.AFRICA_LOME", "Language.FR",
-                 "Timezone.offset(hours=1)", "follows summer time", "Each .text(…) is a separate message",
+                 "Timezone.offset(hours=1)", "follows summer time", "The texts of a reply reach the person in ONE message",
+                 "with_bubbles(Bubbles.PER_TEXT) sends two, each one billed",
                  "gives back a NEW Reply", "from boutique.livraison import", "relative path", "mon_bot_exhaustif", "technas chat",
                  "--follow", "--raw", "NO_COLOR", "TECHNAS_PLAIN", "FORCE_COLOR"):
         assert said in out, said

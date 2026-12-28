@@ -94,7 +94,7 @@ from datetime import timedelta
 from typing import Literal, Optional
 
 from technas import Model, Role                              # the names of the AI models of Technas, and who says a message
-from technas.bot import (AiReply, Bot, CallEnd, CallEndReason, CallKeys, Callback, CallbackResult, CallStart, CallTurn, Choice, Context,
+from technas.bot import (AiReply, Bot, Bubbles, CallEnd, CallEndReason, CallKeys, Callback, CallbackResult, CallStart, CallTurn, Choice, Context,
                          Decision, Due, KeysEnd, Language, MediaError, MediaKind, MediaRefused, Message, MissingSecret,
                          Reply, Say, Team, Timezone, ToolCall, ToolResult, Status, StatusKind, UnknownReason)
 from technas.pay import Currency, Customer, Money            # an amount with its currency, and the person who pays
@@ -324,11 +324,14 @@ def answer(message: Message, ctx: Context) -> Reply:
     # The time it is for the person (the clock of the server is universal time).
     if word == Word.HOURS:
         now = ctx.now()                                      # a date and a time: .hour, .minute, .isoweekday()
-        # TWO WhatsApp messages: each .text(…) is a separate message, and they are sent in this order.
+        # The texts of a reply reach the person in ONE WhatsApp message, a blank line between them.
+        # Bubbles.PER_TEXT asks for one message per text: the person receives two here, in this order, and each
+        # one is billed by Meta and counted in your envelope. Remove .with_bubbles(…) to send a single message.
         # (Each call gives back a new Reply; the one before is never changed.)
-        # For ONE message on two lines, write one text with a line break: Reply.text("first line\\nsecond line").
+        # For two lines without a blank one, write one text with a line break: Reply.text("first line\\nsecond line").
         return (Reply.text(f"Il est {now:%H:%M}. La boutique est {'ouverte' if is_open(now) else 'fermée'}.")
-                .text(OPENING))
+                .text(OPENING)
+                .with_bubbles(Bubbles.PER_TEXT))
 
     # Files sent by the bot: an image with a sentence under it (its caption), then a document with the
     # name the person sees. Also .audio(url) and .video(url, caption=…). 3 files at most in a reply.
@@ -892,7 +895,8 @@ def test_the_opening_hours_follow_the_local_time_in_two_messages():
     noon = bot.test_message(Word.HOURS, now=MONDAY_NOON)
     assert noon.reply.texts[0] == "Il est 12:00. La boutique est ouverte."
     night = bot.test_message(Word.HOURS, now=MONDAY_NIGHT)
-    assert night.reply.texts[0].endswith("La boutique est fermée.") and len(night.reply.texts) == 2   # two .text: two messages
+    assert night.reply.texts[0].endswith("La boutique est fermée.") and len(night.reply.texts) == 2
+    assert night.bubbles_sent == 2                           # Bubbles.PER_TEXT: one message per text, each one billed
 
 
 def test_an_order_number_is_read_at_the_api_and_a_link_follows():
@@ -1403,7 +1407,7 @@ NODE_MORE = r'''// A complete bot hosted by Technas: one example of every case. 
 //   technas check .                           everything deploy checks, nothing sent
 //   technas deploy .                          put it in service
 //   technas guide                             every class, command, limit and error
-import { Bot, CallEndReason, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Role, Say, Team, Timezone, ToolResult, UnknownReason, t } from "technas/bot";
+import { Bot, Bubbles, CallEndReason, Choice, KeysEnd, Language, MediaKind, MediaRefused, MissingSecret, Model, Reply, Role, Say, Team, Timezone, ToolResult, UnknownReason, t } from "technas/bot";
 import { Currency, Customer, Money } from "technas/pay";   // an amount with its currency, and the person who pays
 
 // A bot may be split over several files and folders: the whole folder travels with it.
@@ -1565,11 +1569,14 @@ bot.onMessage(async (message, ctx) => {
   // The time it is for your customers (the server itself lives in universal time).
   if (word === Word.Hours) {
     const now = ctx.now();                                  // .hour, .minute, .weekday (1 Monday to 7 Sunday), .format()
-    // Each .text(…) is a SEPARATE WhatsApp message: the person receives two here, in this order.
-    // For ONE message on two lines, write one Reply.text with a line break: Reply.text("Line one\nLine two").
+    // The texts of a reply reach the person in ONE WhatsApp message, a blank line between them.
+    // Bubbles.PER_TEXT asks for one message per text: the person receives two here, in this order, and each
+    // one is billed by Meta and counted in your envelope. Remove .withBubbles(…) to send a single message.
+    // For two lines without a blank one, write one Reply.text with a line break: Reply.text("Line one\nLine two").
     // Each call gives back a NEW Reply and leaves the one before untouched: keep what it returns.
     return Reply.text(`Il est ${now.format({ timeStyle: "short" })}. La boutique est ${isOpen(now) ? "ouverte" : "fermée"}.`)
-      .text(HOURS);
+      .text(HOURS)
+      .withBubbles(Bubbles.PER_TEXT);
   }
 
   // Give the conversation to a person of your team. Nothing can follow in the reply. In production the

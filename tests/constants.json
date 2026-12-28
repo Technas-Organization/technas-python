@@ -12,7 +12,8 @@
   },
   "bot.Bubbles": {
    "SEPARATE": "separees",
-   "JOINED": "jointes"
+   "JOINED": "jointes",
+   "PER_TEXT": "par_texte"
   },
   "bot.CallEndReason": {
    "HANGUP": "hangup",

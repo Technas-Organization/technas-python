@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.85.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.86.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -384,9 +384,11 @@ Cinq choses à savoir avant d'écrire :
   (`call.reason`), la raison pour laquelle l'IA n'a pas répondu (`message.reason`) et les noms des
   outils gardés : `technas init --more` les écrit `CallEndReason.SILENCE`, `UnknownReason.UNKNOWN`,
   `Tools.ORDER_STATE`.
-- **Chaque `.text(…)` est un message séparé**, envoyés dans l'ordre écrit :
-  `Reply.text("A").text("B")` envoie deux messages. Pour un seul message sur deux lignes, écrivez un
-  seul texte avec un saut de ligne : `Reply.text("A\nB")`. Un `Reply` ne change jamais : chaque appel
+- **Les textes d'une réponse arrivent en UN message**, dans l'ordre écrit, une ligne vide entre eux :
+  `Reply.text("A").text("B")` envoie un message. Pour un message par texte, demandez-le :
+  `Reply.text("A").text("B").with_bubbles(Bubbles.PER_TEXT)` en envoie deux, chacun facturé par Meta et compté
+  dans votre enveloppe. Pour deux lignes sans ligne vide, écrivez un seul texte avec un saut de ligne :
+  `Reply.text("A\nB")`. Un `Reply` ne change jamais : chaque appel
   en rend un nouveau.
 - **Un bot peut tenir sur plusieurs fichiers et dossiers** : tout le dossier est emballé. Posez un
   dossier à côté de `bot.py` et importez-le (`from boutique.livraison import delivery_fees`) ; pour
