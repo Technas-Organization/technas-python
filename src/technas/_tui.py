@@ -609,6 +609,15 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
         image = response.get("montrer")
         if image is False:
             lines.append(under + style.yellow("takes the image away"))
+        elif isinstance(image, dict) and isinstance(image.get("canevas"), dict):
+            # A canvas (technas.canvas): its size and what it holds, never its texts nor its addresses.
+            canvas = image["canevas"]
+            items = [item for item in canvas.get("elements") or [] if isinstance(item, dict)]
+            moving = sum(1 for item in items if item.get("type") in ("horloge", "barre"))
+            lines.append(under + style.yellow("shows ") + f"a canvas {canvas.get('largeur')} × {canvas.get('hauteur')}, "
+                         f"{len(items)} object{'' if len(items) == 1 else 's'}"
+                         + (f", {moving} moving" if moving else "")
+                         + (f" for {image['secondes']} s" if image.get("secondes") else ""))
         elif isinstance(image, dict):
             address = str(image.get("url", "")).split("?", 1)[0]
             lines.append(under + style.yellow("shows ") + address[:60] + ("…" if len(address) > 60 else "")

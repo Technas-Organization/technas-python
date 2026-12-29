@@ -138,6 +138,7 @@ if typing.TYPE_CHECKING:  # travels with the bot; opened only when ctx.db is use
     from .identity import MemoryIdentity, PersonIdentity
     from .linking import LinkingRehearsal
     from .menus import CallSettings, MenuTree
+    from .canvas import Canvas, ExamPanel, ExamQuestion
 
 __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
@@ -5457,27 +5458,38 @@ class Play:
 
 @dataclass(frozen=True)
 class Show:
-    """An image shown in the video of the call, in place of the face of the assistant: what ``Say.show`` adds.
+    """What is shown in the video of the call, in place of the face of the assistant: what ``Say.show`` adds.
 
-    ``url``: ``https://`` only, a public address (a signed link works, e.g. the one ``ctx.media.put`` returns: it is
-    never written in a log). JPEG, PNG, WebP or GIF (its first image). ``seconds``: how long the image stays, a
-    whole number from ``MIN_SHOW_SECONDS`` to ``MAX_SHOW_SECONDS``; ``None``: until the next image, ``.show(None)``
+    An image, ``url``: ``https://`` only, a public address (a signed link works, e.g. the one ``ctx.media.put``
+    returns: it is never written in a log). JPEG, PNG, WebP or GIF (its first image). Or a ``canvas``: a ``Canvas``
+    of ``technas.canvas``, that Technas draws (``url`` is then ``None``). Never both. ``seconds``: how long it stays,
+    a whole number from ``MIN_SHOW_SECONDS`` to ``MAX_SHOW_SECONDS``; ``None``: until the next one, ``.show(None)``
     or the end of the call.
     """
 
-    url: str
+    url: Optional[str] = None
     seconds: Optional[int] = None
+    canvas: Any = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.url, str):
-            raise ReplyError(f"Say.show(url): the url is a str, not {_kind(self.url)}. To take the image away: "
-                             "Say(\"…\").show(None).")
-        if not self.url.startswith("https://") or any(c.isspace() for c in self.url):
-            raise ReplyError("Say.show(url): the image is read from an https:// address without spaces, e.g. "
-                             "Say(\"Question 3.\").show(\"https://example.com/question-3.png\"). Upload it, then give "
-                             "its link (a signed link works, e.g. the one ctx.media.put returns).")
-        if len(self.url) > MAX_SHOW_URL:
-            raise ReplyError(f"Say.show(url): the address has {len(self.url):,} characters, {MAX_SHOW_URL:,} at most.")
+        if self.canvas is not None:
+            if self.url is not None:
+                raise ReplyError("Say.show(…) shows an image or a canvas, never both: Show(url) or Show(canvas=…). To "
+                                 "put an image in a canvas, add Image(url, x=…, y=…, width=…, height=…) to its items.")
+            if _canvas_of(self.canvas) is not self.canvas:
+                raise ReplyError(f"Show(canvas=…): a Canvas of technas.canvas, not {_kind(self.canvas)}. E.g. "
+                                 "Say(\"Question 3.\").show(Canvas(720, 720, items=[Text(\"Question 3\", x=36, y=30)])).")
+        else:
+            if not isinstance(self.url, str):
+                raise ReplyError(f"Say.show(url): the url is a str, not {_kind(self.url)}. To take the image away: "
+                                 "Say(\"…\").show(None). To show a screen Technas draws: a Canvas, an ExamQuestion or "
+                                 "an ExamPanel of technas.canvas, never a dict.")
+            if not self.url.startswith("https://") or any(c.isspace() for c in self.url):
+                raise ReplyError("Say.show(url): the image is read from an https:// address without spaces, e.g. "
+                                 "Say(\"Question 3.\").show(\"https://example.com/question-3.png\"). Upload it, then give "
+                                 "its link (a signed link works, e.g. the one ctx.media.put returns).")
+            if len(self.url) > MAX_SHOW_URL:
+                raise ReplyError(f"Say.show(url): the address has {len(self.url):,} characters, {MAX_SHOW_URL:,} at most.")
         if self.seconds is not None and (isinstance(self.seconds, bool) or not isinstance(self.seconds, int)
                                          or not MIN_SHOW_SECONDS <= self.seconds <= MAX_SHOW_SECONDS):
             raise ReplyError(f"Say.show(url, seconds=…): a whole number of seconds, from {MIN_SHOW_SECONDS} to "
@@ -5485,10 +5497,24 @@ class Show:
                              "out and the image stays until the next one or .show(None).")
 
     def to_wire(self) -> Dict[str, Any]:
-        wire: Dict[str, Any] = {"url": self.url}
+        wire: Dict[str, Any] = {"url": self.url} if self.canvas is None else {"canevas": self.canvas.to_wire()}
         if self.seconds is not None:
             wire["secondes"] = self.seconds
         return wire
+
+
+def _canvas_of(value: Any) -> Any:
+    """The ``Canvas`` of what ``Say.show`` received (a ``Canvas``, an ``ExamQuestion``, an ``ExamPanel``), or None.
+
+    ``technas.canvas`` travels with a bot only when its code imports it: it is read here, never at import.
+    """
+    try:
+        from . import canvas as drawn
+    except ImportError:                                 # not in this archive: nothing here can be a canvas
+        return None
+    if isinstance(value, (drawn.Canvas, drawn.ExamQuestion, drawn.ExamPanel)):
+        return value.canvas()
+    return None
 
 
 class _ClassOrInstance:
@@ -5936,8 +5962,9 @@ class Say:
     #: The ``Menu`` this sentence reads, set by ``Menu.say()``: Technas announces the choice made, says a waiting
     #: sentence, reads the menu again on an unknown entry, and hears a choice said aloud.
     menu: Any = None
-    #: ``None`` (the image of the call does not change), a ``Show`` after ``.show(url)`` (this image is shown in the
-    #: video of the call) or ``False`` after ``.show(None)`` (the image is taken away, the face comes back).
+    #: ``None`` (the image of the call does not change), a ``Show`` after ``.show(…)`` (its ``url``, or its ``canvas``
+    #: for a ``Canvas`` or a template, is shown in the video of the call) or ``False`` after ``.show(None)`` (the
+    #: image is taken away, the face comes back).
     shown: Any = None
 
     def __post_init__(self) -> None:
@@ -6024,8 +6051,10 @@ class Say:
         return dataclasses.replace(say, plays=say.plays + (Play(url, after),), wait=None)
 
     @_ClassOrInstance
-    def show(self_or_cls: Any, url: Optional[str], *, seconds: Optional[int] = None) -> "Say":
-        """Show an image in the video of the call, in place of the face of the assistant; ``None`` takes it away.
+    def show(self_or_cls: Any, url: Union[str, "Canvas", "ExamQuestion", "ExamPanel", None], *,
+             seconds: Optional[int] = None) -> "Say":
+        """Show an image or a canvas in the video of the call, in place of the face of the assistant; ``None`` takes
+        it away.
 
             bot.call_show()                                              # once: this bot shows images in its calls
 
@@ -6045,13 +6074,22 @@ class Say:
         ``ctx.media.put`` returns works). Technas fetches it and resizes it: the image appears a moment after the
         sentence starts, and an address it cannot read shows nothing, the call goes on.
 
+        In place of an address, a screen Technas draws for you (``from technas.canvas import …``): a ``Canvas`` of
+        ``Text``, ``Box``, ``Circle``, ``Image``, ``Clock`` and ``Bar``, or a template, ``ExamQuestion`` and
+        ``ExamPanel``. A clock and a bar then move by themselves, your code is not called again::
+
+            question: ExamQuestion = ExamQuestion(number=3, total=10, text="Quelle est la capitale du Togo ?",
+                                                  choices=["Lomé", "Accra", "Cotonou"], seconds=20)
+            Say("Question 3. Quelle est la capitale du Togo ?").show(question)
+
         Where ``can_show`` is ``False`` (an audio call, WhatsApp, a phone number), ``.show(…)`` is ignored, without
         an error. On every answer of a call but ``@bot.on_call_end``. Needs ``bot.call_show()``.
         """
         if url is None and seconds is not None:
             raise ReplyError("Say.show(None) takes the image away now: seconds goes with an address, e.g. "
                              ".show(\"https://example.com/question-3.png\", seconds=20).")
-        shown: Any = False if url is None else Show(url, seconds)
+        canvas = None if url is None or isinstance(url, str) else _canvas_of(url)
+        shown: Any = False if url is None else Show(url, seconds) if canvas is None else Show(None, seconds, canvas)
         say = self_or_cls if isinstance(self_or_cls, Say) else None
         if say is None:
             return Say("", silent=True, shown=shown)

@@ -13,6 +13,7 @@ import inspect
 from typing import Any, Dict, List, Optional
 
 from . import bot as _bot
+from . import canvas as _canvas
 from . import functions as _functions
 from . import web as _web
 from ._serve import DEFAULT_PORT as _PORT, HOST as _HOST
@@ -600,6 +601,40 @@ def answer(turn: CallTurn, ctx: Context) -> Say:
 handle = bot.handle
 '''
 
+EXAMPLE_CALL_CANVAS = '''from technas.bot import Bot, CallTurn, Context, Say
+from technas.canvas import ExamPanel, ExamQuestion, Shown
+
+bot = Bot("examen", fallback="Un instant, je vous passe quelqu'un.")
+bot.call_show()                                  # this bot draws the screen of its video calls
+
+@bot.on_call_speech
+def ask(turn: CallTurn, ctx: Context) -> Say:
+    if not turn.can_show:                        # an audio call, WhatsApp, a phone number: say it all
+        return Say("Question 3 : quelle est la capitale du Togo ? 1, Lomé. 2, Accra. 3, Cotonou.")
+    if "fini" in turn.text.lower():
+        return Say("C'est fini, bravo.").show(ExamPanel("Examen fini", ["8 bonnes réponses sur 10"]))
+    question = ExamQuestion(number=3, total=10, text="Quelle est la capitale du Togo ?",
+                            choices=["Lomé", "Accra", "Cotonou"], shown=Shown.TEXT, seconds=20, elapsed=95)
+    return Say("Question 3.").show(question)     # the clocks and the bar move by themselves: nothing to send again
+
+handle = bot.handle
+'''
+
+EXAMPLE_CANVAS = '''from technas.bot import Say
+from technas.canvas import Align, Bar, Box, Canvas, Clock, ClockFormat, Image, Text, Weight
+
+screen = Canvas(720, 720, background="#0F1B2D", items=[
+    Text("Votre commande", x=36, y=30, size=34, weight=Weight.BOLD, width=648, min_size=22),
+    Box(x=36, y=110, width=648, height=94, color="#1B2B45", radius=20),
+    Text("Livraison dans", x=60, y=138, size=30, width=360, min_size=20),
+    Clock.remaining(90, x=660, y=138, size=30, align=Align.RIGHT, format=ClockFormat.MINUTES),
+    Image("https://example.com/boutique/pagne.png", x=36, y=230, width=648, height=400),
+    Bar.remaining(90, x=36, y=668, width=648, height=22, color="#F2B441", track="#1B2B45", radius=11,
+                  alert_below=10, alert_color="#F26D5B"),
+])
+answer = Say("Voici votre commande.").show(screen, seconds=90)
+'''
+
 EXAMPLE_CALL_STREAM = '''import json
 import urllib.request
 
@@ -901,6 +936,60 @@ CALLS = {
             ".show(None), None when the answer changes nothing; the wire carries montrer.",
         ],
     },
+    "canvas": {
+        "summary": "The canvas: the bot describes the screen of a video call in typed objects and Technas draws it. "
+                   "Say(\"…\").show(canvas) in place of an address. No picture to make, no font, no server: a "
+                   "Canvas holds Text, Box, Circle, Image, Clock and Bar. A clock and a bar MOVE by themselves, "
+                   "second after second, with nothing sent again.",
+        "status": "Needs bot.call_show(), like an image. Not open on every Technas yet.",
+        "example": EXAMPLE_CALL_CANVAS,
+        "own": EXAMPLE_CANVAS,
+        "rules": [
+            "from technas.canvas import Canvas, Text, Box, Circle, Image, Clock, Bar, and the constants Align, "
+            "Weight, Fit, ClockFormat, Shown. Objects and constants only: a dict or a free string is refused "
+            "with what to write (ReplyError). An object is checked when it is built, a position when its Canvas "
+            "is built.",
+            f"Canvas(width, height, background=\"#000000\", items=[…]): {_canvas.MAX_CANVAS_SIDE} × "
+            f"{_canvas.MAX_CANVAS_SIDE} by default, each side even, from {_canvas.MIN_CANVAS_SIDE} to "
+            f"{_canvas.MAX_CANVAS_SIDE}. The objects are drawn in the order of the list, the last one on top. "
+            f"At least {_canvas.MIN_CANVAS_ITEMS} object (for a plain screen, one Box of the size of the canvas), "
+            f"{_canvas.MAX_CANVAS_ITEMS} objects at most, {_canvas.MAX_CANVAS_IMAGES} images, "
+            f"{_canvas.MAX_CANVAS_MOVING} clocks and bars, {_canvas.MAX_CANVAS_BYTES} bytes once written. "
+            "x and y are whole numbers of points from the top left corner; a color is \"#RRGGBB\".",
+            f"Text(text, x=, y=, size=32, color=\"#FFFFFF\", weight=Weight.SEMIBOLD, align=Align.LEFT, width=None, "
+            f"max_lines=1, min_size=None): {_canvas.MAX_CANVAS_TEXT} signs at most. A text that may be long takes "
+            "width= (its room), max_lines= and min_size=: Technas wraps it, shrinks it down to min_size, then cuts "
+            "it with an ellipsis. Never place two texts side by side by guessing where the first one ends: give "
+            "each its width, or anchor one LEFT and the other RIGHT. align says which point x is: the left edge, "
+            "the center or the right edge of the text.",
+            "Box(x=, y=, width=, height=, color=, radius=0), Circle(x=, y=, radius=, color=) with x and y its "
+            f"center and a radius from {_canvas.MIN_CIRCLE_RADIUS} to {_canvas.MAX_RADIUS}, Image(url, x=, y=, width=, height=, fit=Fit.CONTAIN, radius=0) with the same address rules "
+            "as .show(url).",
+            "Clock.remaining(seconds, x=, y=, …) counts down from seconds (1 to 3600) and stops at zero; "
+            "Clock.elapsed(start=0, x=, y=, …) counts up from start. format=ClockFormat.MINUTES writes 00:05, "
+            "ClockFormat.SECONDS writes 5 s (Technas draws the unit next to the number), ClockFormat.NUMBER "
+            "writes 5 alone. Put the label in its own Text, never in the clock.",
+            "Bar.remaining(seconds, x=, y=, width=, height=, color=, track=, radius=0, elapsed=0) empties in "
+            "seconds; Bar.elapsed(…) fills. alert_below=7, alert_color=\"#F26D5B\" (both, or neither), on a clock "
+            "or a bar: the color changes under 7 seconds.",
+            "The clocks and bars start when Technas shows the canvas. Say(\"…\").show(canvas, seconds=n) takes the "
+            "whole canvas away after n seconds, like an image; .show(None) too.",
+            "ExamQuestion(number=, total=, text=, choices=[2 to 4 answers], shown=Shown.TEXT, seconds=None, "
+            "elapsed=None, picture=None, write_choices=False, style=ExamStyle(), labels=ExamLabels.FRENCH) and "
+            "ExamPanel(title, lines) are screens already laid out: give one to .show(…). seconds: the time to "
+            "answer (a clock in seconds under « Il reste » and a bar, in alert under 7 s), None for none. elapsed: "
+            "the seconds since the start of the exam (a clock that goes on), None for none.",
+            "Shown.TEXT writes the question and each answer next to its key. Shown.LISTEN writes NOTHING of the "
+            "question nor of the answers, only the keys: the voice says them. Shown.PICTURE shows picture= (an "
+            "https address or an Image) and the keys, and the answers under it with write_choices=True.",
+            "ExamLabels.FRENCH or ExamLabels.ENGLISH, or ExamLabels(number=\"Question {number} / {total}\", …) for "
+            "your own words; ExamStyle(background=, card=, ink=, soft=, accent=, alert=) for your colors. "
+            ".canvas() gives the Canvas of a template: read its items, add yours, build a new Canvas.",
+            "Try it: bot.test_call_speech(\"…\", can_show=True).say.shown.canvas is the Canvas; the wire carries "
+            "montrer: {\"canevas\": {…}}, never with url. A bot that imports technas.canvas carries the module in "
+            "its archive.",
+        ],
+    },
     "stream": {
         "summary": "bot.call_stream(…) asks for the live stream of each call: the sound of the caller and, in a "
                    "video call, the images of the camera, as bytes, read by YOUR server while the call is on. A "
@@ -1178,7 +1267,9 @@ WIRE = {
                   "With call.show in the manifest, every event of a call carries can_show (true or false), and "
                   "every answer of a call but the one of call.end may carry montrer: {\"url\": \"https://…\", "
                   "\"secondes\": 1 to 600, optional} to show an image in the video of the call, or montrer: false "
-                  "to take it away; montrer alone (no dire) is an answer where nothing has to be said."},
+                  "to take it away; montrer alone (no dire) is an answer where nothing has to be said. In place of "
+                  "url, montrer: {\"canevas\": {\"largeur\", \"hauteur\", \"fond\", \"elements\": […]}, \"secondes\"} "
+                  "shows a canvas that Technas draws (technas.canvas writes it); never url and canevas together."},
         {"event": {"type": "call.keys", "call": "k3J9xQ2mLp", "keys": "1234", "end": "terminator | timeout | max", "turn": 4,
                    "elapsed": 50, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
@@ -1366,6 +1457,16 @@ WIRE = {
 # ── A JSON API: technas.web ──────────────────────────────────────────────────────────────────
 
 #: The classes of ``technas.web``, in the order a newcomer meets them.
+_CANVAS_CLASSES = ("Canvas", "Text", "Box", "Circle", "Image", "Clock", "Bar", "Align", "Weight", "Fit", "ClockFormat", "Shown",
+                   "ExamQuestion", "ExamPanel", "ExamStyle", "ExamLabels")
+#: A clock and a bar are built by what they do, never by their own name.
+_CANVAS_BUILT = {
+    "Clock": {"constructor": "Clock.remaining(seconds, *, x, y, size=32, color=\"#FFFFFF\", weight=Weight.SEMIBOLD, "
+                             "align=Align.LEFT, format=ClockFormat.MINUTES, alert_below=None, alert_color=None) or "
+                             "Clock.elapsed(start=0, *, x, y, …the same)"},
+    "Bar": {"constructor": "Bar.remaining(seconds, *, x, y, width, height, color, track, radius=0, elapsed=0, "
+                           "alert_below=None, alert_color=None) or Bar.elapsed(seconds, …the same)"},
+}
 _WEB_CLASSES = ("App", "Route", "Request", "Json", "Served", "Origin", "Status", "Method")
 _WEB_EXCEPTIONS = ("WebError", "Unprocessable")
 
@@ -1881,7 +1982,9 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
                                     "is its description; a `name: text` line of the docstring describes a parameter; a "
                                     "default value makes it optional; ctx, when wanted, comes last."},
         "flow": FLOW,
-        "calls": {**CALLS, "example": EXAMPLE_CALLS},
+        "calls": {**CALLS, "example": EXAMPLE_CALLS,
+                  "canvas": {**CALLS["canvas"], "classes": [{**_class(name, _canvas), **_CANVAS_BUILT.get(name, {})}
+                                                              for name in _CANVAS_CLASSES]}},
         "ai": AI,
         "server": SERVER,
         "limits": limits(),
@@ -1964,6 +2067,13 @@ def text(parser: argparse.ArgumentParser) -> str:
     out += ["", "An image in the video of a call, shown by the bot itself", show["summary"], show["status"], "",
             *("    " + line if line else "" for line in show["example"].splitlines()), ""]
     out += [f"  - {rule}" for rule in show["rules"]]
+    canvas = calls["canvas"]
+    out += ["", "The canvas: the screen of a call, drawn from your code", canvas["summary"], canvas["status"], "",
+            *("    " + line if line else "" for line in canvas["example"].splitlines()), "",
+            "Your own screen, object by object:", "",
+            *("    " + line if line else "" for line in canvas["own"].splitlines()), ""]
+    out += [f"  - {rule}" for rule in canvas["rules"]]
+    out += ["", "The objects of technas.canvas:"] + [f"  {cls['name']}: {cls['constructor']}" for cls in canvas["classes"]]
     out += ["", "Try it, with no call placed:"] + [f"    {line}" for line in calls["try"]]
 
     title("6. Steps into the Technas AI")

@@ -1,5 +1,41 @@
 # Journal des versions
 
+## 0.93.0
+
+- **The canvas: the screen of a video call, drawn from your code.** New module `technas.canvas`. In place of an
+  address, `Say("…").show(canvas)`: the bot describes the screen in typed objects and Technas draws it. No
+  picture to make, no font to carry, no server. It needs `bot.call_show()`, and works where `can_show` is true.
+- `Canvas(width=720, height=720, background="#000000", items=[…])` holds `Text`, `Box`, `Circle`, `Image`,
+  `Clock` and `Bar`. Sides even, from `MIN_CANVAS_SIDE` (240) to `MAX_CANVAS_SIDE` (720); `MIN_CANVAS_ITEMS` (1) to
+  `MAX_CANVAS_ITEMS` (80) objects (for a plain screen, one `Box` of the size of the canvas), a circle of radius
+  `MIN_CIRCLE_RADIUS` (1) to `MAX_RADIUS` (360), `MAX_CANVAS_IMAGES` (4) images, `MAX_CANVAS_MOVING` (6) clocks and bars, `MAX_CANVAS_BYTES` (16,000)
+  bytes once written, `MAX_CANVAS_TEXT` (300) signs per text. Everything is checked on your machine, when the
+  object is built, with a `ReplyError` that says what to write.
+- A clock and a bar MOVE by themselves: `Clock.remaining(seconds, …)` counts down, `Clock.elapsed(start=…)`
+  counts up, `Bar.remaining(seconds, …)` empties, `Bar.elapsed(seconds, …)` fills. Nothing to send again each
+  second. `ClockFormat.MINUTES` writes `00:05`, `ClockFormat.SECONDS` writes `5 s` (Technas draws the unit next
+  to the number), `ClockFormat.NUMBER` writes `5` alone. `alert_below=7, alert_color="#F26D5B"` changes the
+  color under 7 seconds.
+- `Text(text, x=, y=, size=32, color="#FFFFFF", weight=Weight.SEMIBOLD, align=Align.LEFT, width=None,
+  max_lines=1, min_size=None)`: a text that may be long takes its `width`, `max_lines` and `min_size`. Technas
+  wraps it, shrinks it down to `min_size`, then cuts it with an ellipsis. Two texts are never placed side by
+  side by a guessed width.
+- Objects and constants only: `Align`, `Weight`, `Fit`, `ClockFormat`, `Shown`. A dict or a free string is
+  refused.
+- Two screens already laid out: `ExamQuestion(number=, total=, text=, choices=, shown=Shown.TEXT, seconds=None,
+  elapsed=None, picture=None, write_choices=False, style=ExamStyle(), labels=ExamLabels.FRENCH)` and
+  `ExamPanel(title, lines)`. `Shown.LISTEN` writes nothing of the question nor of the answers: only the keys.
+  `Shown.PICTURE` needs `picture=`. `ExamLabels.FRENCH`, `ExamLabels.ENGLISH` or your own words; `.canvas()`
+  gives the `Canvas` of a template.
+- `Say.show(…)` and `Show` take a canvas: `say.shown.canvas` is the `Canvas` (`say.shown.url` is then `None`).
+  The wire of an address did not change: `montrer: {"url": …, "secondes": …}`. A canvas travels as
+  `montrer: {"canevas": {…}, "secondes": …}`, never with `url`.
+- A bot that imports `technas.canvas` carries the module in its archive, as `technas.listing`. `technas run`
+  prints the size of a canvas and how many objects it holds, never its texts nor its addresses.
+- `tests/canvas_cases.json` is the same file, byte for byte, as in technas-node 0.75.0: both SDKs write the same
+  wire for the same objects.
+- Not open on every Technas yet.
+
 ## 0.92.0
 
 - **One balance for the channels a person linked.** With `bot.link_accounts()` and `bot.credits(…)`, a person who
