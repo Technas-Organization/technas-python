@@ -330,8 +330,9 @@ WRITING = {
                "another channel and unlink_all() all the others, after a confirmation. @bot.on_account_change receives "
                "AccountChange (.kind linked, unlinked or cancelled, .channel, .account_id, .sender), once per conversation: "
                "update your database, return None. ctx.account.available False means not opened by "
-               "Technas, or not readable now, never not linked: say nothing about accounts. Nothing is merged: profile, state and "
-               "credits stay those of each channel. bot.test_linking() plays the whole journey here (technas.linking, for tests only).",
+               "Technas, or not readable now, never not linked: say nothing about accounts. Profile and state stay those "
+               "of each channel; the credits of bot.credits become ONE balance 24 hours after the link (ctx.credits.shared, "
+               "Credits(shared=False) to keep one per channel; your own balance: technas.credits.AccountBalance). bot.test_linking() plays the whole journey here (technas.linking, for tests only).",
     "files": "A bot can be several files and folders: the whole folder is packed, and technas run finds them the same "
              "way. Python: put a folder next to bot.py and import it (from boutique.livraison import delivery_fees). "
              "Node: import your files with a relative path (import { x } from \"./boutique/livraison.mjs\"). "

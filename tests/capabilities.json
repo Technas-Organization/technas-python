@@ -900,7 +900,8 @@
      "technas.credits:Pack",
      "technas.credits:Free",
      "technas.credits:CreditsView",
-     "technas.credits:Charge"
+     "technas.credits:Charge",
+     "technas.credits:AccountBalance"
     ]
    },
    "node": {
