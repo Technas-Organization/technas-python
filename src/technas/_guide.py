@@ -309,7 +309,9 @@ WRITING = {
                "by hand there (bot.test_message refuses the reply, Technas hides the link); see sales. technas handback and technas profile take that id. Nothing leaves after the 24 hours that follow the last "
                "message of the person, as on WhatsApp. Technas Chat: Channel.TECHNAS_CHAT in channels, same code; message.sender "
                "is the account of the person (tc- then a UUID), message.country is None, no 24-hour window, no @bot.on_status, "
-               "no calls. Channel.CALL is "
+               "no calls. Groups there: bot.group_chats() once, then message.group (a GroupChat: id, name, size, addressed) "
+               "says where a message was written; the bot receives only what names it (Addressed.MENTION), answers one of "
+               "its messages (Addressed.REPLY) or taps one of its buttons (Addressed.CHOICE); None in private. Channel.CALL is "
                "never the channel of a message: it is the one of a reminder (due.channel) or a return address "
                "(result.channel) played while the person is still on the call that asked it.",
     "sales": "Take a payment (technas.sales): bot.sell(Product(\"exam\", \"Mock exam\", stars=77), Product(\"book\", \"Workbook\", "
@@ -1075,7 +1077,7 @@ WIRE = {
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
-                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted",
+                                "technas_chat.message", "technas_chat.groups", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted",
                                 "call.stream", "call.show", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
@@ -1151,7 +1153,10 @@ WIRE = {
          "rules": "A message of Technas Chat. A function whose manifest lists technas_chat.message receives it under this "
                   "type; another one under whatsapp.message, channel being technas_chat either way. from is the account "
                   "of the person (tc- then a UUID), never a phone number; country is null. No 24-hour window, no status "
-                  "(suivre does nothing here), no calls."},
+                  "(suivre does nothing here), no calls. A function whose manifest also lists technas_chat.groups "
+                  "receives the messages written to the bot in a group, with group: {id: tcg- then a UUID, name, size, "
+                  "addressed: mention | reply | choice}; from and name are then the person who wrote, the answer goes "
+                  "to the group, state is the state of the group."},
         {"event": {"type": "connector.tool", "outil": "etat_commande", "arguments": {"numero": "42"}, "from": "22890000000"},
          "answer": {"contenu": {"numero": "42", "etat": "…"}, "liens": [{"texte": "…", "bouton": "Ouvrir", "url": "https://…"}]},
          "rules": "contenu: a text, an object or a list the AI reads; liens: optional, 2 at most."},
