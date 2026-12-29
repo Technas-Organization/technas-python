@@ -1,4 +1,4 @@
-"""0.93.0: what a bot does in a GROUP of Technas Chat beyond answering it. A part of the answer sent in private
+"""0.94.0: what a bot does in a GROUP of Technas Chat beyond answering it. A part of the answer sent in private
 (``reply.privately``, ``Audience``), a silent button, the group closed and opened again, a message kept by a
 ``Handle`` and replaced (``ctx.update``), and what Technas says of the person who wrote (``sender_is_admin``,
 ``can_reach_privately``). The same code serves WhatsApp and a private conversation: nothing of it leaves there.
@@ -452,7 +452,7 @@ def test_the_version_and_the_changelog_tell_it() -> None:
     import technas
 
     top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert technas.__version__ == "0.93.0" and top.startswith("0.93.0\n")
+    assert technas.__version__ == "0.94.0" and top.startswith("0.94.0\n") and "technas-node 0.76.0" in top
     for said in SAID + ("turn.reply.private", "turn.reply.group", "turn.updates", "tc-"):
         assert said in top, said
     assert "—" not in top
@@ -461,7 +461,7 @@ def test_the_version_and_the_changelog_tell_it() -> None:
 @pytest.mark.parametrize("name", ["README.md", "README.fr.md", "AGENTS.md", "llms.txt"])
 def test_each_document_tells_it_with_typed_objects(name: str) -> None:
     text = (ROOT / name).read_text(encoding="utf-8")
-    for said in SAID + ("(0.93.0)", "turn.reply.private", "turn.reply.group",
+    for said in SAID + ("(0.94.0)", "turn.reply.private", "turn.reply.group",
                         "sender_is_admin=True, can_reach_privately=True)"):
         assert said in text, f"{name}: {said}"
 

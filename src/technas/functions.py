@@ -1724,7 +1724,7 @@ def _invalid(defects: List[str]) -> FunctionsError:
 
 
 #: The other light modules: they travel with the bot (see ``_contents``), an import of them works once deployed.
-_TRAVELS = ("credits", "limits", "listing", "menus", "names", "referral", "sales")
+_TRAVELS = ("canvas", "credits", "limits", "listing", "menus", "names", "referral", "sales")
 
 
 def _technas_imports(root: Path) -> Tuple[bool, List[str]]:
@@ -2141,6 +2141,8 @@ def _contents(root: Path, cache: bool, sdk: bool) -> Tuple[Dict[str, bytes], Opt
                 contents["technas/menus.py"] = (here / "menus.py").read_bytes()
             if _uses_module(root, "listing"):                           # Listing, standard library only
                 contents["technas/listing.py"] = (here / "listing.py").read_bytes()
+            if _uses_module(root, "canvas"):                            # Canvas, ExamQuestion: standard library only
+                contents["technas/canvas.py"] = (here / "canvas.py").read_bytes()
     return contents, packages
 
 

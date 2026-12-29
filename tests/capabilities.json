@@ -323,6 +323,46 @@
    }
   },
   {
+   "id": "bot.call_canvas",
+   "what": "Calls: the bot describes the screen of a video call in typed objects and Technas draws it (Canvas with Text, Box, Circle, Image, Clock and Bar that move without a new send; Say.show takes it), and the templates of an exam (ExamQuestion, ExamPanel).",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.canvas:Canvas",
+     "technas.canvas:Text",
+     "technas.canvas:Box",
+     "technas.canvas:Circle",
+     "technas.canvas:Image",
+     "technas.canvas:Clock.remaining",
+     "technas.canvas:Clock.elapsed",
+     "technas.canvas:Bar.remaining",
+     "technas.canvas:Bar.elapsed",
+     "technas.canvas:ExamQuestion",
+     "technas.canvas:ExamPanel",
+     "technas.canvas:ExamStyle",
+     "technas.canvas:ExamLabels"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "canvas.mjs:Canvas",
+     "canvas.mjs:Text",
+     "canvas.mjs:Box",
+     "canvas.mjs:Circle",
+     "canvas.mjs:Image",
+     "canvas.mjs:Clock.remaining",
+     "canvas.mjs:Clock.elapsed",
+     "canvas.mjs:Bar.remaining",
+     "canvas.mjs:Bar.elapsed",
+     "canvas.mjs:ExamQuestion",
+     "canvas.mjs:ExamPanel",
+     "canvas.mjs:ExamStyle",
+     "canvas.mjs:ExamLabels"
+    ]
+   }
+  },
+  {
    "id": "bot.call_interrupted",
    "what": "Calls: the caller cut the assistant off, by speaking over it or with a key (on_call_interrupted), and its local try; the same moment as a frame of the live stream of a call (Interrupted), and interruptible=False to keep the sound the server sends playing.",
    "python": {

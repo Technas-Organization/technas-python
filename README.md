@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.93.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.94.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -540,7 +540,7 @@ bots, and nothing changes there.
   `bot.test_message("@dodokpo défi", channel=Channel.TECHNAS_CHAT, group=GroupChat(name="Classe B1", size=12))`.
   Not open on every Technas yet: where it is not, a bot that declares it is refused at deploy.
 
-###### In a group: a private answer, silent buttons, a message replaced (0.93.0)
+###### In a group: a private answer, silent buttons, a message replaced (0.94.0)
 
 ```python
 from typing import Optional
@@ -1113,6 +1113,70 @@ What is true today, said plainly:
   ignored without an error. `url`: a public `https://` address (JPEG, PNG, WebP or GIF, 10 MB at most); the link
   `ctx.media.put` returns works, and the address is never written in a log. Try it:
   `bot.test_call_speech("…", can_show=True).say.shown`, and `technas run . --call-speech "…" --can-show`.
+- **The canvas: the screen of a call, drawn from your code** (0.93.0). Give `.show(…)` a `Canvas` in place of an
+  address: you describe the screen in typed objects (`from technas.canvas import …`) and Technas draws it. No
+  picture to make, no font to carry, no server. It needs `bot.call_show()`, like an image, and `can_show` says
+  where it works.
+
+  ```python
+  from technas.bot import Bot, CallTurn, Context, Say
+  from technas.canvas import ExamPanel, ExamQuestion, Shown
+
+  bot = Bot("examen", fallback="Un instant, je vous passe quelqu'un.")
+  bot.call_show()                                  # this bot draws the screen of its video calls
+
+  @bot.on_call_speech
+  def ask(turn: CallTurn, ctx: Context) -> Say:
+      if not turn.can_show:                        # an audio call, WhatsApp, a phone number: say it all
+          return Say("Question 3 : quelle est la capitale du Togo ? 1, Lomé. 2, Accra. 3, Cotonou.")
+      if "fini" in turn.text.lower():
+          return Say("C'est fini, bravo.").show(ExamPanel("Examen fini", ["8 bonnes réponses sur 10"]))
+      question = ExamQuestion(number=3, total=10, text="Quelle est la capitale du Togo ?",
+                              choices=["Lomé", "Accra", "Cotonou"], shown=Shown.TEXT, seconds=20, elapsed=95)
+      return Say("Question 3.").show(question)     # the clocks and the bar move by themselves: nothing to send again
+
+  handle = bot.handle
+  ```
+
+  `ExamQuestion` and `ExamPanel` are screens already laid out. `seconds=20` draws the time to answer: a clock in
+  seconds under « Il reste » and a bar that empties, both in alert under 7 seconds. `elapsed=95` draws the clock
+  since the start of the exam. Leave one out and it is not drawn. `Shown.TEXT` writes the question and each
+  answer next to its key; `Shown.LISTEN` writes NOTHING of the question nor of the answers, only the keys (the
+  voice says them); `Shown.PICTURE` shows `picture=` (an `https://` address or an `Image`) and the keys, and the
+  answers under it with `write_choices=True`. The words: `ExamLabels.FRENCH`, `ExamLabels.ENGLISH`, or your own
+  `ExamLabels(number="Question {number} / {total}", …)`. The colors: `ExamStyle(…)`.
+
+  Your own screen, object by object:
+
+  ```python
+  from technas.bot import Say
+  from technas.canvas import Align, Bar, Box, Canvas, Clock, ClockFormat, Image, Text, Weight
+
+  screen = Canvas(720, 720, background="#0F1B2D", items=[
+      Text("Votre commande", x=36, y=30, size=34, weight=Weight.BOLD, width=648, min_size=22),
+      Box(x=36, y=110, width=648, height=94, color="#1B2B45", radius=20),
+      Text("Livraison dans", x=60, y=138, size=30, width=360, min_size=20),
+      Clock.remaining(90, x=660, y=138, size=30, align=Align.RIGHT, format=ClockFormat.MINUTES),
+      Image("https://example.com/boutique/pagne.png", x=36, y=230, width=648, height=400),
+      Bar.remaining(90, x=36, y=668, width=648, height=22, color="#F2B441", track="#1B2B45", radius=11,
+                    alert_below=10, alert_color="#F26D5B"),
+  ])
+  answer = Say("Voici votre commande.").show(screen, seconds=90)
+  ```
+
+  `Canvas(width, height, background=…, items=[…])`: 720 × 720 by default, each side even, from 240 to 720; 1
+  to 80 objects (a circle has a radius of 1 at least), of which 4 images and 6 clocks and bars at most; 16,000 bytes once written. The objects: `Text`, `Box`,
+  `Circle`, `Image`, `Clock.remaining(seconds, …)`, `Clock.elapsed(start=…)`, `Bar.remaining(seconds, …)`,
+  `Bar.elapsed(seconds, …)`. A clock and a bar MOVE by themselves, second after second: nothing to send again.
+  `ClockFormat.MINUTES` writes `00:05`, `ClockFormat.SECONDS` writes `5 s` (Technas draws the unit),
+  `ClockFormat.NUMBER` writes `5` alone; `alert_below=7, alert_color="#F26D5B"` changes the color under 7
+  seconds. A text that may be long takes `width=`, `max_lines=` and `min_size=`: Technas wraps it, shrinks it down
+  to `min_size`, then cuts it. Never place two texts side by side by guessing where the first one ends: give
+  each its `width`, or anchor one `Align.LEFT` and the other `Align.RIGHT`. Only objects and constants (`Align`,
+  `Weight`, `Fit`, `ClockFormat`, `Shown`): a dict or a free string raises a `ReplyError` that says what to
+  write. `.canvas()` gives the `Canvas` of a template, to copy its `items` into yours. Try it:
+  `bot.test_call_speech("…", can_show=True).say.shown.canvas`; `technas run . --call-speech "…" --can-show`
+  prints the size of the canvas and how many objects it holds, never its texts.
 - **The assistant cut off by the caller** (0.89.0). `@bot.on_call_interrupted` (`from technas.bot import CallInterrupted`)
   tells your code when the caller cuts the assistant off, by speaking over it or with a key, in any call:
   `def cut_off(interrupted: CallInterrupted, ctx: Context) -> Optional[Say]`, with `interrupted.at` (seconds
