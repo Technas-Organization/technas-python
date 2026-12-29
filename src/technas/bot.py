@@ -143,7 +143,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
-    "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
+    "Channel", "Addressed", "GroupChat", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -365,6 +365,13 @@ _CALL_STREAM = "call.stream"
 #: An image shown in the video of a call by the bot itself (``Say(…).show(url)``): declared with ``bot.call_show()``.
 #: Not an event the code receives: Technas then says ``can_show`` in each event of a call.
 _CALL_SHOW = "call.show"
+#: The groups of Technas Chat (``bot.group_chats()``): listed in ``evenements`` to ask for them, never received as
+#: an event. Technas then hands over the messages written TO the bot in a group, with ``message.group``.
+_GROUP_CHATS = "technas_chat.groups"
+#: The prefix of the id of a group on Technas Chat (``message.group.id``): ``tcg-<uuid>``.
+_GROUP_PREFIX = "tcg-"
+#: A group has two people at least, the bot aside; its name has ``MAX_GROUP_NAME`` characters at most.
+MIN_GROUP_SIZE, MAX_GROUP_NAME = 2, 80
 #: The key of the answer that shows an image, or takes it away.
 _SHOW = "montrer"
 #: Images a second of the stream of a call (``bot.call_stream(fps=…)``): least, most, and when the bot sets nothing.
@@ -1340,6 +1347,83 @@ class Quoted:
         return None
 
 
+class Addressed(_Constant):
+    """How a message of a group was written TO the bot: ``message.group.addressed``.
+
+    A bot in a group never receives the rest of the conversation: only what one of these three gestures hands it.
+    ``MENTION``: the person named the bot (``@dodokpo``). ``REPLY``: they answered one of its messages.
+    ``CHOICE``: they tapped a button of one of its messages.
+    """
+
+    MENTION = "mention"
+    REPLY = "reply"
+    CHOICE = "choice"
+
+
+@dataclass(frozen=True)
+class GroupChat:
+    """The group a message was written in, on Technas Chat: ``message.group``. ``None`` in a private conversation.
+
+        bot.group_chats()                                   # once: this bot also answers in groups
+
+        @bot.on_message
+        def answer(message: Message, ctx: Context) -> Reply:
+            group: Optional[GroupChat] = message.group
+            if group is None:
+                return Reply.text("Bonjour !")              # a private conversation, as before
+            return Reply.text(f"{message.name}, bienvenue dans « {group.name} ».")
+
+    ``message.sender`` and ``message.name`` are the person who wrote; the answer goes to the group, quoting their
+    message. ``ctx.state`` is then the state of the GROUP, shared by its members, one turn at a time; the profile and
+    the limits are those of the person who wrote. Technas says who wrote and where: the code never does.
+    """
+
+    #: The id of the group, the same at each message: ``"tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c"``.
+    id: str = "tcg-00000000-0000-4000-8000-000000000001"
+    #: The name the group gave itself, ``""`` when it has none.
+    name: str = ""
+    #: How many people are in the group, the bot aside.
+    size: int = MIN_GROUP_SIZE
+    #: How this message was written to the bot: ``Addressed.MENTION``, ``Addressed.REPLY`` or ``Addressed.CHOICE``.
+    addressed: Union[Addressed, str] = Addressed.MENTION
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.startswith(_GROUP_PREFIX) or len(self.id) <= len(_GROUP_PREFIX):
+            raise BotError(f"GroupChat(id=…): the id of a group starts with {_GROUP_PREFIX!r}, e.g. "
+                           f"\"tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c\", received {self.id!r}.")
+        if not isinstance(self.name, str) or len(self.name) > MAX_GROUP_NAME:
+            raise BotError(f"GroupChat(name=…): a str of {MAX_GROUP_NAME} characters at most.")
+        if isinstance(self.size, bool) or not isinstance(self.size, int) or self.size < MIN_GROUP_SIZE:
+            raise BotError(f"GroupChat(size=…): how many people are in the group, {MIN_GROUP_SIZE} at least, "
+                           f"received {self.size!r}.")
+        object.__setattr__(self, "addressed", _constant(_plain(self.addressed), Addressed))
+        if not isinstance(self.addressed, Addressed):
+            raise BotError("GroupChat(addressed=…): Addressed.MENTION, Addressed.REPLY or Addressed.CHOICE, "
+                           f"received {self.addressed!r}.")
+
+    @staticmethod
+    def from_event(group: Any) -> Optional["GroupChat"]:
+        """The group carried by a message event, or ``None`` (a private conversation, an older Technas).
+
+        Only what Technas wrote is read. A way of being addressed this SDK does not know yet stays a ``str``.
+        """
+        if not isinstance(group, Mapping):
+            return None
+        found, size = group.get("id"), group.get("size")
+        if not isinstance(found, str) or not found.startswith(_GROUP_PREFIX) or len(found) <= len(_GROUP_PREFIX):
+            return None
+        chat = object.__new__(GroupChat)
+        object.__setattr__(chat, "id", found)
+        object.__setattr__(chat, "name", str(group.get("name") or "")[:MAX_GROUP_NAME])
+        object.__setattr__(chat, "size", size if isinstance(size, int) and not isinstance(size, bool)
+                           and size >= MIN_GROUP_SIZE else MIN_GROUP_SIZE)
+        object.__setattr__(chat, "addressed", _constant(str(group.get("addressed") or Addressed.MENTION.value), Addressed))
+        return chat
+
+    def to_wire(self) -> Dict[str, Any]:
+        return {"id": self.id, "name": self.name, "size": self.size, "addressed": _plain(self.addressed)}
+
+
 @dataclass(frozen=True)
 class LimitTurn:
     """What ``bot.test_limit`` returns: one message past a limit, played as Technas would play it."""
@@ -1419,6 +1503,10 @@ class Message:
     texts: Tuple[str, ...] = ()
     #: Every file of a burst, in order (``media`` is the first). Same rule as ``media``: a bot that reads files.
     medias: Tuple[Media, ...] = ()
+    #: The group this message was written in (a ``GroupChat``), for a bot with ``bot.group_chats()``: the person
+    #: named the bot, answered one of its messages or tapped one of its buttons. ``None`` in a private conversation,
+    #: and everywhere but Technas Chat. ``sender`` and ``name`` are then the person who wrote, in that group.
+    group: Optional[GroupChat] = None
 
     def __post_init__(self) -> None:
         # A message alone: its text and its file, so that ``texts`` and ``medias`` are always the whole message.
@@ -1441,7 +1529,8 @@ class Message:
                        location=Location.from_event(event.get("location")),
                        media_refused=_constant(refused, MediaRefused) if refused else None,
                        choice_typed=_optional(event, "choice_typed") if _optional(event, "choice") else None,
-                       texts=_texts(event), medias=_medias(event))
+                       texts=_texts(event), medias=_medias(event),
+                       group=GroupChat.from_event(event.get("group")))
 
 
 def _texts(event: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -8143,6 +8232,7 @@ class Bot:
         #: bot.call_stream(…): the ``flux`` of the manifest, or None when the bot declares no stream.
         self._stream: Optional[Dict[str, Any]] = None
         self._shows = False
+        self._group_chats = False
         self._personas: Tuple[Persona, ...] = ()
         self._default_persona: Optional[str] = None
         self._personas_live = False
@@ -8542,6 +8632,35 @@ class Bot:
             if not interruptible:                       # written only when False: True is what Technas does anyway
                 declared["entrant"]["coupure"] = False
         self._stream = declared
+
+    def group_chats(self) -> None:
+        """Say that this bot also answers in the GROUPS of Technas Chat: ``message.group`` then says where.
+
+            bot = Bot("dodokpo", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+            bot.group_chats()
+
+            @bot.on_message
+            def answer(message: Message, ctx: Context) -> Reply:
+                group: Optional[GroupChat] = message.group
+                if group is None:
+                    return Reply.text("Bonjour !")
+                if group.addressed is Addressed.MENTION:
+                    return Reply.text(f"{message.name}, voici le défi de « {group.name} ».")
+                return Reply.text("Bien noté.")
+
+        In a group the bot receives ONLY what is written to it: a message that names it (``Addressed.MENTION``), an
+        answer to one of its messages (``Addressed.REPLY``), a tap on one of its buttons (``Addressed.CHOICE``). The
+        rest of the conversation never reaches it. Its answer goes to the group, quoting the message of the person
+        who wrote (``message.sender``, ``message.name``). ``ctx.state`` is the state of the group, shared by its
+        members; the profile and the limits are those of the person who wrote. Without this line nothing changes:
+        the bot is never added to a group.
+
+        On Technas Chat only: the other channels do not offer it, and nothing changes there. Needs
+        ``Channel.TECHNAS_CHAT`` in ``channels`` and a handler of messages. Not open on every Technas yet: where it
+        is not, the deploy is refused. Try it here: ``bot.test_message("@dodokpo défi",
+        channel=Channel.TECHNAS_CHAT, group=GroupChat(name="Classe B1", size=12))``.
+        """
+        self._group_chats = True
 
     def call_show(self) -> None:
         """Say that this bot shows images in its video calls: ``Say("…").show(url)`` then works, without a server.
@@ -9633,6 +9752,15 @@ class Bot:
                                "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
             events.append(_CALL_STREAM)                 # not an event the code receives: what Technas then offers
             manifest["flux"] = dict(self._stream)
+        if self._group_chats:
+            if Channel.TECHNAS_CHAT not in self._channels:
+                raise BotError(f"The bot {self._name!r} has bot.group_chats() and does not answer on Technas Chat: "
+                               "groups are offered there only. Declare it, Bot(…, channels=[Channel.WHATSAPP, "
+                               "Channel.TECHNAS_CHAT]).")
+            if Channel.TECHNAS_CHAT.value + _MESSAGE_SUFFIX not in events:
+                raise BotError(f"The bot {self._name!r} has bot.group_chats() and nothing that answers a message: "
+                               "add @bot.on_message above a function that returns a Reply.")
+            events.append(_GROUP_CHATS)                 # not an event the code receives: Technas then says message.group
         if self._shows:
             if not any(event in events for event in _HOOKS if event.startswith("call.") and event != _CALL_END):
                 raise BotError(f"The bot {self._name!r} has bot.call_show() and nothing that answers a call: an "
@@ -10073,7 +10201,7 @@ class Bot:
                      location: Union[Location, Tuple[float, float], None] = None,
                      channel: Union[Channel, str] = Channel.WHATSAPP,
                      proofs: Union[bool, Iterable[str]] = False, after: Optional[Turn] = None,
-                     account: Any = None) -> Turn:
+                     account: Any = None, group: Optional[GroupChat] = None) -> Turn:
         """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
@@ -10092,6 +10220,9 @@ class Bot:
         ``account``: what ``ctx.account`` says, when the bot has ``bot.link_accounts()``: ``True`` (linking is open, this
         person linked nothing) or the channels they linked (``[Channel.WHATSAPP, Channel.TELEGRAM]``). Left out: linking
         is not open. The whole journey: ``bot.test_linking()``.
+        ``group``: the group the message is written in, for a bot with ``bot.group_chats()``, on
+        ``channel=Channel.TECHNAS_CHAT``: ``group=GroupChat(name="Classe B1", size=12)``. ``state`` is then the state
+        of the group. Left out: a private conversation.
         ``after``: the turn this message answers. When it ended with buttons and ``text`` names one of them
         (« changer langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp:
         ``message.choice`` is set and ``message.choice_typed`` keeps what was written.
@@ -10114,8 +10245,23 @@ class Bot:
             context._account = AccountLink(_local_account(account), True)
         if proofs is not False:
             context._proofs = Proofs(_local_proofs(() if proofs is True else list(proofs)))
-        return _no_payment_on_telegram(self._answer(self._played(
-            text, None, choice, sender, name, country, id, reply_to, location, channel, typed=typed), context))
+        played = self._played(text, None, choice, sender, name, country, id, reply_to, location, channel, typed=typed)
+        if group is not None:
+            played = dataclasses.replace(played, group=self._in_group(group, channel))
+        return _no_payment_on_telegram(self._answer(played, context))
+
+    def _in_group(self, group: Any, channel: Any) -> GroupChat:
+        """The group of a try: only for a bot that declares groups, on Technas Chat."""
+        if not isinstance(group, GroupChat):
+            raise BotError("test_message(group=…): a GroupChat, e.g. group=GroupChat(name=\"Classe B1\", size=12), "
+                           f"never {_kind(group)}.")
+        if not self._group_chats:
+            raise BotError(f"test_message(group=…): the bot {self._name!r} does not answer in groups, add "
+                           "bot.group_chats() once, under the bot. Without it Technas never hands it a message of a group.")
+        if _plain(channel) != Channel.TECHNAS_CHAT.value:
+            raise BotError("test_message(group=…): groups are on Technas Chat only, write "
+                           "channel=Channel.TECHNAS_CHAT with it.")
+        return group
 
     def _played(self, text: str, media: Optional[Media], choice: Optional[str], sender: str, name: str,
                 country: Optional[str], id: Optional[str], reply_to: Any, location: Any, channel: Any,

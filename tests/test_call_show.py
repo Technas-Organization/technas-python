@@ -75,7 +75,7 @@ def _bot(shows: bool = True, **options: Any) -> Bot:
 # ── The names ─────────────────────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.90.0"
+    assert technas.__version__ == "0.91.0"
     assert module.SHOW_EVENT == "call.show" == EventType.CALL_SHOW and "SHOW_EVENT" in module.__all__
     assert "call.show" not in module.CALL_EVENTS and "call.show" not in module.EVENTS      # never received as an event
     assert (bot_module.MIN_SHOW_SECONDS, bot_module.MAX_SHOW_SECONDS, bot_module.MAX_SHOW_URL) == (1, 600, 2000)
@@ -409,8 +409,7 @@ def test_the_docs_tell_how_to_show_an_image(name):
 
 
 def test_the_changelog_tells_the_version():
-    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert top.startswith("0.90.0\n")
+    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.90.0\n", 1)[1].split("\n## ", 1)[0]
     for said in ("bot.call_show()", "can_show", "Say(\"…\").show(url)", ".show(url, seconds=20)", ".show(None)",
                  "Say.show(url)", "call.show", "montrer", "MAX_SHOW_SECONDS", "bot.test_call_speech(\"…\", can_show=True)",
                  "call_speech_event(\"…\", can_show=True)", "technas-node 0.72.0", "ctx.media.put"):

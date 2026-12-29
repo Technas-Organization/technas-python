@@ -100,6 +100,9 @@ STREAM_EVENT = "call.stream"
 #: An image shown in the video of a call by the bot (``bot.call_show()``, ``Say(…).show(url)``): listed in
 #: ``evenements`` to ask for it, never received as an event. Technas then says ``can_show`` in each event of a call.
 SHOW_EVENT = "call.show"
+#: The groups of Technas Chat (``bot.group_chats()``): listed in ``evenements`` to ask for them, never received as
+#: an event. Technas then hands over the messages written to the bot in a group, with ``group`` in the event.
+GROUPS_EVENT = "technas_chat.groups"
 #: Images a second of the stream of a call (``flux.images_par_s``), and the characters of its announcement
 #: (``flux.annonce``, once stripped).
 MIN_STREAM_FPS, MAX_STREAM_FPS = 1, 15
@@ -500,6 +503,7 @@ class EventType(_Constant):
     MESSENGER_MESSAGE = "messenger.message"
     TELEGRAM_MESSAGE = "telegram.message"
     TECHNAS_CHAT_MESSAGE = "technas_chat.message"
+    TECHNAS_CHAT_GROUPS = "technas_chat.groups"
     CONNECTOR_TOOL = "connector.tool"
     CALL_START = "call.start"
     CALL_SPEECH = "call.speech"
@@ -1477,9 +1481,13 @@ def _manifest_defects(manifest: Any) -> List[str]:
         events = manifest["evenements"]
         if events == [WEB_EVENT]:
             pass                                   # a web app: its one event, checked with `web` below
-        elif not isinstance(events, list) or not events or any(e not in EVENTS + (STREAM_EVENT, SHOW_EVENT) for e in events):
+        elif not isinstance(events, list) or not events or any(e not in EVENTS + (STREAM_EVENT, SHOW_EVENT, GROUPS_EVENT) for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
+        elif GROUPS_EVENT in events and "technas_chat.message" not in events:
+            defects.append("`evenements` lists \"technas_chat.groups\" without \"technas_chat.message\": in a group "
+                           "the bot answers the messages written to it. Declare Channel.TECHNAS_CHAT and add "
+                           "@bot.on_message above a function")
         elif SHOW_EVENT in events and not any(e in CALL_EVENTS and e != "call.end" for e in events):
             defects.append("`evenements` lists \"call.show\" and no event of a call: an image is shown with what a "
                            "call handler returns. Add @bot.on_call_speech above a function that returns a Say, "
