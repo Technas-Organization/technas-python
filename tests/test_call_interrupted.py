@@ -75,7 +75,7 @@ def _event(**more: Any) -> dict:
 # ── The names and the object ─────────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.89.0"
+    assert technas.__version__ == "0.90.0"
     assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone",
                                   "call.interrupted", "call.end")
     assert "call.interrupted" in module.EVENTS and EventType.CALL_INTERRUPTED.value == "call.interrupted"
@@ -707,8 +707,7 @@ def test_the_docs_tell_the_moment(name):
 
 
 def test_the_changelog_tells_the_version():
-    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert top.startswith("0.89.0\n")
+    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.89.0\n", 1)[1].split("\n## ", 1)[0]
     for said in ("Interrupted(at_ms)", "FRAME_INTERRUPTED", "interruptible=True", "flux.entrant.coupure: false",
                  "@bot.on_call_interrupted", "CallInterrupted", "bot.test_call_interrupted(at=12.5)",
                  "call_interrupted_event(at=12.5)", "--call-interrupted [--interrupted-at 12.5]",

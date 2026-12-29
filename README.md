@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.89.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.90.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -1001,6 +1001,16 @@ What is true today, said plainly:
   `@bot.on_call_video` nor `@bot.on_call_camera`. While the microphone is muted the caller says nothing, so no
   `@bot.on_call_speech` comes. Try it: `bot.test_call_microphone(on=False, at=12.5)` returns a `Watched`, and
   `technas run . --call-microphone off --microphone-at 12.5` plays it.
+- **An image in the video of the call, shown by the bot** (0.90.0). No server and no stream: write
+  `bot.call_show()` once, then return `Say("Voici la question 3.").show(url)` from any call handler
+  (`from technas.bot import Say`). Technas fetches the image and shows it in place of the face of the assistant.
+  It STAYS until another `.show(url)` replaces it, `.show(None)` takes it away, or the call ends;
+  `.show(url, seconds=20)` takes it away by itself after 20 seconds (1 to 600). `Say.show(url)` alone shows the
+  image and says nothing. Each event of a call says `can_show` (`call.can_show`, `turn.can_show`, …): `True` in a
+  video call on Technas Chat, `False` in an audio call, on WhatsApp and on a phone number, where `.show(…)` is
+  ignored without an error. `url`: a public `https://` address (JPEG, PNG, WebP or GIF, 10 MB at most); the link
+  `ctx.media.put` returns works, and the address is never written in a log. Try it:
+  `bot.test_call_speech("…", can_show=True).say.shown`, and `technas run . --call-speech "…" --can-show`.
 - **The assistant cut off by the caller** (0.89.0). `@bot.on_call_interrupted` (`from technas.bot import CallInterrupted`)
   tells your code when the caller cuts the assistant off, by speaking over it or with a key, in any call:
   `def cut_off(interrupted: CallInterrupted, ctx: Context) -> Optional[Say]`, with `interrupted.at` (seconds

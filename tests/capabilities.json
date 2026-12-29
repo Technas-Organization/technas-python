@@ -301,6 +301,28 @@
    }
   },
   {
+   "id": "bot.call_show",
+   "what": "Calls: the bot shows an image in the video of a call, without a server (call_show, Say.show with a time in seconds, show(None) to take it away), each event of a call says whether it can (can_show), and its local try.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.call_show",
+     "technas.bot:Say.show",
+     "technas.bot:Show",
+     "technas.functions:SHOW_EVENT"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#callShow",
+     "bot.mjs:Say#show",
+     "bot.mjs:Show",
+     "functions.js:SHOW_EVENT"
+    ]
+   }
+  },
+  {
    "id": "bot.call_interrupted",
    "what": "Calls: the caller cut the assistant off, by speaking over it or with a key (on_call_interrupted), and its local try; the same moment as a frame of the live stream of a call (Interrupted), and interruptible=False to keep the sound the server sends playing.",
    "python": {

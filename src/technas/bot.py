@@ -144,7 +144,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -166,7 +166,7 @@ __all__ = [
     "MAX_TOOLS", "MIN_DESCRIPTION", "MAX_DESCRIPTION", "MAX_SCHEMA", "MIN_TIMEOUT", "MAX_TIMEOUT", "MAX_TOOL_TIMEOUT", "MAX_FALLBACK",
     "MAX_HOSTS", "MAX_RESPONSE_BYTES", "MAX_STATE_BYTES", "MAX_PROFILE_BYTES", "MIN_OFFSET", "MAX_OFFSET",
     "MAX_SAY", "MIN_GREETING", "MAX_GREETING", "MAX_CALL_MESSAGES", "MAX_PLAYS", "MAX_PLAY_SECONDS",
-    "MAX_PLAY_BYTES", "MAX_PLAY_URL", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
+    "MAX_PLAY_BYTES", "MAX_PLAY_URL", "MIN_SHOW_SECONDS", "MAX_SHOW_SECONDS", "MAX_SHOW_URL", "MAX_DENY_REASON", "MAX_INSTRUCTIONS",
     "MAX_HOOK_TIMEOUT", "CALL_REASONS", "UNKNOWN_REASONS", "Calls", "MAX_CALL_TOOLS", "MAX_CALL_TOOL_CALLS",
     "MAX_KEYS", "KEYS_TIMEOUT",
     "MIN_LATER", "MAX_LATER", "MAX_LATER_DATA", "MAX_LATER_PER_REPLY", "MAX_LATER_CHAIN", "MAX_LATER_CHAIN_TIME",
@@ -243,6 +243,9 @@ MAX_PLAY_SECONDS = 180
 MAX_PLAY_BYTES = 10 * 1024 * 1024
 #: Characters of the address of a played file (a signed link is about 600).
 MAX_PLAY_URL = 2048
+#: ``Say(…).show(url, seconds=…)``: the shortest and the longest time an image stays, in seconds, and the longest
+#: address of an image.
+MIN_SHOW_SECONDS, MAX_SHOW_SECONDS, MAX_SHOW_URL = 1, 600, 2000
 #: Characters of the reason given to the AI when a tool call is denied.
 MAX_DENY_REASON = 300
 #: Characters of ``bot.instructions(…)``.
@@ -359,6 +362,11 @@ _CALL_INTERRUPTED = "call.interrupted"
 #: The live stream of a call, read by the server of the bot's owner: declared with ``bot.call_stream(…)``. Not an
 #: event the code receives: Technas then offers ``call.stream`` in ``@bot.on_call_start``.
 _CALL_STREAM = "call.stream"
+#: An image shown in the video of a call by the bot itself (``Say(…).show(url)``): declared with ``bot.call_show()``.
+#: Not an event the code receives: Technas then says ``can_show`` in each event of a call.
+_CALL_SHOW = "call.show"
+#: The key of the answer that shows an image, or takes it away.
+_SHOW = "montrer"
 #: Images a second of the stream of a call (``bot.call_stream(fps=…)``): least, most, and when the bot sets nothing.
 MIN_STREAM_FPS, MAX_STREAM_FPS, STREAM_FPS = 1, 15, 5
 #: Characters of the announcement a bot writes (``bot.call_stream(announce=…)``), once stripped.
@@ -1458,6 +1466,19 @@ def _count(event: Mapping[str, Any], key: str, default: int = 0) -> int:
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
 
+def _can_show(event: Mapping[str, Any]) -> bool:
+    """``can_show`` of an event of a call: true only when Technas says so (an older Technas says nothing)."""
+    return event.get("can_show") is True
+
+
+def _showing(subject: C, can_show: Any, method: str) -> C:
+    """The subject of a try, in a call that can show an image or not (``bot.test_call_…(can_show=True)``)."""
+    if not isinstance(can_show, bool):
+        raise BotError(f"bot.{method}(can_show=…): True for a call that can show an image (a video call on Technas "
+                       f"Chat), False otherwise, received {can_show!r}.")
+    return dataclasses.replace(subject, can_show=can_show) if can_show else subject     # type: ignore[type-var]
+
+
 def _call_channel(event: Mapping[str, Any]) -> Union["Channel", str]:
     """Where a call takes place, read from its event: a Technas of before says nothing, and means WhatsApp."""
     return _constant(str(event.get("channel") or Channel.WHATSAPP.value), Channel)
@@ -1650,12 +1671,16 @@ class CallStart:
     #: The live stream of this call (``CallStream``: ``url``, ``secret``, ``audio``, ``video``, ``fps``, ``send``), for a bot
     #: that declared ``bot.call_stream(…)``: give ``url`` and ``secret`` to your server. ``None`` otherwise.
     stream: Optional[CallStream] = None
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallStart":
         return CallStart(id=str(event.get("call") or ""), sender=str(event.get("from") or ""),
                          country=_optional(event, "country"), language=_optional(event, "language"),
-                         channel=_call_channel(event), stream=CallStream.from_event(event.get("stream")))
+                         channel=_call_channel(event), stream=CallStream.from_event(event.get("stream")),
+                         can_show=_can_show(event))
 
 
 @dataclass(frozen=True)
@@ -1711,6 +1736,9 @@ class CallTurn:
     #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
     #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
     channel: Union[Channel, str] = Channel.WHATSAPP
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallTurn":
@@ -1718,7 +1746,7 @@ class CallTurn:
                         turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
-                        channel=_call_channel(event))
+                        channel=_call_channel(event), can_show=_can_show(event))
 
 
 @dataclass(frozen=True)
@@ -1759,6 +1787,9 @@ class CallKeys:
     #: Where the call takes place: ``Channel.WHATSAPP`` (a WhatsApp call, and what an older Technas means when it
     #: says nothing), ``Channel.PHONE`` (a real phone number) or ``Channel.TECHNAS_CHAT`` (a call in Technas Chat).
     channel: Union[Channel, str] = Channel.WHATSAPP
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @property
     def digits(self) -> str:
@@ -1773,7 +1804,7 @@ class CallKeys:
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"), spoken=event.get("spoken") is True,
                         usage=CallUsage.from_event(event.get("usage")), silent=event.get("silent") is True,
-                        channel=_call_channel(event))
+                        channel=_call_channel(event), can_show=_can_show(event))
 
 
 def _jpeg_size(data: bytes) -> Tuple[int, int]:
@@ -1829,6 +1860,9 @@ class CallVideo:
     language: Optional[str] = None
     #: What the voice of the call has used so far, or None when Technas does not say it.
     usage: Optional[CallUsage] = None
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     def __repr__(self) -> str:  # never the image: it shows a person
         return (f"CallVideo(data=<{len(self.data):,} bytes hidden>, mime={self.mime!r}, width={self.width!r}, "
@@ -1847,7 +1881,8 @@ class CallVideo:
                          height=_count(image, "height"), at=_seconds(event, "at"), id=str(event.get("call") or ""),
                          turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                          sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                         language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+                         language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
+                         can_show=_can_show(event))
 
     def to_event(self) -> Dict[str, Any]:
         """The ``image`` of a ``call.video`` event, as Technas sends it."""
@@ -1906,6 +1941,9 @@ class CallCamera:
     language: Optional[str] = None
     #: What the voice of the call has used so far, or None when Technas does not say it.
     usage: Optional[CallUsage] = None
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallCamera":
@@ -1914,7 +1952,8 @@ class CallCamera:
         return CallCamera(on=camera.get("on") is True, at=_seconds(event, "at"), id=str(event.get("call") or ""),
                           turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                           sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                          language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+                          language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
+                         can_show=_can_show(event))
 
     def to_event(self) -> Dict[str, Any]:
         """The ``camera`` of a ``call.camera`` event, as Technas sends it."""
@@ -1960,6 +1999,9 @@ class CallMicrophone:
     language: Optional[str] = None
     #: What the voice of the call has used so far, or None when Technas does not say it.
     usage: Optional[CallUsage] = None
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallMicrophone":
@@ -1968,7 +2010,8 @@ class CallMicrophone:
         return CallMicrophone(on=microphone.get("on") is True, at=_seconds(event, "at"), id=str(event.get("call") or ""),
                           turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                           sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                          language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+                          language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
+                         can_show=_can_show(event))
 
     def to_event(self) -> Dict[str, Any]:
         """The ``microphone`` of a ``call.microphone`` event, as Technas sends it."""
@@ -2013,13 +2056,17 @@ class CallInterrupted:
     language: Optional[str] = None
     #: What the voice of the call has used so far, or None when Technas does not say it.
     usage: Optional[CallUsage] = None
+    #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallInterrupted":
         return CallInterrupted(at=_seconds(event, "at"), id=str(event.get("call") or ""),
                                turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                                sender=str(event.get("from") or ""), country=_optional(event, "country"),
-                               language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+                               language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
+                         can_show=_can_show(event))
 
 
 def _interruption(*, at: Any = 0.0, turn: int = 1, elapsed: Optional[int] = None, sender: str = "",
@@ -2236,6 +2283,9 @@ class Due:
     call_id: Optional[str] = None
     #: What ``ctx.later(key=…)`` gave, or ``None``.
     key: Optional[str] = None
+    #: ``True`` when the call this reminder is played in can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @property
     def on_call(self) -> bool:
@@ -2255,7 +2305,8 @@ class Due:
                    origin=Quoted(origin) if origin else None, sender=str(event.get("from") or ""),
                    name=str(event.get("name") or ""), country=_optional(event, "country"),
                    language=_optional(event, "language"), channel=_constant(channel, Channel) if channel else Channel.WHATSAPP,
-                   call_id=_optional(event, "call") if channel == Channel.CALL.value else None, key=_event_key(event))
+                   call_id=_optional(event, "call") if channel == Channel.CALL.value else None, key=_event_key(event),
+                   can_show=_can_show(event))
 
 
 def _wire_moment(value: Any) -> Optional[datetime]:
@@ -2547,6 +2598,9 @@ class CallbackResult:
     call_id: Optional[str] = None
     #: What ``ctx.callback(key=…)`` gave, or ``None``.
     key: Optional[str] = None
+    #: ``True`` when the call this answer is played in can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
+    #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
+    can_show: bool = False
 
     @property
     def on_call(self) -> bool:
@@ -2570,7 +2624,7 @@ class CallbackResult:
                               language=_optional(event, "language"),
                               channel=_constant(channel, Channel) if channel else Channel.WHATSAPP,
                               call_id=_optional(event, "call") if channel == Channel.CALL.value else None,
-                              key=_event_key(event))
+                              key=_event_key(event), can_show=_can_show(event))
 
 
 #: Why ``ctx.callback`` is refused where it is called. ``None``: it works.
@@ -5312,6 +5366,42 @@ class Play:
         return wire
 
 
+@dataclass(frozen=True)
+class Show:
+    """An image shown in the video of the call, in place of the face of the assistant: what ``Say.show`` adds.
+
+    ``url``: ``https://`` only, a public address (a signed link works, e.g. the one ``ctx.media.put`` returns: it is
+    never written in a log). JPEG, PNG, WebP or GIF (its first image). ``seconds``: how long the image stays, a
+    whole number from ``MIN_SHOW_SECONDS`` to ``MAX_SHOW_SECONDS``; ``None``: until the next image, ``.show(None)``
+    or the end of the call.
+    """
+
+    url: str
+    seconds: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.url, str):
+            raise ReplyError(f"Say.show(url): the url is a str, not {_kind(self.url)}. To take the image away: "
+                             "Say(\"…\").show(None).")
+        if not self.url.startswith("https://") or any(c.isspace() for c in self.url):
+            raise ReplyError("Say.show(url): the image is read from an https:// address without spaces, e.g. "
+                             "Say(\"Question 3.\").show(\"https://example.com/question-3.png\"). Upload it, then give "
+                             "its link (a signed link works, e.g. the one ctx.media.put returns).")
+        if len(self.url) > MAX_SHOW_URL:
+            raise ReplyError(f"Say.show(url): the address has {len(self.url):,} characters, {MAX_SHOW_URL:,} at most.")
+        if self.seconds is not None and (isinstance(self.seconds, bool) or not isinstance(self.seconds, int)
+                                         or not MIN_SHOW_SECONDS <= self.seconds <= MAX_SHOW_SECONDS):
+            raise ReplyError(f"Say.show(url, seconds=…): a whole number of seconds, from {MIN_SHOW_SECONDS} to "
+                             f"{MAX_SHOW_SECONDS}, received {self.seconds!r}. E.g. .show(url, seconds=20); leave it "
+                             "out and the image stays until the next one or .show(None).")
+
+    def to_wire(self) -> Dict[str, Any]:
+        wire: Dict[str, Any] = {"url": self.url}
+        if self.seconds is not None:
+            wire["secondes"] = self.seconds
+        return wire
+
+
 class _ClassOrInstance:
     """``Say.play(url)`` (a turn made only of the file) and ``Say("…").play(url)`` (the sentence, then the file)."""
 
@@ -5757,8 +5847,14 @@ class Say:
     #: The ``Menu`` this sentence reads, set by ``Menu.say()``: Technas announces the choice made, says a waiting
     #: sentence, reads the menu again on an unknown entry, and hears a choice said aloud.
     menu: Any = None
+    #: ``None`` (the image of the call does not change), a ``Show`` after ``.show(url)`` (this image is shown in the
+    #: video of the call) or ``False`` after ``.show(None)`` (the image is taken away, the face comes back).
+    shown: Any = None
 
     def __post_init__(self) -> None:
+        if self.shown is not None and self.shown is not False and not isinstance(self.shown, Show):
+            raise ReplyError("A Say shows an image with .show(url), and takes it away with .show(None): "
+                             "Say(\"Question 3.\").show(\"https://example.com/question-3.png\").")
         if self.menu is not None:
             if not isinstance(self.menu, Menu):
                 raise ReplyError("A Say carries a menu with MENU.say(): MENU = Menu(\"Bienvenue.\", "
@@ -5837,6 +5933,41 @@ class Say:
         if say.silent:
             raise ReplyError("Say.silence() plays nothing: to play a file, return Say.play(url) instead.")
         return dataclasses.replace(say, plays=say.plays + (Play(url, after),), wait=None)
+
+    @_ClassOrInstance
+    def show(self_or_cls: Any, url: Optional[str], *, seconds: Optional[int] = None) -> "Say":
+        """Show an image in the video of the call, in place of the face of the assistant; ``None`` takes it away.
+
+            bot.call_show()                                              # once: this bot shows images in its calls
+
+            @bot.on_call_speech
+            def answer(turn: CallTurn, ctx: Context) -> Say:
+                if turn.can_show:                                        # a video call on Technas Chat
+                    return Say("Voici la question 3.").show("https://example.com/question-3.png")
+                return Say("Question 3 : quelle est la capitale du Togo ?")
+
+            Say("Regardez bien.").show(url, seconds=20)                  # the face comes back after 20 seconds
+            Say("Merci.").show(None)                                     # the face comes back now
+            Say.show(url)                                                # only the image: nothing is said this turn
+
+        The image STAYS until another ``.show(url)`` replaces it, ``.show(None)`` takes it away, its ``seconds`` are
+        over, or the call ends. A new ``.show`` cancels the time of the one before; there is no pile: to bring an
+        image back, show it again. ``url``: a public ``https://`` address (JPEG, PNG, WebP or GIF; the link
+        ``ctx.media.put`` returns works). Technas fetches it and resizes it: the image appears a moment after the
+        sentence starts, and an address it cannot read shows nothing, the call goes on.
+
+        Where ``can_show`` is ``False`` (an audio call, WhatsApp, a phone number), ``.show(…)`` is ignored, without
+        an error. On every answer of a call but ``@bot.on_call_end``. Needs ``bot.call_show()``.
+        """
+        if url is None and seconds is not None:
+            raise ReplyError("Say.show(None) takes the image away now: seconds goes with an address, e.g. "
+                             ".show(\"https://example.com/question-3.png\", seconds=20).")
+        shown: Any = False if url is None else Show(url, seconds)
+        say = self_or_cls if isinstance(self_or_cls, Say) else None
+        if say is None:
+            return Say("", silent=True, shown=shown)
+        say._open("the image (.show(…))")
+        return dataclasses.replace(say, shown=shown)
 
     def text(self, text: str) -> "Say":
         """Send this WhatsApp message to the caller during the call (3 messages at most, links and files included)."""
@@ -6035,7 +6166,13 @@ class Say:
             wire["actions"] = _wire_actions(self.messages)
         if self.plays:
             wire["jouer"] = [play.to_wire() for play in self.plays]
+        if self.shown is not None:
+            wire[_SHOW] = self.shown.to_wire() if isinstance(self.shown, Show) else False
         return wire
+
+    def _only_shows(self) -> Dict[str, Any]:
+        """The answer of ``Say.show(…)`` alone where nothing else is said (an image of the camera, a reminder)."""
+        return {_SHOW: self.to_wire()[_SHOW]}
 
 
 @dataclass(frozen=True)
@@ -6223,7 +6360,8 @@ def _come_back(value: Any, on_call: bool, where: str, subject: str) -> Tuple[Opt
     if isinstance(value, str):
         value = Say(value)
     if isinstance(value, Say):
-        say = Say(value.sentence, value.end)
+        # Say.show(url) alone says nothing: the image is shown, the call goes on.
+        say = value if value.silent and value.shown is not None else Say(value.sentence, value.end, shown=value.shown)
         written: Tuple[Any, ...] = value.messages
         quoted = None
     elif isinstance(value, Reply):
@@ -6241,7 +6379,7 @@ def _come_back(value: Any, on_call: bool, where: str, subject: str) -> Tuple[Opt
     else:
         raise ReplyError(f"{where} returned a {_kind(value)}, and the person is still on the call ({subject}.on_call): "
                          "return Say(\"…\"), a str or a Reply; or None to say nothing.")
-    wire: Dict[str, Any] = say.to_wire() if say is not None else {}
+    wire: Dict[str, Any] = {} if say is None else say._only_shows() if say.silent else say.to_wire()
     reply = Reply(written, quoted) if written else None
     if written:
         wire["actions"] = _wire_actions(written)      # sent by message, while the voice speaks
@@ -8004,6 +8142,7 @@ class Bot:
         self._video_every: Optional[int] = None
         #: bot.call_stream(…): the ``flux`` of the manifest, or None when the bot declares no stream.
         self._stream: Optional[Dict[str, Any]] = None
+        self._shows = False
         self._personas: Tuple[Persona, ...] = ()
         self._default_persona: Optional[str] = None
         self._personas_live = False
@@ -8403,6 +8542,29 @@ class Bot:
             if not interruptible:                       # written only when False: True is what Technas does anyway
                 declared["entrant"]["coupure"] = False
         self._stream = declared
+
+    def call_show(self) -> None:
+        """Say that this bot shows images in its video calls: ``Say("…").show(url)`` then works, without a server.
+
+            bot.call_show()
+
+            @bot.on_call_speech
+            def answer(turn: CallTurn, ctx: Context) -> Say:
+                if turn.can_show:
+                    return Say("Voici le plan.").show("https://example.com/plan.png", seconds=30)
+                return Say("Je vous envoie le plan par message.").image("https://example.com/plan.png")
+
+        Technas then says ``can_show`` in each event of a call (``call.can_show``, ``turn.can_show``,
+        ``entry.can_show``…): ``True`` in a video call on Technas Chat, ``False`` in an audio call, on WhatsApp and
+        on a phone number, where ``.show(…)`` is ignored without an error. The image takes the place of the face of
+        the assistant, and stays until the next ``.show(url)``, ``.show(None)``, the end of its ``seconds`` or the
+        end of the call. A bot that also sends images from its own server (``bot.call_stream(send_video=True)``):
+        the images of the server come first while they arrive.
+
+        Needs a handler of a call (``@bot.on_call_start`` or ``@bot.on_call_speech``), or ``calls=Calls.AI`` with
+        ``@bot.on_call_start``. Not open on every Technas yet: where it is not, the deploy is refused.
+        """
+        self._shows = True
 
     def on_call_end(self, function: F) -> F:
         """Decorator: the call is over (``call.reason``, ``call.duration``, ``call.transcript``).
@@ -9471,6 +9633,12 @@ class Bot:
                                "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
             events.append(_CALL_STREAM)                 # not an event the code receives: what Technas then offers
             manifest["flux"] = dict(self._stream)
+        if self._shows:
+            if not any(event in events for event in _HOOKS if event.startswith("call.") and event != _CALL_END):
+                raise BotError(f"The bot {self._name!r} has bot.call_show() and nothing that answers a call: an "
+                               "image is shown with what a call handler returns. Add @bot.on_call_speech above a "
+                               "function that returns a Say, e.g. Say(\"Voici le plan.\").show(url).")
+            events.append(_CALL_SHOW)                   # not an event the code receives: Technas then says can_show
         if self._personas:
             manifest["personas"] = {"liste": [p.to_wire() for p in self._personas], "defaut": self._default_persona,
                                     **({"en_appel": True} if self._personas_live else {})}
@@ -9683,6 +9851,7 @@ class Bot:
         self._may_come_back(context)
         value = _settle(function(due, context) if takes_context else function(due))
         reply, say, wire = _come_back(value, due.on_call, "@bot.on_due", "due")
+        self._may_show(say, "@bot.on_due")
         wire, state = self._closed(self._with_later(wire, context), context)
         return _profiled(DueTurn(reply, (reply is not None or say is not None) and due.can_reply, state, context.lines, wire,
                        tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
@@ -9757,6 +9926,7 @@ class Bot:
         self._may_come_back(context)
         value = _settle(function(result, context) if takes_context else function(result))
         reply, say, wire = _come_back(value, result.on_call, "@bot.on_callback", "result")
+        self._may_show(say, "@bot.on_callback")
         wire, state = self._closed(self._with_later(wire, context), context)
         return _profiled(CallbackTurn(reply, (reply is not None or say is not None) and result.can_reply, state, context.lines, wire,
                             tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
@@ -9790,6 +9960,7 @@ class Bot:
             context._concealed.extend(text for text in (offered.secret, offered.id) if text and text not in context._concealed)
         say = Say.of(self._play(event, subject, context) if self._tree is None
                      else self._tree.speak(event, subject, context))
+        self._may_show(say, f"@bot.{_HOOKS[event][0]}")
         if say.no_voice_line and event != _CALL_START:
             raise ReplyError(".without_voice_line() is chosen when the call starts, in @bot.on_call_start: the "
                              "whole call then runs without the voice model. It cannot change during the call.")
@@ -9825,12 +9996,19 @@ class Bot:
         return _profiled(Spoken(say, state, context.lines, wire, tuple(context._later), tuple(context._callbacks),
                       tuple(context._cancelled), context._cancelled_all), context)
 
+    def _may_show(self, say: Optional[Say], where: str) -> None:
+        if say is not None and say.shown is not None and not self._shows:
+            raise ReplyError(f"{where} returned .show(…), and the bot {self._name!r} does not say it shows images: "
+                             "write bot.call_show() once, under the bot. Technas then says can_show in each event "
+                             "of a call, and shows the image in a video call on Technas Chat.")
+
     def _watch(self, kind: str, subject: Any, context: Context) -> Watched:
         value = self._play(kind, subject, context)
         say = None if value is None else Say.of(value)
         if say is not None:
             refused = ((say.hands_off, ".handoff()"), (say.menu is not None, "a Menu"),
-                       (say.direct is not None, ".live(…) or .end_live()"), (say.silent, "Say.silence()"),
+                       (say.direct is not None, ".live(…) or .end_live()"),
+                       (say.silent and say.shown is None, "Say.silence()"),
                        (bool(say.plays), ".play(…)"), (bool(say.messages), "a written message or a file"),
                        (say.no_voice_line, ".without_voice_line()"), (say.no_sounds, ".without_sounds()"))
             wrong = next((what for there, what in refused if there), None)
@@ -9841,7 +10019,9 @@ class Bot:
                 raise ReplyError(f"@bot.{_HOOKS[kind][0]} returned {wrong}: after {after}, the voice says a sentence "
                                  "(Say(\"…\")), says it and hangs up (Say(\"…\").hangup()), or the bot returns None "
                                  "and the call goes on. The rest belongs to @bot.on_call_speech and @bot.on_call_keys.")
-        wire, state = self._closed({} if say is None else say.to_wire(), context)
+            self._may_show(say, f"@bot.{_HOOKS[kind][0]}")
+        # Say.show(url) alone: the image is shown and nothing is said.
+        wire, state = self._closed({} if say is None else say._only_shows() if say.silent else say.to_wire(), context)
         return _profiled(Watched(say, state, context.lines, wire), context)
 
     def _after_call(self, call: CallEnd, context: Context) -> AfterCall:
@@ -10032,7 +10212,7 @@ class Bot:
                  country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
                  secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                  task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai",
-                 key: Union[str, Enum, None] = None, retry: int = 0) -> DueTurn:
+                 key: Union[str, Enum, None] = None, retry: int = 0, can_show: bool = False) -> DueTurn:
         """Play a reminder asked with ``ctx.later``, here, without waiting. Returns a ``DueTurn``.
 
             turn = bot.test_message("analyse")                          # the handler asks ctx.later(…)
@@ -10073,7 +10253,7 @@ class Bot:
                       origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                       language=self._language, channel=where, call_id=call if where is Channel.CALL else None, key=named,
                       retry=retry)
-        return self._due(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile,
+        return self._due(_showing(subject, can_show, "test_due"), self._local(state, secrets, now, technas, settings=settings, profile=profile,
                                               window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_limit(self, text: str = "", *, choice: Optional[str] = None, per: Period = Period.DAY,
@@ -10189,7 +10369,8 @@ class Bot:
                       country: Optional[str] = None, origin: Union[Message, Quoted, str, None] = TEST_MESSAGE_ID,
                       secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                       task: str = "essai", channel: Union[Channel, str] = Channel.WHATSAPP, call: str = "essai",
-                      key: Union[str, Enum, None] = None, retry: int = 0) -> CallbackTurn:
+                      key: Union[str, Enum, None] = None, retry: int = 0,
+                      can_show: bool = False) -> CallbackTurn:
         """Play a return address called by your server (or expired), here, without a server. Returns a ``CallbackTurn``.
 
             turn = bot.test_message("document")                              # the handler asks ctx.callback(…)
@@ -10237,7 +10418,7 @@ class Bot:
                                  origin=Quoted(quoted) if quoted else None, sender=sender, name=name, country=country,
                                  language=self._language, channel=where, call_id=call if where is Channel.CALL else None,
                                  key=named, retry=retry)
-        return self._returned(subject, self._local(state, secrets, now, technas, settings=settings, profile=profile,
+        return self._returned(_showing(subject, can_show, "test_callback"), self._local(state, secrets, now, technas, settings=settings, profile=profile,
                                                    window=given != Blocked.WINDOW_CLOSED.value))
 
     def test_status(self, kind: Union[StatusKind, str] = StatusKind.READ, *, key: Union[str, Enum, None] = None,
@@ -10403,7 +10584,7 @@ class Bot:
                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                         now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                         channel: Union[Channel, str] = Channel.WHATSAPP,
-                        stream: Optional[CallStream] = None) -> Spoken:
+                        stream: Optional[CallStream] = None, can_show: bool = False) -> Spoken:
         """Play the start of a call, here: ``bot.test_call_start().say.sentence`` is the greeting.
 
         Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``. No call is placed, nothing is heard.
@@ -10413,6 +10594,9 @@ class Bot:
         A bot with ``bot.call_stream(…)`` receives ``call.stream``: an address on example.com that nothing serves,
         unless you give ``stream=CallStream(url, secret, audio=True)`` (the one of ``technas.stream.replay(…)``,
         to read a real stream on this machine).
+
+        ``can_show=True`` plays a call that can show an image (``spoken.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         if stream is not None and not isinstance(stream, CallStream):
             raise BotError("bot.test_call_start(stream=…): a CallStream, e.g. CallStream(played.url, played.secret, "
@@ -10424,29 +10608,32 @@ class Bot:
             stream = CallStream.from_event(_local_stream(self._stream))
         subject = CallStart(id=call, sender=sender, country=country, language=self._language,
                             channel=_test_call_channel(channel, "test_call_start"), stream=stream)
-        return self._speak(_CALL_START, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._speak(_CALL_START, _showing(subject, can_show, "test_call_start"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_speech(self, text: str, *, turn: int = 1, elapsed: int = 0, sender: str = "22890000000",
                          state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
                          secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None,
                          technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
-                         channel: Union[Channel, str] = Channel.WHATSAPP) -> Spoken:
+                         channel: Union[Channel, str] = Channel.WHATSAPP, can_show: bool = False) -> Spoken:
         """Play one thing the caller says, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_speech("au revoir")
             assert spoken.say.hangs_up and spoken.say.sentence == "Merci, à bientôt."
             spoken = bot.test_call_speech("ma commande", turn=2, state=spoken.state)     # the next turn
+
+        ``can_show=True`` plays a call that can show an image (``spoken.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         subject = CallTurn(text=text, id=call, turn=turn, elapsed=elapsed, sender=sender, country=country,
                            language=self._language, channel=_test_call_channel(channel, "test_call_speech"))
-        return self._speak(_CALL_SPEECH, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._speak(_CALL_SPEECH, _showing(subject, can_show, "test_call_speech"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_keys(self, keys: str, *, end: Union[KeysEnd, str] = KeysEnd.TERMINATOR, turn: int = 1, elapsed: int = 0,
                        sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                        country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                        now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
                        spoken: bool = False, silent: bool = False,
-                       channel: Union[Channel, str] = Channel.WHATSAPP) -> Spoken:
+                       channel: Union[Channel, str] = Channel.WHATSAPP, can_show: bool = False) -> Spoken:
         """Play keys the caller types on the keypad, here. Returns a ``Spoken``: ``.say``, ``.state``, ``.logs``.
 
             spoken = bot.test_call_keys("1234")                         # typed 1234, then #
@@ -10456,6 +10643,9 @@ class Bot:
 
         ``keys``: the keys among ``0-9`` and ``*``, 32 at most, without the ``#`` that ends the entry
         (``""`` is a ``#`` alone). ``end``: ``KeysEnd.TERMINATOR`` (the default), ``KeysEnd.TIMEOUT`` or ``KeysEnd.MAX``.
+
+        ``can_show=True`` plays a call that can show an image (``spoken.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         if not isinstance(keys, str) or not _KEYS_RE.fullmatch(keys) or "#" in keys:
             raise BotError(f"keys={keys!r}: the keys typed, among 0-9 and *, without the # that ends the entry, e.g. "
@@ -10474,13 +10664,13 @@ class Bot:
         subject = CallKeys(keys=keys, end=KeysEnd(given), id=call, turn=turn, elapsed=elapsed, sender=sender,
                            country=country, language=self._language, spoken=spoken, silent=silent,
                            channel=_test_call_channel(channel, "test_call_keys"))
-        return self._speak(_CALL_KEYS, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._speak(_CALL_KEYS, _showing(subject, can_show, "test_call_keys"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_video(self, image: Any, *, at: float = 0.0, width: Optional[int] = None, height: Optional[int] = None,
                         turn: int = 1, elapsed: Optional[int] = None, sender: str = "22890000000",
                         state: Optional[Mapping[str, Any]] = None, country: Optional[str] = None, call: str = "essai",
                         secrets: Optional[Mapping[str, str]] = None, now: Optional[float] = None, technas: Any = None,
-                        settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None) -> Watched:
+                        settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Watched:
         """Play one image of the camera of the caller, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
 
             watched = bot.test_call_video(Path("face.jpg").read_bytes())       # the bytes of a JPEG
@@ -10490,17 +10680,20 @@ class Bot:
 
         ``image``: the bytes of a JPEG, or the path of one. ``at``: seconds since the call started (``image.at``).
         ``width`` and ``height``: read in the file unless you give them. No call is placed and no camera is opened.
+
+        ``can_show=True`` plays a call that can show an image (``watched.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         subject = _frame(image, at=at, width=width, height=height, turn=turn, elapsed=elapsed, sender=sender,
                          country=country, call=call, language=self._language, refuse=BotError,
                          example="bot.test_call_video(Path(\"face.jpg\").read_bytes())")
-        return self._watch(_CALL_VIDEO, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._watch(_CALL_VIDEO, _showing(subject, can_show, "test_call_video"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_camera(self, on: bool, *, at: float = 0.0, turn: int = 1, elapsed: Optional[int] = None,
                          sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                          country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                          now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
-                         profile: Optional[Mapping[str, Any]] = None) -> Watched:
+                         profile: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Watched:
         """Play the caller turning the camera off, or back on, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
 
             watched = bot.test_call_camera(on=False, at=42.5)                  # the caller turned the camera off
@@ -10509,16 +10702,19 @@ class Bot:
 
         ``on``: ``True`` for a camera turned back on, ``False`` for one turned off (``camera.on``). ``at``: seconds
         since the call started (``camera.at``). No call is placed and no camera is opened.
+
+        ``can_show=True`` plays a call that can show an image (``watched.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         subject = _camera_change(on, at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
                                  language=self._language, refuse=BotError, example="bot.test_call_camera(on=False)")
-        return self._watch(_CALL_CAMERA, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._watch(_CALL_CAMERA, _showing(subject, can_show, "test_call_camera"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_microphone(self, on: bool, *, at: float = 0.0, turn: int = 1, elapsed: Optional[int] = None,
                          sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                          country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                          now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
-                         profile: Optional[Mapping[str, Any]] = None) -> Watched:
+                         profile: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Watched:
         """Play the caller muting the microphone, or opening it again, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
 
             watched = bot.test_call_microphone(on=False, at=42.5)                  # the caller muted the microphone
@@ -10527,26 +10723,32 @@ class Bot:
 
         ``on``: ``True`` for a microphone opened again, ``False`` for one muted (``microphone.on``). ``at``: seconds
         since the call started (``microphone.at``). No call is placed and no microphone is opened.
+
+        ``can_show=True`` plays a call that can show an image (``watched.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         subject = _microphone_change(on, at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
                                  language=self._language, refuse=BotError, example="bot.test_call_microphone(on=False)")
-        return self._watch(_CALL_MICROPHONE, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._watch(_CALL_MICROPHONE, _showing(subject, can_show, "test_call_microphone"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_interrupted(self, *, at: float = 0.0, turn: int = 1, elapsed: Optional[int] = None,
                               sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
                               country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
                               now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
-                              profile: Optional[Mapping[str, Any]] = None) -> Watched:
+                              profile: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Watched:
         """Play the caller cutting the assistant off, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
 
             watched = bot.test_call_interrupted(at=42.5)                    # the caller spoke over the assistant
             assert watched.say is None and watched.state == {"cut_off": 1}
 
         ``at``: seconds since the call started (``interrupted.at``). No call is placed and nobody is cut off.
+
+        ``can_show=True`` plays a call that can show an image (``watched.say.shown`` is what the bot
+        shows): a video call on Technas Chat, for a bot with ``bot.call_show()``.
         """
         subject = _interruption(at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
                                 language=self._language, refuse=BotError)
-        return self._watch(_CALL_INTERRUPTED, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+        return self._watch(_CALL_INTERRUPTED, _showing(subject, can_show, "test_call_interrupted"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",

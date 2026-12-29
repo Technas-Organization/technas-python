@@ -351,6 +351,17 @@ def _web_request(args: argparse.Namespace, command: str) -> Optional[Dict[str, A
 
 
 def _event(args: argparse.Namespace) -> Dict[str, Any]:
+    """The event the command line describes, in a call that can show an image when ``--can-show`` says so."""
+    event = _described(args)
+    if getattr(args, "can_show", False):
+        if not str(event.get("type") or "").startswith("call.") or event.get("type") == "call.end":
+            raise _Usage("--can-show goes with a turn of a call: --call-start, --call-speech \"…\", --call-keys 1, "
+                         "--call-video face.jpg, --call-camera off, --call-microphone off or --call-interrupted")
+        event["can_show"] = True
+    return event
+
+
+def _described(args: argparse.Namespace) -> Dict[str, Any]:
     """The event the command line describes: a message, a choice, a tool call, a turn of a voice call, a step
     into the AI, or (invoke) raw JSON."""
     request = _web_request(args, "invoke" if hasattr(args, "event") else "run")
@@ -1386,6 +1397,8 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
               if "call.microphone" in (manifest.get("evenements") or []) else "")
     video += ("; your code is told when the caller cuts the assistant off (on_call_interrupted)"
               if "call.interrupted" in (manifest.get("evenements") or []) else "")
+    video += ("; your code may show an image in a video call on Technas Chat (call_show)"
+              if "call.show" in (manifest.get("evenements") or []) else "")
     stream = manifest.get("flux") if isinstance(manifest.get("flux"), Mapping) else {}
     if "call.stream" in (manifest.get("evenements") or []):
         carried = " and ".join(what for what, there in (("the sound", stream.get("audio", True)),
@@ -2095,6 +2108,9 @@ def _parser() -> argparse.ArgumentParser:
                               "(@bot.on_call_interrupted). No call is placed")
         sub.add_argument("--interrupted-at", metavar="SECONDS", type=float, default=None,
                          help="with --call-interrupted: seconds since the call started when the caller cut in (interrupted.at)")
+        sub.add_argument("--can-show", action="store_true",
+                         help="with a turn of a call: the call can show an image (can_show), as a video call on "
+                              "Technas Chat for a bot with bot.call_show(). The answer says what the bot shows")
         sub.add_argument("--call-stream", action="store_true",
                          help="run only: a call starts (@bot.on_call_start) and its live stream is served on this "
                               "machine, as Technas sends it, for the reader of your server (bot.call_stream). "

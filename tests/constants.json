@@ -937,6 +937,7 @@
    "CALL_MICROPHONE": "call.microphone",
    "CALL_INTERRUPTED": "call.interrupted",
    "CALL_STREAM": "call.stream",
+   "CALL_SHOW": "call.show",
    "CALL_END": "call.end",
    "AI_BEFORE_REPLY": "ai.before_reply",
    "AI_TOOL_CALL": "ai.tool_call",

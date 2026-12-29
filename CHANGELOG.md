@@ -1,5 +1,39 @@
 # Journal des versions
 
+## 0.90.0
+
+- A hosted bot shows an image in the video of a call, without a server and without a stream. `bot.call_show()`
+  once, then `Say("…").show(url)` on any answer of a call but `@bot.on_call_end`: Technas fetches the image and
+  shows it in place of the face of the assistant. The image STAYS until another `.show(url)` replaces it,
+  `.show(None)` takes it away (the face comes back) or the call ends.
+- `.show(url, seconds=20)`: the image goes away by itself after 20 seconds, a whole number from
+  `MIN_SHOW_SECONDS` (1) to `MAX_SHOW_SECONDS` (600). A new `.show` before that cancels the count. There is no
+  pile: to bring an image back, show it again.
+- `Say.show(url)` alone shows the image and says nothing (the same as `Say.silence().show(url)`). It is also
+  accepted where `Say.silence()` is not: after an image of the camera, a change of camera or of microphone, an
+  interruption, and for a reminder played in the call.
+- Each event of a call says `can_show`: `call.can_show`, `turn.can_show`, `entry.can_show`, and on `CallVideo`,
+  `CallCamera`, `CallMicrophone`, `CallInterrupted`, `Due` and `CallbackResult`. `True` in a video call on Technas
+  Chat; `False` in an audio call, on WhatsApp and on a phone number, where `.show(…)` is ignored without an error
+  and the log of the bot says so. An older Technas says nothing: `False`.
+- `url`: a public `https://` address, a domain name (JPEG, PNG, WebP or GIF, 10 MB at most, `MAX_SHOW_URL`
+  characters). The link `ctx.media.put` returns works. No redirect is followed; an address Technas cannot read
+  shows nothing and the call goes on. The address is never written in a log, and `technas run` prints it without
+  its query.
+- The manifest lists `call.show` (never received as an event, as `call.stream`); the answer carries
+  `montrer: {"url": …, "secondes": …}` or `montrer: false`. `.show(…)` without `bot.call_show()` raises a
+  `ReplyError` that says what to write; `bot.call_show()` without a call handler is refused, on the machine and
+  by `technas check` in a manifest written by hand. `EventType.CALL_SHOW`, `SHOW_EVENT`, `Show`.
+- Try it: `bot.test_call_speech("…", can_show=True).say.shown` is the `Show` (`url`, `seconds`), `False` after
+  `.show(None)`, `None` when nothing changes; `can_show=` on every `bot.test_call_…`, on `bot.test_due` and
+  `bot.test_callback`; `call_speech_event("…", can_show=True)` and the other call events;
+  `technas run . --call-speech "…" --can-show`, `technas invoke NAME --call-speech "…" --can-show`, and `can_show`
+  in the MCP tools.
+- A bot whose server also sends images (`bot.call_stream(send_video=True)`): the images of the server come first
+  while they arrive.
+- Not open on every Technas yet: where it is not, a bot that declares `call.show` is refused at deploy.
+  technas-node 0.72.0 has `bot.callShow()`, `Say.show(url, { seconds })` and `canShow` too.
+
 ## 0.89.0
 
 - The live stream of a call now says when the caller cuts the assistant off: `Interrupted(at_ms)` (`from

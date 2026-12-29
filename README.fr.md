@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.89.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.90.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -1027,6 +1027,17 @@ Ce qui est vrai aujourd'hui, dit simplement :
   `@bot.on_call_camera`. Tant que le micro est coupé l'appelant ne dit rien, donc aucun `@bot.on_call_speech`
   n'arrive. À essayer : `bot.test_call_microphone(on=False, at=12.5)` rend un `Watched`, et
   `technas run . --call-microphone off --microphone-at 12.5` le joue.
+- **Une image dans la vidéo de l'appel, montrée par le bot** (0.90.0). Sans serveur ni flux : écrivez
+  `bot.call_show()` une fois, puis rendez `Say("Voici la question 3.").show(url)` depuis n'importe quel
+  gestionnaire d'appel (`from technas.bot import Say`). Technas va chercher l'image et la montre à la place du
+  visage de l'assistant. Elle RESTE jusqu'à ce qu'un autre `.show(url)` la remplace, que `.show(None)` l'enlève,
+  ou que l'appel finisse ; `.show(url, seconds=20)` l'enlève seule au bout de 20 secondes (1 à 600).
+  `Say.show(url)` seul montre l'image sans rien dire. Chaque événement d'appel dit `can_show`
+  (`call.can_show`, `turn.can_show`, …) : `True` dans un appel vidéo de Technas Chat, `False` dans un appel audio,
+  sur WhatsApp et sur un numéro de téléphone, où `.show(…)` est ignoré sans erreur. `url` : une adresse
+  `https://` publique (JPEG, PNG, WebP ou GIF, 10 Mo au plus) ; le lien rendu par `ctx.media.put` convient, et
+  l'adresse n'est jamais écrite dans un journal. À essayer :
+  `bot.test_call_speech("…", can_show=True).say.shown`, et `technas run . --call-speech "…" --can-show`.
 - **La parole de l'assistant coupée par l'appelant** (0.89.0). `@bot.on_call_interrupted`
   (`from technas.bot import CallInterrupted`) prévient votre code quand l'appelant coupe la parole de l'assistant,
   en parlant par-dessus ou par une touche, dans tout appel :

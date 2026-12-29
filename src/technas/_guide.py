@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -579,6 +579,24 @@ def cut_off(interrupted: CallInterrupted, ctx: Context) -> Optional[Say]:
 handle = bot.handle
 '''
 
+EXAMPLE_CALL_SHOW = '''from technas.bot import Bot, CallTurn, Context, Say
+
+bot = Bot("quiz", fallback="Un instant, je vous passe quelqu'un.")
+bot.call_show()                                  # this bot shows images in its video calls
+
+QUESTION = "https://example.com/quiz/question-3.png"
+
+@bot.on_call_speech
+def answer(turn: CallTurn, ctx: Context) -> Say:
+    if not turn.can_show:                        # an audio call, WhatsApp, a phone number: say it instead
+        return Say("Question 3 : quelle est la capitale du Togo ?")
+    if "lomé" in turn.text.lower():
+        return Say("Bravo, c'est Lomé.").show(None)                  # the face of the assistant comes back
+    return Say("Regardez la question 3.").show(QUESTION, seconds=60)  # stays 60 seconds, or until the next one
+
+handle = bot.handle
+'''
+
 EXAMPLE_CALL_STREAM = '''import json
 import urllib.request
 
@@ -850,6 +868,36 @@ CALLS = {
             "The manifest lists call.interrupted and carries nothing else for it; without it the event is not sent.",
         ],
     },
+    "show": {
+        "summary": "bot.call_show() lets the bot show an image in the video of a call, with what it answers: "
+                   "Say(\"…\").show(url). No server and no stream: Technas fetches the image and shows it in place of "
+                   "the face of the assistant. A quiz that shows its question, a shop that shows a product.",
+        "status": "Not open on every Technas yet: where it is not, a bot that declares it is refused at deploy.",
+        "example": EXAMPLE_CALL_SHOW,
+        "manifest": {"evenements": ["call.speech", "call.show"]},
+        "rules": [
+            "bot.call_show(), once. Technas then says can_show in each event of a call (call.can_show, "
+            "turn.can_show, entry.can_show, and on an image, the camera, the microphone, an interruption, a "
+            "reminder played in the call): True in a video call on Technas Chat, False in an audio call, on "
+            "WhatsApp and on a phone number.",
+            "Say(\"…\").show(url) on any answer of a call but @bot.on_call_end: the image takes the place of the "
+            "face of the assistant and STAYS until another .show(url) replaces it, .show(None) takes it away, "
+            "or the call ends. Say.show(url) alone shows the image and says nothing.",
+            f".show(url, seconds=n), a whole number from {_bot.MIN_SHOW_SECONDS} to {_bot.MAX_SHOW_SECONDS}: the "
+            "image goes away by itself after n seconds and the face comes back. A new .show before that cancels "
+            "the count. There is no pile: to bring an image back, show it again.",
+            "url: a public https:// address, a domain name, port 443 (JPEG, PNG, WebP or GIF, 10 MB at most). The "
+            "link ctx.media.put returns works. Technas fetches it (no redirect is followed), resizes it and shows "
+            "it a moment after the sentence starts; an address it cannot read shows nothing, the call goes on, "
+            "and the log of the bot says so. The address is never written in a log.",
+            "Where can_show is False, .show(…) is ignored, without an error: the log of the bot says so. Test "
+            "can_show to say the same thing in words, or to send the image by message instead.",
+            "A bot whose server also sends images (bot.call_stream(send_video=True)): the images of the server "
+            "come first while they arrive, the image shown comes back when they stop.",
+            "Try it: bot.test_call_speech(\"…\", can_show=True).say.shown is the Show (url, seconds), False after "
+            ".show(None), None when the answer changes nothing; the wire carries montrer.",
+        ],
+    },
     "stream": {
         "summary": "bot.call_stream(…) asks for the live stream of each call: the sound of the caller and, in a "
                    "video call, the images of the camera, as bytes, read by YOUR server while the call is on. A "
@@ -953,6 +1001,7 @@ CALLS = {
             "bot.test_call_microphone(on=False, at=12.5)",
             "technas run my_bot --call-microphone off --microphone-at 12.5",
             "bot.test_call_interrupted(at=12.5)",
+            "bot.test_call_speech(\"la question\", can_show=True).say.shown",
             "technas run my_bot --call-interrupted --interrupted-at 12.5",
             "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=CallEndReason.SILENCE, duration=95)",
             "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
@@ -1027,7 +1076,7 @@ WIRE = {
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
                                 "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted",
-                                "call.stream", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
+                                "call.stream", "call.show", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
                  "outils": [{"nom": "etat_commande", "description": "…", "parametres": {"type": "object", "properties": {}}}],
@@ -1119,7 +1168,11 @@ WIRE = {
                   "may send into the call), stream also carries send: {audio, video}, what is granted for this call."},
         {"event": {"type": "call.speech", "call": "k3J9xQ2mLp", "text": "…", "turn": 3, "elapsed": 42, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
-         "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only."},
+         "rules": "dire: 1 to 600 characters, required; fin: optional; actions: 0 to 3, texte, lien and media only. "
+                  "With call.show in the manifest, every event of a call carries can_show (true or false), and "
+                  "every answer of a call but the one of call.end may carry montrer: {\"url\": \"https://…\", "
+                  "\"secondes\": 1 to 600, optional} to show an image in the video of the call, or montrer: false "
+                  "to take it away; montrer alone (no dire) is an answer where nothing has to be said."},
         {"event": {"type": "call.keys", "call": "k3J9xQ2mLp", "keys": "1234", "end": "terminator | timeout | max", "turn": 4,
                    "elapsed": 50, **_COMMON},
          "answer": {"dire": "…", "fin": "raccrocher | humain", "actions": [{"type": "texte", "texte": "…"}], "etat": {}},
@@ -1901,6 +1954,10 @@ def text(parser: argparse.ArgumentParser) -> str:
             "Your server talks in the call (bot.call_stream(send_audio=True)):", "",
             *("    " + line if line else "" for line in stream["sender"].splitlines()), ""]
     out += [f"  - {rule}" for rule in stream["rules"]] + [f"  - A frame: {stream['frame']}"]
+    show = calls["show"]
+    out += ["", "An image in the video of a call, shown by the bot itself", show["summary"], show["status"], "",
+            *("    " + line if line else "" for line in show["example"].splitlines()), ""]
+    out += [f"  - {rule}" for rule in show["rules"]]
     out += ["", "Try it, with no call placed:"] + [f"    {line}" for line in calls["try"]]
 
     title("6. Steps into the Technas AI")
