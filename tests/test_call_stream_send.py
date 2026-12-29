@@ -83,7 +83,7 @@ def _refused(header: str, act: Any) -> Tuple[StreamError, List[Any]]:
 # ── The names ────────────────────────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.87.0"
+    assert tuple(map(int, technas.__version__.split("."))) >= (0, 87, 0)
     assert "CallStreamSend" in bot_module.__all__
     assert (stream.FRAME_FLUSH, stream.SEND_AUDIO_MIN_BYTES, stream.SEND_AUDIO_MAX_BYTES) == (4, 640, 3200)
     assert (stream.SEND_IMAGE_MAX_BYTES, stream.SEND_MAX_FPS, stream.SEND_AUDIO_AHEAD) == (300_000, 15, 1.0)
@@ -816,7 +816,7 @@ def test_the_docs_tell_what_a_server_sends(name):
 
 
 def test_the_changelog_tells_the_version():
-    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert top.startswith("0.87.0\n")
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    top = next(part for part in text.split("## ") if part.startswith("0.87.0\n"))
     for said in ("send_audio", "send_video", "flush", "certifi", "certificates", "audio=False"):
         assert said in top, said

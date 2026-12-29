@@ -154,7 +154,7 @@ def _sends(*messages: Any, close: Optional[int] = 1000) -> Callable[[Any], Any]:
 # ── One frame, with no network ───────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.87.0"
+    assert technas.__version__ == "0.88.0"
     assert EventType.CALL_STREAM == "call.stream" and module.STREAM_EVENT == "call.stream"
     assert "call.stream" not in module.EVENTS and "call.stream" not in module.CALL_EVENTS      # never received
     for name in ("CallStream", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE"):

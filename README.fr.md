@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.87.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -996,7 +996,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
 - **Le silence arrive à la fin.** Il n'y a pas d'événement de silence pendant l'appel : un long
   silence termine l'appel, et `@bot.on_call_end` reçoit la raison `silence`.
 - **Un seul bot par compte répond aux appels.** Un second bot qui déclare une fonction d'appel est
-  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera` ou `@bot.on_call_end` sans
+  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone` ou `@bot.on_call_end` sans
   `@bot.on_call_speech` est refusé aussi : personne ne répondrait (sauf avec `calls=Calls.AI`, plus bas).
 - **La caméra, en appel vidéo** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
   remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ;
@@ -1018,6 +1018,15 @@ Ce qui est vrai aujourd'hui, dit simplement :
   `@bot.on_call_speech` ou `calls=Calls.AI`, et se passe de `@bot.on_call_video`. À essayer :
   `bot.test_call_camera(on=False, at=12.5)` rend un `Watched`, et
   `technas run . --call-camera off --camera-at 12.5` le joue.
+- **Le micro coupé, ou rouvert** (0.88.0). `@bot.on_call_microphone` (`from technas.bot import CallMicrophone`)
+  prévient votre code quand l'appelant coupe ou rouvre son micro, dans tout appel, audio ou vidéo :
+  `def microphone_changed(microphone: CallMicrophone, ctx: Context) -> Optional[Say]`, avec `microphone.on`
+  (`False` : coupé ; `True` : rouvert) et `microphone.at` (secondes depuis le début de l'appel). Ce n'est pas un
+  tour de conversation. Rendez `None`, un `Say` (la voix le dit) ou `Say("…").hangup()` ; rien d'autre n'y est
+  accepté. Il exige `@bot.on_call_speech` ou `calls=Calls.AI`, et rien de la caméra : ni `@bot.on_call_video` ni
+  `@bot.on_call_camera`. Tant que le micro est coupé l'appelant ne dit rien, donc aucun `@bot.on_call_speech`
+  n'arrive. À essayer : `bot.test_call_microphone(on=False, at=12.5)` rend un `Watched`, et
+  `technas run . --call-microphone off --microphone-at 12.5` le joue.
 - **Le flux d'un appel en direct, lu par votre serveur** (0.84.0). `bot.call_stream(audio=True, video=False, fps=5,
   announce=None)` demande le son de l'appelant et, en appel vidéo, les images de sa caméra, en octets, pendant
   l'appel : un serveur à vous qui transcrit, note ou enregistre ce qui se dit. Au décroché, `@bot.on_call_start`
@@ -1063,8 +1072,11 @@ Ce qui est vrai aujourd'hui, dit simplement :
   - Le secret ne s'affiche jamais : `repr`, `str` et `ctx.log` écrivent `***`, et `technas run` le cache. Il
     voyage dans l'en-tête `Authorization: Bearer` du WebSocket, suivi du secret, jamais dans une adresse ;
     `connect(url, secret)` refuse une adresse qui le contient, et une adresse qui n'est pas en `wss://`.
-  - `connect(url, secret)` rend des `Audio(pcm, at_ms)`, `Video(jpeg, at_ms)` et `Camera(on, at_ms)` jusqu'à la
-    fin de l'appel ; `stream.format` est le premier message du flux (`audio.rate`, `audio.frame_ms`,
+  - `connect(url, secret)` rend des `Audio(pcm, at_ms)`, `Video(jpeg, at_ms)`, `Camera(on, at_ms)` et
+    `Microphone(on, at_ms)` (0.88.0) jusqu'à la fin de l'appel. `Microphone` dit le micro de l'appelant : son état
+    courant à chaque lecteur qui se connecte, puis une trame par changement (`on` vaut `False` : coupé). Tant qu'il
+    est coupé, Technas n'envoie aucun son, aucune trame `Audio` n'arrive avant `Microphone(on=True)` : ce silence
+    est celui de l'appelant, pas un flux cassé. Dans un test, `replay(microphone_off=(2, 3))` le coupe de 2 s à 3 s ; `stream.format` est le premier message du flux (`audio.rate`, `audio.frame_ms`,
     `video.fps`) ; `StreamRefused` veut dire un flux inconnu ou fini, ou un mauvais secret. Sur un vrai appel :
     `call.stream` peut valoir `None` même pour un bot qui déclare un flux ; le son commence après l'annonce (son
     premier instant est au-dessus de 0) ; une trame `Camera` dit l'état courant, redit à chaque nouveau lecteur ;

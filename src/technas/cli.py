@@ -49,7 +49,7 @@ from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, DB_FILE, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, TestTrack, Tracks, qr_text, after_reply_event,
-                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, call_camera_event, callback_event, channel_connected_event, due_event, message_event, status_event,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, call_camera_event, call_microphone_event, callback_event, channel_connected_event, due_event, message_event, status_event,
                         _track, run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 from .phone import NumberMode, Phone, PhoneError
@@ -305,14 +305,14 @@ def _typed(pairs: Dict[str, str]) -> Dict[str, Any]:
 
 _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --location lat,lon), "
            "--tool name --arg key=value, --call-start, "
-           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-video face.jpg [--video-at 12.5], --call-camera off [--camera-at 12.5], --call-stream [--stream-audio hello.wav] (run only), --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
+           "--call-speech \"text\", --call-keys 1234 [--keys-end timeout], --call-video face.jpg [--video-at 12.5], --call-camera off [--camera-at 12.5], --call-microphone off [--microphone-at 12.5], --call-stream [--stream-audio hello.wav] (run only), --call-end, --before-reply \"text\", --tool-call name --arg key=value, "
            "--after-reply \"answer\", --unknown \"text\", --due '{\"job\": \"a1\"}' [--attempt 2] [--key report] [--channel call], "
            "--callback '{\"ok\": true}' --data '{\"job\": \"a1\"}' (or --callback --expired), --status read [--key q1], --channel-connected instagram, --schedule morning; for a web app --get /path (or --post /path --data '{…}', "
            "--put, --patch, --delete)")
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
-_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "before_reply", "tool_call",
+_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_microphone", "microphone_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
               "expired", "channel", "key", "status", "schedule", "channel_connected")
 
@@ -366,6 +366,7 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         ("call_start", args.call_start), ("call_speech", args.call_speech is not None),
         ("call_keys", args.call_keys is not None), ("call_video", args.call_video is not None),
         ("call_camera", args.call_camera is not None),
+        ("call_microphone", args.call_microphone is not None),
         ("call_stream", bool(getattr(args, "call_stream", False))),
         ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
@@ -390,6 +391,8 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
         raise _Usage("--video-at goes with --call-video: --call-video face.jpg --video-at 12.5")
     if args.camera_at is not None and kind != "call_camera":
         raise _Usage("--camera-at goes with --call-camera: --call-camera off --camera-at 12.5")
+    if args.microphone_at is not None and kind != "call_microphone":
+        raise _Usage("--microphone-at goes with --call-microphone: --call-microphone off --microphone-at 12.5")
     for flag in ("stream_audio", "stream_video", "stream_seconds", "stream_port"):
         if getattr(args, flag, None) is not None and kind != "call_stream":
             option = "--" + flag.replace("_", "-")
@@ -450,6 +453,11 @@ def _event(args: argparse.Namespace) -> Dict[str, Any]:
             return call_camera_event(args.call_camera == "on", args.sender, at=args.camera_at or 0.0, state=state)
         except FunctionsError as error:
             raise _Usage(f"--call-camera: {error.message}") from None
+    if kind == "call_microphone":
+        try:
+            return call_microphone_event(args.call_microphone == "on", args.sender, at=args.microphone_at or 0.0, state=state)
+        except FunctionsError as error:
+            raise _Usage(f"--call-microphone: {error.message}") from None
     if kind == "call_end":
         return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
     if kind == "schedule":
@@ -931,7 +939,7 @@ def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str,
     """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
     style = out.style
     given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_keys",
-                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "due", "attempt", "callback", "expired",
+                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_microphone", "microphone_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "due", "attempt", "callback", "expired",
                                "before_reply", "tool_call", "after_reply", "unknown", "data", "origin", "raw", *_WEB_FLAGS)
              if getattr(args, flag, None) not in (None, False)]
     if given:
@@ -1366,6 +1374,8 @@ def _calls_row(manifest: Mapping[str, Any]) -> List[Tuple[str, str]]:
              f"{camera.get('intervalle_s', 5)} s (on_call_video)" if "call.video" in (manifest.get("evenements") or []) else "")
     video += ("; your code is told when the caller turns the camera off or back on (on_call_camera)"
               if "call.camera" in (manifest.get("evenements") or []) else "")
+    video += ("; your code is told when the caller mutes the microphone or opens it again (on_call_microphone)"
+              if "call.microphone" in (manifest.get("evenements") or []) else "")
     stream = manifest.get("flux") if isinstance(manifest.get("flux"), Mapping) else {}
     if "call.stream" in (manifest.get("evenements") or []):
         carried = " and ".join(what for what, there in (("the sound", stream.get("audio", True)),
@@ -1512,6 +1522,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
          "--call-end [--reason silence]\n"
          "a video call, an image of the camera: --call-video FILE.jpg [--video-at 12.5]\n"
          "a video call, the camera turned off or back on: --call-camera off [--camera-at 12.5]\n"
+         "a call, the microphone muted or opened again: --call-microphone off [--microphone-at 12.5]\n"
          "the live stream of a call, served here for your reader: --call-stream [--stream-audio hello.wav]\n"
          "[--stream-video face.jpg] [--stream-seconds 10] [--stream-port 8788] (run only)\n"
          "around the AI: --before-reply \"TEXT\", --tool-call NAME --arg KEY=VALUE,\n"
@@ -2062,6 +2073,11 @@ def _parser() -> argparse.ArgumentParser:
                               "No camera is opened")
         sub.add_argument("--camera-at", metavar="SECONDS", type=float, default=None,
                          help="with --call-camera: seconds since the call started when the camera changed (camera.at)")
+        sub.add_argument("--call-microphone", choices=("on", "off"), default=None,
+                         help="a call: the caller mutes the microphone, or opens it again (@bot.on_call_microphone). "
+                              "No microphone is opened")
+        sub.add_argument("--microphone-at", metavar="SECONDS", type=float, default=None,
+                         help="with --call-microphone: seconds since the call started when the microphone changed (microphone.at)")
         sub.add_argument("--call-stream", action="store_true",
                          help="run only: a call starts (@bot.on_call_start) and its live stream is served on this "
                               "machine, as Technas sends it, for the reader of your server (bot.call_stream). "
@@ -2165,6 +2181,7 @@ def _parser() -> argparse.ArgumentParser:
                "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
                "technas run my_bot --call-video face.jpg --video-at 12.5",
                "technas run my_bot --call-camera off --camera-at 12.5",
+               "technas run my_bot --call-microphone off --microphone-at 12.5",
                "technas run my_bot --call-stream --stream-audio hello.wav",
                "technas run my_bot --call-end --reason silence", "technas run my_bot --before-reply \"horaires\"",
                "technas run my_bot --tool-call rembourser --arg montant=150",
@@ -2352,6 +2369,7 @@ def _parser() -> argparse.ArgumentParser:
                   "technas invoke my_bot --call-speech \"Où est ma commande ?\"", "technas invoke my_bot --call-keys 1234",
                   "technas invoke my_bot --call-video face.jpg",
                   "technas invoke my_bot --call-camera off",
+                  "technas invoke my_bot --call-microphone off",
                   "technas invoke my_bot --call-end --reason silence",
                   "technas invoke my_bot --before-reply \"horaires\"", "technas invoke my_bot --tool-call rembourser --arg montant=150",
                   "technas invoke my_bot --after-reply \"Votre commande part demain.\" --message \"Où est ma commande ?\"",

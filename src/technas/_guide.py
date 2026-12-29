@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -538,6 +538,26 @@ def camera_changed(camera: CallCamera, ctx: Context) -> Optional[Say]:
 handle = bot.handle
 '''
 
+EXAMPLE_CALL_MICROPHONE = '''from typing import Optional
+
+from technas.bot import Bot, CallMicrophone, CallTurn, Context, Say
+
+bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:
+    return Say("Je note. Autre chose ?")
+
+@bot.on_call_microphone                          # the caller muted the microphone, or opened it again
+def microphone_changed(microphone: CallMicrophone, ctx: Context) -> Optional[Say]:
+    ctx.log("call", microphone.id, "microphone open:", microphone.on, "at", microphone.at)
+    if not microphone.on:
+        return Say("Je ne vous entends plus : rouvrez votre micro quand vous voulez.")
+    return None                                  # open again: nothing to say, the call goes on
+
+handle = bot.handle
+'''
+
 EXAMPLE_CALL_STREAM = '''import json
 import urllib.request
 
@@ -564,7 +584,7 @@ handle = bot.handle
 
 EXAMPLE_STREAM_READER = '''import asyncio
 
-from technas.stream import Audio, Camera, Video, connect      # pip install "technas[stream]"
+from technas.stream import Audio, Camera, Microphone, Video, connect      # pip install "technas[stream]"
 
 
 async def follow(url: str, secret: str) -> None:              # what your bot handed over, for one call
@@ -578,6 +598,8 @@ async def follow(url: str, secret: str) -> None:              # what your bot ha
                 images += 1                                   # frame.jpeg: one whole JPEG
             elif isinstance(frame, Camera):
                 print("camera on" if frame.on else "camera off", "at", frame.at_ms, "ms")
+            elif isinstance(frame, Microphone):          # muted: no sound comes until it is open again
+                print("microphone open" if frame.on else "microphone muted", "at", frame.at_ms, "ms")
     print(f"call over: {seconds:.1f} s of sound, {images} images")
 '''
 
@@ -627,6 +649,7 @@ CALLS = {
             "@bot.on_call_keys stays possible: your code answers the keys the caller presses, and our AI says your sentence.",
             "@bot.on_call_video stays possible too: in a video call your code sees the images of the camera.",
             "@bot.on_call_camera too: your code is told when the caller turns the camera off or back on.",
+            "@bot.on_call_microphone too: your code is told when the caller mutes the microphone or opens it again.",
             f"The same {_bot.MAX_CALL_TOOLS} tools at most as in writing (plus our hand-off to your team), at least one "
             "tool or instructions, "
             f"{_bot.MAX_TOOL_TIMEOUT} seconds per tool, {_bot.MAX_CALL_TOOL_CALLS} tool calls per call (past it, our AI "
@@ -666,6 +689,12 @@ CALLS = {
                  "Return None, a Say (the voice says the sentence) or Say(…).hangup(); nothing else (no hand-off, "
                  "menu, live talk, file or written message). Needs @bot.on_call_speech, or calls=Calls.AI; it does "
                  "not need @bot.on_call_video."},
+        {"decorator": "@bot.on_call_microphone", "receives": "a CallMicrophone", "returns": "None, a Say or a str",
+         "note": "The caller muted the microphone, or opened it again, in any call, audio or video: microphone.on "
+                 "(True: open again; False: muted) and microphone.at (seconds since the call started). It is not a "
+                 "turn of the conversation. Return None, a Say (the voice says the sentence) or Say(…).hangup(); "
+                 "nothing else (no hand-off, menu, live talk, file or written message). Needs @bot.on_call_speech, "
+                 "or calls=Calls.AI; it needs nothing of the camera."},
         {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
          "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts, links and files sent to the caller on WhatsApp, or "
                  "nothing. No choices, no hand-off."},
@@ -757,6 +786,21 @@ CALLS = {
             "The manifest lists call.camera and carries nothing else for it; without it the event is not sent.",
         ],
     },
+    "microphone": {
+        "summary": "In any call, @bot.on_call_microphone tells your code when the caller mutes the microphone, or "
+                   "opens it again: a bot that says it no longer hears the caller, or that waits without counting "
+                   "the silence against them.",
+        "example": EXAMPLE_CALL_MICROPHONE,
+        "manifest": {"evenements": ["call.speech", "call.microphone"]},
+        "rules": [
+            "An audio call as well as a video call: it does not depend on call.video nor on call.camera. "
+            "microphone.on is False when the caller mutes the microphone, True when it is open again.",
+            "It is not a turn of the conversation: nobody spoke. Most of the time the bot returns None.",
+            "While the microphone is muted the caller says nothing: no call.speech comes, and the live stream of "
+            "the call carries no sound.",
+            "The manifest lists call.microphone and carries nothing else for it; without it the event is not sent.",
+        ],
+    },
     "stream": {
         "summary": "bot.call_stream(…) asks for the live stream of each call: the sound of the caller and, in a "
                    "video call, the images of the camera, as bytes, read by YOUR server while the call is on. A "
@@ -786,7 +830,7 @@ CALLS = {
             "The secret is never shown: repr, str and ctx.log write ***. It goes in the header Authorization: "
             "Bearer <secret> of the WebSocket, never in an address.",
             "Your server reads the stream with technas.stream.connect(url, secret) (pip install "
-            "\"technas[stream]\"): Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms), until the call ends. "
+            "\"technas[stream]\"): Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms), Microphone(on, at_ms), until the call ends. "
             "stream.format says what the frames carry. decode(frame) reads one frame with no network.",
             "The sound is 16-bit signed little-endian PCM, mono, 16,000 Hz, 20 ms a frame (640 bytes); an image "
             "is one whole JPEG, 640 pixels at most on its long side.",
@@ -795,7 +839,9 @@ CALLS = {
             "for a reader that connects late.",
             "On a real call: call.stream can be None even for a bot that declares a stream; the sound starts after "
             "the announcement, so its first instant is above 0; a Camera frame says the current state, said again to "
-            "each new reader; StreamRefused means no stream for this call, never retry it in a loop.",
+            "each new reader; a Microphone frame does the same for the microphone of the caller, and while it is "
+            "muted no sound is sent at all (no Audio frame until Microphone(on=True)): that silence is the caller's, "
+            "not a broken stream; StreamRefused means no stream for this call, never retry it in a loop.",
             "The sound and the images show a person: never log them, keep them no longer than you need.",
             "Try it without a call: technas run my_bot --call-stream serves the same stream on this machine "
             "(silence or a WAV file, a JPEG repeated), and your @bot.on_call_start receives its url and secret; "
@@ -836,7 +882,7 @@ CALLS = {
             "\"technas[stream]\" brings certifi, which connect then uses.",
         ],
         "frame": "5 bytes then the payload: the type (1 the sound, 2 an image, 3 the camera turned on (1) or off "
-                 "(0), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian). "
+                 "(0), 5 the microphone of the caller open (1) or muted (0), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian). "
                  "What your server sends has the same shape: 1 the sound, 2 an image, 4 a flush (no payload).",
     },
     "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")",
@@ -845,6 +891,8 @@ CALLS = {
             "technas run my_bot --call-video face.jpg --video-at 12.5",
             "bot.test_call_camera(on=False, at=12.5)",
             "technas run my_bot --call-camera off --camera-at 12.5",
+            "bot.test_call_microphone(on=False, at=12.5)",
+            "technas run my_bot --call-microphone off --microphone-at 12.5",
             "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=CallEndReason.SILENCE, duration=95)",
             "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
             "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
@@ -917,7 +965,7 @@ WIRE = {
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
-                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera",
+                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone",
                                 "call.stream", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
@@ -1032,6 +1080,14 @@ WIRE = {
                   "on; at: seconds since the call started. Sent only when the manifest lists call.camera. It is not a "
                   "turn of the conversation. The answer is the one of call.video: usually {}; dire: 1 to 600 "
                   "characters, said by the voice; fin: optional, raccrocher only."},
+        {"event": {"type": "call.microphone", "call": "k3J9xQ2mLp", "microphone": {"on": False}, "at": 12.4, "turn": 4,
+                   "elapsed": 12, **_COMMON},
+         "answer": {"dire": "…", "fin": "raccrocher", "etat": {}},
+         "rules": "Any call, audio or video. microphone.on: false when the caller muted the microphone, true when "
+                  "it is open again; at: seconds since the call started. Sent only when the manifest lists "
+                  "call.microphone, which needs neither call.video nor call.camera. It is not a turn of the "
+                  "conversation. The answer is the one of call.camera: usually {}; dire: 1 to 600 characters, said "
+                  "by the voice; fin: optional, raccrocher only."},
         {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
                    "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},

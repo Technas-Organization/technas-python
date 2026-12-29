@@ -55,6 +55,10 @@ _PLAY: Dict[str, Any] = {
                     "description": "A video call: the caller turns the camera off, or back on (@bot.on_call_camera)"},
     "camera_at": {"type": "number", "minimum": 0,
                   "description": "With call_camera: seconds since the call started when the camera changed"},
+    "call_microphone": {"type": "string", "enum": ["on", "off"],
+                    "description": "A call: the caller mutes the microphone, or opens it again (@bot.on_call_microphone)"},
+    "microphone_at": {"type": "number", "minimum": 0,
+                  "description": "With call_microphone: seconds since the call started when the microphone changed"},
     "call_stream": {"type": "boolean",
                     "description": "technas_run only: a call starts (@bot.on_call_start) and its live stream is "
                                    "served on this machine for the reader of the user's server (bot.call_stream). "
@@ -124,7 +128,7 @@ def _word(arguments: Mapping[str, Any], key: str, required: bool = True) -> Opti
 
 def _play(arguments: Mapping[str, Any]) -> List[str]:
     argv: List[str] = []
-    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "stream_audio", "stream_video", "reason", "channel", "key",
+    for key in ("message", "choice", "media", "reply_to", "location", "tool", "sender", "call_speech", "call_keys", "keys_end", "call_video", "call_camera", "call_microphone", "stream_audio", "stream_video", "reason", "channel", "key",
                 "before_reply", "tool_call", "after_reply", "unknown", "get", "post", "put", "patch", "delete", "origin"):
         value = arguments.get(key)
         if value is not None:
@@ -144,6 +148,10 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
         if isinstance(arguments["camera_at"], bool) or not isinstance(arguments["camera_at"], (int, float)):
             raise _Refused("`camera_at` is a number of seconds.")
         argv.append(f"--camera-at={arguments['camera_at']}")
+    if arguments.get("microphone_at") is not None:
+        if isinstance(arguments["microphone_at"], bool) or not isinstance(arguments["microphone_at"], (int, float)):
+            raise _Refused("`microphone_at` is a number of seconds.")
+        argv.append(f"--microphone-at={arguments['microphone_at']}")
     if arguments.get("stream_seconds") is not None:
         if isinstance(arguments["stream_seconds"], bool) or not isinstance(arguments["stream_seconds"], (int, float)):
             raise _Refused("`stream_seconds` is a number of seconds.")
@@ -231,7 +239,7 @@ TOOLS: List[Tool] = [
     Tool("technas_run",
          "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
          "`tool` with `arguments`; for a file a person sends, `media` (a path here), with `reply_to` and `location` "
-         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_stream` (the live stream of a call, served here for a reader) or `call_end`; "
+         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_stream` (the live stream of a call, served here for a reader) or `call_end`; "
          "for a step into the "
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder asked "
          "with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) "
@@ -277,7 +285,7 @@ TOOLS: List[Tool] = [
     Tool("technas_invoke",
          "Run the version in service once, as a person's message would, and read its answer. Sends nothing to anyone. Give "
          "`message` and/or `choice`, or `tool` with `arguments`; for a file a person sends, `media` (an https:// "
-         "address); for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`) or "
+         "address); for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`) or "
          "`call_end`; for a step into the Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or "
          "`unknown`; for a reminder asked with ctx.later, `due` (its data) with `attempt`; for a return address of "
          "ctx.callback, `callback` (the body) with `data`, or `expired`. No call is placed and no "
