@@ -35,7 +35,7 @@ What Technas guarantees:
 - your bot receives ``ctx.account.id`` and the names of the channels, never the number or the id of the other one.
 
 What it does NOT do: ``ctx.profile`` and ``ctx.state`` stay those of each channel. The credits of ``bot.credits`` do
-become one balance, 24 hours after the link (``technas.credits.AccountBalance``, 0.91.0).
+become one balance, 24 hours after the link (``technas.credits.AccountBalance``, 0.92.0).
 
 Technas opens it bot by bot: until then ``ctx.account.available`` is False and ``propose_link()`` answers False. Play the
 whole journey on your machine with ``bot.test_linking()``: this module is for your tests, it does not travel with the bot

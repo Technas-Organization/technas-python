@@ -580,6 +580,31 @@
    }
   },
   {
+   "id": "bot.group_chats",
+   "what": "Groups on Technas Chat: a bot declares that it also answers in groups (group_chats), receives only what is written to it there (a mention, an answer to one of its messages, a tap on one of its buttons), reads the group in the message (group: id, name, size, addressed), and its local try.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.group_chats",
+     "technas.bot:GroupChat",
+     "technas.bot:Addressed",
+     "technas.bot:Message.group",
+     "technas.functions:GROUPS_EVENT",
+     "technas.functions:EventType.TECHNAS_CHAT_GROUPS"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#groupChats",
+     "bot.mjs:GroupChat",
+     "bot.mjs:Addressed",
+     "functions.js:GROUPS_EVENT",
+     "functions.js:EventType.TECHNAS_CHAT_GROUPS"
+    ]
+   }
+  },
+  {
    "id": "bot.channels.phone",
    "what": "Calls on a real phone number: the same call handlers answer them, and each call event says where the call takes place (phone, WhatsApp or Technas Chat). Nothing is declared in the channels of the bot.",
    "python": {

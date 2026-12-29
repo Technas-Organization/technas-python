@@ -1,4 +1,4 @@
-"""technas.credits (0.91.0) : un seul solde pour les messageries qu'une personne a reliées (``AccountBalance``).
+"""technas.credits (0.92.0) : un seul solde pour les messageries qu'une personne a reliées (``AccountBalance``).
 
 24 heures après son entrée dans un compte, une messagerie verse son solde au compte et lit celui du compte ; avant,
 chacune garde le sien. Une messagerie qui quitte le compte repart de zéro. Base muette : rien n'est perdu."""
@@ -327,7 +327,7 @@ def test_la_version_et_le_journal_le_disent():
     import technas
     racine = pathlib.Path(__file__).resolve().parent.parent
     haut = (racine / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert technas.__version__ == "0.91.0" and haut.startswith("0.91.0\n")
+    assert technas.__version__ == "0.92.0" and haut.startswith("0.92.0\n")
     for dit in ("bot.link_accounts()", "ctx.credits.shared", "shared_from", "account_changed", "Credits(shared=False)",
                 "AccountBalance", "credits_accounts", "24 hours"):
         assert dit in haut, dit

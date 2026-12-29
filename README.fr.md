@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.91.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.92.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -517,6 +517,43 @@ même `Reply`. `message.channel` vaut `Channel.TECHNAS_CHAT`, l'événement `Eve
 - Pour essayer : `bot.test_message("menu", channel=Channel.TECHNAS_CHAT).fallbacks`, ou
   `technas run . --message menu --channel technas_chat`.
 
+###### Les groupes (0.91.0)
+
+```python
+from typing import Optional
+
+from technas.bot import Addressed, Bot, Channel, Context, GroupChat, Message, Reply
+
+bot: Bot = Bot("dodokpo", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+bot.group_chats()                      # une fois : ce bot répond aussi dans les groupes de Technas Chat
+
+
+@bot.on_message
+def answer(message: Message, ctx: Context) -> Reply:
+    group: Optional[GroupChat] = message.group
+    if group is None:                  # une conversation privée, comme avant
+        return Reply.text("Bonjour !")
+    if group.addressed is Addressed.MENTION:
+        return Reply.text(f"{message.name}, voici le défi de « {group.name} » ({group.size} personnes).")
+    return Reply.text("Bien noté.")
+```
+
+Éteint tant que le bot n'écrit pas `bot.group_chats()` : le manifeste liste alors `EventType.TECHNAS_CHAT_GROUPS`
+(`technas_chat.groups`, demandé, jamais reçu). Sur Technas Chat seulement ; les autres canaux n'ouvrent pas leurs
+groupes aux bots, et rien n'y change.
+
+- Dans un groupe, le bot ne reçoit QUE ce qui lui est adressé : un message qui le nomme (`Addressed.MENTION`), une
+  réponse à l'un de ses messages (`Addressed.REPLY`), un bouton touché sous l'un de ses messages
+  (`Addressed.CHOICE`). Le reste de la conversation ne lui parvient jamais.
+- `message.group` est un `GroupChat` : `.id` (`tcg-` puis un UUID), `.name`, `.size` (les personnes, sans le bot),
+  `.addressed`. `None` en conversation privée. `message.sender` et `message.name` sont la personne qui a écrit.
+- La réponse part dans le groupe, en citant le message de cette personne. `ctx.state` est l'état du GROUPE, partagé
+  par ses membres, un tour à la fois ; le profil et les limites sont ceux de la personne qui a écrit. C'est Technas
+  qui dit qui a écrit et où : jamais le code.
+- À essayer :
+  `bot.test_message("@dodokpo défi", channel=Channel.TECHNAS_CHAT, group=GroupChat(name="Classe B1", size=12))`.
+  Pas encore ouvert sur tout Technas : là où il ne l'est pas, le dépôt d'un bot qui le déclare est refusé.
+
 ##### Connecter un compte par un lien
 
 Le propriétaire d'un compte Instagram ou d'une page Facebook ouvre un lien, accepte sur la page de Meta, et le bot
@@ -736,7 +773,7 @@ Le lien est à vous seul : le bot d'un autre client voit un autre identifiant. T
 jamais à votre bot le numéro ou l'identifiant de l'autre messagerie ; si vous rangez `ctx.account.id` à côté de chaque expéditeur,
 vous pouvez les rapprocher vous-même : dites-le à la personne.
 
-`ctx.profile` et `ctx.state` restent ceux de chaque messagerie ; les crédits de `bot.credits` deviennent un seul solde 24 heures après la liaison (0.91.0). Le parcours entier, sur votre
+`ctx.profile` et `ctx.state` restent ceux de chaque messagerie ; les crédits de `bot.credits` deviennent un seul solde 24 heures après la liaison (0.92.0). Le parcours entier, sur votre
 machine :
 
 ```python

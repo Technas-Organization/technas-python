@@ -37,7 +37,7 @@ What it does for you:
 - **ready sentences** in French, English, Spanish and German (``Credits(language=…)`` or ``charge(…, language=…)``).
 
 Where the balance lives: in the person's profile (``ctx.profile``, key ``"_cr"``, a few hundred bytes), one per
-channel. **A person who linked their channels has ONE balance** (0.91.0, with ``bot.link_accounts()``): 24 hours
+channel. **A person who linked their channels has ONE balance** (0.92.0, with ``bot.link_accounts()``): 24 hours
 after a channel joined the account, its balance moves to the account (``ctx.db``, collection
 ``ACCOUNT_COLLECTION``, one document per account, atomic updates) and every linked channel reads and spends the
 same credits. Nothing to change in your code; ``Credits(shared=False)`` keeps one balance per channel. Free uses,
@@ -231,7 +231,7 @@ class Credits:
     round_to: int = 5
     price_setting: str = PRICE_SETTING
     #: One balance on every channel the person linked (``bot.link_accounts()``), 24 hours after the link. False: one
-    #: balance per channel, as before 0.91.0.
+    #: balance per channel, as before 0.92.0.
     shared: bool = True
 
     def __post_init__(self) -> None:

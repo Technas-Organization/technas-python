@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.91.0
+## 0.92.0
 
 - **One balance for the channels a person linked.** With `bot.link_accounts()` and `bot.credits(…)`, a person who
   linked WhatsApp, Telegram, Technas Chat… now has ONE balance of credits on all of them. Nothing to change in
@@ -21,6 +21,23 @@
 - `Credits(shared=False)` keeps one balance per channel, as before.
 - `technas.credits.AccountBalance`: the same piece for a bot that keeps its own balance (`follow`, `gather`,
   `settle`, `stored`), with its own collection and delay.
+
+## 0.91.0
+
+- A hosted bot answers in the GROUPS of Technas Chat. `bot.group_chats()` once: off without it. The manifest then
+  lists `technas_chat.groups` (`EventType.TECHNAS_CHAT_GROUPS`, `functions.GROUPS_EVENT`), which needs
+  `Channel.TECHNAS_CHAT` in `channels` and a handler of messages.
+- In a group the bot receives only what is written to it, and `message.group` says where and how: a `GroupChat`
+  (`.id`, `tcg-` then a UUID; `.name`; `.size`, the people in the group, the bot aside; `.addressed`), `None` in a
+  private conversation. `Addressed.MENTION` (the message names the bot), `Addressed.REPLY` (an answer to one of
+  its messages), `Addressed.CHOICE` (a tap on one of its buttons).
+- `message.sender` and `message.name` are the person who wrote. The answer goes to the group, quoting their
+  message; `ctx.state` is the state of the group, the profile and the limits those of the person who wrote.
+- Try it without deploying: `bot.test_message("@dodokpo défi", channel=Channel.TECHNAS_CHAT,
+  group=GroupChat(name="Classe B1", size=12))`. A bot without `bot.group_chats()`, another channel or a dict in
+  place of the `GroupChat` is refused with a sentence that says what to write.
+- On Technas Chat only: no other channel offers groups to bots. Not open on every Technas yet: where it is not,
+  a bot that declares it is refused at deploy.
 
 ## 0.90.0
 
