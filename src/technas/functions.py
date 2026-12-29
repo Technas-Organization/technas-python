@@ -196,6 +196,8 @@ _NUMBER_RE = re.compile(r"\+?([0-9]{6,15})")
 _CHANNEL_PERSON = re.compile(r"(?:instagram|messenger|telegram)-[0-9]{5,30}"
                              r"|tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 #: The address of a team: one address, nothing around it (the same rule as ``technas.bot.Team``).
+#: A person of Technas Chat alone: who may be a tester without a phone number.
+_CHAT_PERSON = re.compile(r"tc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _EMAIL_RE = re.compile(r"[^@\s,;<>\"()]+@[^@\s,;<>\"()]+\.[^@\s,;<>\"().]+")
 MAX_TEAM_EMAIL = 254
 #: Never in the archive. ``node_modules`` is NOT here: your dependencies leave with your code.
@@ -3350,14 +3352,17 @@ class Functions:
         return self._send(_Call("POST", path, Tracks.parse, {"from": start, "to": end}, DEPLOY_TIMEOUT))
 
     def add_testers(self, name: str, numbers: Iterable[str]) -> Tracks:
-        """Give the internal test to these people, by phone number with the country code (100 per call)."""
+        """Give the internal test to these people (100 per call): each by phone number with the country code, or,
+        for a person of Technas Chat, by their id there (``tc-`` then a UUID, as ``message.sender`` gives it)."""
         path = _path(name, "/tracks/internal/testers")
         given = [numbers] if isinstance(numbers, str) else list(numbers)
-        if not 1 <= len(given) <= MAX_TESTERS_PER_CALL or not all(isinstance(n, str) and re.fullmatch(r"\+?[0-9][0-9 ().-]{5,24}", n)
-                                                                  for n in given):
+        if not 1 <= len(given) <= MAX_TESTERS_PER_CALL or not all(
+                isinstance(n, str) and (re.fullmatch(r"\+?[0-9][0-9 ().-]{5,24}", n) or _CHAT_PERSON.fullmatch(n))
+                for n in given):
             # The numbers are not echoed: they are people's.
             raise FunctionsError("invalid_request", f"numbers is a list of 1 to {MAX_TESTERS_PER_CALL} phone numbers with their "
-                                                    "country code, e.g. [\"22890000000\"]")
+                                                    "country code, e.g. [\"22890000000\"] (or the id of a person of "
+                                                    "Technas Chat: tc- then a UUID)")
         return self._send(_Call("POST", path, Tracks.parse, {"numbers": given}))
 
     def remove(self, name: str) -> bool:

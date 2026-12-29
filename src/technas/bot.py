@@ -143,7 +143,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
-    "Channel", "Addressed", "GroupChat", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
+    "Channel", "Addressed", "GroupChat", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Audience", "Handle", "Update", "MAX_NOTICE", "MAX_UPDATES", "MAX_HANDLE", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -372,6 +372,10 @@ _GROUP_CHATS = "technas_chat.groups"
 _GROUP_PREFIX = "tcg-"
 #: A group has two people at least, the bot aside; its name has ``MAX_GROUP_NAME`` characters at most.
 MIN_GROUP_SIZE, MAX_GROUP_NAME = 2, 80
+#: The sentence left in the group when a part of the answer leaves in private (``reply.privately(notice=…)``).
+MAX_NOTICE = 200
+#: The messages one turn may replace (``ctx.update``), and the length of the name of a ``Handle``.
+MAX_UPDATES, MAX_HANDLE = 5, 40
 #: The key of the answer that shows an image, or takes it away.
 _SHOW = "montrer"
 #: Images a second of the stream of a call (``bot.call_stream(fps=…)``): least, most, and when the bot sets nothing.
@@ -1386,8 +1390,17 @@ class GroupChat:
     size: int = MIN_GROUP_SIZE
     #: How this message was written to the bot: ``Addressed.MENTION``, ``Addressed.REPLY`` or ``Addressed.CHOICE``.
     addressed: Union[Addressed, str] = Addressed.MENTION
+    #: ``True`` when the person who wrote is an admin of the group (who created it, and those they named). Said by
+    #: Technas: the code never guesses it. Only an admin's turn may close the group (``Reply.close_group()``).
+    sender_is_admin: bool = False
+    #: ``True`` when the person who wrote already has a private conversation with this bot: what
+    #: ``reply.privately()`` sends reaches them at once. ``False``: Technas first asks them, in the group.
+    can_reach_privately: bool = False
 
     def __post_init__(self) -> None:
+        for said, value in (("sender_is_admin", self.sender_is_admin), ("can_reach_privately", self.can_reach_privately)):
+            if not isinstance(value, bool):
+                raise BotError(f"GroupChat({said}=…): True or False, received {value!r}.")
         if not isinstance(self.id, str) or not self.id.startswith(_GROUP_PREFIX) or len(self.id) <= len(_GROUP_PREFIX):
             raise BotError(f"GroupChat(id=…): the id of a group starts with {_GROUP_PREFIX!r}, e.g. "
                            f"\"tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c\", received {self.id!r}.")
@@ -1418,10 +1431,59 @@ class GroupChat:
         object.__setattr__(chat, "size", size if isinstance(size, int) and not isinstance(size, bool)
                            and size >= MIN_GROUP_SIZE else MIN_GROUP_SIZE)
         object.__setattr__(chat, "addressed", _constant(str(group.get("addressed") or Addressed.MENTION.value), Addressed))
+        # Said by Technas, or false: an older Technas says nothing of them.
+        object.__setattr__(chat, "sender_is_admin", group.get("sender_is_admin") is True)
+        object.__setattr__(chat, "can_reach_privately", group.get("can_reach_privately") is True)
         return chat
 
     def to_wire(self) -> Dict[str, Any]:
-        return {"id": self.id, "name": self.name, "size": self.size, "addressed": _plain(self.addressed)}
+        wire: Dict[str, Any] = {"id": self.id, "name": self.name, "size": self.size, "addressed": _plain(self.addressed)}
+        if self.sender_is_admin:
+            wire["sender_is_admin"] = True
+        if self.can_reach_privately:
+            wire["can_reach_privately"] = True
+        return wire
+
+
+class Audience(_Constant):
+    """Who reads a part of an answer written in a group: ``reply.audiences``, one per part.
+
+    ``GROUP``: everyone in the group (the default). ``PRIVATE``: the person who wrote, in their private conversation
+    with the bot (``reply.privately()``). Technas knows who that person is: the code never names anyone.
+    """
+
+    GROUP = "groupe"
+    PRIVATE = "prive"
+
+
+class _Writing(_Constant):
+    """Who writes in a group: everyone (``OPEN``), or the bot alone (``CLOSED``)."""
+
+    CLOSED = "fermee"
+    OPEN = "ouverte"
+
+
+_HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,%d}" % (MAX_HANDLE - 1))
+
+
+@dataclass(frozen=True)
+class Handle:
+    """The name YOU give to a message the bot posts, to replace it later: ``reply.keep(Handle("question-3"))``, then
+    ``ctx.update(Handle("question-3"), Reply.text("6 sur 8 ont répondu."))``.
+
+    1 to 40 characters among a-z 0-9 _ - (a letter or a digit first). Technas keeps 20 of them per conversation, for
+    24 hours. It is a name of yours: the code never sees the id of the message itself.
+    """
+
+    name: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not _HANDLE.fullmatch(self.name):
+            raise BotError(f"Handle(…): a name of yours, 1 to {MAX_HANDLE} characters among a-z 0-9 _ - (a letter or "
+                           f"a digit first), e.g. Handle(\"question-3\"), received {self.name!r}.")
+
+    def __str__(self) -> str:
+        return self.name
 
 
 @dataclass(frozen=True)
@@ -2723,6 +2785,26 @@ _CALLBACK_ELSEWHERE = ("ctx.callback(…) is asked in an answer to a written mes
 
 
 #: Why ``ctx.later`` is refused where it is called. ``None``: it works.
+_UPDATE_ELSEWHERE = ("ctx.update(…) replaces a message in a handler that answers a person (@bot.on_message, "
+                     "@bot.on_choice, @bot.on_media, @bot.on_due, @bot.on_callback, @bot.on_limit), not here.")
+_UPDATE_NOT_HERE = ("a message cannot be replaced on this channel (ctx.can_update is False): only Technas Chat lets a "
+                    "bot do it, WhatsApp, Telegram, Instagram and Messenger do not. Write `if ctx.can_update:` before "
+                    "ctx.update(…), and send a new message otherwise.")
+
+
+def _group_scope(event: Mapping[str, Any]) -> Tuple[Optional[bool], Optional[bool]]:
+    """(is this turn in a group, is its author an admin of it), as Technas says it. ``None``: it did not say."""
+    group = GroupChat.from_event(event.get("group"))
+    if group is not None:
+        return True, group.sender_is_admin
+    kind, channel = event.get("type"), event.get("channel")
+    if isinstance(kind, str) and kind.endswith(_MESSAGE_SUFFIX):
+        return False, False             # a message without a group is a private conversation
+    if isinstance(channel, str) and channel != Channel.TECHNAS_CHAT.value:
+        return False, False             # no other channel offers groups to bots
+    return None, None
+
+
 _LATER_ELSEWHERE = ("ctx.later(…) is called back after an answer to a written message, to a turn of a call "
                     "(@bot.on_call_start, @bot.on_call_speech, @bot.on_call_keys), in @bot.on_due or in "
                     "@bot.on_callback: not in a tool, at the end of a call or in a step into the Technas AI.")
@@ -3283,7 +3365,8 @@ class Context:
 
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_concealed", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model")
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
+                 "_can_update", "_updates", "_update_refused", "_update_ignored", "_trial", "_in_group", "_admin")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -3334,6 +3417,17 @@ class Context:
         self._cancelled: List[str] = []
         self._bubbles: Optional[Bubbles] = None
         self._cancelled_all = False
+        #: ``can_update`` of the event: true only when Technas says it can replace a message on this channel.
+        self._can_update: bool = event.get("can_update") is True
+        #: What ``ctx.update`` asked, and why it cannot work in this handler (``None``: it can).
+        self._updates: List["Update"] = []
+        self._update_refused: Optional[str] = _UPDATE_ELSEWHERE
+        #: True once an update was left out in service: a handler that returns nothing after it is not an error.
+        self._update_ignored = False
+        #: True in a try on this machine (``bot.test_…``): what Technas would ignore is refused with a sentence.
+        self._trial = False
+        #: Is this turn in a group, and is its author an admin of it? ``None``: Technas did not say (a reminder).
+        self._in_group, self._admin = _group_scope(event)
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
         #: What ``ctx.send`` asked (a scheduled task only).
         self._sends: List[Send] = []
@@ -3445,6 +3539,7 @@ class Context:
         if proofs is not False:
             event["proofs"] = _local_proofs(() if proofs is True else list(proofs))
         context = cls(raw, event, sdk=sdk, technas=technas)
+        context._trial = True
         if account is not None:
             context._account = AccountLink(_local_account(account), True)
             context._account._refused = None
@@ -3650,6 +3745,45 @@ class Context:
                          secret=offer["secret"] if signed else None, id=offer["id"])
         self._callbacks.append(asked)
         return asked
+
+    @property
+    def can_update(self) -> bool:
+        """``True`` when the bot can replace a message it already posted here (``ctx.update``): on Technas Chat.
+        ``False`` on WhatsApp, Telegram, Instagram and Messenger, which do not let a bot do it, and on an older
+        Technas. Said by Technas in each event::
+
+            if ctx.can_update:
+                ctx.update(Handle("question-3"), Reply.text("Question 3 : 6 sur 8 ont répondu."))
+        """
+        return self._can_update
+
+    def update(self, handle: Handle, reply: "Reply") -> None:
+        """Replace a message the bot posted earlier and kept with ``reply.keep(handle)``: a counter that moves, a
+        question frozen when its time is over, a ranking.
+
+            ctx.update(Handle("question-3"), Reply.text("Question 3 : 6 sur 8 ont répondu."))
+            return Reply.text("Question 4 : …")           # or nothing at all: an update may be the whole answer
+
+        ``reply``: ONE text, or one question with its buttons. 5 updates per turn at most. A handle Technas does not
+        know any more (20 per conversation, 24 hours) replaces nothing, and ``technas logs`` says ``poignee_inconnue``.
+
+        Where a message cannot be replaced (``ctx.can_update`` is ``False``): in a try on your machine
+        (``bot.test_message``) this is refused with a sentence, so that you learn it before anyone writes; in
+        service nothing is sent, one line is logged and the turn goes on. Write ``if ctx.can_update:`` in a bot
+        that also answers on WhatsApp.
+        """
+        asked = Update(handle, reply)
+        refused = self._update_refused or (None if self._can_update else _UPDATE_NOT_HERE)
+        if refused:
+            if self._trial:
+                raise BotError(refused)
+            self.log(f"ctx.update({handle.name!r}) sent nothing: {refused}")
+            self._update_ignored = True
+            return
+        if len(self._updates) >= MAX_UPDATES:
+            raise BotError(f"ctx.update(…): a turn replaces {MAX_UPDATES} messages at most; this is the "
+                           f"{MAX_UPDATES + 1}th. Replace the others in the next turn.")
+        self._updates.append(asked)
 
     def cancel(self, *keys: Union[str, Enum]) -> None:
         """Cancel what waits for this person: the reminders (``ctx.later``) and return addresses (``ctx.callback``)
@@ -4350,6 +4484,8 @@ class _Ask:
     choices: Tuple[Choice, ...]
     free_text: bool = False
     list_button: Optional[str] = None
+    #: In a group: a tap reaches the bot and writes nothing in the group. Elsewhere: an ordinary button.
+    silent: bool = False
 
     @property
     def as_list(self) -> bool:
@@ -4358,6 +4494,9 @@ class _Ask:
 
     def __post_init__(self) -> None:
         _text(self.text, "The question above the choices", MAX_CHOICE_TEXT)
+        if not isinstance(self.silent, bool):
+            raise ReplyError("silent is True or False: True when, in a group, a tap must reach the bot without "
+                             "writing anything in the group (the answers of an exam).")
         if self.list_button is not None:
             if not isinstance(self.list_button, str) or not self.list_button.strip() \
                     or _utf16(self.list_button.strip()) > MAX_LIST_BUTTON:
@@ -4384,7 +4523,8 @@ class _Ask:
     def to_wire(self) -> Dict[str, Any]:
         return {"type": "choix", "texte": self.text, "options": [choice.to_wire() for choice in self.choices],
                 **({"libre": True} if self.free_text else {}),
-                **({"bouton": self.list_button} if self.list_button else {})}
+                **({"bouton": self.list_button} if self.list_button else {}),
+                **({"silencieux": True} if self.silent else {})}
 
 
 #: The kinds of file a bot sends, and those that take a caption under them.
@@ -4993,7 +5133,11 @@ class _TextCall(typing.Protocol):
 
 class _ChoicesCall(typing.Protocol):
     def __call__(self, text: str, *choices: Choice, free_text: bool = False, list_button: Optional[str] = None,
-                 **titles: str) -> "Reply": ...
+                 silent: bool = False, **titles: str) -> "Reply": ...
+
+
+class _GroupCall(typing.Protocol):
+    def __call__(self) -> "Reply": ...
 
 
 class _CaptionedCall(typing.Protocol):
@@ -5063,12 +5207,36 @@ class Reply:
     tracked: Optional[str] = None
     #: ``Bubbles.JOINED``, ``Bubbles.SEPARATE``, ``Bubbles.PER_TEXT``, or ``None``: the run's or the bot's choice.
     bubbles: Optional[Bubbles] = None
+    #: In a group, who reads each part, one ``Audience`` per action: ``Audience.GROUP`` unless ``.privately()``
+    #: marked it ``Audience.PRIVATE``. Outside a group everything goes to the conversation, as before.
+    audiences: Tuple[Audience, ...] = ()
+    #: The sentence left in the group for what leaves in private (``.privately(notice=…)``), or ``None``: Technas
+    #: writes its own.
+    notice: Optional[str] = None
+    #: The name under which Technas keeps the first message of this reply (``.keep(Handle(…))``), or ``None``.
+    kept: Optional[Handle] = None
+    #: Set by ``.close_group()`` and ``.open_group()``; read it with ``.closes_group`` and ``.opens_group``.
+    _writing: Optional[_Writing] = None
 
     def __post_init__(self) -> None:
         if self.bubbles is not None:
             object.__setattr__(self, "bubbles", _bubbles(self.bubbles, "Reply.with_bubbles(…)"))
         actions = tuple(self.actions)
         object.__setattr__(self, "actions", actions)
+        audiences = tuple(self.audiences) or (Audience.GROUP,) * len(actions)
+        if len(audiences) != len(actions) or any(not isinstance(one, Audience) for one in audiences):
+            raise ReplyError("Reply(audiences=…) is one Audience per part of the reply (Audience.GROUP or "
+                             "Audience.PRIVATE). Write reply.privately() rather than building it by hand.")
+        object.__setattr__(self, "audiences", audiences)
+        if self.notice is not None:
+            _text(self.notice, "The notice of .privately(notice=…)", MAX_NOTICE,
+                  empty="leave it out (Technas then writes a short sentence in the group), or write the sentence "
+                        "the group reads, e.g. notice=\"Awa, je te l'ai envoyée en privé.\".")
+        if self.kept is not None and not isinstance(self.kept, Handle):
+            raise ReplyError(f"reply.keep(…) takes a Handle, e.g. reply.keep(Handle(\"question-3\")), not "
+                             f"{_kind(self.kept)}.")
+        if self._writing is not None and not isinstance(self._writing, _Writing):
+            raise ReplyError("Close or open a group with Reply.close_group() and Reply.open_group().")
         if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card, Report, Payment)) for action in actions):
             raise ReplyError("Build a reply with Reply.text(…), .link(…), .image(…), .document(…), .audio(…), "
                              ".video(…), .sticker(…), .card(…), .report(…), .choices(…) and .handoff(…).")
@@ -5082,9 +5250,10 @@ class Reply:
             if isinstance(action, _Ask):
                 raise ReplyError("Nothing can follow choices: the buttons are the last thing the person sees. "
                                  "Put texts and links BEFORE .choices(…).")
-        if len(actions) > MAX_ACTIONS:
-            raise ReplyError(f"A reply has {MAX_ACTIONS} actions at most (texts, links, choices and hand-off together); "
-                             f"this is the {len(actions)}th. Put several sentences in one text.")
+        if len(actions) + (self._writing is not None) > MAX_ACTIONS:
+            raise ReplyError(f"A reply has {MAX_ACTIONS} actions at most (texts, links, choices and hand-off together, "
+                             f"and closing or opening a group); this is the {len(actions) + (self._writing is not None)}th. "
+                             "Put several sentences in one text.")
         if sum(1 for action in actions if isinstance(action, Link)) > MAX_LINKS:
             raise ReplyError(f"A reply has {MAX_LINKS} links at most; this is the {MAX_LINKS + 1}rd. "
                              "Keep the two that matter, or write the address in a text.")
@@ -5094,7 +5263,7 @@ class Reply:
                              "give their address in a text.")
 
     def _then(self, action: _Action) -> "Reply":
-        return Reply(self.actions + (action,), self.quoted, self.tracked, self.bubbles)
+        return dataclasses.replace(self, actions=self.actions + (action,), audiences=self.audiences + (Audience.GROUP,))
 
     def _add_text(self, text: str) -> "Reply":
         """Add one message. ``Reply.text("…")`` starts a reply, ``.text("…")`` adds a second message."""
@@ -5119,7 +5288,7 @@ class Reply:
         return self._then(_Handoff(text))
 
     def _add_choices(self, text: str, *choices: Choice, free_text: bool = False, list_button: Optional[str] = None,
-                     **titles: str) -> "Reply":
+                     silent: bool = False, **titles: str) -> "Reply":
         """Ask a question with 1 to 3 buttons. Ends the reply.
 
         ``.choices("On vous livre ?", Choice("oui", "Oui"), Choice("non", "Non"))`` or, shorter,
@@ -5135,12 +5304,16 @@ class Reply:
         "Messages et date de fin")``), the choices are a list: one button opens it, each line shows its title and,
         in grey, its description. ``list_button="Voir les raccourcis"`` names that button (20 at most);
         without it, it says « Choisir » in the language of the bot. A reply sent as buttons ignores it.
+
+        ``silent=True``, in a group of Technas Chat: a tap reaches the bot and writes NOTHING in the group (the
+        answers of an exam; ``message.group.addressed`` is then ``Addressed.CHOICE``). Outside a group, and on the
+        other channels, the buttons are ordinary ones: the same code serves both.
         """
         if not isinstance(free_text, bool):
             raise ReplyError("free_text is True or False: True when the person answers this question in their own "
                              "words (no typed text is read as one of the buttons).")
         return self._then(_Ask(text, tuple(choices) + tuple(Choice(key, title) for key, title in titles.items()),
-                               free_text, list_button))
+                               free_text, list_button, silent))
 
     def _add_image(self, url: str, *, caption: Optional[str] = None) -> "Reply":
         """Send an image, by its address (``https://``). ``caption``: the sentence under it, 1,000 characters at most.
@@ -5231,7 +5404,25 @@ class Reply:
         """
         if self.quoted is not None:
             raise ReplyError("A reply quotes ONE message, and this one already does: keep one .quote(…).")
-        return Reply(self.actions, _quote_id(message), self.tracked, self.bubbles)
+        return dataclasses.replace(self, quoted=_quote_id(message))
+
+    def _close_group(self) -> "Reply":
+        """Close the group: from now on only the bot writes in it, until ``.open_group()``. Chainable.
+
+        ``Reply.text("L'examen commence.").close_group()``, or ``Reply.close_group()`` alone. Only in a turn of a
+        group whose author is an admin (``message.group.sender_is_admin``): anywhere else nothing is closed, the rest
+        of the reply leaves as written and ``technas logs`` says so. Technas opens the group again by itself when
+        the bot fails.
+        """
+        return dataclasses.replace(self, _writing=_Writing.CLOSED)
+
+    def _open_group(self) -> "Reply":
+        """Open the group again: everyone writes in it, as before ``.close_group()``. Chainable.
+
+        ``Reply.text("C'est fini, bravo !").open_group()``. Same rule as ``.close_group()``: a turn of a group whose
+        author is an admin.
+        """
+        return dataclasses.replace(self, _writing=_Writing.OPEN)
 
     text = _Starts[_TextCall](_add_text)
     handoff = _Starts[_TextCall](_add_handoff)
@@ -5244,6 +5435,46 @@ class Reply:
     card = _Starts[_CardCall](_add_card)
     report = _Starts[_ReportCall](_add_report)
     quote = _Starts[_QuoteCall](_add_quote)
+    close_group = _Starts[_GroupCall](_close_group)
+    open_group = _Starts[_GroupCall](_open_group)
+
+    def privately(self, *, notice: Optional[str] = None) -> "Reply":
+        """In a group: send what this reply holds SO FAR in private, to the person who just wrote, and to them only.
+
+            certificate: Reply = Reply.image(url, caption="Ton attestation B1.")
+            return certificate.privately(notice="Awa, je te l'ai envoyée en privé.")
+
+        ``notice``: the sentence the GROUP reads in its place (200 characters at most). Without it Technas writes a
+        short one: never a silent private message. What you chain AFTER ``.privately()`` goes to the group:
+        ``Reply.text("Tes erreurs : 3, 7.").privately().text("Podium : Awa, Koffi.")``.
+
+        You say WHERE (the group, or in private); Technas knows WHO (the person who wrote this turn): nothing here
+        takes a person, a number or a group. A person who never wrote to the bot in private
+        (``message.group.can_reach_privately`` is ``False``) first receives, in the group, a button only they can
+        tap. Outside a group this changes nothing: the same code answers a private conversation, on every channel.
+        """
+        if not self.actions:
+            raise ReplyError("Nothing to send privately yet: write the reply first, then .privately(), e.g. "
+                             "Reply.text(\"Ton résultat : 14/20.\").privately().")
+        return dataclasses.replace(self, audiences=(Audience.PRIVATE,) * len(self.actions),
+                                   notice=notice if notice is not None else self.notice)
+
+    def keep(self, handle: Handle) -> "Reply":
+        """Keep the FIRST message of this reply under a name of yours, to replace it in a later turn.
+
+            return Reply.choices("Question 3 :", a="A", b="B", silent=True).keep(Handle("question-3"))
+            …
+            ctx.update(Handle("question-3"), Reply.text("Question 3 : 6 sur 8 ont répondu."))
+
+        Technas keeps 20 handles per conversation, for 24 hours. Where a message cannot be replaced
+        (``ctx.can_update`` is ``False``: WhatsApp, Telegram…) nothing is kept and the reply leaves as written.
+        """
+        if self.kept is not None:
+            raise ReplyError("A reply is kept under ONE handle, and this one already is: keep one .keep(…).")
+        if not isinstance(handle, Handle):
+            raise ReplyError(f"reply.keep(…) takes a Handle, e.g. reply.keep(Handle(\"question-3\")), not "
+                             f"{_kind(handle)}.")
+        return dataclasses.replace(self, kept=handle)
 
     def track(self, key: Union[str, Enum]) -> "Reply":
         """Follow the LAST message of this reply: WhatsApp's statuses (sent, delivered, read, failed) reach
@@ -5258,14 +5489,14 @@ class Reply:
         """
         if self.tracked is not None:
             raise ReplyError("A reply is tracked under ONE key, and this one already is: keep one .track(…).")
-        return Reply(self.actions, self.quoted, _key(key, "Reply.track(key)"), self.bubbles)
+        return dataclasses.replace(self, tracked=_key(key, "Reply.track(key)"))
 
     def with_bubbles(self, bubbles: Union[Bubbles, str]) -> "Reply":
         """This reply only: ``Bubbles.JOINED`` (the texts inside the bubble of the buttons or link that follows: one
         bubble billed instead of two), ``Bubbles.SEPARATE`` (the texts in one bubble of their own) or
         ``Bubbles.PER_TEXT`` (one bubble per text, each one billed). Wins over ``ctx.bubbles`` and
         ``Bot(…, bubbles=…)``."""
-        return Reply(self.actions, self.quoted, self.tracked, _bubbles(bubbles, "Reply.with_bubbles(…)"))
+        return dataclasses.replace(self, bubbles=_bubbles(bubbles, "Reply.with_bubbles(…)"))
 
     def link(self, text: str, *, button: str, url: str) -> "Reply":
         """Add a button that opens a page (``https://`` only). 2 links at most, after at least one text."""
@@ -5333,15 +5564,76 @@ class Reply:
         """True when the reply hands the conversation over to a person."""
         return bool(self.actions) and isinstance(self.actions[-1], _Handoff)
 
+    @property
+    def private(self) -> "Reply":
+        """The parts sent in private (``.privately()``), as a reply of their own: ``turn.reply.private.texts``.
+        Empty outside a group, where everything goes to the conversation."""
+        return self._only(Audience.PRIVATE)
+
+    @property
+    def group(self) -> "Reply":
+        """The parts everyone reads, as a reply of their own: ``turn.reply.group.texts``. In a group, what was not
+        sent with ``.privately()``; outside a group, the whole reply."""
+        return self._only(Audience.GROUP)
+
+    def _only(self, audience: Audience) -> "Reply":
+        mine = tuple(action for action, one in zip(self.actions, self.audiences) if one is audience)
+        if audience is Audience.PRIVATE:
+            return Reply(mine, audiences=(audience,) * len(mine), notice=self.notice if mine else None)
+        return dataclasses.replace(self, actions=mine, audiences=(audience,) * len(mine), notice=None)
+
+    @property
+    def silent(self) -> bool:
+        """``True`` when the reply ends with a question whose buttons are silent in a group (``silent=True``)."""
+        last = self.actions[-1] if self.actions else None
+        return isinstance(last, _Ask) and last.silent
+
+    @property
+    def closes_group(self) -> bool:
+        """``True`` when the reply closes the group (``.close_group()``): the bot alone writes in it afterwards."""
+        return self._writing is _Writing.CLOSED
+
+    @property
+    def opens_group(self) -> bool:
+        """``True`` when the reply opens the group again (``.open_group()``)."""
+        return self._writing is _Writing.OPEN
+
+    def _fitted(self, in_group: Optional[bool], admin: Optional[bool], can_update: Optional[bool]) -> "Reply":
+        """This reply as it leaves HERE. Outside a group (``in_group`` False): no audience, no notice, ordinary
+        buttons, no group closed. A group whose author is not an admin (``admin`` False): no group closed. Where a
+        message cannot be replaced (``can_update`` False): no handle. ``None``: Technas did not say, nothing is taken
+        away and Technas decides."""
+        fitted = self
+        if in_group is False:
+            fitted = dataclasses.replace(
+                fitted, audiences=(), notice=None,
+                actions=tuple(dataclasses.replace(action, silent=False) if isinstance(action, _Ask) and action.silent
+                              else action for action in fitted.actions))
+        if (in_group is False or admin is False) and fitted._writing is not None:
+            fitted = dataclasses.replace(fitted, _writing=None)
+        if can_update is False and fitted.kept is not None:
+            fitted = dataclasses.replace(fitted, kept=None)
+        return fitted
+
     def to_wire(self) -> Dict[str, Any]:
         """The answer in the format Technas reads: ``{"actions": […]}``, with ``"citer"`` when it quotes."""
-        if not self.actions:
+        if not self.actions and self._writing is None:
             raise ReplyError("An empty reply cannot be sent: start with Reply.text(\"…\")"
                              + (", then .quote(…): a quote alone says nothing." if self.quoted else "."))
-        if all(isinstance(action, Link) for action in self.actions):
+        if self.actions and all(isinstance(action, Link) for action in self.actions):
             raise ReplyError("A reply needs at least one text, file, question or hand-off: a link alone says nothing. "
                              "Write Reply.text(\"…\").link(…).")
-        wire: Dict[str, Any] = {"actions": _wire_actions(self.actions)}
+        written = [{**one, "audience": Audience.PRIVATE.value} if audience is Audience.PRIVATE else one
+                   for one, audience in zip(_wire_actions(self.actions), self.audiences)]
+        if self._writing is not None:
+            # Closed BEFORE what is posted (nobody writes over the question), opened AFTER it.
+            turned = {"type": "groupe", "ecriture": self._writing.value}
+            written = [turned] + written if self._writing is _Writing.CLOSED else written + [turned]
+        wire: Dict[str, Any] = {"actions": written}
+        if self.notice is not None and Audience.PRIVATE in self.audiences:
+            wire["avis_prive"] = self.notice
+        if self.kept is not None:
+            wire["poignee"] = self.kept.name
         if self.quoted is not None:
             wire["citer"] = self.quoted
         if self.tracked is not None:
@@ -5349,6 +5641,31 @@ class Reply:
         if self.bubbles is not None:
             wire["bulles"] = self.bubbles.value
         return wire
+
+
+@dataclass(frozen=True)
+class Update:
+    """One message replaced in a turn: what ``ctx.update(handle, reply)`` asked, read back in ``turn.updates``."""
+
+    #: The name the message was kept under (``reply.keep(handle)``).
+    handle: Handle
+    #: What replaces it: ONE text, or one question with its buttons.
+    reply: Reply
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.handle, Handle):
+            raise BotError(f"ctx.update(handle, reply): the handle is a Handle, e.g. Handle(\"question-3\"), the one "
+                           f"given to reply.keep(…), not {_kind(self.handle)}.")
+        reply = self.reply
+        if not isinstance(reply, Reply) or len(reply.actions) != 1 or not isinstance(reply.actions[0], (_Text, _Ask)) \
+                or Audience.PRIVATE in reply.audiences or reply.kept is not None or reply._writing is not None \
+                or reply.quoted is not None or reply.tracked is not None:
+            raise BotError("ctx.update(handle, reply): the reply that replaces a message is ONE text "
+                           "(Reply.text(\"…\")) or ONE question (Reply.choices(\"…\", a=\"A\")), nothing else: no "
+                           "file, no link, no hand-off, no .privately(), .keep(), .quote() or .track().")
+
+    def to_wire(self) -> Dict[str, Any]:
+        return {"poignee": self.handle.name, "actions": _wire_actions(self.reply.actions)}
 
 
 @dataclass(frozen=True)
@@ -6431,7 +6748,8 @@ def _test_channel(channel: Any, method: str) -> Channel:
     return Channel(given)
 
 
-def _come_back(value: Any, on_call: bool, where: str, subject: str) -> Tuple[Optional[Reply], Optional[Say], Dict[str, Any]]:
+def _come_back(value: Any, on_call: bool, where: str, subject: str,
+               fit: Callable[[Reply], Reply] = lambda reply: reply) -> Tuple[Optional[Reply], Optional[Say], Dict[str, Any]]:
     """What ``@bot.on_due`` or ``@bot.on_callback`` returned: (what is written, what the voice says, the answer).
 
     Written (``on_call`` False): a ``Reply`` or a ``str``, as for a message. During the call (``on_call`` True):
@@ -6444,8 +6762,8 @@ def _come_back(value: Any, on_call: bool, where: str, subject: str) -> Tuple[Opt
             raise ReplyError(f"{where} returned a Say, and nobody is on a call now ({subject}.on_call is False): what "
                              "you return is written on WhatsApp. Return a Reply: the same Reply is said during a call "
                              "(its texts) and written after it.")
-        reply = Reply.of(value)
-        return reply, None, reply.to_wire()
+        reply = fit(Reply.of(value))
+        return reply, None, _reply_wire(reply)
     if isinstance(value, str):
         value = Say(value)
     if isinstance(value, Say):
@@ -6479,6 +6797,12 @@ def _come_back(value: Any, on_call: bool, where: str, subject: str) -> Tuple[Opt
     return reply, say, wire
 
 
+def _reply_wire(reply: Reply) -> Dict[str, Any]:
+    """The answer of a reply; one that holds nothing any more (it only replaced messages, or only closed a group
+    where it may not) sends no message."""
+    return reply.to_wire() if reply.actions or reply._writing is not None else {"actions": []}
+
+
 @dataclass(frozen=True)
 class Turn:
     """What ``bot.test_message`` returns: one exchange, as the person would live it."""
@@ -6503,6 +6827,8 @@ class Turn:
     profile: Dict[str, Any] = field(default_factory=dict)
     #: The channel the message was played on: ``Channel.WHATSAPP`` unless ``test_message(…, channel=…)`` says otherwise.
     channel: Union[Channel, str] = Channel.WHATSAPP
+    #: The messages the handler replaced with ``ctx.update(handle, reply)``, in order: each has ``.handle`` and ``.reply``.
+    updates: Tuple[Update, ...] = ()
 
     @property
     def fallbacks(self) -> Tuple[str, ...]:
@@ -9897,8 +10223,15 @@ class Bot:
         else:
             function, takes_context = cast(Tuple[_Handler, bool], handler)
             value = _settle(function(message, context) if takes_context else function(message))
-        reply = Reply.of(value if self._tree is None else self._tree.written_reply(value, message, context))
-        wire = self._with_later(reply.to_wire(), context)
+        # What Technas said of the group goes with the message (a try builds the message, not the event).
+        context._in_group = message.group is not None
+        context._admin = message.group is not None and message.group.sender_is_admin
+        if value is None and (context._updates or context._update_ignored) and self._tree is None:
+            reply = Reply()                      # the whole answer is what ctx.update replaced: no new message
+        else:
+            reply = self._fit(Reply.of(value if self._tree is None else self._tree.written_reply(value, message, context)),
+                              context)
+        wire = self._with_later(_reply_wire(reply), context)
         send, state = context._state_to_wire()
         if send:
             wire["etat"] = state
@@ -9907,7 +10240,16 @@ class Bot:
             wire = context._proofs._to_wire(wire)
         return _profiled(Turn(reply, state or {}, context.lines, _weigh(wire, ReplyError), tuple(context._later),
                     tuple(context._callbacks), tuple(context._cancelled), context._cancelled_all,
-                    channel=message.channel), context)
+                    channel=message.channel, updates=tuple(context._updates)), context)
+
+    @staticmethod
+    def _fit(reply: Reply, context: Context) -> Reply:
+        """The reply as it leaves in THIS turn: what only a group knows (a private part, a silent button, the group
+        closed) stays out of a private conversation, and what the channel cannot do (a handle) stays out of it."""
+        if reply._writing is not None and context._in_group and context._admin is False:
+            context.log(f"Reply.{'close' if reply.closes_group else 'open'}_group() did nothing: the person who wrote "
+                        "is not an admin of the group (message.group.sender_is_admin is False).")
+        return reply._fitted(context._in_group, context._admin, context._can_update)
 
     def _later_refused(self) -> Optional[str]:
         """Why ``ctx.later`` cannot work in a handler of messages of this bot, or ``None``."""
@@ -9935,6 +10277,7 @@ class Bot:
         context._later_refused = self._later_refused()
         context._callback_refused = self._callback_refused()
         context._cancel_refused = self._cancel_refused()
+        context._update_refused = None
 
     def _with_later(self, wire: Dict[str, Any], context: Context) -> Dict[str, Any]:
         """The answer with what the handler cancelled (``annuler``, read first by Technas), the reminders
@@ -9954,6 +10297,8 @@ class Bot:
             raise ReplyError(f"The reply is tracked (.track({wire['suivre']!r})) and the bot {self._name!r} has no "
                              "@bot.on_status: nobody would receive the statuses. Add @bot.on_status above a function, "
                              "or remove .track(…).")
+        if context._updates:
+            wire["modifier"] = [asked.to_wire() for asked in context._updates]
         if context._later:
             wire["plus_tard"] = [asked.to_wire() for asked in context._later]
         if context._callbacks:
@@ -9966,7 +10311,7 @@ class Bot:
         function, takes_context = self._on_referral_reward
         self._may_come_back(context)
         value = _settle(function(reward, context) if takes_context else function(reward))
-        reply, say, wire = _come_back(value, False, "@bot.on_referral_reward", "reward")
+        reply, say, wire = _come_back(value, False, "@bot.on_referral_reward", "reward", lambda reply: self._fit(reply, context))
         wire, state = self._closed(self._with_later(wire, context), context)
         return _profiled(DueTurn(reply, reply is not None and due.can_reply, state, context.lines, wire,
                                  tuple(context._later), tuple(context._callbacks), say, tuple(context._cancelled),
@@ -9978,7 +10323,7 @@ class Bot:
         function, takes_context = self._on_due
         self._may_come_back(context)
         value = _settle(function(due, context) if takes_context else function(due))
-        reply, say, wire = _come_back(value, due.on_call, "@bot.on_due", "due")
+        reply, say, wire = _come_back(value, due.on_call, "@bot.on_due", "due", lambda reply: self._fit(reply, context))
         self._may_show(say, "@bot.on_due")
         wire, state = self._closed(self._with_later(wire, context), context)
         return _profiled(DueTurn(reply, (reply is not None or say is not None) and due.can_reply, state, context.lines, wire,
@@ -9994,8 +10339,8 @@ class Bot:
         if value is not None and isinstance(value, Say):
             raise ReplyError("@bot.on_limit returned a Say: " + ("the call was refused and the voice already said why, "
                              if hit.on_call else "the person wrote, ") + "return a Reply (or None to send nothing).")
-        reply = Reply.of(value) if value is not None else None
-        wire, state = self._closed(self._with_later(reply.to_wire() if reply is not None else {"actions": []}, context),
+        reply = self._fit(Reply.of(value), context) if value is not None else None
+        wire, state = self._closed(self._with_later(_reply_wire(reply) if reply is not None else {"actions": []}, context),
                                    context)
         return _profiled(LimitTurn(reply, reply is not None, state, context.lines, wire, context.limits.granted), context)
 
@@ -10053,7 +10398,7 @@ class Bot:
         function, takes_context = self._on_callback
         self._may_come_back(context)
         value = _settle(function(result, context) if takes_context else function(result))
-        reply, say, wire = _come_back(value, result.on_call, "@bot.on_callback", "result")
+        reply, say, wire = _come_back(value, result.on_call, "@bot.on_callback", "result", lambda reply: self._fit(reply, context))
         self._may_show(say, "@bot.on_callback")
         wire, state = self._closed(self._with_later(wire, context), context)
         return _profiled(CallbackTurn(reply, (reply is not None or say is not None) and result.can_reply, state, context.lines, wire,
@@ -10238,7 +10583,7 @@ class Bot:
             if found is not None:
                 choice, typed, text = found.option.id, text, found.option.title
         context = self._local(state, secrets, now, technas, settings=settings, profile=profile,
-                              person=_person_on(channel, sender))
+                              person=_person_on(channel, sender), channel=channel)
         if account is not None and not self._links_accounts:
             raise BotError(f"test_message(account=…): the bot {self._name!r} does not link accounts, add bot.link_accounts().")
         if account is not None:
@@ -10311,7 +10656,7 @@ class Bot:
         return _no_payment_on_telegram(self._answer(
             self._played(text, media, None, sender, name, country, id, reply_to, None, channel, refused),
             self._local(state, secrets, now, technas, settings=settings, profile=profile,
-                        person=_person_on(channel, sender))))
+                        person=_person_on(channel, sender), channel=channel)))
 
     def test_schedule(self, name: Optional[str] = None, *, at: Optional[datetime] = None, retry: int = 0,
                       late: Union[timedelta, int] = 0, secrets: Optional[Mapping[str, str]] = None,
@@ -10400,7 +10745,7 @@ class Bot:
                       language=self._language, channel=where, call_id=call if where is Channel.CALL else None, key=named,
                       retry=retry)
         return self._due(_showing(subject, can_show, "test_due"), self._local(state, secrets, now, technas, settings=settings, profile=profile,
-                                              window=given != Blocked.WINDOW_CLOSED.value))
+                                              window=given != Blocked.WINDOW_CLOSED.value, channel=where))
 
     def test_limit(self, text: str = "", *, choice: Optional[str] = None, per: Period = Period.DAY,
                    count: Optional[int] = None, first: bool = True, state: Optional[Mapping[str, Any]] = None,
@@ -10565,7 +10910,7 @@ class Bot:
                                  language=self._language, channel=where, call_id=call if where is Channel.CALL else None,
                                  key=named, retry=retry)
         return self._returned(_showing(subject, can_show, "test_callback"), self._local(state, secrets, now, technas, settings=settings, profile=profile,
-                                                   window=given != Blocked.WINDOW_CLOSED.value))
+                                                   window=given != Blocked.WINDOW_CLOSED.value, channel=where))
 
     def test_status(self, kind: Union[StatusKind, str] = StatusKind.READ, *, key: Union[str, Enum, None] = None,
                     at: Union[datetime, float, None] = None, sent_at: Union[datetime, float, None] = None,
@@ -10650,8 +10995,9 @@ class Bot:
 
     def _local(self, state: Optional[Mapping[str, Any]], secrets: Optional[Mapping[str, str]], now: Optional[float],
                technas: Any, window: bool = True, settings: Optional[Mapping[str, Any]] = None, profile: Optional[Mapping[str, Any]] = None,
-               person: str = "22890000000") -> Context:
-        """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over."""
+               person: str = "22890000000", channel: Any = None) -> Context:
+        """``window``: the 24 hours of WhatsApp are open (as after a message the person just wrote), or over.
+        ``channel``: where the turn is played; a message can be replaced on Technas Chat only (``ctx.can_update``)."""
         moment = now if now is not None else time.time()
         context = Context.local(self._name, secrets=secrets, timeout=float(self._timeout), state=state,
                                 timezone=self._timezone, now=now, sdk=self._sdk, technas=technas,
@@ -10664,6 +11010,7 @@ class Bot:
         context._account = AccountLink(None, self._links_accounts)
         context._sales_declared, context._sales_language = self._sales(), self._language
         context._sales_stars = "open"           # a local trial costs nothing: the switch of Technas is not needed
+        context._can_update = _plain(channel) == Channel.TECHNAS_CHAT.value
         return context
 
     def test_paid(self, product: Any, *, data: Optional[Mapping[str, Any]] = None, id: str = "sale-test",

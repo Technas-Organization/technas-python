@@ -1,5 +1,33 @@
 # Journal des versions
 
+## 0.93.0
+
+- **In a group of Technas Chat, a bot answers one person in private.** `reply.privately(notice="…")` sends what
+  the reply holds so far to the person who just wrote, in their private conversation with the bot, and to them
+  only; what is chained after it goes to the group. `notice` (200 characters, `MAX_NOTICE`) is the sentence the
+  group reads in its place; without it Technas writes a short one. The code says WHERE, Technas knows WHO: no
+  method takes a person, a number or a group. `reply.audiences` holds one `Audience.GROUP` or `Audience.PRIVATE`
+  per part; `reply.private` and `reply.group` give the two parts as replies of their own (`turn.reply.private`,
+  `turn.reply.group` in a try).
+- `message.group.sender_is_admin` and `message.group.can_reach_privately`: said by Technas, `False` when it says
+  nothing. `GroupChat(…, sender_is_admin=True, can_reach_privately=True)` plays them in `bot.test_message(group=…)`.
+- **A silent button**: `Reply.choices("…", a="A", b="B", silent=True)`. In a group a tap reaches the bot and
+  writes nothing in the group (`reply.silent`).
+- **The group closed, then opened again**: `Reply.close_group()` and `Reply.open_group()`, alone or chained
+  (`reply.closes_group`, `reply.opens_group`). Only in a turn of a group whose author is an admin; elsewhere
+  nothing is closed, the rest of the reply leaves and `technas logs` says so.
+- **A message replaced**: `reply.keep(Handle("question-3"))` names the first message of a reply, and
+  `ctx.update(Handle("question-3"), Reply.text("…"))` replaces it in a later turn with one text or one question
+  (`MAX_UPDATES`, 5 per turn; `turn.updates` in a try). An update may be the whole answer: the handler then returns
+  `None`. `ctx.can_update` is `True` on Technas Chat only. Elsewhere, `ctx.update` is refused in a try with a
+  sentence that says what to write; in service nothing is sent, one line is logged and the turn goes on.
+- **The same code on every channel.** In a private conversation, on WhatsApp, Telegram, Instagram and Messenger,
+  `.privately()` changes nothing, a silent button is an ordinary one, nothing is closed and nothing is kept: no
+  exception, and the answer sent is the one of 0.92.0.
+- `Limit.GROUP_TURNS_PER_HOUR` (`group_turns_per_hour`): the turns a hosted bot answers in one group, 30 per hour.
+- Fixed: `t.functions.add_testers(…)` and `technas tracks <name> --add …` refused a person of Technas Chat
+  (`tc-` then a UUID), who has no phone number. They take that id as well as a number.
+
 ## 0.92.0
 
 - **One balance for the channels a person linked.** With `bot.link_accounts()` and `bot.credits(…)`, a person who

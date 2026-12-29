@@ -1044,6 +1044,42 @@
    }
   },
   {
+   "id": "bot.group_private",
+   "what": "In a group of Technas Chat: a reply sent in private to the person who just wrote (privately, with the notice left in the group; never a recipient named by the code), who reads each part (Audience), whether the author is an admin and can be reached in private, the group closed and opened again, silent buttons, a message kept under a handle and replaced later (keep, update, can_update), and the limit of turns per hour in one group.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Reply.privately",
+     "technas.bot:Audience",
+     "technas.bot:Reply.close_group",
+     "technas.bot:Reply.open_group",
+     "technas.bot:Handle",
+     "technas.bot:Update",
+     "technas.bot:Reply.keep",
+     "technas.bot:Context.update",
+     "technas.bot:Context.can_update",
+     "technas.limits:Limit.GROUP_TURNS_PER_HOUR"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Reply#privately",
+     "bot.mjs:Audience",
+     "bot.mjs:Reply.closeGroup",
+     "bot.mjs:Reply.openGroup",
+     "bot.mjs:Reply#closeGroup",
+     "bot.mjs:Reply#openGroup",
+     "bot.mjs:Handle",
+     "bot.mjs:Update",
+     "bot.mjs:Reply#keep",
+     "bot.mjs:Context#update",
+     "bot.mjs:Context#canUpdate",
+     "limits.js:Limit.GROUP_TURNS_PER_HOUR"
+    ]
+   }
+  },
+  {
    "id": "bot.group_bursts",
    "what": "Several messages sent in a row answered as one.",
    "python": {

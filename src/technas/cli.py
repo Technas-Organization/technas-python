@@ -2296,7 +2296,8 @@ def _parser() -> argparse.ArgumentParser:
                  ["technas tracks my_bot", "technas tracks my_bot --add 22890000000"])
     tracks.add_argument("name", help="the name of the bot")
     tracks.add_argument("--add", metavar="NUMBER", action="append",
-                        help="give the internal test to this number, with its country code (repeat it)")
+                        help="give the internal test to this number, with its country code, or to this person of "
+                             "Technas Chat (tc- then a UUID); repeat it")
 
     rollback = add(commands, "rollback", "put an earlier version back in service (default: the previous one)",
                    ["technas rollback my_bot", "technas rollback my_bot 2"])

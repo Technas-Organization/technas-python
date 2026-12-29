@@ -11,6 +11,10 @@
    "REPLY": "reply",
    "CHOICE": "choice"
   },
+  "bot.Audience": {
+   "GROUP": "groupe",
+   "PRIVATE": "prive"
+  },
   "bot.Blocked": {
    "WINDOW_CLOSED": "window_closed",
    "HANDED_OVER": "handed_over"
@@ -1188,7 +1192,8 @@
    "ACCOUNT_MESSAGES_PER_DAY": "account_messages_per_day",
    "ACCOUNT_MESSAGES_PER_MONTH": "account_messages_per_month",
    "BOT_MESSAGES_PER_USER_DAY": "bot_messages_per_user_day",
-   "BOT_MESSAGES_PER_USER_MONTH": "bot_messages_per_user_month"
+   "BOT_MESSAGES_PER_USER_MONTH": "bot_messages_per_user_month",
+   "GROUP_TURNS_PER_HOUR": "group_turns_per_hour"
   },
   "limits.LimitScope": {
    "USER": "user",
