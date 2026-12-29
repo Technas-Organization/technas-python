@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.91.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.92.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -756,7 +756,7 @@ shared with every channel of the account, the newest one included: keep nothing 
 The link is yours alone: another customer's bot sees another id. Technas never gives your bot the number or the id of the
 other channel; if you store `ctx.account.id` next to each sender, you can match them yourself, so tell the person.
 
-Nothing is merged: `ctx.profile`, `ctx.state` and the credits stay those of each channel. The whole journey, on your machine:
+`ctx.profile` and `ctx.state` stay those of each channel; the credits of `bot.credits` become one balance 24 hours after the link (0.92.0, see Credits). The whole journey, on your machine:
 
 ```python
 from technas.linking import LinkAnswer
@@ -1307,6 +1307,7 @@ With `Calls.AI`:
   `t.functions.list()` carries a `ListingSummary`. A deploy replaces the listing kept by Technas only when the one
   of the code changed: an edit made in the Console stays. A listing is born a draft (`ListingStatus.DRAFT`) and
   nothing in the SDK publishes it: the status is never declared, and the store is not open to the public yet.
+- **One balance for the linked channels** (0.92.0): with `bot.link_accounts()`, a person who linked WhatsApp, Telegram… has ONE balance on all of them, with nothing to change in your code. For 24 hours after the link (the time Technas leaves to say « it wasn't me »), each channel keeps its own balance; then it pours it into the account (`ctx.db`, collection `credits_accounts`, one document per account, atomic updates) and every channel reads and spends the same credits. A channel that leaves the account starts again from zero: what it poured stays with the account. When the database does not answer, nothing is lost: the difference waits in the profile. Free uses, the ledger and payment links stay those of each channel. Read `ctx.credits.shared` and `ctx.credits.shared_from`; `balance_text()` tells the person. In `@bot.on_account_change`, `ctx.credits.account_changed(change)` starts the 24 hours when the channel joined (optional). `Credits(shared=False)` keeps one balance per channel. A bot that keeps its own balance uses the same piece: `AccountBalance("my_collection")` (`follow`, `gather`, `settle`, see its docstring).
 - **Credits** (0.42.0, `technas.credits`): sell and spend credits in a few lines.
   `bot.credits(Credits(prices={"lesson": 5, "exam": 60}, packs=[Pack(100, cfa=500, eur=0.99)], free=[Free.daily("lesson")]))`,
   then `charge = ctx.credits.charge("exam")` before the activity: `charge.ok` false means nothing was taken and

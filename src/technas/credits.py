@@ -36,9 +36,12 @@ What it does for you:
   (``ctx.credits.checkout(pack, …)`` then ``ctx.credits.settle(…)`` when Technas Pay says it is paid);
 - **ready sentences** in French, English, Spanish and German (``Credits(language=…)`` or ``charge(…, language=…)``).
 
-Where the balance lives: in the person's profile (``ctx.profile``, key ``"_cr"``, a few hundred bytes), the one
-place the module writes. ``ctx.db`` will take over once Technas serves it with atomic updates; the profile balance
-will move there on its first read, with nothing to change in your code.
+Where the balance lives: in the person's profile (``ctx.profile``, key ``"_cr"``, a few hundred bytes), one per
+channel. **A person who linked their channels has ONE balance** (0.92.0, with ``bot.link_accounts()``): 24 hours
+after a channel joined the account, its balance moves to the account (``ctx.db``, collection
+``ACCOUNT_COLLECTION``, one document per account, atomic updates) and every linked channel reads and spends the
+same credits. Nothing to change in your code; ``Credits(shared=False)`` keeps one balance per channel. Free uses,
+the ledger and the payment links stay those of each channel. See ``AccountBalance``.
 
 This file travels with your code (with ``technas/bot.py``): it imports the standard library only.
 """
@@ -56,7 +59,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = [
     "Credits", "Pack", "Free", "Period", "Charge", "Reason", "CreditsView", "CreditsError", "MESSAGE_PRICES",
-    "PROFILE_KEY", "PRICE_SETTING", "BUY_CHOICE", "BALANCE_CHOICE",
+    "PROFILE_KEY", "PRICE_SETTING", "BUY_CHOICE", "BALANCE_CHOICE", "AccountBalance", "ACCOUNT_COLLECTION",
+    "SHARE_AFTER_SECONDS",
 ]
 
 #: Where the balance lives in ``ctx.profile``.
@@ -68,6 +72,14 @@ BUY_CHOICE = "credits_buy"
 BALANCE_CHOICE = "credits_balance"
 MENU_CHOICE = "credits_menu"
 PACK_PREFIX = "credits_pack_"
+
+#: Where the balance of a linked account lives in ``ctx.db``: one document per account, ``{"account", "s", "x"}``.
+ACCOUNT_COLLECTION = "credits_accounts"
+#: A channel that joins an account keeps its own balance that long: the time Technas leaves to say « it wasn't me ».
+SHARE_AFTER_SECONDS = 24 * 3600
+#: Pouring the balance of a channel into its account is locked that long (``ctx.db.cache``), longer than a turn: two
+#: turns of the same person played together both read the same balance, and only one may pour it.
+POUR_LOCK_SECONDS = 60
 
 LEDGER_MAX = 15            # movements kept in the profile
 DONE_MAX = 10              # references already credited, kept so that a repeated notice credits nothing
@@ -218,6 +230,9 @@ class Credits:
     language: str = "fr"
     round_to: int = 5
     price_setting: str = PRICE_SETTING
+    #: One balance on every channel the person linked (``bot.link_accounts()``), 24 hours after the link. False: one
+    #: balance per channel, as before 0.92.0.
+    shared: bool = True
 
     def __post_init__(self) -> None:
         if not isinstance(self.prices, Mapping) or not self.prices:
@@ -241,6 +256,8 @@ class Credits:
             raise CreditsError("validity_days: a whole number of days, 0 for a balance that never ends.")
         if self.language not in _TEXTS:
             raise CreditsError(f"language: one of {', '.join(sorted(_TEXTS))}.")
+        if not isinstance(self.shared, bool):
+            raise CreditsError("shared: True (one balance on every linked channel) or False (one per channel).")
         if isinstance(self.round_to, bool) or not isinstance(self.round_to, int) or self.round_to < 1:
             raise CreditsError("round_to: a whole number of credits, 1 or more.")
 
@@ -266,6 +283,7 @@ _TEXTS: Dict[str, Dict[str, str]] = {
     "fr": {"short": "{what} coûte *{price} crédits*, et ton solde est de *{balance} crédit{s}*.",
            "buy": "Acheter des crédits", "menu": "Menu", "next": "Que veux-tu faire maintenant ?",
            "balance": "💳 Ton solde : *{balance} crédit{s}*.", "until": " Valable jusqu'au {date}.",
+           "shared": " C'est le solde de toutes tes messageries reliées.", "shared_soon": " Tes crédits seront réunis avec ceux de tes autres messageries 24 heures après les avoir reliées.",
            "packs": "💳 *Acheter des crédits*\n\n{balance}\n\nLes paquets :\n{lines}",
            "pack": "• *{credits} crédits* : {price}", "pick": "Quel paquet veux-tu ?",
            "none": "Aucun paquet n'est proposé dans ton pays pour le moment.",
@@ -274,6 +292,7 @@ _TEXTS: Dict[str, Dict[str, str]] = {
     "en": {"short": "{what} costs *{price} credits*, and your balance is *{balance} credit{s}*.",
            "buy": "Buy credits", "menu": "Menu", "next": "What would you like to do now?",
            "balance": "💳 Your balance: *{balance} credit{s}*.", "until": " Valid until {date}.",
+           "shared": " It is the balance of all your linked channels.", "shared_soon": " Your credits will be gathered with those of your other channels 24 hours after you linked them.",
            "packs": "💳 *Buy credits*\n\n{balance}\n\nThe packs:\n{lines}",
            "pack": "• *{credits} credits*: {price}", "pick": "Which pack would you like?",
            "none": "No pack is offered in your country for now.",
@@ -282,6 +301,7 @@ _TEXTS: Dict[str, Dict[str, str]] = {
     "es": {"short": "{what} cuesta *{price} créditos* y tu saldo es de *{balance} crédito{s}*.",
            "buy": "Comprar créditos", "menu": "Menú", "next": "¿Qué quieres hacer ahora?",
            "balance": "💳 Tu saldo: *{balance} crédito{s}*.", "until": " Válido hasta el {date}.",
+           "shared": " Es el saldo de todas tus mensajerías vinculadas.", "shared_soon": " Tus créditos se reunirán con los de tus otras mensajerías 24 horas después de vincularlas.",
            "packs": "💳 *Comprar créditos*\n\n{balance}\n\nLos paquetes:\n{lines}",
            "pack": "• *{credits} créditos*: {price}", "pick": "¿Qué paquete quieres?",
            "none": "Por ahora no hay ningún paquete en tu país.",
@@ -290,6 +310,7 @@ _TEXTS: Dict[str, Dict[str, str]] = {
     "de": {"short": "{what} kostet *{price} Credits*, dein Guthaben beträgt *{balance} Credit{s}*.",
            "buy": "Credits kaufen", "menu": "Menü", "next": "Was möchtest du jetzt tun?",
            "balance": "💳 Dein Guthaben: *{balance} Credit{s}*.", "until": " Gültig bis {date}.",
+           "shared": " Es ist das Guthaben all deiner verknüpften Kanäle.", "shared_soon": " Deine Credits werden 24 Stunden nach der Verknüpfung mit denen deiner anderen Kanäle zusammengelegt.",
            "packs": "💳 *Credits kaufen*\n\n{balance}\n\nDie Pakete:\n{lines}",
            "pack": "• *{credits} Credits*: {price}", "pick": "Welches Paket möchtest du?",
            "none": "In deinem Land wird gerade kein Paket angeboten.",
@@ -342,6 +363,234 @@ class Charge:
         return self._view._refund(self) if self._view is not None else False
 
 
+def _whole(value: Any) -> int:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def _say(ctx: Any, line: str) -> None:
+    try:
+        ctx.log(line)
+    except Exception:  # noqa: BLE001 — a context without logs (a test double)
+        pass
+
+
+#: The last contexts seen, so that a turn reads the account once (``Context`` has ``__slots__``: nothing hangs on it).
+#: Each entry: (the context, the collection, the account, the id of its document, its balance, its last purchase).
+_SEEN: List[Tuple[Any, str, str, Optional[str], int, Optional[int]]] = []
+_SEEN_MAX = 8
+
+
+class AccountBalance:
+    """ONE balance for the channels a person linked (``bot.link_accounts()``, ``ctx.account``).
+
+    ``bot.credits`` uses it by itself. A bot that keeps its own balance uses it the same way: its balance is a dict
+    ``c`` with ``c["s"]`` (the credits) and optionally ``c["x"]`` (the time of the last purchase, in seconds)::
+
+        shared = AccountBalance("balances")                # a collection of ctx.db, one document per account
+        c = dict(ctx.profile.get("credits") or {"s": 0})   # the balance of THIS channel
+        moved = shared.follow(ctx, c, now)                 # the mark follows ctx.account
+        if shared.gather(ctx, c, now) or moved:            # 24 hours later: c["s"] IS the balance of the account
+            save(c)
+        c["s"] -= 5                                        # spend, grant, credit a purchase: as before
+        save(c)
+
+        def save(c):
+            kept = shared.settle(ctx, c)                   # the difference goes to the account, atomically
+            ctx.profile["credits"] = {**AccountBalance.stored(c), "s": kept}
+
+    The rules:
+
+    - a channel that joins an account keeps its own balance for ``after`` seconds (24 hours: the time Technas leaves
+      to say « it wasn't me »). A link made by mistake, or by someone else, opens no credits;
+    - then the channel POURS its balance into the account (one atomic addition) and reads the account's. Every
+      spend and purchase is a difference (``Inc``), never a written value: two channels spending at the same time
+      do not erase each other;
+    - two turns of the same person at the same instant: ONE pours (a short lock in ``ctx.db.cache``), the other
+      writes only what it spent or earned;
+    - the database does not answer: nothing is lost. What could not be poured or written stays in ``c["s"]`` of the
+      channel (what ``settle`` returns) and leaves on a later turn;
+    - a channel that LEAVES the account starts again from zero: what it poured stays with the account;
+    - ``ctx.account`` cannot be read (a call, a scheduled task, linking closed for a while): the mark stands, a
+      poured balance does not vanish.
+
+    The mark lives in ``c`` (key ``MARK``: ``[account, since]``), to keep with the balance. ``READ``, ``OWED`` and
+    ``HELD`` are in memory only: ``stored(c)`` removes them."""
+
+    MARK = "k"
+    READ, OWED, HELD = "_r", "_p", "_h"
+
+    def __init__(self, collection: str = ACCOUNT_COLLECTION, *, after: int = SHARE_AFTER_SECONDS) -> None:
+        if not isinstance(collection, str) or not collection:
+            raise CreditsError("AccountBalance(\"balances\"): the name of a collection of ctx.db.")
+        if isinstance(after, bool) or not isinstance(after, int) or after < 0:
+            raise CreditsError("AccountBalance(after=…): a whole number of seconds, 0 or more.")
+        self.collection, self.after = collection, after
+
+    # ── the mark of a channel ──
+    @classmethod
+    def _mark(cls, c: Mapping[str, Any]) -> Optional[Tuple[str, int]]:
+        k = c.get(cls.MARK)
+        if (isinstance(k, list) and len(k) == 2 and isinstance(k[0], str) and k[0]
+                and isinstance(k[1], (int, float)) and not isinstance(k[1], bool)):
+            return k[0], int(k[1])
+        return None
+
+    @classmethod
+    def stored(cls, c: Mapping[str, Any]) -> Dict[str, Any]:
+        """``c`` without what lives in memory only: what to keep."""
+        return {k: v for k, v in c.items() if k not in (cls.READ, cls.OWED, cls.HELD)}
+
+    @classmethod
+    def mark(cls, c: Dict[str, Any], account: str, now: int) -> bool:
+        """This channel joined ``account`` at ``now``. True when the mark changed (same account: it stays, and so
+        does the time it joined)."""
+        seen = cls._mark(c)
+        if not account or (seen is not None and seen[0] == account):
+            return False
+        c[cls.MARK] = [str(account), int(now)]
+        return True
+
+    @classmethod
+    def unmark(cls, c: Dict[str, Any], account: Optional[str] = None) -> bool:
+        """This channel left ``account`` (or any account). True when a mark went."""
+        seen = cls._mark(c)
+        if cls.MARK in c and (account is None or seen is None or seen[0] == account):
+            del c[cls.MARK]
+            return True
+        return False
+
+    @classmethod
+    def follow(cls, ctx: Any, c: Dict[str, Any], now: int) -> bool:
+        """Bring the mark in line with ``ctx.account`` when it can be READ. True when it changed (to keep).
+
+        ``available`` False does not mean « not linked »: the mark stays."""
+        link = getattr(ctx, "account", None)
+        try:
+            if link is None or not link.available:
+                return False
+            account = link.id
+        except Exception:  # noqa: BLE001 — a test double without an account
+            return False
+        return cls.mark(c, str(account), now) if account else cls.unmark(c)
+
+    def account_of(self, c: Mapping[str, Any], now: int) -> Optional[str]:
+        """The account whose balance this channel shares, or None (not linked, or still in its first hours)."""
+        seen = self._mark(c)
+        return seen[0] if seen is not None and now - seen[1] >= self.after else None
+
+    def shared_from(self, c: Mapping[str, Any], now: int) -> Optional[int]:
+        """When the balance of this channel joins the account's (a time in seconds), or None: not linked, or done."""
+        seen = self._mark(c)
+        return seen[1] + self.after if seen is not None and now - seen[1] < self.after else None
+
+    # ── the document of the account ──
+    def _forget(self, ctx: Any) -> None:
+        _SEEN[:] = [v for v in _SEEN if not (v[0] is ctx and v[1] == self.collection)]
+
+    def _keep(self, ctx: Any, account: str, doc: Optional[str], balance: int, bought: Optional[int]) -> None:
+        self._forget(ctx)
+        _SEEN.append((ctx, self.collection, account, doc, balance, bought))
+        del _SEEN[:-_SEEN_MAX]
+
+    def _seen(self, ctx: Any, account: str) -> Optional[Tuple[Any, str, str, Optional[str], int, Optional[int]]]:
+        return next((v for v in _SEEN if v[0] is ctx and v[1] == self.collection and v[2] == account), None)
+
+    def read(self, ctx: Any, account: str) -> Optional[Tuple[int, Optional[int]]]:
+        """(balance, last purchase) of the account, or None: the database does not answer. No document: 0.
+
+        Two documents for one account (two channels created it at the same instant): their balances add up, and
+        everything is written to the oldest."""
+        seen = self._seen(ctx, account)
+        if seen is not None:
+            return seen[4], seen[5]
+        try:
+            from .db import Asc, Where
+            docs = ctx.db.collection(self.collection).find(Where(account=account), sort=Asc("created_at"), limit=10)
+        except Exception as e:  # noqa: BLE001 — no database: the balance of the channel
+            _say(ctx, f"credits: the balance of the account could not be read ({type(e).__name__})")
+            return None
+        balance = sum(_whole(d.get("s")) for d in docs)
+        bought = max((_whole(d.get("x")) for d in docs if _whole(d.get("x"))), default=None)
+        self._keep(ctx, account, docs[0].id if docs else None, balance, bought)
+        return balance, bought
+
+    def add(self, ctx: Any, account: str, delta: int, bought: Optional[int] = None) -> bool:
+        """Add ``delta`` credits (negative: a spend) to the account, and move its last purchase forward. False:
+        nothing was written, keep it and try again."""
+        if self.read(ctx, account) is None:
+            return False
+        _, _, _, doc, balance, known = self._seen(ctx, account)  # type: ignore[misc]
+        later = bought if bought and (known is None or bought > known) else None
+        if not delta and later is None:
+            return True
+        try:
+            from .db import Inc, Set, Where
+            col = ctx.db.collection(self.collection)
+            if doc is None:
+                made = col.insert({"account": account, "s": int(delta), **({"x": int(later)} if later else {})})
+                self._keep(ctx, account, made.id, balance + int(delta), later or known)
+                return True
+            changes = ([Inc(s=int(delta))] if delta else []) + ([Set(x=int(later))] if later else [])
+            if not col.update(Where(id=doc), *changes):
+                self._forget(ctx)                       # the document is gone: read again next time
+                return False
+        except Exception as e:  # noqa: BLE001
+            self._forget(ctx)
+            _say(ctx, f"credits: the balance of the account could not be written ({type(e).__name__})")
+            return False
+        self._keep(ctx, account, doc, balance + int(delta), later or known)
+        return True
+
+    def _claim(self, ctx: Any, account: str) -> bool:
+        """True for the ONE turn that may pour the balance of this channel now. No cache: nobody pours (it waits)."""
+        who = getattr(getattr(ctx, "user", None), "phone", None) or "-"
+        try:
+            return bool(ctx.db.cache.lock(f"credits-pour:{self.collection}:{account}:{who}", ttl=POUR_LOCK_SECONDS))
+        except Exception as e:  # noqa: BLE001
+            _say(ctx, f"credits: the balance of the channel could not be locked ({type(e).__name__})")
+            return False
+
+    # ── the two calls of a balance ──
+    def gather(self, ctx: Any, c: Dict[str, Any], now: int) -> bool:
+        """Put the balance of the account in ``c["s"]`` when this channel shares it; pour first what the channel
+        still holds. True when ``c`` is to be kept (something was just poured). No open account, or no database:
+        ``c`` keeps the balance of the channel."""
+        account = self.account_of(c, now)
+        if account is None:
+            return False
+        read = self.read(ctx, account)
+        if read is None:
+            return False
+        own, poured = _whole(c.get("s")), False
+        if own:                                         # its balance from before, or what a failure left waiting
+            if not (self._claim(ctx, account) and self.add(ctx, account, own, _whole(c.get("x")) or None)):
+                # Not poured (another turn is pouring it, or the write failed): all of it is shown, and what the
+                # channel holds stays with the channel, for a later turn.
+                c["s"], c[self.READ], c[self.OWED], c[self.HELD] = read[0] + own, read[0] + own, 0, own
+                return False
+            poured = True
+            read = self.read(ctx, account) or read
+        c["s"], c[self.READ], c[self.OWED], c[self.HELD] = read[0], read[0], 0, 0
+        if read[1] and read[1] > _whole(c.get("x")):
+            c["x"] = read[1]                            # a purchase made elsewhere extends this balance too
+        return poured
+
+    def settle(self, ctx: Any, c: Dict[str, Any]) -> int:
+        """Write to the account the difference between what was read and ``c["s"]``. Returns what the CHANNEL must
+        keep as its balance: 0, or what could not be written. No account in ``c``: ``c["s"]`` as it is."""
+        if self.READ not in c:
+            return _whole(c.get("s"))
+        seen = self._mark(c)
+        owed = _whole(c.get(self.OWED)) + _whole(c.get("s")) - _whole(c[self.READ])
+        if seen is not None and (owed or c.get("x")) and self.add(ctx, seen[0], owed, _whole(c.get("x")) or None):
+            owed = 0
+        c[self.READ], c[self.OWED] = _whole(c.get("s")), owed
+        return _whole(c.get(self.HELD)) + owed
+
+
+_SHARED = AccountBalance()
+
+
 def _now(ctx: Any) -> int:
     try:
         return int(ctx.now().timestamp())
@@ -391,6 +640,10 @@ class CreditsView:
         c["s"] = int(c.get("s") or 0) if not isinstance(c.get("s"), bool) else 0
         for k, kind in (("j", list), ("d", list), ("a", dict), ("f", dict), ("m", dict)):
             c[k] = kind(c.get(k) or kind())
+        if self._declared.shared:                       # a linked account: one balance (``AccountBalance``)
+            moved = _SHARED.follow(self._ctx, c, _now(self._ctx))
+            if _SHARED.gather(self._ctx, c, _now(self._ctx)) or moved:
+                self._write(c)
         days = self._declared.validity_days
         if days and c["s"] > 0 and isinstance(c.get("x"), (int, float)) and _now(self._ctx) - int(c["x"]) > days * 86400:
             self._move(c, -c["s"], "expired", "")
@@ -401,7 +654,9 @@ class CreditsView:
     def _write(self, c: Dict[str, Any]) -> None:
         c["j"] = c["j"][-LEDGER_MAX:]
         c["d"] = c["d"][-DONE_MAX:]
-        self._ctx.profile[PROFILE_KEY] = {k: v for k, v in c.items() if v not in ({}, [], None)} or {"s": 0}
+        kept = _SHARED.settle(self._ctx, c) if self._declared.shared else c["s"]
+        self._ctx.profile[PROFILE_KEY] = {k: v for k, v in {**AccountBalance.stored(c), "s": kept}.items()
+                                          if v not in ({}, [], None)} or {"s": 0}
 
     def _move(self, c: Dict[str, Any], delta: int, code: str, reference: str, kind: str = "") -> None:
         now = _now(self._ctx)
@@ -429,6 +684,30 @@ class CreditsView:
     @property
     def balance(self) -> int:
         return self._read()["s"]
+
+    @property
+    def shared(self) -> bool:
+        """True when this balance is the one of the person's linked account: the same on every linked channel."""
+        return self._declared.shared and _SHARED.account_of(self._read(), _now(self._ctx)) is not None
+
+    @property
+    def shared_from(self) -> Optional[datetime]:
+        """When the balance of this channel joins the account's (24 hours after the link), or ``None``: not
+        linked, or already shared."""
+        at = _SHARED.shared_from(self._read(), _now(self._ctx)) if self._declared.shared else None
+        return datetime.fromtimestamp(at, tz=timezone.utc) if at else None
+
+    def account_changed(self, change: Any) -> None:
+        """In ``@bot.on_account_change``: ``ctx.credits.account_changed(change)``. The 24 hours then start when the
+        channel joined, not at its next message. Optional, and harmless twice."""
+        account, kind = str(getattr(change, "account_id", "") or ""), str(getattr(getattr(change, "kind", ""), "value",
+                                                                                getattr(change, "kind", "")))
+        if not self._declared.shared or not account:
+            return
+        raw = self._ctx.profile.get(PROFILE_KEY)
+        c = dict(raw) if isinstance(raw, dict) else {"s": 0}
+        if AccountBalance.mark(c, account, _now(self._ctx)) if kind == "linked" else AccountBalance.unmark(c, account):
+            self._ctx.profile[PROFILE_KEY] = c
 
     @property
     def expires_at(self) -> Optional[datetime]:
@@ -568,7 +847,10 @@ class CreditsView:
         t, c = self._t(language), self._read()
         text = t["balance"].format(balance=c["s"], s="s" if c["s"] > 1 else "")
         end = self.expires_at
-        return text + (t["until"].format(date=end.strftime("%d/%m/%Y")) if end and c["s"] > 0 else "")
+        text += t["until"].format(date=end.strftime("%d/%m/%Y")) if end and c["s"] > 0 else ""
+        if self._declared.shared and AccountBalance._mark(c) is not None:
+            text += t["shared" if _SHARED.account_of(c, _now(self._ctx)) else "shared_soon"]
+        return text
 
     def packs_reply(self, language: Optional[str] = None) -> Any:
         """The answer that lists the packs of this country, one button each (``message.choice`` = ``pack.id``)."""

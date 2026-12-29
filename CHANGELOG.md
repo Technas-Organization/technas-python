@@ -1,5 +1,32 @@
 # Journal des versions
 
+## 0.92.0
+
+- **One balance for the channels a person linked.** With `bot.link_accounts()` and `bot.credits(…)`, a person who
+  linked WhatsApp, Telegram, Technas Chat… now has ONE balance of credits on all of them. Nothing to change in
+  your code. Before, each channel kept its own.
+- For 24 hours after a channel joined an account (the time Technas leaves to say « it wasn't me »), it keeps its
+  own balance. Then it pours it into the account and reads the account's: `ctx.db`, collection
+  `credits_accounts`, one document per account. Every spend and purchase is an atomic difference: two channels
+  spending at the same time do not erase each other.
+- A channel that leaves the account starts again from zero: what it poured stays with the account. When the
+  database does not answer, nothing is lost: what could not be written waits in the profile and leaves on a later
+  turn. Free uses, the ledger and payment links stay those of each channel.
+- `ctx.credits.shared` (this balance is the account's), `ctx.credits.shared_from` (when it will be), and
+  `ctx.credits.balance_text()` tells the person, in French, English, Spanish and German.
+  `ctx.credits.account_changed(change)` in `@bot.on_account_change` starts the 24 hours when the channel joined
+  rather than at its next message (optional).
+- Two turns of the same person played at the same instant: only one pours the balance of the channel into the
+  account (a 60-second lock in `ctx.db.cache`), the other writes only what it spent or earned.
+- `Credits(shared=False)` keeps one balance per channel, as before.
+- `technas.credits.AccountBalance`: the same piece for a bot that keeps its own balance (`follow`, `gather`,
+  `settle`, `stored`), with its own collection and delay.
+
+- **Referral follows the linked account** (Technas side, nothing to change): `ctx.referral.link()` is also given on
+  Telegram, Technas Chat… once a WhatsApp number is linked (it is that number's link); a friend who reaches the
+  milestone on another of their linked channels still rewards both; two channels of one account never refer each
+  other.
+
 ## 0.91.0
 
 - A hosted bot answers in the GROUPS of Technas Chat. `bot.group_chats()` once: off without it. The manifest then

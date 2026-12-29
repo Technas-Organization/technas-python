@@ -925,7 +925,8 @@
      "technas.credits:Pack",
      "technas.credits:Free",
      "technas.credits:CreditsView",
-     "technas.credits:Charge"
+     "technas.credits:Charge",
+     "technas.credits:AccountBalance"
     ]
    },
    "node": {
@@ -937,7 +938,8 @@
      "credits.mjs:Pack",
      "credits.mjs:Free",
      "credits.mjs:CreditsView",
-     "credits.mjs:Charge"
+     "credits.mjs:Charge",
+     "credits.mjs:AccountBalance"
     ]
    }
   },

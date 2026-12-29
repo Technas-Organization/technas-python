@@ -162,12 +162,11 @@ def test_a_try_in_a_group_takes_a_group_chat_never_a_dict() -> None:
 # ── The version and what is written about it ─────────────────────────────────────────────────
 
 def test_the_version() -> None:
-    assert technas.__version__ == "0.91.0"
+    assert technas.__version__ == "0.92.0"
 
 
 def test_the_changelog_tells_the_version() -> None:
-    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert top.startswith("0.91.0\n")
+    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.91.0\n", 1)[1].split("\n## ", 1)[0]
     for said in ("bot.group_chats()", "technas_chat.groups", "GroupChat", "Addressed.MENTION", "Addressed.REPLY",
                  "Addressed.CHOICE", "message.group", "tcg-", "group=GroupChat("):
         assert said in top, said
