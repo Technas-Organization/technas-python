@@ -27,7 +27,7 @@ machine, with a sentence that says what to change. Try the bot without network o
 
 The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``
 for the keys the caller types, ``@bot.on_call_video`` for the images of the camera in a video call, ``@bot.on_call_camera`` when the caller
-turns the camera off or back on,
+turns the camera off or back on, ``@bot.on_call_microphone`` when the caller mutes the microphone or opens it again,
 ``bot.call_stream(…)`` for the live sound and images of a call, read by your own server,
 ``@bot.on_call_end``; each returns a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
 ``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
@@ -143,7 +143,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -350,6 +350,9 @@ _CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_END = "call.start", "call.speech", 
 _CALL_VIDEO = "call.video"
 #: The caller turned the camera off, or back on, during a video call: ``@bot.on_call_camera`` receives it.
 _CALL_CAMERA = "call.camera"
+#: The caller muted the microphone, or opened it again, during a call (audio or video): ``@bot.on_call_microphone``
+#: receives it.
+_CALL_MICROPHONE = "call.microphone"
 #: The live stream of a call, read by the server of the bot's owner: declared with ``bot.call_stream(…)``. Not an
 #: event the code receives: Technas then offers ``call.stream`` in ``@bot.on_call_start``.
 _CALL_STREAM = "call.stream"
@@ -400,6 +403,7 @@ _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_KEYS: ("on_call_keys", "entry: CallKeys, ctx: Context) -> Say"),
     _CALL_VIDEO: ("on_call_video", "image: CallVideo, ctx: Context) -> Optional[Say]"),
     _CALL_CAMERA: ("on_call_camera", "camera: CallCamera, ctx: Context) -> Optional[Say]"),
+    _CALL_MICROPHONE: ("on_call_microphone", "microphone: CallMicrophone, ctx: Context) -> Optional[Say]"),
     _CALL_END: ("on_call_end", "call: CallEnd, ctx: Context) -> Optional[Reply]"),
     _AI_BEFORE: ("before_reply", "message: Message, ctx: Context) -> Optional[Reply]"),
     _AI_TOOL: ("on_tool_call", "call: ToolCall, ctx: Context) -> Optional[Decision]"),
@@ -1923,6 +1927,60 @@ def _camera_change(on: Any, *, at: Any = 0.0, turn: int = 1, elapsed: Optional[i
     if isinstance(at, bool) or not isinstance(at, (int, float)) or at < 0:
         raise refuse(f"at={at!r}: the seconds since the call started when the camera changed, 0 or more, e.g. at=12.5.")
     return CallCamera(on=on, at=float(at), id=call, turn=turn, elapsed=int(at) if elapsed is None else elapsed,
+                      sender=sender, country=country, language=language)
+
+
+@dataclass(frozen=True)
+class CallMicrophone:
+    """The caller muted the microphone, or opened it again, during a call: what ``@bot.on_call_microphone`` receives.
+
+        microphone.on                               # True: the microphone is open again; False: the caller muted it
+        microphone.at                               # seconds since the call started: 12.4
+    """
+
+    #: ``True`` when the microphone is open again, ``False`` when the caller muted it.
+    on: bool = False
+    #: Seconds since the call started when the microphone changed: ``12.4``.
+    at: float = 0.0
+    #: The call: the same ``id`` as in ``CallStart`` and ``CallEnd``.
+    id: str = ""
+    #: The turn of the call the microphone changed in, from 1.
+    turn: int = 1
+    #: Seconds since the call started, whole.
+    elapsed: int = 0
+    #: The caller: a number, digits only, or the id of the person on Technas Chat (``tc-…``).
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: What the voice of the call has used so far, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallMicrophone":
+        raw = event.get("microphone")
+        microphone: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+        return CallMicrophone(on=microphone.get("on") is True, at=_seconds(event, "at"), id=str(event.get("call") or ""),
+                          turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
+                          sender=str(event.get("from") or ""), country=_optional(event, "country"),
+                          language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+
+    def to_event(self) -> Dict[str, Any]:
+        """The ``microphone`` of a ``call.microphone`` event, as Technas sends it."""
+        return {"on": self.on}
+
+
+def _microphone_change(on: Any, *, at: Any = 0.0, turn: int = 1, elapsed: Optional[int] = None, sender: str = "",
+                   country: Optional[str] = None, call: str = "essai", language: Optional[str] = None,
+                   refuse: Callable[[str], Exception], example: str) -> CallMicrophone:
+    """The change of microphone a try plays. ``refuse`` builds the error of the caller."""
+    if not isinstance(on, bool):
+        raise refuse(f"on={on!r}: True when the caller opens the microphone again, False when they mute it, "
+                     f"e.g. {example}.")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or at < 0:
+        raise refuse(f"at={at!r}: the seconds since the call started when the microphone changed, 0 or more, e.g. at=12.5.")
+    return CallMicrophone(on=on, at=float(at), id=call, turn=turn, elapsed=int(at) if elapsed is None else elapsed,
                       sender=sender, country=country, language=language)
 
 
@@ -6379,8 +6437,9 @@ class Spoken:
 
 @dataclass(frozen=True)
 class Watched:
-    """What ``bot.test_call_video`` and ``bot.test_call_camera`` return: what the bot did with one image of the
-    camera, or when the caller turned the camera off or back on."""
+    """What ``bot.test_call_video``, ``bot.test_call_camera`` and ``bot.test_call_microphone`` return: what the bot
+    did with one image of the camera, or when the caller turned the camera off or back on, or muted the microphone
+    or opened it again."""
 
     #: What the voice says, or ``None`` when the bot only looked (the usual case). ``.say.hangs_up`` ends the call.
     say: Optional[Say] = None
@@ -8167,6 +8226,26 @@ class Bot:
         """
         return self._declare(_CALL_CAMERA, function)
 
+    def on_call_microphone(self, function: F) -> F:
+        """Decorator: the caller muted the microphone, or opened it again, during a call. Return ``None``, or a ``Say``.
+
+            @bot.on_call_microphone
+            def microphone_changed(microphone: CallMicrophone, ctx: Context) -> Optional[Say]:
+                if not microphone.on:                                       # microphone.at: seconds since the call started
+                    return Say("Je ne vous entends plus : rouvrez votre micro quand vous voulez.")
+                return None                                             # open again: nothing to say, the call goes on
+
+        When it comes: during a call only, each time the caller mutes the microphone (``microphone.on`` is
+        ``False``) or opens it again (``True``). It is not a turn of the conversation: nobody spoke.
+
+        Return ``None``, a ``Say`` or a ``str`` (the voice says the sentence), or ``Say("…").hangup()`` (it says
+        it, then ends the call). Nothing else: no hand-off, menu, live talk, file, silence or written message
+        here. Needs ``@bot.on_call_speech``, or ``Bot(…, calls=Calls.AI)``. It needs nothing of the camera: it
+        comes in an audio call as in a video call. While the microphone is muted, the caller says nothing: no
+        ``@bot.on_call_speech`` comes, and the live stream of the call (``bot.call_stream``) carries no sound.
+        """
+        return self._declare(_CALL_MICROPHONE, function)
+
     def call_stream(self, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
                     announce: Optional[str] = None, send_audio: bool = False, send_video: bool = False) -> None:
         """Ask for the live stream of each call, read by YOUR server: the sound of the caller, the images of the
@@ -9219,7 +9298,7 @@ class Bot:
                            "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
         # As Technas reads it: for calls, @bot.on_limit needs a call event (@bot.on_call_speech…) in the manifest.
         for_calls = self._call_wire is not None and any(event in answered for event in
-                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_END))
+                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_END))
         if self._on_limit is not None:
             if not self._limits and not for_calls:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and no limit: declare them with "
@@ -9258,7 +9337,7 @@ class Bot:
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
         if _CALL_SPEECH not in answered and not by_ai:
-            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_END) if event in self._hooks), None)
+            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_END) if event in self._hooks), None)
             if alone:
                 raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
                                "would answer the caller. Add @bot.on_call_speech above a function that returns a Say.")
@@ -9386,6 +9465,8 @@ class Bot:
             return self._watch(_CALL_VIDEO, CallVideo.from_event(event), context).wire
         if kind == _CALL_CAMERA:
             return self._watch(_CALL_CAMERA, CallCamera.from_event(event), context).wire
+        if kind == _CALL_MICROPHONE:
+            return self._watch(_CALL_MICROPHONE, CallMicrophone.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
         if kind == _EVENT_DUE and event.get("referral_reward") is not None:
@@ -9669,7 +9750,8 @@ class Bot:
                        (say.no_voice_line, ".without_voice_line()"), (say.no_sounds, ".without_sounds()"))
             wrong = next((what for there, what in refused if there), None)
             if wrong:
-                after = "an image" if kind == _CALL_VIDEO else "the camera goes off or back on"
+                after = {_CALL_VIDEO: "an image", _CALL_CAMERA: "the camera goes off or back on"}.get(
+                    kind, "the microphone is muted or opened again")
                 raise ReplyError(f"@bot.{_HOOKS[kind][0]} returned {wrong}: after {after}, the voice says a sentence "
                                  "(Say(\"…\")), says it and hangs up (Say(\"…\").hangup()), or the bot returns None "
                                  "and the call goes on. The rest belongs to @bot.on_call_speech and @bot.on_call_keys.")
@@ -10345,6 +10427,24 @@ class Bot:
         subject = _camera_change(on, at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
                                  language=self._language, refuse=BotError, example="bot.test_call_camera(on=False)")
         return self._watch(_CALL_CAMERA, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+
+    def test_call_microphone(self, on: bool, *, at: float = 0.0, turn: int = 1, elapsed: Optional[int] = None,
+                         sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
+                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
+                         now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                         profile: Optional[Mapping[str, Any]] = None) -> Watched:
+        """Play the caller muting the microphone, or opening it again, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
+
+            watched = bot.test_call_microphone(on=False, at=42.5)                  # the caller muted the microphone
+            assert watched.say.sentence == "Je ne vous entends plus : rouvrez votre micro quand vous voulez."
+            assert bot.test_call_microphone(on=True).say is None                   # open again: the bot says nothing
+
+        ``on``: ``True`` for a microphone opened again, ``False`` for one muted (``microphone.on``). ``at``: seconds
+        since the call started (``microphone.at``). No call is placed and no microphone is opened.
+        """
+        subject = _microphone_change(on, at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
+                                 language=self._language, refuse=BotError, example="bot.test_call_microphone(on=False)")
+        return self._watch(_CALL_MICROPHONE, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",

@@ -277,6 +277,30 @@
    }
   },
   {
+   "id": "bot.call_microphone",
+   "what": "Calls, audio or video: the caller muted the microphone or opened it again (on_call_microphone), and its local try; the same state as a frame of the live stream of a call (Microphone), with no sound sent while it is muted.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_call_microphone",
+     "technas.bot:Bot.test_call_microphone",
+     "technas.bot:CallMicrophone",
+     "technas.functions:call_microphone_event",
+     "technas.stream:Microphone"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallMicrophone",
+     "bot.mjs:Bot#testCallMicrophone",
+     "bot.mjs:CallMicrophone",
+     "functions.js:callMicrophoneEvent",
+     "stream.js:Microphone"
+    ]
+   }
+  },
+  {
    "id": "bot.call_stream",
    "what": "Calls: the live stream of a call (the sound of the caller, the images of the camera) declared by the bot, offered when the call is answered, read by the owner's server over a WebSocket; and a replay on the machine to write a reader.",
    "python": {

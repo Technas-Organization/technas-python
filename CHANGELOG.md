@@ -1,5 +1,28 @@
 # Journal des versions
 
+## 0.88.0
+
+- `@bot.on_call_microphone`: your code is told when the caller mutes the microphone, or opens it again, during a
+  call. It receives a `CallMicrophone` (`.on`: `False` muted, `True` open again; `.at`, `.id`, `.turn`,
+  `.elapsed`) and returns `None`, a `Say` or `Say("…").hangup()`, as `@bot.on_call_camera` does. Unlike the
+  camera, it comes in an audio call as in a video call and needs nothing of the camera: the manifest lists
+  `call.microphone` and nothing else. It needs `@bot.on_call_speech` or `calls=Calls.AI`.
+- Try it: `bot.test_call_microphone(on=False, at=12.5)`, `call_microphone_event(False)`,
+  `technas run . --call-microphone off [--microphone-at 12.5]`, `technas invoke NAME --call-microphone off`, and
+  `call_microphone` / `microphone_at` in the MCP tools. `EventType.CALL_MICROPHONE` is `"call.microphone"`.
+- The live stream of a call says the microphone too: `Microphone(on, at_ms)` (`from technas.stream import
+  Microphone`), a frame of type 5 (`FRAME_MICROPHONE`) with one byte, 1 open or 0 muted, exactly as `Camera`.
+  Technas says the current state to each reader that connects, then sends one frame for each change. While the
+  microphone is muted Technas sends no sound at all: no `Audio` frame arrives until `Microphone(on=True)`. That
+  silence is the caller's, not a stream that broke. `decode` and `encode` read and write it; a frame of
+  microphone that is not one byte 0 or 1 is refused (`invalid_frame`).
+- `replay(..., microphone_off=(2, 3))`: the caller mutes the microphone at 2 s and opens it again at 3 s, and no
+  sound is sent in between, as at Technas. It goes with `audio=…`.
+- A reader of 0.87.0 or before skips a frame of type 5 and goes on: nothing breaks, it only cannot tell a muted
+  microphone from a silence.
+- Not open on every Technas yet: where it is not, no `call.microphone` comes and no frame of type 5 is sent.
+  technas-node 0.70.0 has `bot.onCallMicrophone`, `testCallMicrophone` and the `Microphone` frame too.
+
 ## 0.87.0
 
 - Your server may now SEND into a call, on the stream it already reads.

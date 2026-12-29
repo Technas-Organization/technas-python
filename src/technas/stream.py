@@ -1,7 +1,7 @@
 """The live stream of a call (``call.stream``), read on YOUR server: the sound of the caller, the images of the
 camera, as bytes.
 
-    from technas.stream import connect, Audio, Video, Camera
+    from technas.stream import connect, Audio, Video, Camera, Microphone
 
     async with connect(url, secret) as stream:          # what your bot received in call.stream, and handed to you
         print(stream.format.audio.rate)                 # 16000
@@ -12,6 +12,8 @@ camera, as bytes.
                 images += 1                             # frame.jpeg: one whole JPEG
             elif isinstance(frame, Camera):
                 print("camera on" if frame.on else "camera off", frame.at_ms)
+            elif isinstance(frame, Microphone):
+                print("microphone open" if frame.on else "microphone muted", frame.at_ms)
     # here the call is over
 
 How it works. The bot declares the stream (``bot.call_stream(audio=True, video=True, fps=5)``); when a call is
@@ -21,7 +23,7 @@ gives the two to your server by its own means. Your server opens a WebSocket to 
 text message (the format, ``stream.format``) and binary frames until the call ends.
 
 One frame is 5 bytes then the payload: the type (1 the sound of the caller, 2 an image of the caller, 3 the camera
-turned off or back on, 0 the end), the instant in milliseconds since the call started (unsigned, big-endian), then
+turned off or back on, 5 the microphone of the caller muted or open again, 0 the end), the instant in milliseconds since the call started (unsigned, big-endian), then
 the bytes. ``decode(frame)`` reads one, with no network.
 
 A caller hears, as the first words of the call, that the call is listened to: Technas says it itself, your bot
@@ -66,10 +68,10 @@ from urllib.parse import urlsplit
 from ._version import __version__
 
 __all__ = [
-    "connect", "decode", "encode", "replay", "Stream", "Audio", "Video", "Camera", "End", "Unknown", "Frame",
+    "connect", "decode", "encode", "replay", "Stream", "Audio", "Video", "Camera", "Microphone", "End", "Unknown", "Frame",
     "Flush", "Format", "AudioTrack", "VideoTrack", "SendFormat", "SendVideoTrack", "Replay", "StreamError",
     "StreamRefused",
-    "FRAME_END", "FRAME_AUDIO", "FRAME_VIDEO", "FRAME_CAMERA", "FRAME_FLUSH", "HEADER_BYTES", "AUDIO_RATE",
+    "FRAME_END", "FRAME_AUDIO", "FRAME_VIDEO", "FRAME_CAMERA", "FRAME_FLUSH", "FRAME_MICROPHONE", "HEADER_BYTES", "AUDIO_RATE",
     "AUDIO_FRAME_MS", "AUDIO_FRAME_BYTES", "MIN_FPS", "MAX_FPS", "DEFAULT_FPS", "MIN_ANNOUNCE", "MAX_ANNOUNCE",
     "STREAM_PATH", "REPLACED_CLOSE", "SEND_AUDIO_MIN_BYTES", "SEND_AUDIO_MAX_BYTES", "SEND_IMAGE_MAX_BYTES",
     "SEND_MAX_FPS", "SEND_AUDIO_AHEAD",
@@ -77,6 +79,8 @@ __all__ = [
 
 #: The first byte of a frame: what it carries.
 FRAME_END, FRAME_AUDIO, FRAME_VIDEO, FRAME_CAMERA = 0, 1, 2, 3
+#: The microphone of the caller, muted or open again. (4 is ``FRAME_FLUSH``, what your server sends.)
+FRAME_MICROPHONE = 5
 #: A frame your server sends, and only it: drop the sound sent and not played yet (``stream.flush()``).
 FRAME_FLUSH = 4
 #: A frame starts with its type (1 byte) and its instant (4 bytes, unsigned, big-endian).
@@ -186,6 +190,19 @@ class Camera:
 
 
 @dataclass(frozen=True)
+class Microphone:
+    """The caller muted the microphone (``on`` is ``False``), or opened it again (``True``).
+
+    Technas says the current state to each reader that connects, then sends one frame for each change. While the
+    microphone is muted, Technas sends no sound at all: no ``Audio`` frame arrives until ``Microphone(on=True)``.
+    That silence is the caller's choice, not a stream that broke. An older Technas never sends this frame."""
+
+    on: bool = False
+    #: Milliseconds since the call started.
+    at_ms: int = 0
+
+
+@dataclass(frozen=True)
 class End:
     """The call is over: the last frame of a stream. ``connect`` stops on it and never yields it."""
 
@@ -215,17 +232,17 @@ class Flush:
     at_ms: int = 0
 
 
-Frame = Union[Audio, Video, Camera, End, Flush, Unknown]
+Frame = Union[Audio, Video, Camera, Microphone, End, Flush, Unknown]
 
 
 def decode(frame: Union[bytes, bytearray, memoryview]) -> Frame:
-    """One binary message of the stream, as an object: ``Audio``, ``Video``, ``Camera`` or ``End``. No network.
+    """One binary message of the stream, as an object: ``Audio``, ``Video``, ``Camera``, ``Microphone`` or ``End``. No network.
 
         decode(b"\\x01\\x00\\x00\\x00\\x14" + pcm)        # Audio(pcm=<640 bytes>, at_ms=20)
 
     A type this version does not know gives an ``Unknown`` (a newer Technas). Bytes that are not a frame raise
     ``StreamError`` (``invalid_frame``): fewer than 5 bytes, a sound with half a sample, an image that is not a
-    JPEG, a camera state that is neither 0 nor 1.
+    JPEG, a camera or microphone state that is neither 0 nor 1.
     """
     if not isinstance(frame, (bytes, bytearray, memoryview)):
         raise StreamError("invalid_frame", f"A frame is bytes (a binary message of the stream), received "
@@ -251,6 +268,11 @@ def decode(frame: Union[bytes, bytearray, memoryview]) -> Frame:
             raise StreamError("invalid_frame", "A frame of camera carries one byte, 1 (on) or 0 (off); this one "
                                                f"carries {len(payload)} byte{'' if len(payload) == 1 else 's'}.")
         return Camera(payload == b"\x01", at_ms)
+    if kind == FRAME_MICROPHONE:
+        if payload not in (b"\x00", b"\x01"):
+            raise StreamError("invalid_frame", "A frame of microphone carries one byte, 1 (open) or 0 (muted); this "
+                                               f"one carries {len(payload)} byte{'' if len(payload) == 1 else 's'}.")
+        return Microphone(payload == b"\x01", at_ms)
     if kind == FRAME_END:
         return End(at_ms)
     if kind == FRAME_FLUSH and not payload:
@@ -266,6 +288,8 @@ def encode(frame: Frame) -> bytes:
         kind, payload = FRAME_VIDEO, bytes(frame.jpeg)
     elif isinstance(frame, Camera):
         kind, payload = FRAME_CAMERA, b"\x01" if frame.on else b"\x00"
+    elif isinstance(frame, Microphone):
+        kind, payload = FRAME_MICROPHONE, b"\x01" if frame.on else b"\x00"
     elif isinstance(frame, End):
         kind, payload = FRAME_END, b""
     elif isinstance(frame, Flush):
@@ -273,7 +297,7 @@ def encode(frame: Frame) -> bytes:
     elif isinstance(frame, Unknown):
         kind, payload = frame.type, bytes(frame.data)
     else:
-        raise StreamError("invalid_frame", f"encode takes an Audio, a Video, a Camera or an End, received "
+        raise StreamError("invalid_frame", f"encode takes an Audio, a Video, a Camera, a Microphone or an End, received "
                                            f"{type(frame).__name__}.")
     at_ms = frame.at_ms
     if isinstance(at_ms, bool) or not isinstance(at_ms, int) or not 0 <= at_ms <= _MAX_AT_MS \
@@ -459,7 +483,7 @@ class Stream:
     """A stream being read: what ``connect(url, secret)`` gives. Use it with ``async with`` and ``async for``.
 
         async with connect(url, secret) as stream:
-            async for frame in stream:          # Audio, Video or Camera, until the call ends
+            async for frame in stream:          # Audio, Video, Camera or Microphone, until the call ends
                 ...
         stream.ended                            # True: Technas said the call is over
 
@@ -705,7 +729,7 @@ class Stream:
     def __aiter__(self) -> "Stream":
         return self
 
-    async def __anext__(self) -> Union[Audio, Video, Camera]:
+    async def __anext__(self) -> Union[Audio, Video, Camera, Microphone]:
         if self._done:
             raise StopAsyncIteration
         if self._socket is None:
@@ -754,7 +778,7 @@ def connect(url: str, secret: str, *, open_timeout: float = 10.0) -> Stream:
     """Read the stream of a call: ``url`` and ``secret`` are those of ``call.stream`` (``@bot.on_call_start``).
 
         async with connect(url, secret) as stream:
-            async for frame in stream:          # Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms)
+            async for frame in stream:          # Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms), Microphone(on, at_ms)
                 ...
 
     The loop ends when the call does. The secret is sent as ``Authorization: Bearer <secret>``; an address that
@@ -902,18 +926,26 @@ class Replay:
 
 
 def _frames(pcm: Optional[bytes], jpeg: Optional[bytes], fps: int, seconds: float,
-            camera_off: Optional[Tuple[float, float]]) -> List[Tuple[int, bytes]]:
+            camera_off: Optional[Tuple[float, float]],
+            microphone_off: Optional[Tuple[float, float]] = None) -> List[Tuple[int, bytes]]:
     """(instant in ms, frame) of a whole replay, in the order they are sent."""
     planned: List[Tuple[int, int, bytes]] = []
     total_ms = int(seconds * 1000)
     if pcm is not None:
         silence = bytes(AUDIO_FRAME_BYTES)
+        muted = (int(microphone_off[0] * 1000), int(microphone_off[1] * 1000)) if microphone_off else None
+        if muted:
+            planned.append((muted[0], 3, encode(Microphone(False, muted[0]))))     # after the sound of that instant
+            if muted[1] < total_ms:
+                planned.append((muted[1], 0, encode(Microphone(True, muted[1]))))
         for index in range(total_ms // AUDIO_FRAME_MS):
             chunk = silence
             if pcm:
                 start = index * AUDIO_FRAME_BYTES % len(pcm)                  # a short file starts again
                 chunk = (pcm[start:start + AUDIO_FRAME_BYTES] + silence)[:AUDIO_FRAME_BYTES]
             at = (index + 1) * AUDIO_FRAME_MS
+            if muted is not None and muted[0] < at <= muted[1]:       # muted: no sound is sent, as at Technas
+                continue
             planned.append((at, 1, encode(Audio(chunk, at))))
     if jpeg is not None:
         off = (int(camera_off[0] * 1000), int(camera_off[1] * 1000)) if camera_off else None
@@ -932,6 +964,7 @@ def _frames(pcm: Optional[bytes], jpeg: Optional[bytes], fps: int, seconds: floa
 @asynccontextmanager
 async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEFAULT_FPS,
                  seconds: Optional[float] = None, camera_off: Optional[Tuple[float, float]] = None,
+                 microphone_off: Optional[Tuple[float, float]] = None,
                  host: str = "127.0.0.1", port: int = 0, speed: float = 1.0,
                  send_audio: bool = False, send_video: bool = False) -> AsyncIterator[Replay]:
     """Serve a stream on this machine, in the very format of Technas: write and test a reader without a real call.
@@ -945,7 +978,9 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
     file starts again), ``False`` or ``None`` for no sound. ``video``: ``True`` for a small grey image, the path
     (or the bytes) of a JPEG, repeated ``fps`` times a second; ``None`` for no image. ``seconds``: how long the
     stream plays for each reader (the length of the WAV file when one is given, else 10). ``camera_off=(2, 3)``:
-    the caller turns the camera off at 2 s and back on at 3 s. ``speed=0`` sends everything at once (a test).
+    the caller turns the camera off at 2 s and back on at 3 s. ``microphone_off=(2, 3)``: the caller mutes the
+    microphone at 2 s and opens it again at 3 s; no sound is sent in between, as at Technas. ``speed=0`` sends
+    everything at once (a test).
 
     ``send_audio=True``, ``send_video=True``: the replay takes what the reader SENDS (``stream.send_audio``,
     ``stream.send_video``, ``stream.flush``), with the bounds of Technas, and counts it: ``played.received_audio_frames``,
@@ -985,6 +1020,10 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
     if camera_off is not None and (jpeg is None or len(camera_off) != 2 or not 0 <= camera_off[0] < camera_off[1]):
         raise StreamError("invalid_request", "replay(camera_off=(2, 3)): the seconds the camera goes off and back on, "
                                              "with video=….")
+    if microphone_off is not None and (pcm is None or len(microphone_off) != 2
+                                       or not 0 <= microphone_off[0] < microphone_off[1]):
+        raise StreamError("invalid_request", "replay(microphone_off=(2, 3)): the seconds the microphone is muted "
+                                             "and opened again, with audio=….")
     ident, secret = _random.token_urlsafe(32), _random.token_urlsafe(32)
     path = STREAM_PATH + ident
     shape = Format(1, AudioTrack() if pcm is not None else None, VideoTrack(fps=fps) if jpeg is not None else None,
@@ -992,7 +1031,7 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
     # One message, at most, as at Technas: 1 KB for a reader that sends nothing, else a frame of what is taken.
     limit = (HEADER_BYTES + SEND_IMAGE_MAX_BYTES if send_video else HEADER_BYTES + SEND_AUDIO_MAX_BYTES
              if send_audio else _MAX_TEXT_BYTES)
-    frames = _frames(pcm, jpeg, fps, float(seconds), camera_off)
+    frames = _frames(pcm, jpeg, fps, float(seconds), camera_off, microphone_off)
     current: List[Any] = []
     played: Replay
 

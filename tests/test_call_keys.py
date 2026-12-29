@@ -67,7 +67,7 @@ def test_the_new_names_and_the_limits():
                                                                     ("MAX", "max")]
     assert (bot_module.MAX_KEYS, bot_module.KEYS_TIMEOUT) == (32, 3)
     assert {"CallKeys", "KeysEnd", "MAX_KEYS", "KEYS_TIMEOUT"} <= set(bot_module.__all__)
-    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.end") and "call.keys" in module.EVENTS
+    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.end") and "call.keys" in module.EVENTS
     assert "call_keys_event" in module.__all__ and tuple(map(int, technas.__version__.split("."))) >= (0, 34, 0)
 
 
