@@ -69,7 +69,7 @@ def _event(on: Any = False, **more: Any) -> dict:
 # ── The names and the object ─────────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.end")
+    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end")
     assert "call.camera" in module.EVENTS and EventType.CALL_CAMERA.value == "call.camera"
     assert "CallCamera" in bot_module.__all__ and "call_camera_event" in module.__all__
     assert tuple(map(int, technas.__version__.split("."))) >= (0, 81, 0)

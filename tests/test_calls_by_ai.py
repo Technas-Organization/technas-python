@@ -273,7 +273,7 @@ def test_the_complete_model_shows_the_option_commented_out():
 def test_the_guide_tells_the_two_modes():
     modes = _guide.CALLS["modes"]
     assert list(modes) == ["summary", "choose", "example", "rules"]         # the keys of the node guide
-    assert [one["mode"] for one in modes["choose"]] == ["Calls.CODE", "Calls.AI"] and len(modes["rules"]) == 14
+    assert [one["mode"] for one in modes["choose"]] == ["Calls.CODE", "Calls.AI"] and len(modes["rules"]) == 15
     compile(modes["example"], "guide", "exec")
     said = " ".join(modes["rules"])
     for words in ("declared once, for writing and for voice", "same 8 tools at most as in writing", "plus our hand-off",
@@ -338,7 +338,7 @@ def test_the_docs_tell_the_two_modes(name, said):
     text = (Path(__file__).resolve().parent.parent / name).read_text(encoding="utf-8")
     for words in said:
         assert words in text, f"{name}: {words!r} is missing"
-    assert "—" not in text and technas.__version__ == "0.88.1"
+    assert "—" not in text and technas.__version__ == "0.89.0"
 
 
 def test_a_folder_in_ai_mode_with_a_turn_handler_is_refused_by_check(tmp_path):

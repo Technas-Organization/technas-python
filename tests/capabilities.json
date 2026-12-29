@@ -301,6 +301,30 @@
    }
   },
   {
+   "id": "bot.call_interrupted",
+   "what": "Calls: the caller cut the assistant off, by speaking over it or with a key (on_call_interrupted), and its local try; the same moment as a frame of the live stream of a call (Interrupted), and interruptible=False to keep the sound the server sends playing.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_call_interrupted",
+     "technas.bot:Bot.test_call_interrupted",
+     "technas.bot:CallInterrupted",
+     "technas.functions:call_interrupted_event",
+     "technas.stream:Interrupted"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallInterrupted",
+     "bot.mjs:Bot#testCallInterrupted",
+     "bot.mjs:CallInterrupted",
+     "functions.js:callInterruptedEvent",
+     "stream.js:Interrupted"
+    ]
+   }
+  },
+  {
    "id": "bot.call_stream",
    "what": "Calls: the live stream of a call (the sound of the caller, the images of the camera) declared by the bot, offered when the call is answered, read by the owner's server over a WebSocket; and a replay on the machine to write a reader.",
    "python": {
