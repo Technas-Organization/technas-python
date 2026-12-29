@@ -1099,8 +1099,8 @@ What is true today, said plainly:
   answer = Say("Voici votre commande.").show(screen, seconds=90)
   ```
 
-  `Canvas(width, height, background=…, items=[…])`: 720 × 720 by default, each side even, from 240 to 720; 80
-  objects at most, of which 4 images and 6 clocks and bars; 16,000 bytes once written. The objects: `Text`, `Box`,
+  `Canvas(width, height, background=…, items=[…])`: 720 × 720 by default, each side even, from 240 to 720; 1
+  to 80 objects (a circle has a radius of 1 at least), of which 4 images and 6 clocks and bars at most; 16,000 bytes once written. The objects: `Text`, `Box`,
   `Circle`, `Image`, `Clock.remaining(seconds, …)`, `Clock.elapsed(start=…)`, `Bar.remaining(seconds, …)`,
   `Bar.elapsed(seconds, …)`. A clock and a bar MOVE by themselves, second after second: nothing to send again.
   `ClockFormat.MINUTES` writes `00:05`, `ClockFormat.SECONDS` writes `5 s` (Technas draws the unit),

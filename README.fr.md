@@ -1127,8 +1127,8 @@ Ce qui est vrai aujourd'hui, dit simplement :
   answer = Say("Voici votre commande.").show(screen, seconds=90)
   ```
 
-  `Canvas(width, height, background=…, items=[…])` : 720 × 720 par défaut, chaque côté pair, de 240 à 720 ; 80
-  objets au plus, dont 4 images et 6 horloges et barres ; 16 000 octets une fois écrit. Les objets : `Text`,
+  `Canvas(width, height, background=…, items=[…])` : 720 × 720 par défaut, chaque côté pair, de 240 à 720 ; de 1
+  à 80 objets (un cercle a un rayon de 1 au moins), dont 4 images et 6 horloges et barres au plus ; 16 000 octets une fois écrit. Les objets : `Text`,
   `Box`, `Circle`, `Image`, `Clock.remaining(seconds, …)`, `Clock.elapsed(start=…)`,
   `Bar.remaining(seconds, …)`, `Bar.elapsed(seconds, …)`. Une horloge et une barre BOUGENT seules, seconde après
   seconde : rien à renvoyer. `ClockFormat.MINUTES` écrit `00:05`, `ClockFormat.SECONDS` écrit `5 s` (Technas

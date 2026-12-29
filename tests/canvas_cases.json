@@ -3,6 +3,7 @@
  "limits": {
   "MIN_CANVAS_SIDE": 240,
   "MAX_CANVAS_SIDE": 720,
+  "MIN_CANVAS_ITEMS": 1,
   "MAX_CANVAS_ITEMS": 80,
   "MAX_CANVAS_IMAGES": 4,
   "MAX_CANVAS_MOVING": 6,
@@ -11,6 +12,7 @@
   "MIN_TEXT_SIZE": 10,
   "MAX_TEXT_SIZE": 200,
   "MAX_TEXT_LINES": 12,
+  "MIN_CIRCLE_RADIUS": 1,
   "MAX_RADIUS": 360,
   "MIN_CLOCK_SECONDS": 1,
   "MAX_CLOCK_SECONDS": 3600,
@@ -597,19 +599,6 @@
    }
   },
   {
-   "name": "a canvas with nothing",
-   "build": {
-    "object": "Canvas",
-    "args": {}
-   },
-   "wire": {
-    "largeur": 720,
-    "hauteur": 720,
-    "fond": "#000000",
-    "elements": []
-   }
-  },
-  {
    "name": "the smallest canvas, an object on its far corner",
    "build": {
     "object": "Canvas",
@@ -623,7 +612,7 @@
        "args": {
         "x": 240,
         "y": 242,
-        "radius": 0,
+        "radius": 1,
         "color": "#000000"
        }
       }
@@ -639,7 +628,7 @@
       "type": "cercle",
       "x": 240,
       "y": 242,
-      "rayon": 0,
+      "rayon": 1,
       "couleur": "#000000"
      }
     ]
@@ -5632,7 +5621,48 @@
     }
    },
    "says": [
-    "from 0 to 360"
+    "from 1 to 360"
+   ]
+  },
+  {
+   "name": "a circle without a radius",
+   "build": {
+    "object": "Circle",
+    "args": {
+     "x": 1,
+     "y": 1,
+     "radius": 0,
+     "color": "#000000"
+    }
+   },
+   "says": [
+    "from 1 to 360"
+   ]
+  },
+  {
+   "name": "a canvas with nothing",
+   "build": {
+    "object": "Canvas",
+    "args": {}
+   },
+   "says": [
+    "at least one object",
+    "Box"
+   ]
+  },
+  {
+   "name": "a canvas with an empty list",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 240,
+     "height": 240,
+     "items": []
+    }
+   },
+   "says": [
+    "at least one object",
+    "Box"
    ]
   },
   {
@@ -5647,7 +5677,7 @@
     }
    },
    "says": [
-    "from 0 to 360"
+    "from 1 to 360"
    ]
   },
   {
@@ -6744,7 +6774,18 @@
    "name": "a canvas for zero seconds",
    "show": {
     "object": "Canvas",
-    "args": {}
+    "args": {
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 140,
+        "y": 270
+       }
+      }
+     ]
+    }
    },
    "seconds": 0,
    "says": [

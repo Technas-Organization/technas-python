@@ -67,15 +67,15 @@ from .bot import MAX_SHOW_URL, ReplyError
 
 __all__ = ["Canvas", "Text", "Box", "Circle", "Image", "Clock", "Bar", "Align", "Weight", "Fit", "ClockFormat", "Shown",
            "ExamQuestion", "ExamPanel", "ExamStyle", "ExamLabels", "Item", "ReplyError",
-           "MIN_CANVAS_SIDE", "MAX_CANVAS_SIDE", "MAX_CANVAS_ITEMS", "MAX_CANVAS_IMAGES", "MAX_CANVAS_MOVING",
-           "MAX_CANVAS_BYTES", "MAX_CANVAS_TEXT", "MIN_TEXT_SIZE", "MAX_TEXT_SIZE", "MAX_TEXT_LINES", "MAX_RADIUS",
+           "MIN_CANVAS_SIDE", "MAX_CANVAS_SIDE", "MIN_CANVAS_ITEMS", "MAX_CANVAS_ITEMS", "MAX_CANVAS_IMAGES", "MAX_CANVAS_MOVING",
+           "MAX_CANVAS_BYTES", "MAX_CANVAS_TEXT", "MIN_TEXT_SIZE", "MAX_TEXT_SIZE", "MAX_TEXT_LINES", "MIN_CIRCLE_RADIUS", "MAX_RADIUS",
            "MIN_CLOCK_SECONDS", "MAX_CLOCK_SECONDS", "MAX_CLOCK_START", "MIN_EXAM_CHOICES", "MAX_EXAM_CHOICES",
            "MAX_EXAM_NUMBER", "MAX_PANEL_LINES", "EXAM_ALERT_BELOW"]
 
 #: A side of a canvas, in points: an even number from ``MIN_CANVAS_SIDE`` to ``MAX_CANVAS_SIDE``.
 MIN_CANVAS_SIDE, MAX_CANVAS_SIDE = 240, 720
 #: What a canvas holds at most: objects, images among them, and objects that move (clocks and bars).
-MAX_CANVAS_ITEMS, MAX_CANVAS_IMAGES, MAX_CANVAS_MOVING = 80, 4, 6
+MIN_CANVAS_ITEMS, MAX_CANVAS_ITEMS, MAX_CANVAS_IMAGES, MAX_CANVAS_MOVING = 1, 80, 4, 6
 #: The whole description of a canvas, written as compact JSON in UTF-8, holds in this many bytes.
 MAX_CANVAS_BYTES = 16_000
 #: Characters of one ``Text``.
@@ -83,7 +83,8 @@ MAX_CANVAS_TEXT = 300
 #: The size of a text, in points; and the lines a ``Text`` with a ``width`` may take.
 MIN_TEXT_SIZE, MAX_TEXT_SIZE, MAX_TEXT_LINES = 10, 200, 12
 #: The longest radius: of a ``Circle``, and of the corners of a ``Box``, an ``Image`` or a ``Bar``.
-MAX_RADIUS = 360
+#: The corners of a Box, an Image and a Bar go from 0 to MAX_RADIUS; a circle has a radius of MIN_CIRCLE_RADIUS at least.
+MIN_CIRCLE_RADIUS, MAX_RADIUS = 1, 360
 #: Seconds a clock counts down from and a bar lasts; ``start`` and ``elapsed`` go from 0 to ``MAX_CLOCK_START``.
 MIN_CLOCK_SECONDS, MAX_CLOCK_SECONDS, MAX_CLOCK_START = 1, 3600, 35_999
 #: The answers of an ``ExamQuestion``: one key each, from 1.
@@ -305,7 +306,7 @@ class Circle:
         example = "Circle(x=86, y=287, radius=31, color=\"#F2B441\")"
         _point(self.x, "Circle(x=…)", example)
         _point(self.y, "Circle(…, y=…)", example)
-        _whole(self.radius, "Circle(…, radius=…)", 0, MAX_RADIUS, "radius=31")
+        _whole(self.radius, "Circle(…, radius=…)", MIN_CIRCLE_RADIUS, MAX_RADIUS, "radius=31")
         object.__setattr__(self, "color", _color(self.color, "Circle(…, color=…)"))
 
     def to_wire(self) -> Dict[str, Any]:
@@ -509,7 +510,7 @@ class Canvas:
         ])
 
     ``width`` and ``height``: even numbers from ``MIN_CANVAS_SIDE`` to ``MAX_CANVAS_SIDE`` points. ``items``: a list
-    of ``Text``, ``Box``, ``Circle``, ``Image``, ``Clock`` and ``Bar``; ``MAX_CANVAS_ITEMS`` at most, of which
+    of ``Text``, ``Box``, ``Circle``, ``Image``, ``Clock`` and ``Bar``; ``MIN_CANVAS_ITEMS`` at least, ``MAX_CANVAS_ITEMS`` at most, of which
     ``MAX_CANVAS_IMAGES`` images and ``MAX_CANVAS_MOVING`` clocks and bars. What comes later in the list is drawn over
     what comes before; clocks and bars are always drawn over the rest. The ``x`` of each object is inside the
     width, its ``y`` inside the height. The whole description holds in ``MAX_CANVAS_BYTES`` bytes.
@@ -545,6 +546,10 @@ class Canvas:
                 raise ReplyError(f"Canvas(…, items=…): the object number {place} ({type(item).__name__}) is at "
                                  f"x={item.x}, y={item.y}, outside the canvas. x goes from 0 to {self.width}, y from 0 "
                                  f"to {self.height}.")
+        if len(items) < MIN_CANVAS_ITEMS:
+            raise ReplyError("Canvas(…, items=…): a canvas holds at least one object. For a plain screen, write one Box of "
+                             "the size of the canvas: Canvas(items=[Box(x=0, y=0, width=720, height=720, "
+                             "color=\"#0F1B2D\")]).")
         if len(items) > MAX_CANVAS_ITEMS:
             raise ReplyError(f"Canvas(…, items=…): {len(items)} objects, {MAX_CANVAS_ITEMS} at most. Draw what does "
                              "not change in one image, and place it with Image(…).")

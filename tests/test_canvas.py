@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = Path(__file__).with_name("canvas_cases.json").read_bytes()
 TABLE: Dict[str, Any] = json.loads(RAW)
 #: The same value is written in technas-node (test/canvas.test.mjs): change the file there too, then both values.
-CONTRACT_SHA256 = "29e0c5dfe065b20e3c4923fdb56ffd242b28dda3f4127461707daa88882a0cef"
+CONTRACT_SHA256 = "80bd7fcf12583005f70326ed92ec97f1b3cb98fde9e07c02dd1071e4648b4e66"
 URL = "https://example.com/quiz/question-3.png"
 
 
@@ -155,8 +155,15 @@ def test_the_defaults_are_those_of_the_contract() -> None:
     text = Text("Lomé", x=1, y=2)
     assert (text.size, text.color, text.weight, text.align, text.width, text.max_lines, text.min_size) == \
         (32, "#FFFFFF", Weight.SEMIBOLD, Align.LEFT, None, 1, None)
-    canvas = Canvas()
-    assert (canvas.width, canvas.height, canvas.background, canvas.items) == (720, 720, "#000000", ())
+    one = Text("a", x=1, y=1)
+    canvas = Canvas(items=[one])
+    assert (canvas.width, canvas.height, canvas.background, canvas.items) == (720, 720, "#000000", (one,))
+    for empty in (lambda: Canvas(), lambda: Canvas(720, 720), lambda: Canvas(items=[])):
+        with pytest.raises(ReplyError, match="at least one object"):
+            empty()
+    assert Circle(x=1, y=1, radius=module.MIN_CIRCLE_RADIUS, color="#000000").radius == 1 and module.MIN_CANVAS_ITEMS == 1
+    with pytest.raises(ReplyError, match="from 1 to 360"):
+        Circle(x=1, y=1, radius=0, color="#000000")
     clock = Clock.remaining(20, x=1, y=2)
     assert (clock.size, clock.color, clock.weight, clock.align, clock.format, clock.rising) == \
         (32, "#FFFFFF", Weight.SEMIBOLD, Align.LEFT, ClockFormat.MINUTES, False)
@@ -195,7 +202,7 @@ def test_a_position_is_checked_by_the_canvas_that_holds_the_object() -> None:
 def test_the_weight_of_the_description_is_counted_in_bytes_of_compact_json() -> None:
     long = Text("é" * 300, x=1, y=1)
     one = len(compact(long.to_wire()).encode("utf-8")) + 1            # and its comma
-    fits = (module.MAX_CANVAS_BYTES - len(compact(Canvas().to_wire()).encode("utf-8"))) // one
+    fits = (module.MAX_CANVAS_BYTES - len('{"largeur":720,"hauteur":720,"fond":"#000000","elements":[]}')) // one
     assert len(Canvas(items=[long] * fits).items) == fits
     with pytest.raises(ReplyError, match="16,000 at most"):
         Canvas(items=[long] * (fits + 1))

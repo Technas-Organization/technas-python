@@ -952,6 +952,7 @@ CALLS = {
             f"Canvas(width, height, background=\"#000000\", items=[…]): {_canvas.MAX_CANVAS_SIDE} × "
             f"{_canvas.MAX_CANVAS_SIDE} by default, each side even, from {_canvas.MIN_CANVAS_SIDE} to "
             f"{_canvas.MAX_CANVAS_SIDE}. The objects are drawn in the order of the list, the last one on top. "
+            f"At least {_canvas.MIN_CANVAS_ITEMS} object (for a plain screen, one Box of the size of the canvas), "
             f"{_canvas.MAX_CANVAS_ITEMS} objects at most, {_canvas.MAX_CANVAS_IMAGES} images, "
             f"{_canvas.MAX_CANVAS_MOVING} clocks and bars, {_canvas.MAX_CANVAS_BYTES} bytes once written. "
             "x and y are whole numbers of points from the top left corner; a color is \"#RRGGBB\".",
@@ -962,7 +963,7 @@ CALLS = {
             "each its width, or anchor one LEFT and the other RIGHT. align says which point x is: the left edge, "
             "the center or the right edge of the text.",
             "Box(x=, y=, width=, height=, color=, radius=0), Circle(x=, y=, radius=, color=) with x and y its "
-            "center, Image(url, x=, y=, width=, height=, fit=Fit.CONTAIN, radius=0) with the same address rules "
+            f"center and a radius from {_canvas.MIN_CIRCLE_RADIUS} to {_canvas.MAX_RADIUS}, Image(url, x=, y=, width=, height=, fit=Fit.CONTAIN, radius=0) with the same address rules "
             "as .show(url).",
             "Clock.remaining(seconds, x=, y=, …) counts down from seconds (1 to 3600) and stops at zero; "
             "Clock.elapsed(start=0, x=, y=, …) counts up from start. format=ClockFormat.MINUTES writes 00:05, "

@@ -6,8 +6,9 @@
   address, `Say("…").show(canvas)`: the bot describes the screen in typed objects and Technas draws it. No
   picture to make, no font to carry, no server. It needs `bot.call_show()`, and works where `can_show` is true.
 - `Canvas(width=720, height=720, background="#000000", items=[…])` holds `Text`, `Box`, `Circle`, `Image`,
-  `Clock` and `Bar`. Sides even, from `MIN_CANVAS_SIDE` (240) to `MAX_CANVAS_SIDE` (720); `MAX_CANVAS_ITEMS` (80)
-  objects, `MAX_CANVAS_IMAGES` (4) images, `MAX_CANVAS_MOVING` (6) clocks and bars, `MAX_CANVAS_BYTES` (16,000)
+  `Clock` and `Bar`. Sides even, from `MIN_CANVAS_SIDE` (240) to `MAX_CANVAS_SIDE` (720); `MIN_CANVAS_ITEMS` (1) to
+  `MAX_CANVAS_ITEMS` (80) objects (for a plain screen, one `Box` of the size of the canvas), a circle of radius
+  `MIN_CIRCLE_RADIUS` (1) to `MAX_RADIUS` (360), `MAX_CANVAS_IMAGES` (4) images, `MAX_CANVAS_MOVING` (6) clocks and bars, `MAX_CANVAS_BYTES` (16,000)
   bytes once written, `MAX_CANVAS_TEXT` (300) signs per text. Everything is checked on your machine, when the
   object is built, with a `ReplyError` that says what to write.
 - A clock and a bar MOVE by themselves: `Clock.remaining(seconds, …)` counts down, `Clock.elapsed(start=…)`
