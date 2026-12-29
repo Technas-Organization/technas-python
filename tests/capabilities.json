@@ -938,7 +938,8 @@
      "credits.mjs:Pack",
      "credits.mjs:Free",
      "credits.mjs:CreditsView",
-     "credits.mjs:Charge"
+     "credits.mjs:Charge",
+     "credits.mjs:AccountBalance"
     ]
    }
   },

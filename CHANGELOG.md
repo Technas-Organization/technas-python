@@ -22,6 +22,11 @@
 - `technas.credits.AccountBalance`: the same piece for a bot that keeps its own balance (`follow`, `gather`,
   `settle`, `stored`), with its own collection and delay.
 
+- **Referral follows the linked account** (Technas side, nothing to change): `ctx.referral.link()` is also given on
+  Telegram, Technas Chat… once a WhatsApp number is linked (it is that number's link); a friend who reaches the
+  milestone on another of their linked channels still rewards both; two channels of one account never refer each
+  other.
+
 ## 0.91.0
 
 - A hosted bot answers in the GROUPS of Technas Chat. `bot.group_chats()` once: off without it. The manifest then
