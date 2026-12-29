@@ -2516,8 +2516,8 @@ PYTHON_MENU = r'''"""A menu, hosted by Technas: the person picks a choice, your 
   python test_bot.py               its tests
   technas deploy .                 put it in service
 """
-from technas.bot import Bot, Language, Timezone
-from technas.menus import MenuTree, Option
+from technas.bot import Bot, Context, Language, Timezone
+from technas.menus import MenuTree, Option, Pick
 
 # "__NAME__" is how YOU call this bot on your Technas account. People never see it.
 bot = Bot("__NAME__", language=Language.FR, timezone=Timezone.EUROPE_PARIS,
@@ -2525,20 +2525,20 @@ bot = Bot("__NAME__", language=Language.FR, timezone=Timezone.EUROPE_PARIS,
 
 
 # One function per choice. It returns the answer; the way back to the menu is added for you.
-def hours(pick, ctx):
+def hours(pick: Pick, ctx: Context):
     return "Nous ouvrons du lundi au samedi, de 8 h à 18 h."
 
 
-def address(pick, ctx):
+def address(pick: Pick, ctx: Context):
     return "Nous sommes au 12 rue des Tilleuls."
 
 
-def price(pick, ctx):
+def price(pick: Pick, ctx: Context):
     # pick.option.value is what the choice carries.
     return f"La livraison {pick.option.title.lower()} coûte {pick.option.value} €."
 
 
-def call_me(pick, ctx):
+def call_me(pick: Pick, ctx: Context):
     # ctx.db keeps data: here, who wants to be called back.
     ctx.db.collection("rappels").insert({"numero": pick.sender})
     return "C'est noté. Nous vous rappelons."

@@ -247,7 +247,7 @@ def help_page(style: Style, version: str, groups: Sequence[Tuple[str, str, Seque
     lines = [style.state(f"{style.bold('Technas')} {version}", "host the code of your bot", "New here? Run: technas guide"),
              f"{style.bold('usage:')} technas [--json] [--no-color] <command>",
              style.dim("Everything offline: technas guide (`technas guide --json` for a program or a coding agent). "
-                       "Pilot: access opens on request.")]
+                       "Open to every account.")]
     for title, where, commands in groups:
         lines += ["", f"{style.bold(title)}  {style.dim(where)}"]
         for usage, text in commands:

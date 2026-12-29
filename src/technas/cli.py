@@ -2023,8 +2023,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="technas", parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter,
                      description="New here? Run `technas guide`: everything, offline, from the empty folder to the rollback.\n\n"
                                  "Write, try and host the code of your bot at Technas. Connect this machine once with "
-                                 f"`technas login <code>` (the line is in the Console); {SECRET_ENVS[0]} wins when it is set."
-                                 "\nPilot: access opens on request.",
+                                 f"`technas login <code>` (the line is in the Console); {SECRET_ENVS[0]} wins when it is set.",
                      epilog="examples:\n  technas init my_bot\n  technas run my_bot --message \"42\"\n  technas check my_bot\n"
                             "  technas deploy my_bot\n  technas <command> --help")
     parser.add_argument("--version", action="version", version=f"technas {__version__}")

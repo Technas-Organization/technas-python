@@ -431,7 +431,7 @@ def test_handback_wants_a_number_or_all_and_says_what_is_wrong():
     code, out, err, seen = _run(["handback", "awa"], {"returned": True})
     assert (code, out, seen) == (1, "", []) and err.startswith("error: invalid_request: a number is 6 to 15 digits")
     code, _, err, _ = _run(["handoffs"], lambda _r: httpx.Response(503, json={"code": "unavailable", "message": "Not open."}))
-    assert code == 1 and err.startswith("error: unavailable: Not open.") and "Ask Technas for access" in err
+    assert code == 1 and err.startswith("error: unavailable: Not open.") and "ask Technas" in err
     code, _, err, _ = _run(["handback", "--all", "--json"], lambda _r: httpx.Response(503, json={"code": "unavailable", "message": "Not open."}))
     assert code == 1 and json.loads(err)["error"]["code"] == "unavailable"
 
@@ -532,7 +532,7 @@ def test_the_help_and_the_guide_have_the_two_commands():
     assert "handoff" in data["writing"] and data["wire"]["manifest"]["equipe"] == {"email": "team@example.com", "whatsapp": "22890000000",
                                                                                  "avis": "le_premier"}
     assert next(limit for limit in data["limits"] if limit["name"] == "team_email")["value"] == 254
-    assert "—" not in guide and technas.__version__ == "0.88.0"
+    assert "—" not in guide and technas.__version__ == "0.88.1"
 
 
 def test_the_docstrings_say_exactly_what_a_hand_off_does():

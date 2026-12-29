@@ -2,13 +2,13 @@
 
 Consignes pour un assistant de code. Appliquez-les dans l'application de l'utilisateur, pas dans ce dépôt. Le README détaille chaque produit ; les docstrings et les types (`src/technas/*.py`) commentent chaque fonction.
 
-Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`, en pilote), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`), la vérification d'identité (`t.identity`), les comptes sociaux (`t.social`) et les numéros de téléphone où le bot décroche (`t.phone`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
+Un seul client, un seul secret, dix produits : les paiements (`t.pay`), les comptes des utilisateurs (`t.accounts`), les parcours WhatsApp (`t.whatsapp`), le code du bot hébergé par Technas (`t.functions`), l'IA de Technas (`t.llm`), la voix (`t.speech`), les images (`t.images`), la vérification d'identité (`t.identity`), les comptes sociaux (`t.social`) et les numéros de téléphone où le bot décroche (`t.phone`). Vous partez d'un besoin ? Allez aux [recettes](#recettes--partir-du-besoin).
 
 ## Avant de commencer
 
 1. Python 3.9+, **côté serveur seulement** (Django, FastAPI, Flask, un script). Jamais dans une app mobile ni dans du code envoyé au navigateur : le secret y serait lisible.
 2. `TECHNAS_SECRET` doit exister dans l'environnement serveur ou dans `.env`, et commencer par `tps_test_`. Sur la machine du développeur, `technas login <code>` le remplace (la clé est rangée dans `~/.technas/credentials.json`, lue quand `TECHNAS_SECRET` est absent). S'il manque, demandez à l'utilisateur de lancer lui-même la ligne `technas login …` affichée dans la Console. **N'en inventez pas, ne l'affichez pas, ne le loggez pas, ne le commitez pas.** Vérifiez que `.env` est ignoré par git.
-3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.0"`.
+3. Installez : `pip install technas` (depuis PyPI ; ajoutez l'extra `[realtime]` pour le voix à voix). Pour la commande seule : `brew install technas-organization/tap/technas` ou `pipx install technas`. Une étiquette précise, sans PyPI : `pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.1"`.
 
 ```python
 # technas_client.py
@@ -293,7 +293,7 @@ print(f"Sur WhatsApp, écrivez « test {lu.pilot_join_code} » au {pilot.display
 
 **L'utilisateur veut sa propre logique derrière son bot WhatsApp** (retrouver une commande, calculer un devis, appeler son API, répondre autrement que par un texte fixe ou par l'IA seule) **→ faites ceci.** Technas héberge son code et le joue à chaque message : aucun serveur à tenir, aucun webhook à recevoir.
 
-**C'est un pilote** : l'accès s'ouvre sur demande. Si un appel répond `unavailable`, le compte de l'utilisateur n'y est pas encore : dites-lui de demander l'accès à Technas, n'essayez pas de contourner et ne réessayez pas en boucle.
+**Ouvert à tout compte** : rien à demander à Technas pour déployer. Si un appel répond `unavailable`, l'hébergement est momentanément arrêté chez Technas : dites-le à l'utilisateur, n'essayez pas de contourner et ne réessayez pas en boucle.
 
 **Lisez d'abord `technas guide`** (ou `technas guide --json`, ou l'outil MCP `technas_guide`) : tout le mode d'emploi tient dedans, sans réseau, à jour avec la version installée : classes, commandes, limites, erreurs et quoi faire. Ce qui suit en est le résumé.
 
@@ -837,13 +837,13 @@ Manifeste envoyé par `deploy` : `nom`, `runtime`, `entree`, `evenements`, `outi
 |---|---|
 | `invalid_function` | Corriger chaque ligne de `error.defects` (bot qui ne se charge pas, limites, paquet sans roue, code refusé), puis `technas check`. Levée avant tout appel quand c'est le dossier qui est faux |
 | `not_found` | Nom mal formé, ou bot inconnu de ce compte et de ce mode (test/réel) |
-| `unavailable` | Le compte n'est pas encore dans le pilote : le dire à l'utilisateur. Avec `status` 0 : Technas injoignable, refaire le même appel |
+| `unavailable` | L'hébergement est momentanément arrêté chez Technas : le dire à l'utilisateur. Avec `status` 0 : Technas injoignable, refaire le même appel |
 | `invalid_request` | Corriger les champs de `error.errors` |
 | `rate_limited` | Ralentir, réessayer |
 
 ## Une API JSON hébergée : `technas.web`
 
-Besoin : l'utilisateur veut une petite API derrière son site (formulaire de rendez-vous, tarifs, état d'une commande) sans tenir de serveur. C'est une fonction hébergée d'un autre genre : une requête web entre, du JSON sort. **Pilote dans le pilote** : le web s'ouvre compte par compte ; d'ici là `technas deploy` répond par un refus clair, à dire à l'utilisateur, et tout marche en local. **Du JSON seulement** : pas de page, pas de HTML, pas de cookie, pas de session, pas de cache, pas de domaine propre. Ne proposez pas `technas.web` pour servir un site. Une fonction est soit un bot, soit une app web : jamais `Bot` et `App` dans le même dossier.
+Besoin : l'utilisateur veut une petite API derrière son site (formulaire de rendez-vous, tarifs, état d'une commande) sans tenir de serveur. C'est une fonction hébergée d'un autre genre : une requête web entre, du JSON sort. **Pilote** : le web s'ouvre compte par compte ; d'ici là `technas deploy` répond par un refus clair, à dire à l'utilisateur, et tout marche en local. **Du JSON seulement** : pas de page, pas de HTML, pas de cookie, pas de session, pas de cache, pas de domaine propre. Ne proposez pas `technas.web` pour servir un site. Une fonction est soit un bot, soit une app web : jamais `Bot` et `App` dans le même dossier.
 
 ```python
 # web.py
@@ -1080,7 +1080,7 @@ Toujours côté serveur, toujours une constante (`Model.FAST`, `Voice.ALBA`…).
 
 ### Sa propre logique derrière le bot WhatsApp
 
-Le bot doit lire une commande, calculer un devis ou appeler l'API de l'utilisateur : c'est une **fonction hébergée** : un bot écrit avec `technas.bot`, essayé par `technas run`, déposé par `technas deploy` (ou `t.functions.deploy("./suivi_commande")`), posé dans le parcours par `reply_with_function(bot)`. La recette pas à pas est dans [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot). En pilote : si l'appel répond `unavailable`, le compte n'y est pas encore, dites-le à l'utilisateur.
+Le bot doit lire une commande, calculer un devis ou appeler l'API de l'utilisateur : c'est une **fonction hébergée** : un bot écrit avec `technas.bot`, essayé par `technas run`, déposé par `technas deploy` (ou `t.functions.deploy("./suivi_commande")`), posé dans le parcours par `reply_with_function(bot)`. La recette pas à pas est dans [Fonctions hébergées](#fonctions-hébergées--le-code-du-bot). Ouvert à tout compte : si l'appel répond `unavailable`, l'hébergement est momentanément arrêté chez Technas, dites-le à l'utilisateur.
 
 ### Automatiser un process d'entreprise
 

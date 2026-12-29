@@ -1291,7 +1291,7 @@ WEB = {
                "technas.web (App, Request, Json), serve it on your machine with technas run . --web, deploy it with "
                "the same technas deploy: the command prints its public address. JSON only: no page, no HTML, no "
                "cookie, no session, no cache, no domain of your own.",
-    "status": "Pilot inside the pilot: the web is opened account by account by Technas. Until then technas deploy "
+    "status": "A pilot: the web is opened account by account by Technas. Until then technas deploy "
               "answers with a clear refusal, and everything on your machine works.",
     "either": "A function is EITHER a bot OR a web app: web.request does not mix with messages, tools, calls or steps "
               "into the AI. A bot and a web app are two folders, deployed under two names, on the same account. The "
@@ -1601,8 +1601,8 @@ ERRORS = [
     {"code": "not_found", "where": "server", "meaning": "No bot of that name on this account and in this mode (test or live), or a malformed name.",
      "fix": "See the names: technas list"},
     {"code": "unavailable", "where": "server",
-     "meaning": "Hosted bots are a pilot and this account is not in it yet; with status 0, Technas could not be reached.",
-     "fix": "Ask Technas for access to the pilot; if the network failed, run the same command again"},
+     "meaning": "Not available for now: hosting is stopped at Technas, or the message names something opened account by account; with status 0, Technas could not be reached.",
+     "fix": "If the message names something to open for your account, ask Technas; otherwise run the same command again later"},
     {"code": "invalid_request", "where": "server, SDK", "meaning": "An argument is wrong.", "fix": "Fix the field named in the message"},
     {"code": "return_url_not_allowed", "where": "server",
      "meaning": "The return URL of a link that connects an account is not on the list of the app.",
@@ -1634,7 +1634,7 @@ OUTCOMES = [
 def remedy(code: str, status: int = 0) -> Optional[str]:
     """What to do about an error code, in one sentence."""
     if code == "unavailable":
-        return ("Hosted bots are a pilot: this account may not be in it yet. Ask Technas for access." if status
+        return ("Not available for now. If the message names something to open for your account (the web, calls, handoffs), ask Technas; otherwise run the same command again later." if status
                 else "Check your connection, then run the same command again.")
     return next((error["fix"] + "." for error in ERRORS if error["code"] == code), None)
 
@@ -1739,7 +1739,7 @@ def data(parser: argparse.ArgumentParser) -> Dict[str, Any]:
         "summary": "Host the code of your bot at Technas: write it with objects (technas.bot), try it on your "
                    "machine, deploy it with one command. The same bot answers written messages, the files people send "
                    "(photos, voice notes, documents), voice calls (opened account by account) and steps into the "
-                   "Technas AI. Pilot: access opens on request.",
+                   "Technas AI. Open to every account.",
         "steps": STEPS,
         "example": EXAMPLE,
         "writing": WRITING,
