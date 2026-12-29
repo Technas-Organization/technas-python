@@ -604,6 +604,16 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             lines.append(memory(style, response["etat"]))
         return lines
 
+    def shown() -> None:
+        # Say(…).show(url): the image shown in the video of the call. Never the whole address: a signed link is a key.
+        image = response.get("montrer")
+        if image is False:
+            lines.append(under + style.yellow("takes the image away"))
+        elif isinstance(image, dict):
+            address = str(image.get("url", "")).split("?", 1)[0]
+            lines.append(under + style.yellow("shows ") + address[:60] + ("…" if len(address) > 60 else "")
+                         + (f" for {image['secondes']} s" if image.get("secondes") else ""))
+
     if kind in ("call.start", "call.speech", "call.keys"):
         if not isinstance(response.get("dire"), str):
             return raw
@@ -615,6 +625,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
                              + ("…" if len(str(play.get("url", ""))) > 60 else ""))
                 if play.get("apres"):
                     lines.extend(says(style, VOICE, str(play["apres"])))
+        shown()
         if isinstance(response.get("actions"), list) and not messages(response["actions"]):
             return raw
         if response.get("fin") == "raccrocher":
@@ -624,13 +635,15 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
         return kept()
     if kind in ("call.video", "call.camera", "call.microphone", "call.interrupted"):
         if "dire" not in response:
-            if any(key not in ("etat", "profil") for key in response):
+            if any(key not in ("etat", "profil", "montrer") for key in response):
                 return raw
             lines.append(under + style.dim("nothing said: the call goes on"))
+            shown()
             return kept()
         if not isinstance(response["dire"], str) or response.get("fin") not in (None, "raccrocher"):
             return raw
         lines.extend(says(style, VOICE, response["dire"]))
+        shown()
         if response.get("fin") == "raccrocher":
             lines.append(under + style.yellow("hangs up"))
         return kept()
@@ -655,6 +668,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
     if kind in ("task.due", "task.callback") and isinstance(response.get("dire"), str):
         # Played during the call: the voice says the sentence, the other messages leave by message.
         lines.extend(says(style, VOICE, response["dire"]))
+        shown()
         if isinstance(response.get("actions"), list) and not messages(response["actions"]):
             return raw
         if response.get("fin") == "raccrocher":
@@ -670,6 +684,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
             lines.append(under + style.dim("nothing sent"))
         elif event is not None and (event.get("can_reply") is False or event.get("blocked")):
             lines.append(under + style.yellow("not sent: the bot cannot write to this person now (the memory is kept)"))
+        shown()
         return kept()
     if kind in _LEFT and response.get("passer") is True:
         lines.append(under + style.dim(_LEFT[kind]))

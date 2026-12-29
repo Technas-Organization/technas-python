@@ -22,7 +22,7 @@ import technas
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = json.loads((ROOT / "tests" / "constants.json").read_text(encoding="utf-8"))
 #: The same in test/constants.test.mjs of technas-node: changing the file means changing both repositories.
-CONTRACT_SHA256 = "8d90fd2253a7045c212acc12d50a250596a85819c98816a0ba16f096047a4567"
+CONTRACT_SHA256 = "ef30e19a1017fdbe167ef6f605c767f88b43d2a8e431ef008dc1f3be0613d4db"
 #: French names of the same constants, and one that is gone and only kept for the old imports.
 ALIASES = {"bot.Langue", "limits.Pays", "limits.Periode", "limits.Portee", "functions.Zone"}
 DOCS = ("README.md", "README.fr.md", "AGENTS.md", "llms.txt")
@@ -113,7 +113,7 @@ def test_the_lists_checked_by_the_code_are_the_constants():
     from technas import bot, functions, llm, speech
     for listed, kind in ((bot.CALL_REASONS, bot.CallEndReason), (bot.UNKNOWN_REASONS, bot.UnknownReason), (bot.CARD_STYLES, bot.CardStyle),
                          (bot.CARD_FORMATS, bot.CardFormat), (bot.CARD_FAMILIES, bot.CardFamily), (bot.card_models(), bot.CardModel),
-                         (functions.EVENTS + (functions.WEB_EVENT, functions.STREAM_EVENT), functions.EventType), (functions.RUNTIMES, functions.Runtime), (llm._ROLES, llm.Role),
+                         (functions.EVENTS + (functions.WEB_EVENT, functions.STREAM_EVENT, functions.SHOW_EVENT), functions.EventType), (functions.RUNTIMES, functions.Runtime), (llm._ROLES, llm.Role),
                          (llm._RESPONSE_FORMATS, llm.ResponseFormat), (speech.FORMATS, speech.AudioFormat)):
         assert sorted(listed) == sorted(one.value for one in kind), kind
 

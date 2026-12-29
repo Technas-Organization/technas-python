@@ -68,7 +68,7 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
-    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_camera_event", "call_microphone_event", "call_interrupted_event", "STREAM_EVENT", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "call_end_event", "before_reply_event", "tool_call_event",
+    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_camera_event", "call_microphone_event", "call_interrupted_event", "STREAM_EVENT", "SHOW_EVENT", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
     "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ACCOUNT_CHANGED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
@@ -97,6 +97,9 @@ CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.video", "call.cam
 #: The live stream of a call (``bot.call_stream(…)``): listed in ``evenements`` to ask for it, never received as
 #: an event. Technas then offers ``stream`` in ``call.start``.
 STREAM_EVENT = "call.stream"
+#: An image shown in the video of a call by the bot (``bot.call_show()``, ``Say(…).show(url)``): listed in
+#: ``evenements`` to ask for it, never received as an event. Technas then says ``can_show`` in each event of a call.
+SHOW_EVENT = "call.show"
 #: Images a second of the stream of a call (``flux.images_par_s``), and the characters of its announcement
 #: (``flux.annonce``, once stripped).
 MIN_STREAM_FPS, MAX_STREAM_FPS = 1, 15
@@ -506,6 +509,7 @@ class EventType(_Constant):
     CALL_MICROPHONE = "call.microphone"
     CALL_INTERRUPTED = "call.interrupted"
     CALL_STREAM = "call.stream"
+    CALL_SHOW = "call.show"
     CALL_END = "call.end"
     AI_BEFORE_REPLY = "ai.before_reply"
     AI_TOOL_CALL = "ai.tool_call"
@@ -1473,9 +1477,13 @@ def _manifest_defects(manifest: Any) -> List[str]:
         events = manifest["evenements"]
         if events == [WEB_EVENT]:
             pass                                   # a web app: its one event, checked with `web` below
-        elif not isinstance(events, list) or not events or any(e not in EVENTS + (STREAM_EVENT,) for e in events):
+        elif not isinstance(events, list) or not events or any(e not in EVENTS + (STREAM_EVENT, SHOW_EVENT) for e in events):
             if not (isinstance(events, list) and WEB_EVENT in events and "web" in manifest):     # said once, below
                 defects.append("`evenements` is a list among " + ", ".join(f"\"{e}\"" for e in EVENTS))
+        elif SHOW_EVENT in events and not any(e in CALL_EVENTS and e != "call.end" for e in events):
+            defects.append("`evenements` lists \"call.show\" and no event of a call: an image is shown with what a "
+                           "call handler returns. Add @bot.on_call_speech above a function that returns a Say, "
+                           "e.g. Say(\"Voici le plan.\").show(url)")
         elif DUE_EVENT in events and not _hears(events):
             defects.append("`evenements` lists \"task.due\" without \"whatsapp.message\": a reminder follows a "
                            "conversation, asked with ctx.later(…) in @bot.on_message. Add @bot.on_message above a function")
@@ -2290,6 +2298,16 @@ def _with_state(event: Dict[str, Any], state: Optional[Mapping[str, Any]]) -> Di
     return event
 
 
+def _with_show(event: Dict[str, Any], can_show: Any) -> Dict[str, Any]:
+    """``can_show`` of an event of a call: written only when true, as an older Technas says nothing."""
+    if not isinstance(can_show, bool):
+        raise FunctionsError("invalid_request", "can_show is True for a call that can show an image (a video call "
+                                                f"on Technas Chat), False otherwise (got {can_show!r})")
+    if can_show:
+        event["can_show"] = True
+    return event
+
+
 def _call_channel(channel: Any) -> str:
     """Where a call event takes place: ``whatsapp`` (the default), ``phone`` or ``technas_chat``, or a ``Channel``."""
     channel = getattr(channel, "value", channel)
@@ -2299,7 +2317,7 @@ def _call_channel(channel: Any) -> str:
 
 
 def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str, Any]] = None,
-                     channel: Any = "whatsapp", stream: Any = None) -> Dict[str, Any]:
+                     channel: Any = "whatsapp", stream: Any = None, can_show: bool = False) -> Dict[str, Any]:
     """A ``call.start`` event to give to ``invoke``: a person calls the number (``@bot.on_call_start``).
 
     ``channel``: where the call takes place, ``whatsapp`` (the default), ``phone`` (a real phone number) or
@@ -2308,6 +2326,9 @@ def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str
     ``stream``: the live stream the event offers (``call.stream``), for a bot with ``bot.call_stream(…)``: a
     ``CallStream``, or what ``technas.stream.replay(…)`` gives (``played.to_event()``). Left out, ``run_local``
     offers one on example.com that nothing serves. The event then holds a secret: never log it.
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
     """
     event = {"type": "call.start", "from": sender, "channel": _call_channel(channel)}
     if stream is not None:
@@ -2317,22 +2338,29 @@ def call_start_event(sender: str = "22890000000", *, state: Optional[Mapping[str
             raise FunctionsError("invalid_request", "stream is a CallStream, e.g. CallStream(played.url, "
                                                     "played.secret, audio=True) with what technas.stream.replay(…) gives")
         event["stream"] = dict(offered)
-    return _with_state(event, state)
+    return _with_state(_with_show(event, can_show), state)
 
 
 def call_speech_event(text: str, sender: str = "22890000000", *, turn: int = 1, elapsed: int = 0,
-                      state: Optional[Mapping[str, Any]] = None, channel: Any = "whatsapp") -> Dict[str, Any]:
-    """A ``call.speech`` event to give to ``invoke``: the caller just said ``text`` (``@bot.on_call_speech``)."""
-    return _with_state({"type": "call.speech", "text": text, "from": sender, "turn": turn, "elapsed": elapsed,
-                        "channel": _call_channel(channel)}, state)
+                      state: Optional[Mapping[str, Any]] = None, channel: Any = "whatsapp", can_show: bool = False) -> Dict[str, Any]:
+    """A ``call.speech`` event to give to ``invoke``: the caller just said ``text`` (``@bot.on_call_speech``).
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
+    """
+    return _with_state(_with_show({"type": "call.speech", "text": text, "from": sender, "turn": turn, "elapsed": elapsed,
+                        "channel": _call_channel(channel)}, can_show), state)
 
 
 def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "terminator", turn: int = 1, elapsed: int = 0,
-                    state: Optional[Mapping[str, Any]] = None, channel: Any = "whatsapp") -> Dict[str, Any]:
+                    state: Optional[Mapping[str, Any]] = None, channel: Any = "whatsapp", can_show: bool = False) -> Dict[str, Any]:
     """A ``call.keys`` event to give to ``invoke``: the caller typed ``keys`` on the keypad (``@bot.on_call_keys``).
 
     ``keys``: among ``0-9`` and ``*``, without the ``#`` that ends the entry. ``end``: ``terminator`` (the
     default: the caller typed ``#``), ``timeout`` or ``max``, or a ``KeysEnd``.
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
     """
     if not isinstance(keys, str) or len(keys) > 32 or any(key not in "0123456789*" for key in keys):
         raise FunctionsError("invalid_request", "keys are among 0-9 and *, 32 at most, without the # that ends the "
@@ -2340,69 +2368,81 @@ def call_keys_event(keys: str, sender: str = "22890000000", *, end: Any = "termi
     end = getattr(end, "value", end)
     if end not in _KEYS_ENDS:
         raise FunctionsError("invalid_request", f"end is one of {', '.join(_KEYS_ENDS)} (got {end!r})")
-    return _with_state({"type": "call.keys", "keys": keys, "end": end, "from": sender, "turn": turn,
-                        "elapsed": elapsed, "channel": _call_channel(channel)}, state)
+    return _with_state(_with_show({"type": "call.keys", "keys": keys, "end": end, "from": sender, "turn": turn,
+                        "elapsed": elapsed, "channel": _call_channel(channel)}, can_show), state)
 
 
 def call_video_event(image: Any, sender: str = "22890000000", *, at: float = 0.0, turn: int = 1,
                      elapsed: Optional[int] = None, width: Optional[int] = None, height: Optional[int] = None,
-                     state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                     state: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Dict[str, Any]:
     """A ``call.video`` event to give to ``invoke``: an image of the camera of the caller (``@bot.on_call_video``).
 
     ``image``: the bytes of a JPEG, or the path of one on this machine. ``at``: seconds since the call started.
     ``width`` and ``height``: read in the file unless you give them.
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
     """
     from . import bot as _bot  # here: only an image needs it
 
     frame = _bot._frame(image, at=at, width=width, height=height, turn=turn, elapsed=elapsed,
                         refuse=lambda said: FunctionsError("invalid_request", said.rstrip(".")),
                         example="call_video_event(Path(\"face.jpg\").read_bytes())")
-    return _with_state({"type": "call.video", "image": frame.to_event(), "at": frame.at, "from": sender, "turn": frame.turn,
-                        "elapsed": frame.elapsed}, state)
+    return _with_state(_with_show({"type": "call.video", "image": frame.to_event(), "at": frame.at, "from": sender, "turn": frame.turn,
+                        "elapsed": frame.elapsed}, can_show), state)
 
 
 def call_camera_event(on: bool, sender: str = "22890000000", *, at: float = 0.0, turn: int = 1,
-                      elapsed: Optional[int] = None, state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                      elapsed: Optional[int] = None, state: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Dict[str, Any]:
     """A ``call.camera`` event to give to ``invoke``: the caller turned the camera off, or back on (``@bot.on_call_camera``).
 
     ``on``: ``True`` for a camera turned back on, ``False`` for one turned off. ``at``: seconds since the call started.
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
     """
     from . import bot as _bot  # here: only a call needs it
 
     change = _bot._camera_change(on, at=at, turn=turn, elapsed=elapsed,
                                  refuse=lambda said: FunctionsError("invalid_request", said.rstrip(".")),
                                  example="call_camera_event(False)")
-    return _with_state({"type": "call.camera", "camera": change.to_event(), "at": change.at, "from": sender,
-                        "turn": change.turn, "elapsed": change.elapsed}, state)
+    return _with_state(_with_show({"type": "call.camera", "camera": change.to_event(), "at": change.at, "from": sender,
+                        "turn": change.turn, "elapsed": change.elapsed}, can_show), state)
 
 
 def call_microphone_event(on: bool, sender: str = "22890000000", *, at: float = 0.0, turn: int = 1,
-                      elapsed: Optional[int] = None, state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                      elapsed: Optional[int] = None, state: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Dict[str, Any]:
     """A ``call.microphone`` event to give to ``invoke``: the caller muted the microphone, or opened it again (``@bot.on_call_microphone``).
 
     ``on``: ``True`` for a microphone opened again, ``False`` for one muted. ``at``: seconds since the call started.
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
     """
     from . import bot as _bot  # here: only a call needs it
 
     change = _bot._microphone_change(on, at=at, turn=turn, elapsed=elapsed,
                                  refuse=lambda said: FunctionsError("invalid_request", said.rstrip(".")),
                                  example="call_microphone_event(False)")
-    return _with_state({"type": "call.microphone", "microphone": change.to_event(), "at": change.at, "from": sender,
-                        "turn": change.turn, "elapsed": change.elapsed}, state)
+    return _with_state(_with_show({"type": "call.microphone", "microphone": change.to_event(), "at": change.at, "from": sender,
+                        "turn": change.turn, "elapsed": change.elapsed}, can_show), state)
 
 
 def call_interrupted_event(sender: str = "22890000000", *, at: float = 0.0, turn: int = 1,
-                           elapsed: Optional[int] = None, state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+                           elapsed: Optional[int] = None, state: Optional[Mapping[str, Any]] = None, can_show: bool = False) -> Dict[str, Any]:
     """A ``call.interrupted`` event to give to ``invoke``: the caller cut the assistant off (``@bot.on_call_interrupted``).
 
     ``at``: seconds since the call started.
+
+    ``can_show=True``: the call can show an image (``Say(…).show(url)``), as Technas says it in a video call on
+    Technas Chat to a bot with ``bot.call_show()``.
     """
     from . import bot as _bot  # here: only a call needs it
 
     moment = _bot._interruption(at=at, turn=turn, elapsed=elapsed,
                                 refuse=lambda said: FunctionsError("invalid_request", said.rstrip(".")))
-    return _with_state({"type": "call.interrupted", "at": moment.at, "from": sender, "turn": moment.turn,
-                        "elapsed": moment.elapsed}, state)
+    return _with_state(_with_show({"type": "call.interrupted", "at": moment.at, "from": sender, "turn": moment.turn,
+                        "elapsed": moment.elapsed}, can_show), state)
 
 
 def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1, name: str = "Test",

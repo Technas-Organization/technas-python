@@ -64,6 +64,9 @@ _PLAY: Dict[str, Any] = {
                                         "(@bot.on_call_interrupted)"},
     "interrupted_at": {"type": "number", "minimum": 0,
                        "description": "With call_interrupted: seconds since the call started when the caller cut in"},
+    "can_show": {"type": "boolean",
+                 "description": "With a turn of a call: the call can show an image (can_show), as a video call on "
+                                "Technas Chat for a bot with bot.call_show(); the answer says what the bot shows"},
     "call_stream": {"type": "boolean",
                     "description": "technas_run only: a call starts (@bot.on_call_start) and its live stream is "
                                    "served on this machine for the reader of the user's server (bot.call_stream). "
@@ -140,7 +143,7 @@ def _play(arguments: Mapping[str, Any]) -> List[str]:
             if not isinstance(value, str):
                 raise _Refused(f"`{key}` is a string.")
             argv.append(f"--{key.replace('_', '-')}={value}")
-    for key in ("call_start", "call_interrupted", "call_stream", "call_end"):
+    for key in ("call_start", "call_interrupted", "can_show", "call_stream", "call_end"):
         if arguments.get(key) is not None and not isinstance(arguments[key], bool):
             raise _Refused(f"`{key}` is true or false.")
         if arguments.get(key):
@@ -248,7 +251,7 @@ TOOLS: List[Tool] = [
     Tool("technas_run",
          "Play the bot of a folder on this machine, with no key and no deploy: give `message` and/or `choice`, or "
          "`tool` with `arguments`; for a file a person sends, `media` (a path here), with `reply_to` and `location` "
-         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_interrupted` (with `interrupted_at`), `call_stream` (the live stream of a call, served here for a reader) or `call_end`; "
+         "when wanted; for a voice call, `call_start`, `call_speech`, `call_keys` (with `keys_end`), `call_video` (with `video_at`), `call_camera` (with `camera_at`), `call_microphone` (with `microphone_at`), `call_interrupted` (with `interrupted_at`), each with `can_show` for a call that can show an image, `call_stream` (the live stream of a call, served here for a reader) or `call_end`; "
          "for a step into the "
          "Technas AI, `before_reply`, `tool_call` with `arguments`, `after_reply` or `unknown`; for a reminder asked "
          "with ctx.later, `due` (its data) with `attempt`; for a return address of ctx.callback, `callback` (the body) "
