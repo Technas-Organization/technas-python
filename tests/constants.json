@@ -887,6 +887,30 @@
    "FRIDAY": 5,
    "SATURDAY": 6
   },
+  "canvas.Align": {
+   "LEFT": "gauche",
+   "CENTER": "centre",
+   "RIGHT": "droite"
+  },
+  "canvas.ClockFormat": {
+   "MINUTES": "mm:ss",
+   "SECONDS": "s",
+   "NUMBER": "n"
+  },
+  "canvas.Fit": {
+   "CONTAIN": "contenir",
+   "COVER": "couvrir"
+  },
+  "canvas.Shown": {
+   "TEXT": "texte",
+   "LISTEN": "ecoute",
+   "PICTURE": "photo"
+  },
+  "canvas.Weight": {
+   "REGULAR": "normal",
+   "SEMIBOLD": "demi",
+   "BOLD": "gras"
+  },
   "credits.Period": {
    "EVER": "ever",
    "DAY": "day",
@@ -1487,7 +1511,10 @@
   "response_format": "names.ResponseFormat",
   "role": "names.Role",
   "finish_reason": "names.FinishReason",
-  "format": "names.AudioFormat",
+  "format": [
+   "names.AudioFormat",
+   "canvas.ClockFormat"
+  ],
   "model": "names.Model",
   "voice": "names.Voice",
   "code": "names.ErrorCode",
@@ -1557,7 +1584,11 @@
   "by": "functions.HandoffBy",
   "event": "functions.EventType",
   "request.method": "web.Method",
-  "type": "whatsapp.ActionType"
+  "type": "whatsapp.ActionType",
+  "align": "canvas.Align",
+  "weight": "canvas.Weight",
+  "fit": "canvas.Fit",
+  "shown": "canvas.Shown"
  },
  "first_arguments": {
   "card": "bot.CardModel",

@@ -326,8 +326,8 @@ def test_la_version_et_le_journal_le_disent():
 
     import technas
     racine = pathlib.Path(__file__).resolve().parent.parent
-    haut = (racine / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert technas.__version__ == "0.92.0" and haut.startswith("0.92.0\n")
+    haut = (racine / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.92.0\n", 1)[1].split("\n## ", 1)[0]
+    assert technas.__version__ == "0.93.0"
     for dit in ("bot.link_accounts()", "ctx.credits.shared", "shared_from", "account_changed", "Credits(shared=False)",
                 "AccountBalance", "credits_accounts", "24 hours"):
         assert dit in haut, dit

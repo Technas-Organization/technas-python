@@ -1,0 +1,6822 @@
+{
+ "about": "The canvas of a video call (technas.canvas, technas/canvas): what each object writes on the wire, and what is refused. The same file, byte for byte, in technas-python (tests/canvas_cases.json) and technas-node (test/canvas_cases.json); each repository pins its SHA-256. `build`: what to build, in neutral words. {object, args}: an object of the module, `Clock.remaining` for a method of a class, its arguments by their python names (camelCase in Node). {constant}: a constant (`Weight.BOLD`, `ExamLabels.ENGLISH`). {repeat, of}: a list of that many, spread in the list that holds it. {text, times}: a text repeated. {raw}: the value as it is, to give what is NOT an object. `wire`: the canvas (of a template: of its .canvas()) or the object as Technas receives it, key for key, in this order. `shows`: what Say.show(show, seconds) writes under `montrer`. `refused`, `shows_refused`: a ReplyError whose message holds each of `says`. `limits`: the named bounds, the same in both SDKs and at Technas.",
+ "limits": {
+  "MIN_CANVAS_SIDE": 240,
+  "MAX_CANVAS_SIDE": 720,
+  "MAX_CANVAS_ITEMS": 80,
+  "MAX_CANVAS_IMAGES": 4,
+  "MAX_CANVAS_MOVING": 6,
+  "MAX_CANVAS_BYTES": 16000,
+  "MAX_CANVAS_TEXT": 300,
+  "MIN_TEXT_SIZE": 10,
+  "MAX_TEXT_SIZE": 200,
+  "MAX_TEXT_LINES": 12,
+  "MAX_RADIUS": 360,
+  "MIN_CLOCK_SECONDS": 1,
+  "MAX_CLOCK_SECONDS": 3600,
+  "MAX_CLOCK_START": 35999,
+  "MIN_EXAM_CHOICES": 2,
+  "MAX_EXAM_CHOICES": 4,
+  "MAX_EXAM_NUMBER": 999,
+  "MAX_PANEL_LINES": 6,
+  "EXAM_ALERT_BELOW": 7
+ },
+ "cases": [
+  {
+   "name": "a text with nothing but its place",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270
+    }
+   },
+   "wire": {
+    "type": "texte",
+    "texte": "Lomé",
+    "x": 140,
+    "y": 270,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "lignes": 1
+   }
+  },
+  {
+   "name": "a text with everything, its color written in capitals",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Quelle est la capitale du Togo ?",
+     "x": 36,
+     "y": 96,
+     "size": 38,
+     "color": "#f2b441",
+     "weight": {
+      "constant": "Weight.BOLD"
+     },
+     "align": {
+      "constant": "Align.CENTER"
+     },
+     "width": 648,
+     "max_lines": 3,
+     "min_size": 24
+    }
+   },
+   "wire": {
+    "type": "texte",
+    "texte": "Quelle est la capitale du Togo ?",
+    "x": 36,
+    "y": 96,
+    "taille": 38,
+    "couleur": "#F2B441",
+    "poids": "gras",
+    "ancre": "centre",
+    "largeur": 648,
+    "lignes": 3,
+    "taille_min": 24
+   }
+  },
+  {
+   "name": "a text with a width and nothing else: one line",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "width": 520,
+     "weight": {
+      "constant": "Weight.REGULAR"
+     },
+     "align": {
+      "constant": "Align.RIGHT"
+     }
+    }
+   },
+   "wire": {
+    "type": "texte",
+    "texte": "Lomé",
+    "x": 140,
+    "y": 270,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "normal",
+    "ancre": "droite",
+    "largeur": 520,
+    "lignes": 1
+   }
+  },
+  {
+   "name": "a text of 300 signs, accents and an emoji counted as one sign each",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": {
+      "text": "é😀",
+      "times": 150
+     },
+     "x": 140,
+     "y": 270
+    }
+   },
+   "wire": {
+    "type": "texte",
+    "texte": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀",
+    "x": 140,
+    "y": 270,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "lignes": 1
+   }
+  },
+  {
+   "name": "a text with a quote, a backslash and a new line",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "« L'œuf » \"dit\" \\ puis\nla suite\t.",
+     "x": 140,
+     "y": 270
+    }
+   },
+   "wire": {
+    "type": "texte",
+    "texte": "« L'œuf » \"dit\" \\ puis\nla suite\t.",
+    "x": 140,
+    "y": 270,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "lignes": 1
+   }
+  },
+  {
+   "name": "a text at the smallest and at the largest",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 140,
+        "y": 270,
+        "size": 10,
+        "width": 1,
+        "max_lines": 12,
+        "min_size": 10
+       }
+      },
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 0,
+        "y": 0,
+        "size": 200
+       }
+      }
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#000000",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 270,
+      "taille": 10,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 1,
+      "lignes": 12,
+      "taille_min": 10
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 0,
+      "y": 0,
+      "taille": 200,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "lignes": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "a box",
+   "build": {
+    "object": "Box",
+    "args": {
+     "x": 36,
+     "y": 240,
+     "width": 648,
+     "height": 94,
+     "color": "#1B2B45",
+     "radius": 20
+    }
+   },
+   "wire": {
+    "type": "boite",
+    "x": 36,
+    "y": 240,
+    "largeur": 648,
+    "hauteur": 94,
+    "couleur": "#1B2B45",
+    "rayon": 20
+   }
+  },
+  {
+   "name": "a box with square corners",
+   "build": {
+    "object": "Box",
+    "args": {
+     "x": 0,
+     "y": 0,
+     "width": 1,
+     "height": 720,
+     "color": "#000000"
+    }
+   },
+   "wire": {
+    "type": "boite",
+    "x": 0,
+    "y": 0,
+    "largeur": 1,
+    "hauteur": 720,
+    "couleur": "#000000",
+    "rayon": 0
+   }
+  },
+  {
+   "name": "a circle",
+   "build": {
+    "object": "Circle",
+    "args": {
+     "x": 86,
+     "y": 287,
+     "radius": 31,
+     "color": "#F2B441"
+    }
+   },
+   "wire": {
+    "type": "cercle",
+    "x": 86,
+    "y": 287,
+    "rayon": 31,
+    "couleur": "#F2B441"
+   }
+  },
+  {
+   "name": "an image, whole in its frame",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": "https://example.com/horloge.png",
+     "x": 36,
+     "y": 92,
+     "width": 648,
+     "height": 364
+    }
+   },
+   "wire": {
+    "type": "image",
+    "url": "https://example.com/horloge.png",
+    "x": 36,
+    "y": 92,
+    "largeur": 648,
+    "hauteur": 364,
+    "ajustement": "contenir",
+    "rayon": 0
+   }
+  },
+  {
+   "name": "an image that fills its frame, round corners",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": "https://media.technas.fr/a/b?X-Amz-Signature=0123abcd",
+     "x": 0,
+     "y": 0,
+     "width": 720,
+     "height": 720,
+     "fit": {
+      "constant": "Fit.COVER"
+     },
+     "radius": 360
+    }
+   },
+   "wire": {
+    "type": "image",
+    "url": "https://media.technas.fr/a/b?X-Amz-Signature=0123abcd",
+    "x": 0,
+    "y": 0,
+    "largeur": 720,
+    "hauteur": 720,
+    "ajustement": "couvrir",
+    "rayon": 360
+   }
+  },
+  {
+   "name": "a clock that goes down, as minutes",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 610
+    }
+   },
+   "wire": {
+    "type": "horloge",
+    "sens": "descend",
+    "secondes": 20,
+    "x": 36,
+    "y": 610,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "forme": "mm:ss"
+   }
+  },
+  {
+   "name": "a clock that goes down, as seconds with their unit, with an alert",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 3600,
+     "x": 36,
+     "y": 610,
+     "size": 44,
+     "color": "#F2B441",
+     "weight": {
+      "constant": "Weight.BOLD"
+     },
+     "align": {
+      "constant": "Align.CENTER"
+     },
+     "format": {
+      "constant": "ClockFormat.SECONDS"
+     },
+     "alert_below": 7,
+     "alert_color": "#f26d5b"
+    }
+   },
+   "wire": {
+    "type": "horloge",
+    "sens": "descend",
+    "secondes": 3600,
+    "x": 36,
+    "y": 610,
+    "taille": 44,
+    "couleur": "#F2B441",
+    "poids": "gras",
+    "ancre": "centre",
+    "forme": "s",
+    "alerte": {
+     "sous": 7,
+     "couleur": "#F26D5B"
+    }
+   }
+  },
+  {
+   "name": "a clock that goes down, the number alone",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 1,
+     "x": 36,
+     "y": 610,
+     "format": {
+      "constant": "ClockFormat.NUMBER"
+     }
+    }
+   },
+   "wire": {
+    "type": "horloge",
+    "sens": "descend",
+    "secondes": 1,
+    "x": 36,
+    "y": 610,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "forme": "n"
+   }
+  },
+  {
+   "name": "a clock that goes up from zero",
+   "build": {
+    "object": "Clock.elapsed",
+    "args": {
+     "x": 684,
+     "y": 34
+    }
+   },
+   "wire": {
+    "type": "horloge",
+    "sens": "monte",
+    "secondes": 0,
+    "x": 684,
+    "y": 34,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "forme": "mm:ss"
+   }
+  },
+  {
+   "name": "a clock that goes up from 34 seconds",
+   "build": {
+    "object": "Clock.elapsed",
+    "args": {
+     "start": 34,
+     "x": 684,
+     "y": 34,
+     "size": 26,
+     "color": "#9FB3CC",
+     "align": {
+      "constant": "Align.RIGHT"
+     }
+    }
+   },
+   "wire": {
+    "type": "horloge",
+    "sens": "monte",
+    "secondes": 34,
+    "x": 684,
+    "y": 34,
+    "taille": 26,
+    "couleur": "#9FB3CC",
+    "poids": "demi",
+    "ancre": "droite",
+    "forme": "mm:ss"
+   }
+  },
+  {
+   "name": "a clock that goes up from the largest start",
+   "build": {
+    "object": "Clock.elapsed",
+    "args": {
+     "start": 35999,
+     "x": 0,
+     "y": 0,
+     "format": {
+      "constant": "ClockFormat.MINUTES"
+     }
+    }
+   },
+   "wire": {
+    "type": "horloge",
+    "sens": "monte",
+    "secondes": 35999,
+    "x": 0,
+    "y": 0,
+    "taille": 32,
+    "couleur": "#FFFFFF",
+    "poids": "demi",
+    "ancre": "gauche",
+    "forme": "mm:ss"
+   }
+  },
+  {
+   "name": "a bar that empties",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45"
+    }
+   },
+   "wire": {
+    "type": "barre",
+    "sens": "descend",
+    "secondes": 20,
+    "ecoule": 0,
+    "x": 36,
+    "y": 668,
+    "largeur": 648,
+    "hauteur": 22,
+    "couleur": "#F2B441",
+    "fond": "#1B2B45",
+    "rayon": 0
+   }
+  },
+  {
+   "name": "a bar that empties, seven seconds already gone, with an alert",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45",
+     "radius": 11,
+     "elapsed": 7,
+     "alert_below": 7,
+     "alert_color": "#F26D5B"
+    }
+   },
+   "wire": {
+    "type": "barre",
+    "sens": "descend",
+    "secondes": 20,
+    "ecoule": 7,
+    "x": 36,
+    "y": 668,
+    "largeur": 648,
+    "hauteur": 22,
+    "couleur": "#F2B441",
+    "fond": "#1B2B45",
+    "rayon": 11,
+    "alerte": {
+     "sous": 7,
+     "couleur": "#F26D5B"
+    }
+   }
+  },
+  {
+   "name": "a bar that fills",
+   "build": {
+    "object": "Bar.elapsed",
+    "args": {
+     "seconds": 3600,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45",
+     "elapsed": 35999,
+     "alert_below": 3600,
+     "alert_color": "#FFFFFF"
+    }
+   },
+   "wire": {
+    "type": "barre",
+    "sens": "monte",
+    "secondes": 3600,
+    "ecoule": 35999,
+    "x": 36,
+    "y": 668,
+    "largeur": 648,
+    "hauteur": 22,
+    "couleur": "#F2B441",
+    "fond": "#1B2B45",
+    "rayon": 0,
+    "alerte": {
+     "sous": 3600,
+     "couleur": "#FFFFFF"
+    }
+   }
+  },
+  {
+   "name": "a canvas with nothing",
+   "build": {
+    "object": "Canvas",
+    "args": {}
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#000000",
+    "elements": []
+   }
+  },
+  {
+   "name": "the smallest canvas, an object on its far corner",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 240,
+     "height": 242,
+     "background": "#ffffff",
+     "items": [
+      {
+       "object": "Circle",
+       "args": {
+        "x": 240,
+        "y": 242,
+        "radius": 0,
+        "color": "#000000"
+       }
+      }
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 240,
+    "hauteur": 242,
+    "fond": "#FFFFFF",
+    "elements": [
+     {
+      "type": "cercle",
+      "x": 240,
+      "y": 242,
+      "rayon": 0,
+      "couleur": "#000000"
+     }
+    ]
+   }
+  },
+  {
+   "name": "the canvas of the study",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 720,
+     "height": 720,
+     "background": "#0F1B2D",
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Question 3 sur 10",
+        "x": 36,
+        "y": 30,
+        "size": 34,
+        "color": "#F2B441",
+        "weight": {
+         "constant": "Weight.BOLD"
+        }
+       }
+      },
+      {
+       "object": "Clock.elapsed",
+       "args": {
+        "start": 34,
+        "x": 684,
+        "y": 34,
+        "size": 26,
+        "color": "#9FB3CC",
+        "align": {
+         "constant": "Align.RIGHT"
+        }
+       }
+      },
+      {
+       "object": "Box",
+       "args": {
+        "x": 36,
+        "y": 240,
+        "width": 648,
+        "height": 94,
+        "color": "#1B2B45",
+        "radius": 20
+       }
+      },
+      {
+       "object": "Circle",
+       "args": {
+        "x": 86,
+        "y": 287,
+        "radius": 31,
+        "color": "#F2B441"
+       }
+      },
+      {
+       "object": "Text",
+       "args": {
+        "text": "1",
+        "x": 86,
+        "y": 268,
+        "size": 38,
+        "color": "#0F1B2D",
+        "weight": {
+         "constant": "Weight.BOLD"
+        },
+        "align": {
+         "constant": "Align.CENTER"
+        }
+       }
+      },
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 140,
+        "y": 270,
+        "size": 34,
+        "width": 520
+       }
+      },
+      {
+       "object": "Clock.remaining",
+       "args": {
+        "seconds": 20,
+        "x": 36,
+        "y": 610,
+        "size": 44,
+        "color": "#F2B441",
+        "alert_below": 7,
+        "alert_color": "#F26D5B"
+       }
+      },
+      {
+       "object": "Bar.remaining",
+       "args": {
+        "seconds": 20,
+        "x": 36,
+        "y": 668,
+        "width": 648,
+        "height": 22,
+        "color": "#F2B441",
+        "track": "#1B2B45",
+        "radius": 11,
+        "alert_below": 7,
+        "alert_color": "#F26D5B"
+       }
+      }
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "lignes": 1
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 34,
+      "x": 684,
+      "y": 34,
+      "taille": 26,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 287,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 268,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 270,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "demi",
+      "ancre": "gauche",
+      "forme": "mm:ss",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a canvas at its bounds: 80 objects, 4 images, 6 that move",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "repeat": 4,
+       "of": {
+        "object": "Image",
+        "args": {
+         "url": "https://example.com/horloge.png",
+         "x": 36,
+         "y": 92,
+         "width": 648,
+         "height": 364
+        }
+       }
+      },
+      {
+       "repeat": 3,
+       "of": {
+        "object": "Clock.remaining",
+        "args": {
+         "seconds": 20,
+         "x": 36,
+         "y": 610
+        }
+       }
+      },
+      {
+       "repeat": 3,
+       "of": {
+        "object": "Bar.remaining",
+        "args": {
+         "seconds": 20,
+         "x": 36,
+         "y": 668,
+         "width": 648,
+         "height": 22,
+         "color": "#F2B441",
+         "track": "#1B2B45"
+        }
+       }
+      },
+      {
+       "repeat": 70,
+       "of": {
+        "object": "Box",
+        "args": {
+         "x": 36,
+         "y": 240,
+         "width": 648,
+         "height": 94,
+         "color": "#1B2B45",
+         "radius": 20
+        }
+       }
+      }
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#000000",
+    "elements": [
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 364,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 364,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 364,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 364,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 32,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 32,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 32,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 0
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 0
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 0
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: the question and three answers, the time left and the time since the start",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.TEXT"
+     },
+     "seconds": 20,
+     "elapsed": 34
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Depuis le début",
+      "x": 684,
+      "y": 20,
+      "taille": 18,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 230,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 34,
+      "x": 684,
+      "y": 44,
+      "taille": 26,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "texte",
+      "texte": "Quelle est la capitale du Togo ?",
+      "x": 36,
+      "y": 96,
+      "taille": 38,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 648,
+      "lignes": 3,
+      "taille_min": 24
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 287,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 268,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 270,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 352,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 399,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 380,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Accra",
+      "x": 140,
+      "y": 382,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 464,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 511,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 86,
+      "y": 492,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Cotonou",
+      "x": 140,
+      "y": 494,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Il reste",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: four answers, no time at all",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou",
+      "Abuja"
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Quelle est la capitale du Togo ?",
+      "x": 36,
+      "y": 96,
+      "taille": 38,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 648,
+      "lignes": 3,
+      "taille_min": 24
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 76,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 278,
+      "rayon": 26,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 262,
+      "taille": 32,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 263,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 328,
+      "largeur": 648,
+      "hauteur": 76,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 366,
+      "rayon": 26,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 350,
+      "taille": 32,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Accra",
+      "x": 140,
+      "y": 351,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 416,
+      "largeur": 648,
+      "hauteur": 76,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 454,
+      "rayon": 26,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 86,
+      "y": 438,
+      "taille": 32,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Cotonou",
+      "x": 140,
+      "y": 439,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 504,
+      "largeur": 648,
+      "hauteur": 76,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 542,
+      "rayon": 26,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "4",
+      "x": 86,
+      "y": 526,
+      "taille": 32,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Abuja",
+      "x": 140,
+      "y": 527,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: two answers, in English, with its own colors",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 1,
+     "total": 1,
+     "text": "Is Lomé the capital of Togo?",
+     "choices": [
+      "Yes",
+      "No"
+     ],
+     "seconds": 5,
+     "elapsed": 0,
+     "labels": {
+      "constant": "ExamLabels.ENGLISH"
+     },
+     "style": {
+      "object": "ExamStyle",
+      "args": {
+       "background": "#101010",
+       "card": "#202020",
+       "ink": "#fafafa",
+       "soft": "#909090",
+       "accent": "#3ddc97",
+       "alert": "#ff0000"
+      }
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#101010",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 1 of 1",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#3DDC97",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Since the start",
+      "x": 684,
+      "y": 20,
+      "taille": 18,
+      "couleur": "#909090",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 230,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 0,
+      "x": 684,
+      "y": 44,
+      "taille": 26,
+      "couleur": "#909090",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "texte",
+      "texte": "Is Lomé the capital of Togo?",
+      "x": 36,
+      "y": 96,
+      "taille": 38,
+      "couleur": "#FAFAFA",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 648,
+      "lignes": 3,
+      "taille_min": 24
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#202020",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 287,
+      "rayon": 31,
+      "couleur": "#3DDC97"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 268,
+      "taille": 38,
+      "couleur": "#101010",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Yes",
+      "x": 140,
+      "y": 270,
+      "taille": 34,
+      "couleur": "#FAFAFA",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 352,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#202020",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 399,
+      "rayon": 31,
+      "couleur": "#3DDC97"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 380,
+      "taille": 38,
+      "couleur": "#101010",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "No",
+      "x": 140,
+      "y": 382,
+      "taille": 34,
+      "couleur": "#FAFAFA",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Answer with a key",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#909090",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Time left",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#909090",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 5,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#3DDC97",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#FF0000"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 5,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#3DDC97",
+      "fond": "#202020",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#FF0000"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: its own phrases, the numbers written twice",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 7,
+     "total": 12,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "seconds": 20,
+     "elapsed": 61,
+     "labels": {
+      "object": "ExamLabels",
+      "args": {
+       "number": "{number}/{total} · Frage {number} von {total}",
+       "since": "Seit Beginn",
+       "remaining": "Noch",
+       "answer": "Antworte mit einer Taste",
+       "listen": "Hör gut zu",
+       "once": "Die Frage wird nur einmal gesagt"
+      }
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "7/12 · Frage 7 von 12",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Seit Beginn",
+      "x": 684,
+      "y": 20,
+      "taille": 18,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 230,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 61,
+      "x": 684,
+      "y": 44,
+      "taille": 26,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "texte",
+      "texte": "Quelle est la capitale du Togo ?",
+      "x": 36,
+      "y": 96,
+      "taille": 38,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 648,
+      "lignes": 3,
+      "taille_min": 24
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 287,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 268,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 270,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 352,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 399,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 380,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Accra",
+      "x": 140,
+      "y": 382,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 464,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 511,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 86,
+      "y": 492,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Cotonou",
+      "x": 140,
+      "y": 494,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Antworte mit einer Taste",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Noch",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: one phrase of its own, the others in French",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "seconds": 20,
+     "labels": {
+      "object": "ExamLabels",
+      "args": {
+       "answer": "Tape ta réponse"
+      }
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Quelle est la capitale du Togo ?",
+      "x": 36,
+      "y": 96,
+      "taille": 38,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 648,
+      "lignes": 3,
+      "taille_min": 24
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 240,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 287,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 268,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 270,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 352,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 399,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 380,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Accra",
+      "x": 140,
+      "y": 382,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 464,
+      "largeur": 648,
+      "hauteur": 94,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 511,
+      "rayon": 31,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 86,
+      "y": 492,
+      "taille": 38,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Cotonou",
+      "x": 140,
+      "y": 494,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Tape ta réponse",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Il reste",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: listen, three keys",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.LISTEN"
+     },
+     "seconds": 20,
+     "elapsed": 34
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Depuis le début",
+      "x": 684,
+      "y": 20,
+      "taille": 18,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 230,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 34,
+      "x": 684,
+      "y": 44,
+      "taille": 26,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "texte",
+      "texte": "Écoute attentivement",
+      "x": 360,
+      "y": 210,
+      "taille": 52,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 1,
+      "taille_min": 30
+     },
+     {
+      "type": "texte",
+      "texte": "La question est dite une seule fois",
+      "x": 360,
+      "y": 293,
+      "taille": 27,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 1,
+      "taille_min": 16
+     },
+     {
+      "type": "cercle",
+      "x": 192,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 192,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 360,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 360,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 528,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 528,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Il reste",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: listen, two keys",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Vrai",
+      "Faux"
+     ],
+     "shown": {
+      "constant": "Shown.LISTEN"
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Écoute attentivement",
+      "x": 360,
+      "y": 210,
+      "taille": 52,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 1,
+      "taille_min": 30
+     },
+     {
+      "type": "texte",
+      "texte": "La question est dite une seule fois",
+      "x": 360,
+      "y": 293,
+      "taille": 27,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 1,
+      "taille_min": 16
+     },
+     {
+      "type": "cercle",
+      "x": 276,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 276,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 444,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 444,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: listen, four keys, in English",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou",
+      "Abuja"
+     ],
+     "shown": {
+      "constant": "Shown.LISTEN"
+     },
+     "seconds": 20,
+     "labels": {
+      "constant": "ExamLabels.ENGLISH"
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 of 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Listen carefully",
+      "x": 360,
+      "y": 210,
+      "taille": 52,
+      "couleur": "#FFFFFF",
+      "poids": "gras",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 1,
+      "taille_min": 30
+     },
+     {
+      "type": "texte",
+      "texte": "The question is said only once",
+      "x": 360,
+      "y": 293,
+      "taille": 27,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 1,
+      "taille_min": 16
+     },
+     {
+      "type": "cercle",
+      "x": 135,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 135,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 285,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 285,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 435,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 435,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 585,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "4",
+      "x": 585,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Answer with a key",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Time left",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: a picture given as an address, three keys",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     },
+     "picture": "https://example.com/horloge.png",
+     "seconds": 20,
+     "elapsed": 34
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Depuis le début",
+      "x": 684,
+      "y": 20,
+      "taille": 18,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 230,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 34,
+      "x": 684,
+      "y": 44,
+      "taille": 26,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 364,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "cercle",
+      "x": 192,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 192,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 360,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 360,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 528,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 528,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Il reste",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: a picture placed by the bot, four keys",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou",
+      "Abuja"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     },
+     "picture": {
+      "object": "Image",
+      "args": {
+       "url": "https://example.com/ronds.png",
+       "x": 110,
+       "y": 100,
+       "width": 500,
+       "height": 340,
+       "fit": {
+        "constant": "Fit.COVER"
+       },
+       "radius": 24
+      }
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/ronds.png",
+      "x": 110,
+      "y": 100,
+      "largeur": 500,
+      "hauteur": 340,
+      "ajustement": "couvrir",
+      "rayon": 24
+     },
+     {
+      "type": "cercle",
+      "x": 135,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 135,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 285,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 285,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 435,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 435,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "cercle",
+      "x": 585,
+      "y": 526,
+      "rayon": 50,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "4",
+      "x": 585,
+      "y": 500,
+      "taille": 52,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: a picture and its three answers written under it",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     },
+     "picture": "https://example.com/horloge.png",
+     "write_choices": true,
+     "seconds": 20
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 200,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 304,
+      "largeur": 648,
+      "hauteur": 80,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 344,
+      "rayon": 27,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 327,
+      "taille": 34,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 329,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 396,
+      "largeur": 648,
+      "hauteur": 80,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 436,
+      "rayon": 27,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 419,
+      "taille": 34,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Accra",
+      "x": 140,
+      "y": 421,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 488,
+      "largeur": 648,
+      "hauteur": 80,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 528,
+      "rayon": 27,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 86,
+      "y": 511,
+      "taille": 34,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Cotonou",
+      "x": 140,
+      "y": 513,
+      "taille": 30,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     },
+     {
+      "type": "texte",
+      "texte": "Il reste",
+      "x": 36,
+      "y": 586,
+      "taille": 20,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 240,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "descend",
+      "secondes": 20,
+      "x": 36,
+      "y": 610,
+      "taille": 44,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "forme": "s",
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     },
+     {
+      "type": "barre",
+      "sens": "descend",
+      "secondes": 20,
+      "ecoule": 0,
+      "x": 36,
+      "y": 668,
+      "largeur": 648,
+      "hauteur": 22,
+      "couleur": "#F2B441",
+      "fond": "#1B2B45",
+      "rayon": 11,
+      "alerte": {
+       "sous": 7,
+       "couleur": "#F26D5B"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "exam: a picture and its four answers written under it",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou",
+      "Abuja"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     },
+     "picture": "https://example.com/horloge.png",
+     "write_choices": true,
+     "elapsed": 120
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Question 3 sur 10",
+      "x": 36,
+      "y": 30,
+      "taille": 34,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "gauche",
+      "largeur": 410,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Depuis le début",
+      "x": 684,
+      "y": 20,
+      "taille": 18,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 230,
+      "lignes": 1,
+      "taille_min": 12
+     },
+     {
+      "type": "horloge",
+      "sens": "monte",
+      "secondes": 120,
+      "x": 684,
+      "y": 44,
+      "taille": 26,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "forme": "mm:ss"
+     },
+     {
+      "type": "image",
+      "url": "https://example.com/horloge.png",
+      "x": 36,
+      "y": 92,
+      "largeur": 648,
+      "hauteur": 200,
+      "ajustement": "contenir",
+      "rayon": 0
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 304,
+      "largeur": 648,
+      "hauteur": 62,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 335,
+      "rayon": 22,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "1",
+      "x": 86,
+      "y": 321,
+      "taille": 28,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Lomé",
+      "x": 140,
+      "y": 322,
+      "taille": 26,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 376,
+      "largeur": 648,
+      "hauteur": 62,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 407,
+      "rayon": 22,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "2",
+      "x": 86,
+      "y": 393,
+      "taille": 28,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Accra",
+      "x": 140,
+      "y": 394,
+      "taille": 26,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 448,
+      "largeur": 648,
+      "hauteur": 62,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 479,
+      "rayon": 22,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "3",
+      "x": 86,
+      "y": 465,
+      "taille": 28,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Cotonou",
+      "x": 140,
+      "y": 466,
+      "taille": 26,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "boite",
+      "x": 36,
+      "y": 520,
+      "largeur": 648,
+      "hauteur": 62,
+      "couleur": "#1B2B45",
+      "rayon": 20
+     },
+     {
+      "type": "cercle",
+      "x": 86,
+      "y": 551,
+      "rayon": 22,
+      "couleur": "#F2B441"
+     },
+     {
+      "type": "texte",
+      "texte": "4",
+      "x": 86,
+      "y": 537,
+      "taille": 28,
+      "couleur": "#0F1B2D",
+      "poids": "gras",
+      "ancre": "centre",
+      "lignes": 1
+     },
+     {
+      "type": "texte",
+      "texte": "Abuja",
+      "x": 140,
+      "y": 538,
+      "taille": 26,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "gauche",
+      "largeur": 520,
+      "lignes": 1,
+      "taille_min": 20
+     },
+     {
+      "type": "texte",
+      "texte": "Réponds par une touche",
+      "x": 684,
+      "y": 632,
+      "taille": 22,
+      "couleur": "#9FB3CC",
+      "poids": "demi",
+      "ancre": "droite",
+      "largeur": 400,
+      "lignes": 1,
+      "taille_min": 14
+     }
+    ]
+   }
+  },
+  {
+   "name": "panel: a title and three lines",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Examen fini",
+     "lines": [
+      "8 sur 10",
+      "Durée 03:12",
+      "Le résultat est aussi écrit dans la discussion."
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Examen fini",
+      "x": 360,
+      "y": 130,
+      "taille": 50,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 2,
+      "taille_min": 30
+     },
+     {
+      "type": "texte",
+      "texte": "8 sur 10",
+      "x": 360,
+      "y": 280,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 2,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Durée 03:12",
+      "x": 360,
+      "y": 380,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 2,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Le résultat est aussi écrit dans la discussion.",
+      "x": 360,
+      "y": 480,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 2,
+      "taille_min": 22
+     }
+    ]
+   }
+  },
+  {
+   "name": "panel: a title alone, with its own colors",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Essai d'examen",
+     "style": {
+      "object": "ExamStyle",
+      "args": {
+       "accent": "#3ddc97"
+      }
+     }
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Essai d'examen",
+      "x": 360,
+      "y": 130,
+      "taille": 50,
+      "couleur": "#3DDC97",
+      "poids": "gras",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 2,
+      "taille_min": 30
+     }
+    ]
+   }
+  },
+  {
+   "name": "panel: six lines, one line each",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Essai d'examen",
+     "lines": [
+      "10 questions",
+      "20 secondes chacune",
+      "Réponse par une touche",
+      "1, 2 ou 3",
+      "La question est lue une fois",
+      "Tape 1 pour commencer"
+     ]
+    }
+   },
+   "wire": {
+    "largeur": 720,
+    "hauteur": 720,
+    "fond": "#0F1B2D",
+    "elements": [
+     {
+      "type": "texte",
+      "texte": "Essai d'examen",
+      "x": 360,
+      "y": 130,
+      "taille": 50,
+      "couleur": "#F2B441",
+      "poids": "gras",
+      "ancre": "centre",
+      "largeur": 648,
+      "lignes": 2,
+      "taille_min": 30
+     },
+     {
+      "type": "texte",
+      "texte": "10 questions",
+      "x": 360,
+      "y": 280,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "20 secondes chacune",
+      "x": 360,
+      "y": 346,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Réponse par une touche",
+      "x": 360,
+      "y": 412,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "1, 2 ou 3",
+      "x": 360,
+      "y": 478,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "La question est lue une fois",
+      "x": 360,
+      "y": 544,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 1,
+      "taille_min": 22
+     },
+     {
+      "type": "texte",
+      "texte": "Tape 1 pour commencer",
+      "x": 360,
+      "y": 610,
+      "taille": 34,
+      "couleur": "#FFFFFF",
+      "poids": "demi",
+      "ancre": "centre",
+      "largeur": 632,
+      "lignes": 1,
+      "taille_min": 22
+     }
+    ]
+   }
+  }
+ ],
+ "shows": [
+  {
+   "name": "an address, as before 0.93.0",
+   "show": "https://example.com/quiz/question-3.png",
+   "wire": {
+    "url": "https://example.com/quiz/question-3.png"
+   }
+  },
+  {
+   "name": "an address for twenty seconds, as before 0.93.0",
+   "show": "https://example.com/quiz/question-3.png",
+   "seconds": 20,
+   "wire": {
+    "url": "https://example.com/quiz/question-3.png",
+    "secondes": 20
+   }
+  },
+  {
+   "name": "nothing: the face comes back",
+   "show": null,
+   "wire": false
+  },
+  {
+   "name": "a canvas",
+   "show": {
+    "object": "Canvas",
+    "args": {
+     "width": 720,
+     "height": 720,
+     "background": "#0F1B2D",
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Question 3 sur 10",
+        "x": 36,
+        "y": 30,
+        "size": 34,
+        "color": "#F2B441",
+        "weight": {
+         "constant": "Weight.BOLD"
+        }
+       }
+      },
+      {
+       "object": "Clock.elapsed",
+       "args": {
+        "start": 34,
+        "x": 684,
+        "y": 34,
+        "size": 26,
+        "color": "#9FB3CC",
+        "align": {
+         "constant": "Align.RIGHT"
+        }
+       }
+      },
+      {
+       "object": "Box",
+       "args": {
+        "x": 36,
+        "y": 240,
+        "width": 648,
+        "height": 94,
+        "color": "#1B2B45",
+        "radius": 20
+       }
+      },
+      {
+       "object": "Circle",
+       "args": {
+        "x": 86,
+        "y": 287,
+        "radius": 31,
+        "color": "#F2B441"
+       }
+      },
+      {
+       "object": "Text",
+       "args": {
+        "text": "1",
+        "x": 86,
+        "y": 268,
+        "size": 38,
+        "color": "#0F1B2D",
+        "weight": {
+         "constant": "Weight.BOLD"
+        },
+        "align": {
+         "constant": "Align.CENTER"
+        }
+       }
+      },
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 140,
+        "y": 270,
+        "size": 34,
+        "width": 520
+       }
+      },
+      {
+       "object": "Clock.remaining",
+       "args": {
+        "seconds": 20,
+        "x": 36,
+        "y": 610,
+        "size": 44,
+        "color": "#F2B441",
+        "alert_below": 7,
+        "alert_color": "#F26D5B"
+       }
+      },
+      {
+       "object": "Bar.remaining",
+       "args": {
+        "seconds": 20,
+        "x": 36,
+        "y": 668,
+        "width": 648,
+        "height": 22,
+        "color": "#F2B441",
+        "track": "#1B2B45",
+        "radius": 11,
+        "alert_below": 7,
+        "alert_color": "#F26D5B"
+       }
+      }
+     ]
+    }
+   },
+   "wire": {
+    "canevas": {
+     "largeur": 720,
+     "hauteur": 720,
+     "fond": "#0F1B2D",
+     "elements": [
+      {
+       "type": "texte",
+       "texte": "Question 3 sur 10",
+       "x": 36,
+       "y": 30,
+       "taille": 34,
+       "couleur": "#F2B441",
+       "poids": "gras",
+       "ancre": "gauche",
+       "lignes": 1
+      },
+      {
+       "type": "horloge",
+       "sens": "monte",
+       "secondes": 34,
+       "x": 684,
+       "y": 34,
+       "taille": 26,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "droite",
+       "forme": "mm:ss"
+      },
+      {
+       "type": "boite",
+       "x": 36,
+       "y": 240,
+       "largeur": 648,
+       "hauteur": 94,
+       "couleur": "#1B2B45",
+       "rayon": 20
+      },
+      {
+       "type": "cercle",
+       "x": 86,
+       "y": 287,
+       "rayon": 31,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "1",
+       "x": 86,
+       "y": 268,
+       "taille": 38,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "texte",
+       "texte": "Lomé",
+       "x": 140,
+       "y": 270,
+       "taille": 34,
+       "couleur": "#FFFFFF",
+       "poids": "demi",
+       "ancre": "gauche",
+       "largeur": 520,
+       "lignes": 1
+      },
+      {
+       "type": "horloge",
+       "sens": "descend",
+       "secondes": 20,
+       "x": 36,
+       "y": 610,
+       "taille": 44,
+       "couleur": "#F2B441",
+       "poids": "demi",
+       "ancre": "gauche",
+       "forme": "mm:ss",
+       "alerte": {
+        "sous": 7,
+        "couleur": "#F26D5B"
+       }
+      },
+      {
+       "type": "barre",
+       "sens": "descend",
+       "secondes": 20,
+       "ecoule": 0,
+       "x": 36,
+       "y": 668,
+       "largeur": 648,
+       "hauteur": 22,
+       "couleur": "#F2B441",
+       "fond": "#1B2B45",
+       "rayon": 11,
+       "alerte": {
+        "sous": 7,
+        "couleur": "#F26D5B"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a canvas for the longest time",
+   "show": {
+    "object": "Canvas",
+    "args": {
+     "background": "#0F1B2D",
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Bonjour",
+        "x": 360,
+        "y": 340,
+        "align": {
+         "constant": "Align.CENTER"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "seconds": 600,
+   "wire": {
+    "canevas": {
+     "largeur": 720,
+     "hauteur": 720,
+     "fond": "#0F1B2D",
+     "elements": [
+      {
+       "type": "texte",
+       "texte": "Bonjour",
+       "x": 360,
+       "y": 340,
+       "taille": 32,
+       "couleur": "#FFFFFF",
+       "poids": "demi",
+       "ancre": "centre",
+       "lignes": 1
+      }
+     ]
+    },
+    "secondes": 600
+   }
+  },
+  {
+   "name": "a question of an exam",
+   "show": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "seconds": 20,
+     "elapsed": 34
+    }
+   },
+   "wire": {
+    "canevas": {
+     "largeur": 720,
+     "hauteur": 720,
+     "fond": "#0F1B2D",
+     "elements": [
+      {
+       "type": "texte",
+       "texte": "Question 3 sur 10",
+       "x": 36,
+       "y": 30,
+       "taille": 34,
+       "couleur": "#F2B441",
+       "poids": "gras",
+       "ancre": "gauche",
+       "largeur": 410,
+       "lignes": 1,
+       "taille_min": 22
+      },
+      {
+       "type": "texte",
+       "texte": "Depuis le début",
+       "x": 684,
+       "y": 20,
+       "taille": 18,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "droite",
+       "largeur": 230,
+       "lignes": 1,
+       "taille_min": 12
+      },
+      {
+       "type": "horloge",
+       "sens": "monte",
+       "secondes": 34,
+       "x": 684,
+       "y": 44,
+       "taille": 26,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "droite",
+       "forme": "mm:ss"
+      },
+      {
+       "type": "texte",
+       "texte": "Quelle est la capitale du Togo ?",
+       "x": 36,
+       "y": 96,
+       "taille": 38,
+       "couleur": "#FFFFFF",
+       "poids": "gras",
+       "ancre": "gauche",
+       "largeur": 648,
+       "lignes": 3,
+       "taille_min": 24
+      },
+      {
+       "type": "boite",
+       "x": 36,
+       "y": 240,
+       "largeur": 648,
+       "hauteur": 94,
+       "couleur": "#1B2B45",
+       "rayon": 20
+      },
+      {
+       "type": "cercle",
+       "x": 86,
+       "y": 287,
+       "rayon": 31,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "1",
+       "x": 86,
+       "y": 268,
+       "taille": 38,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "texte",
+       "texte": "Lomé",
+       "x": 140,
+       "y": 270,
+       "taille": 34,
+       "couleur": "#FFFFFF",
+       "poids": "demi",
+       "ancre": "gauche",
+       "largeur": 520,
+       "lignes": 1,
+       "taille_min": 20
+      },
+      {
+       "type": "boite",
+       "x": 36,
+       "y": 352,
+       "largeur": 648,
+       "hauteur": 94,
+       "couleur": "#1B2B45",
+       "rayon": 20
+      },
+      {
+       "type": "cercle",
+       "x": 86,
+       "y": 399,
+       "rayon": 31,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "2",
+       "x": 86,
+       "y": 380,
+       "taille": 38,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "texte",
+       "texte": "Accra",
+       "x": 140,
+       "y": 382,
+       "taille": 34,
+       "couleur": "#FFFFFF",
+       "poids": "demi",
+       "ancre": "gauche",
+       "largeur": 520,
+       "lignes": 1,
+       "taille_min": 20
+      },
+      {
+       "type": "boite",
+       "x": 36,
+       "y": 464,
+       "largeur": 648,
+       "hauteur": 94,
+       "couleur": "#1B2B45",
+       "rayon": 20
+      },
+      {
+       "type": "cercle",
+       "x": 86,
+       "y": 511,
+       "rayon": 31,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "3",
+       "x": 86,
+       "y": 492,
+       "taille": 38,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "texte",
+       "texte": "Cotonou",
+       "x": 140,
+       "y": 494,
+       "taille": 34,
+       "couleur": "#FFFFFF",
+       "poids": "demi",
+       "ancre": "gauche",
+       "largeur": 520,
+       "lignes": 1,
+       "taille_min": 20
+      },
+      {
+       "type": "texte",
+       "texte": "Réponds par une touche",
+       "x": 684,
+       "y": 632,
+       "taille": 22,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "droite",
+       "largeur": 400,
+       "lignes": 1,
+       "taille_min": 14
+      },
+      {
+       "type": "texte",
+       "texte": "Il reste",
+       "x": 36,
+       "y": 586,
+       "taille": 20,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "gauche",
+       "largeur": 240,
+       "lignes": 1,
+       "taille_min": 12
+      },
+      {
+       "type": "horloge",
+       "sens": "descend",
+       "secondes": 20,
+       "x": 36,
+       "y": 610,
+       "taille": 44,
+       "couleur": "#F2B441",
+       "poids": "gras",
+       "ancre": "gauche",
+       "forme": "s",
+       "alerte": {
+        "sous": 7,
+        "couleur": "#F26D5B"
+       }
+      },
+      {
+       "type": "barre",
+       "sens": "descend",
+       "secondes": 20,
+       "ecoule": 0,
+       "x": 36,
+       "y": 668,
+       "largeur": 648,
+       "hauteur": 22,
+       "couleur": "#F2B441",
+       "fond": "#1B2B45",
+       "rayon": 11,
+       "alerte": {
+        "sous": 7,
+        "couleur": "#F26D5B"
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a question to listen to, for one second",
+   "show": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.LISTEN"
+     }
+    }
+   },
+   "seconds": 1,
+   "wire": {
+    "canevas": {
+     "largeur": 720,
+     "hauteur": 720,
+     "fond": "#0F1B2D",
+     "elements": [
+      {
+       "type": "texte",
+       "texte": "Question 3 sur 10",
+       "x": 36,
+       "y": 30,
+       "taille": 34,
+       "couleur": "#F2B441",
+       "poids": "gras",
+       "ancre": "gauche",
+       "largeur": 410,
+       "lignes": 1,
+       "taille_min": 22
+      },
+      {
+       "type": "texte",
+       "texte": "Écoute attentivement",
+       "x": 360,
+       "y": 210,
+       "taille": 52,
+       "couleur": "#FFFFFF",
+       "poids": "gras",
+       "ancre": "centre",
+       "largeur": 648,
+       "lignes": 1,
+       "taille_min": 30
+      },
+      {
+       "type": "texte",
+       "texte": "La question est dite une seule fois",
+       "x": 360,
+       "y": 293,
+       "taille": 27,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "centre",
+       "largeur": 648,
+       "lignes": 1,
+       "taille_min": 16
+      },
+      {
+       "type": "cercle",
+       "x": 192,
+       "y": 526,
+       "rayon": 50,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "1",
+       "x": 192,
+       "y": 500,
+       "taille": 52,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "cercle",
+       "x": 360,
+       "y": 526,
+       "rayon": 50,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "2",
+       "x": 360,
+       "y": 500,
+       "taille": 52,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "cercle",
+       "x": 528,
+       "y": 526,
+       "rayon": 50,
+       "couleur": "#F2B441"
+      },
+      {
+       "type": "texte",
+       "texte": "3",
+       "x": 528,
+       "y": 500,
+       "taille": 52,
+       "couleur": "#0F1B2D",
+       "poids": "gras",
+       "ancre": "centre",
+       "lignes": 1
+      },
+      {
+       "type": "texte",
+       "texte": "Réponds par une touche",
+       "x": 684,
+       "y": 632,
+       "taille": 22,
+       "couleur": "#9FB3CC",
+       "poids": "demi",
+       "ancre": "droite",
+       "largeur": 400,
+       "lignes": 1,
+       "taille_min": 14
+      }
+     ]
+    },
+    "secondes": 1
+   }
+  },
+  {
+   "name": "a panel",
+   "show": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Examen fini",
+     "lines": [
+      "8 sur 10"
+     ]
+    }
+   },
+   "seconds": 30,
+   "wire": {
+    "canevas": {
+     "largeur": 720,
+     "hauteur": 720,
+     "fond": "#0F1B2D",
+     "elements": [
+      {
+       "type": "texte",
+       "texte": "Examen fini",
+       "x": 360,
+       "y": 130,
+       "taille": 50,
+       "couleur": "#F2B441",
+       "poids": "gras",
+       "ancre": "centre",
+       "largeur": 648,
+       "lignes": 2,
+       "taille_min": 30
+      },
+      {
+       "type": "texte",
+       "texte": "8 sur 10",
+       "x": 360,
+       "y": 280,
+       "taille": 34,
+       "couleur": "#FFFFFF",
+       "poids": "demi",
+       "ancre": "centre",
+       "largeur": 632,
+       "lignes": 2,
+       "taille_min": 22
+      }
+     ]
+    },
+    "secondes": 30
+   }
+  }
+ ],
+ "refused": [
+  {
+   "name": "a color of three digits",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "color": "#FFF"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color without its #",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "color": "F2B441"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color that is not hexadecimal",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "color": "#GGGGGG"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color with its transparency",
+   "build": {
+    "object": "Box",
+    "args": {
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10,
+     "color": "#F2B441FF"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color by its name",
+   "build": {
+    "object": "Circle",
+    "args": {
+     "x": 1,
+     "y": 1,
+     "radius": 1,
+     "color": "red"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color that is a number",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "background": 0
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color with a new line after it",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "color": "#F2B441\n"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "the color of an alert",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 1,
+     "y": 1,
+     "alert_below": 7,
+     "alert_color": "orange"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "the track of a bar",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#12345"
+    }
+   },
+   "says": [
+    "#RRGGBB"
+   ]
+  },
+  {
+   "name": "a color of an exam",
+   "build": {
+    "object": "ExamStyle",
+    "args": {
+     "accent": "gold"
+    }
+   },
+   "says": [
+    "#RRGGBB",
+    "accent"
+   ]
+  },
+  {
+   "name": "an empty text",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "",
+     "x": 140,
+     "y": 270
+    }
+   },
+   "says": [
+    "not empty"
+   ]
+  },
+  {
+   "name": "a text of spaces",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "  \n ",
+     "x": 140,
+     "y": 270
+    }
+   },
+   "says": [
+    "not empty"
+   ]
+  },
+  {
+   "name": "a text of 301 signs",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": {
+      "text": "a",
+      "times": 301
+     },
+     "x": 140,
+     "y": 270
+    }
+   },
+   "says": [
+    "301",
+    "300 at most"
+   ]
+  },
+  {
+   "name": "a text that is a number",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": 12,
+     "x": 140,
+     "y": 270
+    }
+   },
+   "says": [
+    "received 12"
+   ]
+  },
+  {
+   "name": "a text too small",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "size": 9
+    }
+   },
+   "says": [
+    "from 10 to 200",
+    "received 9"
+   ]
+  },
+  {
+   "name": "a text too large",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "size": 201
+    }
+   },
+   "says": [
+    "from 10 to 200",
+    "received 201"
+   ]
+  },
+  {
+   "name": "a place that is not a whole number",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 1.5,
+     "y": 270
+    }
+   },
+   "says": [
+    "whole number",
+    "received 1.5"
+   ]
+  },
+  {
+   "name": "a place written as a text",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": "270"
+    }
+   },
+   "says": [
+    "whole number"
+   ]
+  },
+  {
+   "name": "a weight written as a free string",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "weight": "bold"
+    }
+   },
+   "says": [
+    "Weight.REGULAR, Weight.SEMIBOLD or Weight.BOLD",
+    "never a free string"
+   ]
+  },
+  {
+   "name": "an alignment written as a free string",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "align": "middle"
+    }
+   },
+   "says": [
+    "Align.LEFT, Align.CENTER or Align.RIGHT"
+   ]
+  },
+  {
+   "name": "lines without a width",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "max_lines": 2
+    }
+   },
+   "says": [
+    "width"
+   ]
+  },
+  {
+   "name": "a smallest size without a width",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "min_size": 20
+    }
+   },
+   "says": [
+    "width"
+   ]
+  },
+  {
+   "name": "13 lines",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "width": 600,
+     "max_lines": 13
+    }
+   },
+   "says": [
+    "from 1 to 12"
+   ]
+  },
+  {
+   "name": "a smallest size over the size",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "size": 30,
+     "width": 600,
+     "min_size": 31
+    }
+   },
+   "says": [
+    "from 10 to 30"
+   ]
+  },
+  {
+   "name": "a smallest size under 10",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "size": 30,
+     "width": 600,
+     "min_size": 9
+    }
+   },
+   "says": [
+    "from 10 to 30"
+   ]
+  },
+  {
+   "name": "a width over the largest canvas",
+   "build": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270,
+     "width": 721
+    }
+   },
+   "says": [
+    "from 1 to 720"
+   ]
+  },
+  {
+   "name": "a box without a width",
+   "build": {
+    "object": "Box",
+    "args": {
+     "x": 0,
+     "y": 0,
+     "width": 0,
+     "height": 10,
+     "color": "#000000"
+    }
+   },
+   "says": [
+    "from 1 to 720"
+   ]
+  },
+  {
+   "name": "a box too tall",
+   "build": {
+    "object": "Box",
+    "args": {
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 721,
+     "color": "#000000"
+    }
+   },
+   "says": [
+    "from 1 to 720"
+   ]
+  },
+  {
+   "name": "corners too round",
+   "build": {
+    "object": "Box",
+    "args": {
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10,
+     "color": "#000000",
+     "radius": 361
+    }
+   },
+   "says": [
+    "from 0 to 360"
+   ]
+  },
+  {
+   "name": "a circle too large",
+   "build": {
+    "object": "Circle",
+    "args": {
+     "x": 1,
+     "y": 1,
+     "radius": 361,
+     "color": "#000000"
+    }
+   },
+   "says": [
+    "from 0 to 360"
+   ]
+  },
+  {
+   "name": "a circle with a negative radius",
+   "build": {
+    "object": "Circle",
+    "args": {
+     "x": 1,
+     "y": 1,
+     "radius": -1,
+     "color": "#000000"
+    }
+   },
+   "says": [
+    "from 0 to 360"
+   ]
+  },
+  {
+   "name": "an image that is not https",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": "http://example.com/a.png",
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10
+    }
+   },
+   "says": [
+    "https://"
+   ]
+  },
+  {
+   "name": "an image with a space in its address",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": "https://example.com/a b.png",
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10
+    }
+   },
+   "says": [
+    "https://",
+    "without spaces"
+   ]
+  },
+  {
+   "name": "an image with too long an address",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": {
+      "text": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "times": 25
+     },
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10
+    }
+   },
+   "says": [
+    "at most"
+   ]
+  },
+  {
+   "name": "an image whose address is not a text",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": 12,
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10
+    }
+   },
+   "says": [
+    "the url"
+   ]
+  },
+  {
+   "name": "an image fitted by a free string",
+   "build": {
+    "object": "Image",
+    "args": {
+     "url": "https://example.com/a.png",
+     "x": 0,
+     "y": 0,
+     "width": 10,
+     "height": 10,
+     "fit": "fill"
+    }
+   },
+   "says": [
+    "Fit.CONTAIN or Fit.COVER"
+   ]
+  },
+  {
+   "name": "a clock of zero seconds",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 0,
+     "x": 1,
+     "y": 1
+    }
+   },
+   "says": [
+    "from 1 to 3600"
+   ]
+  },
+  {
+   "name": "a clock of more than an hour",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 3601,
+     "x": 1,
+     "y": 1
+    }
+   },
+   "says": [
+    "from 1 to 3600"
+   ]
+  },
+  {
+   "name": "a clock that starts too far",
+   "build": {
+    "object": "Clock.elapsed",
+    "args": {
+     "start": 36000,
+     "x": 1,
+     "y": 1
+    }
+   },
+   "says": [
+    "from 0 to 35999"
+   ]
+  },
+  {
+   "name": "a clock that starts before zero",
+   "build": {
+    "object": "Clock.elapsed",
+    "args": {
+     "start": -1,
+     "x": 1,
+     "y": 1
+    }
+   },
+   "says": [
+    "from 0 to 35999"
+   ]
+  },
+  {
+   "name": "a clock in a format written as a free string",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 1,
+     "y": 1,
+     "format": "hh:mm"
+    }
+   },
+   "says": [
+    "ClockFormat.MINUTES, ClockFormat.SECONDS or ClockFormat.NUMBER"
+   ]
+  },
+  {
+   "name": "an alert without its color",
+   "build": {
+    "object": "Clock.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 1,
+     "y": 1,
+     "alert_below": 7
+    }
+   },
+   "says": [
+    "go together"
+   ]
+  },
+  {
+   "name": "an alert color without its seconds",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45",
+     "alert_color": "#F26D5B"
+    }
+   },
+   "says": [
+    "go together"
+   ]
+  },
+  {
+   "name": "an alert under zero seconds",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45",
+     "alert_below": 0,
+     "alert_color": "#F26D5B"
+    }
+   },
+   "says": [
+    "from 1 to 3600"
+   ]
+  },
+  {
+   "name": "an alert over an hour",
+   "build": {
+    "object": "Clock.elapsed",
+    "args": {
+     "x": 1,
+     "y": 1,
+     "alert_below": 3601,
+     "alert_color": "#F26D5B"
+    }
+   },
+   "says": [
+    "from 1 to 3600"
+   ]
+  },
+  {
+   "name": "a bar of zero seconds",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 0,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45"
+    }
+   },
+   "says": [
+    "from 1 to 3600"
+   ]
+  },
+  {
+   "name": "a bar with too much time gone",
+   "build": {
+    "object": "Bar.elapsed",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 22,
+     "color": "#F2B441",
+     "track": "#1B2B45",
+     "elapsed": 36000
+    }
+   },
+   "says": [
+    "from 0 to 35999"
+   ]
+  },
+  {
+   "name": "a bar without a height",
+   "build": {
+    "object": "Bar.remaining",
+    "args": {
+     "seconds": 20,
+     "x": 36,
+     "y": 668,
+     "width": 648,
+     "height": 0,
+     "color": "#F2B441",
+     "track": "#1B2B45"
+    }
+   },
+   "says": [
+    "from 1 to 720"
+   ]
+  },
+  {
+   "name": "a canvas too small",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 238
+    }
+   },
+   "says": [
+    "even number",
+    "from 240 to 720"
+   ]
+  },
+  {
+   "name": "a canvas too large",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "height": 722
+    }
+   },
+   "says": [
+    "even number",
+    "from 240 to 720"
+   ]
+  },
+  {
+   "name": "a canvas with an odd side",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 241
+    }
+   },
+   "says": [
+    "even number",
+    "from 240 to 720"
+   ]
+  },
+  {
+   "name": "a canvas whose side is not a whole number",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "height": 360.5
+    }
+   },
+   "says": [
+    "even number"
+   ]
+  },
+  {
+   "name": "a canvas that holds a dict",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "raw": {
+        "type": "texte",
+        "texte": "Lomé",
+        "x": 1,
+        "y": 1
+       }
+      }
+     ]
+    }
+   },
+   "says": [
+    "object number 1",
+    "Text, Box, Circle, Image, Clock and Bar"
+   ]
+  },
+  {
+   "name": "a canvas that holds a string",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "object": "Box",
+       "args": {
+        "x": 36,
+        "y": 240,
+        "width": 648,
+        "height": 94,
+        "color": "#1B2B45",
+        "radius": 20
+       }
+      },
+      "Lomé"
+     ]
+    }
+   },
+   "says": [
+    "object number 2"
+   ]
+  },
+  {
+   "name": "a canvas whose objects are not a list",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": {
+      "raw": {
+       "a": 1
+      }
+     }
+    }
+   },
+   "says": [
+    "Text, Box, Circle, Image, Clock and Bar"
+   ]
+  },
+  {
+   "name": "an object right of the canvas",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 240,
+     "height": 240,
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 241,
+        "y": 10
+       }
+      }
+     ]
+    }
+   },
+   "says": [
+    "outside the canvas",
+    "from 0 to 240"
+   ]
+  },
+  {
+   "name": "an object under the canvas",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "width": 720,
+     "height": 240,
+     "items": [
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 10,
+        "y": 10
+       }
+      },
+      {
+       "object": "Text",
+       "args": {
+        "text": "Lomé",
+        "x": 700,
+        "y": 241
+       }
+      }
+     ]
+    }
+   },
+   "says": [
+    "object number 2",
+    "outside the canvas"
+   ]
+  },
+  {
+   "name": "an object left of the canvas",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "object": "Circle",
+       "args": {
+        "x": -1,
+        "y": 10,
+        "radius": 5,
+        "color": "#000000"
+       }
+      }
+     ]
+    }
+   },
+   "says": [
+    "outside the canvas"
+   ]
+  },
+  {
+   "name": "an object over the canvas",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "object": "Bar.remaining",
+       "args": {
+        "seconds": 20,
+        "x": 36,
+        "y": -1,
+        "width": 648,
+        "height": 22,
+        "color": "#F2B441",
+        "track": "#1B2B45"
+       }
+      }
+     ]
+    }
+   },
+   "says": [
+    "outside the canvas"
+   ]
+  },
+  {
+   "name": "81 objects",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": {
+      "repeat": 81,
+      "of": {
+       "object": "Box",
+       "args": {
+        "x": 36,
+        "y": 240,
+        "width": 648,
+        "height": 94,
+        "color": "#1B2B45",
+        "radius": 20
+       }
+      }
+     }
+    }
+   },
+   "says": [
+    "81 objects",
+    "80 at most"
+   ]
+  },
+  {
+   "name": "5 images",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": {
+      "repeat": 5,
+      "of": {
+       "object": "Image",
+       "args": {
+        "url": "https://example.com/horloge.png",
+        "x": 36,
+        "y": 92,
+        "width": 648,
+        "height": 364
+       }
+      }
+     }
+    }
+   },
+   "says": [
+    "5 images",
+    "4 at most"
+   ]
+  },
+  {
+   "name": "7 objects that move",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": [
+      {
+       "repeat": 4,
+       "of": {
+        "object": "Clock.remaining",
+        "args": {
+         "seconds": 20,
+         "x": 36,
+         "y": 610
+        }
+       }
+      },
+      {
+       "repeat": 3,
+       "of": {
+        "object": "Bar.remaining",
+        "args": {
+         "seconds": 20,
+         "x": 36,
+         "y": 668,
+         "width": 648,
+         "height": 22,
+         "color": "#F2B441",
+         "track": "#1B2B45"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "says": [
+    "7 clocks and bars",
+    "6 at most"
+   ]
+  },
+  {
+   "name": "a description of more than 16,000 bytes",
+   "build": {
+    "object": "Canvas",
+    "args": {
+     "items": {
+      "repeat": 40,
+      "of": {
+       "object": "Text",
+       "args": {
+        "text": {
+         "text": "é",
+         "times": 300
+        },
+        "x": 140,
+        "y": 270
+       }
+      }
+     }
+    }
+   },
+   "says": [
+    "bytes",
+    "at most"
+   ]
+  },
+  {
+   "name": "exam: one answer",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé"
+     ]
+    }
+   },
+   "says": [
+    "2 to 4 answers"
+   ]
+  },
+  {
+   "name": "exam: five answers",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou",
+      "Abuja",
+      "Dakar"
+     ]
+    }
+   },
+   "says": [
+    "2 to 4 answers"
+   ]
+  },
+  {
+   "name": "exam: answers that are not a list",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": "Lomé"
+    }
+   },
+   "says": [
+    "answers"
+   ]
+  },
+  {
+   "name": "exam: an empty answer",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      " "
+     ]
+    }
+   },
+   "says": [
+    "answer 2",
+    "not empty"
+   ]
+  },
+  {
+   "name": "exam: an empty question",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ]
+    }
+   },
+   "says": [
+    "not empty"
+   ]
+  },
+  {
+   "name": "exam: listen never writes the answers",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.LISTEN"
+     },
+     "write_choices": true
+    }
+   },
+   "says": [
+    "Shown.LISTEN",
+    "nothing of what is said"
+   ]
+  },
+  {
+   "name": "exam: a picture is needed",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     }
+    }
+   },
+   "says": [
+    "Shown.PICTURE",
+    "picture"
+   ]
+  },
+  {
+   "name": "exam: a picture that is not https",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     },
+     "picture": "http://example.com/a.png"
+    }
+   },
+   "says": [
+    "https://"
+   ]
+  },
+  {
+   "name": "exam: a picture goes with Shown.PICTURE",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "picture": "https://example.com/a.png"
+    }
+   },
+   "says": [
+    "Shown.PICTURE"
+   ]
+  },
+  {
+   "name": "exam: a picture with a question to listen to",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.LISTEN"
+     },
+     "picture": "https://example.com/a.png"
+    }
+   },
+   "says": [
+    "Shown.PICTURE"
+   ]
+  },
+  {
+   "name": "exam: shown as a free string",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": "video"
+    }
+   },
+   "says": [
+    "Shown.TEXT, Shown.LISTEN or Shown.PICTURE"
+   ]
+  },
+  {
+   "name": "exam: a number over the total",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 11,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ]
+    }
+   },
+   "says": [
+    "from 1 to 10"
+   ]
+  },
+  {
+   "name": "exam: a number of zero",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 0,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ]
+    }
+   },
+   "says": [
+    "from 1 to 10"
+   ]
+  },
+  {
+   "name": "exam: too many questions",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 1000,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ]
+    }
+   },
+   "says": [
+    "from 1 to 999"
+   ]
+  },
+  {
+   "name": "exam: zero seconds",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "seconds": 0
+    }
+   },
+   "says": [
+    "from 1 to 3600"
+   ]
+  },
+  {
+   "name": "exam: too long since the start",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "elapsed": 36000
+    }
+   },
+   "says": [
+    "from 0 to 35999"
+   ]
+  },
+  {
+   "name": "exam: a style that is not an ExamStyle",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "style": "#000000"
+    }
+   },
+   "says": [
+    "ExamStyle"
+   ]
+  },
+  {
+   "name": "exam: labels that are not ExamLabels",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "labels": {
+      "raw": {
+       "answer": "Tape"
+      }
+     }
+    }
+   },
+   "says": [
+    "ExamLabels.FRENCH"
+   ]
+  },
+  {
+   "name": "exam: an empty phrase",
+   "build": {
+    "object": "ExamLabels",
+    "args": {
+     "since": " "
+    }
+   },
+   "says": [
+    "since",
+    "not empty"
+   ]
+  },
+  {
+   "name": "exam: a picture outside the canvas",
+   "build": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ],
+     "shown": {
+      "constant": "Shown.PICTURE"
+     },
+     "picture": {
+      "object": "Image",
+      "args": {
+       "url": "https://example.com/a.png",
+       "x": 721,
+       "y": 0,
+       "width": 10,
+       "height": 10
+      }
+     }
+    }
+   },
+   "says": [
+    "outside the canvas"
+   ]
+  },
+  {
+   "name": "panel: no title",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": ""
+    }
+   },
+   "says": [
+    "not empty"
+   ]
+  },
+  {
+   "name": "panel: seven lines",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Fin",
+     "lines": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7"
+     ]
+    }
+   },
+   "says": [
+    "7 lines",
+    "6 at most"
+   ]
+  },
+  {
+   "name": "panel: an empty line",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Fin",
+     "lines": [
+      "8 sur 10",
+      ""
+     ]
+    }
+   },
+   "says": [
+    "line 2",
+    "not empty"
+   ]
+  },
+  {
+   "name": "panel: lines that are not a list",
+   "build": {
+    "object": "ExamPanel",
+    "args": {
+     "title": "Fin",
+     "lines": "8 sur 10"
+    }
+   },
+   "says": [
+    "lines"
+   ]
+  }
+ ],
+ "shows_refused": [
+  {
+   "name": "a canvas for zero seconds",
+   "show": {
+    "object": "Canvas",
+    "args": {}
+   },
+   "seconds": 0,
+   "says": [
+    "from 1 to 600"
+   ]
+  },
+  {
+   "name": "a canvas for more than ten minutes",
+   "show": {
+    "object": "ExamQuestion",
+    "args": {
+     "number": 3,
+     "total": 10,
+     "text": "Quelle est la capitale du Togo ?",
+     "choices": [
+      "Lomé",
+      "Accra",
+      "Cotonou"
+     ]
+    }
+   },
+   "seconds": 601,
+   "says": [
+    "from 1 to 600"
+   ]
+  },
+  {
+   "name": "nothing, for some seconds",
+   "show": null,
+   "seconds": 20,
+   "says": [
+    "seconds goes with"
+   ]
+  },
+  {
+   "name": "a description written by hand",
+   "show": {
+    "raw": {
+     "largeur": 720,
+     "hauteur": 720,
+     "fond": "#000000",
+     "elements": []
+    }
+   },
+   "says": [
+    "Canvas"
+   ]
+  },
+  {
+   "name": "a list of objects without their canvas",
+   "show": {
+    "raw": [
+     "Lomé"
+    ]
+   },
+   "says": [
+    "Canvas"
+   ]
+  },
+  {
+   "name": "an object of the canvas alone",
+   "show": {
+    "object": "Text",
+    "args": {
+     "text": "Lomé",
+     "x": 140,
+     "y": 270
+    }
+   },
+   "says": [
+    "Canvas"
+   ]
+  }
+ ]
+}
