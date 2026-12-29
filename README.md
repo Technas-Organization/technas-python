@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.1"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.89.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -971,7 +971,7 @@ What is true today, said plainly:
 - **Silence arrives at the end.** There is no silence event during a call: a long silence ends the
   call, and `@bot.on_call_end` receives the reason `silence`.
 - **One bot per account answers calls.** A second bot with a call handler is refused at deploy.
-  `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone` or `@bot.on_call_end` without
+  `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone`, `@bot.on_call_interrupted` or `@bot.on_call_end` without
   `@bot.on_call_speech` is refused too: nobody would answer the caller (except with `calls=Calls.AI`, below).
 - **The camera, in a video call** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
   gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `@bot.on_call_video`
@@ -1001,6 +1001,14 @@ What is true today, said plainly:
   `@bot.on_call_video` nor `@bot.on_call_camera`. While the microphone is muted the caller says nothing, so no
   `@bot.on_call_speech` comes. Try it: `bot.test_call_microphone(on=False, at=12.5)` returns a `Watched`, and
   `technas run . --call-microphone off --microphone-at 12.5` plays it.
+- **The assistant cut off by the caller** (0.89.0). `@bot.on_call_interrupted` (`from technas.bot import CallInterrupted`)
+  tells your code when the caller cuts the assistant off, by speaking over it or with a key, in any call:
+  `def cut_off(interrupted: CallInterrupted, ctx: Context) -> Optional[Say]`, with `interrupted.at` (seconds
+  since the call started). It is a moment, not a state, and not a turn of the conversation: what the caller says
+  comes after, in `@bot.on_call_speech`. Return `None` (the usual case), a `Say` (the voice says it) or
+  `Say("…").hangup()`; nothing else is accepted there. It needs `@bot.on_call_speech` or `calls=Calls.AI`, and
+  neither the camera nor `bot.call_stream`. Try it: `bot.test_call_interrupted(at=12.5)` returns a `Watched`,
+  and `technas run . --call-interrupted --interrupted-at 12.5` plays it.
 - **The live stream of a call, read by your server** (0.84.0). `bot.call_stream(audio=True, video=False, fps=5,
   announce=None)` asks for the sound of the caller and, in a video call, the images of the camera, as bytes, while
   the call is on: a server of yours that transcribes, scores or records what is said. When a call is answered,
@@ -1050,7 +1058,11 @@ What is true today, said plainly:
     (0.88.0) until the call ends. `Microphone` says the microphone of the caller: its current state to each reader that
     connects, then one frame for each change (`on` is `False`: muted). While it is muted Technas sends no sound at
     all, no `Audio` frame comes until `Microphone(on=True)`: that silence is the caller's, not a stream that broke.
-    In a test, `replay(microphone_off=(2, 3))` mutes it from 2 s to 3 s; `stream.format` is the first message of the stream (`audio.rate`, `audio.frame_ms`, `video.fps`);
+    In a test, `replay(microphone_off=(2, 3))` mutes it from 2 s to 3 s. `Interrupted(at_ms)` (0.89.0) says that the
+    caller cut the assistant off, by speaking over it or with a key: one frame each time, whether the stream carries
+    the sound of the caller or not, never during the announcement, and never said again to a reader that connects
+    later. When it arrives, Technas has already dropped the sound your server sent that was not played yet: stop
+    sending the rest of your sentence. In a test, `replay(interrupted_at=2.5)` sends one at 2.5 s; `stream.format` is the first message of the stream (`audio.rate`, `audio.frame_ms`, `video.fps`);
     `StreamRefused` means an unknown or finished stream or a wrong secret. On a real call: `call.stream` can be
     `None` even for a bot that declares a stream; the sound starts after the announcement (its first instant is
     above 0); a `Camera` frame says the current state, said again to each new reader; nothing is kept for a reader
@@ -1081,7 +1093,7 @@ What is true today, said plainly:
     async with connect(url, secret) as stream:
         await stream.send_audio(pcm)                    # 16-bit PCM, mono, 16,000 Hz, any length from 20 ms
         await stream.send_video(jpeg)                   # one whole JPEG, 300,000 bytes at most
-        await stream.flush()                            # the caller cut in: drop the sound not played yet
+        await stream.flush()                            # drop the sound sent and not played yet
     ```
 
     - **`audio` is `True` when you leave it out**, with `send_audio` too: the bot then listens to the caller, and
@@ -1096,6 +1108,11 @@ What is true today, said plainly:
       comes back.
     - `stream.flush()` drops the sound sent and not played yet. It stops a `send_audio` in progress and takes
       with it the sound that waits at Technas: sound sent right before a flush may never be played.
+    - When the caller cuts in, Technas drops the sound you sent that was not played yet and sends an `Interrupted`
+      frame: your server stops sending the rest of its sentence, no flush is needed.
+      `bot.call_stream(send_audio=True, interruptible=False)` (0.89.0) keeps your sound playing instead: the
+      `Interrupted` frame still comes, your server decides, and `stream.flush()` still drops it.
+      `interruptible=False` without `send_audio=True` is refused.
     - What Technas would not take is refused on your server, before anything is sent, with a `StreamError`:
       `not_granted` (this stream does not take it for this call), `invalid_frame` (half a sample, less than
       20 ms, not a JPEG, an image too big), `closed`.

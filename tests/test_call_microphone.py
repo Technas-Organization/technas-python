@@ -69,7 +69,7 @@ def _event(on: Any = False, **more: Any) -> dict:
 # ── The names and the object ─────────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.end")
+    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end")
     assert "call.microphone" in module.EVENTS and EventType.CALL_MICROPHONE.value == "call.microphone"
     assert "CallMicrophone" in bot_module.__all__ and "call_microphone_event" in module.__all__
     assert tuple(map(int, technas.__version__.split("."))) >= (0, 88, 0)
@@ -386,7 +386,7 @@ def test_a_frame_of_type_5_says_the_microphone_of_the_caller():
         assert decode(encode(frame)) == frame
     assert encode(Microphone(False, 8)) == b"\x05\x00\x00\x00\x08\x00" and encode(Microphone(True, 8))[-1:] == b"\x01"
     assert repr(Microphone(True, 3)) == "Microphone(on=True, at_ms=3)"
-    assert decode(b"\x06\x00\x00\x00\x00\x01") == Unknown(6, b"\x01", 0)         # the next type stays unknown
+    assert decode(b"\x07\x00\x00\x00\x00\x01") == Unknown(7, b"\x01", 0)         # a type not known yet stays unknown
     assert decode(b"\x03\x00\x00\x00\x00\x01") != decode(b"\x05\x00\x00\x00\x00\x01")     # the camera is not the microphone
 
 

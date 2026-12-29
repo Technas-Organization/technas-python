@@ -1,5 +1,33 @@
 # Journal des versions
 
+## 0.89.0
+
+- The live stream of a call now says when the caller cuts the assistant off: `Interrupted(at_ms)` (`from
+  technas.stream import Interrupted`), a frame of type 6 (`FRAME_INTERRUPTED`) with no payload. One frame each
+  time the caller cuts off the voice of the assistant, a sentence of the bot or the sound your server sends, by
+  speaking over it or with a key; whether the stream carries the sound of the caller or not; never during the
+  announcement. It is a moment, not a state: it is not said again to a reader that connects later. When it
+  arrives, Technas has already dropped the sound your server sent that was not played yet: stop sending the rest
+  of your sentence. `decode` and `encode` read and write it; a payload a newer Technas would add is ignored.
+- `bot.call_stream(..., interruptible=True)`. With `send_audio=True, interruptible=False`, the caller speaking no
+  longer drops the sound your server sent: it keeps playing, the `Interrupted` frame still comes, and
+  `stream.flush()` still drops it. The manifest then carries `flux.entrant.coupure: false`; with `True`, or
+  nothing, the manifest is the one of 0.88.0, byte for byte. `interruptible=False` without `send_audio=True` is
+  refused on the machine, and by `technas check` in a manifest written by hand.
+- `@bot.on_call_interrupted`, for a bot without a server: your code is told when the caller cuts the assistant
+  off. It receives a `CallInterrupted` (`.at`, `.id`, `.turn`, `.elapsed`) and returns `None`, a `Say` or
+  `Say("…").hangup()`, as `@bot.on_call_microphone` does. It is not a turn of the conversation. The manifest
+  lists `call.interrupted` and nothing else; it needs `@bot.on_call_speech` or `calls=Calls.AI`, and neither the
+  camera nor `bot.call_stream`.
+- Try it: `bot.test_call_interrupted(at=12.5)`, `call_interrupted_event(at=12.5)`,
+  `technas run . --call-interrupted [--interrupted-at 12.5]`, `technas invoke NAME --call-interrupted`, and
+  `call_interrupted` / `interrupted_at` in the MCP tools. `EventType.CALL_INTERRUPTED` is `"call.interrupted"`.
+- `replay(..., interrupted_at=2.5)` (or several: `interrupted_at=(1, 2.5)`): an `Interrupted` frame is sent at
+  that instant, with or without sound.
+- A reader of 0.88.0 or before skips a frame of type 6 and goes on: nothing breaks, it only is not told.
+- Not open on every Technas yet: where it is not, no `call.interrupted` comes and no frame of type 6 is sent.
+  technas-node has `bot.onCallInterrupted`, `testCallInterrupted` and the `Interrupted` frame too.
+
 ## 0.88.1
 
 - Hosted bots are open to every account: nothing to ask Technas before `technas deploy`. The help, the guide,

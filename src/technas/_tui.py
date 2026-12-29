@@ -392,6 +392,8 @@ def said(style: Style, event: Mapping[str, Any]) -> List[str]:
         microphone = event.get("microphone") if isinstance(event.get("microphone"), Mapping) else {}
         return says(style, CALLER, f"microphone {'on' if microphone.get('on') is True else 'off'} "
                                    f"at {float(event.get('at') or 0):g} s")
+    if kind == "call.interrupted":
+        return says(style, CALLER, f"cuts the assistant off at {float(event.get('at') or 0):g} s")
     if kind == "call.end":
         return [style.state(style.bold("Call ended"), str(event.get("reason") or "hangup"), f"{event.get('duration') or 0} s",
                             f"{event.get('turns') or 0} turns")]
@@ -620,7 +622,7 @@ def answer(style: Style, response: Any, event: Optional[Mapping[str, Any]] = Non
         elif response.get("fin") == "humain":
             lines.extend(handed)
         return kept()
-    if kind in ("call.video", "call.camera", "call.microphone"):
+    if kind in ("call.video", "call.camera", "call.microphone", "call.interrupted"):
         if "dire" not in response:
             if any(key not in ("etat", "profil") for key in response):
                 return raw

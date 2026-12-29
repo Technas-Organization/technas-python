@@ -21,7 +21,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -558,6 +558,27 @@ def microphone_changed(microphone: CallMicrophone, ctx: Context) -> Optional[Say
 handle = bot.handle
 '''
 
+EXAMPLE_CALL_INTERRUPTED = '''from typing import Optional
+
+from technas.bot import Bot, CallInterrupted, CallTurn, Context, Say
+
+bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
+
+@bot.on_call_speech
+def listen(turn: CallTurn, ctx: Context) -> Say:
+    if ctx.state.get("cut_off", 0) >= 3:         # cut off three times: say less
+        return Say("Je note.")
+    return Say("Je note votre demande et je vous rappelle les horaires. Autre chose ?")
+
+@bot.on_call_interrupted                         # the caller cut the assistant off, by speaking or with a key
+def cut_off(interrupted: CallInterrupted, ctx: Context) -> Optional[Say]:
+    ctx.log("call", interrupted.id, "cut off at", interrupted.at)
+    ctx.state["cut_off"] = ctx.state.get("cut_off", 0) + 1
+    return None                                  # the caller speaks: what they say comes in on_call_speech
+
+handle = bot.handle
+'''
+
 EXAMPLE_CALL_STREAM = '''import json
 import urllib.request
 
@@ -584,7 +605,7 @@ handle = bot.handle
 
 EXAMPLE_STREAM_READER = '''import asyncio
 
-from technas.stream import Audio, Camera, Microphone, Video, connect      # pip install "technas[stream]"
+from technas.stream import Audio, Camera, Interrupted, Microphone, Video, connect      # pip install "technas[stream]"
 
 
 async def follow(url: str, secret: str) -> None:              # what your bot handed over, for one call
@@ -600,6 +621,8 @@ async def follow(url: str, secret: str) -> None:              # what your bot ha
                 print("camera on" if frame.on else "camera off", "at", frame.at_ms, "ms")
             elif isinstance(frame, Microphone):          # muted: no sound comes until it is open again
                 print("microphone open" if frame.on else "microphone muted", "at", frame.at_ms, "ms")
+            elif isinstance(frame, Interrupted):         # the caller cut the assistant off: stop what you send
+                print("cut off at", frame.at_ms, "ms")
     print(f"call over: {seconds:.1f} s of sound, {images} images")
 '''
 
@@ -616,7 +639,9 @@ async def talk(url: str, secret: str, pcm: bytes) -> None:    # pcm: 16-bit PCM,
             await stream.send_audio(pcm)                      # cut in frames of 20 ms, sent at the pace of a call
         except StreamError as error:                          # error.code: not_granted, invalid_frame, closed
             print("not sent:", error.code)
-        # await stream.flush()                                # from another task: the caller cut in, stop talking
+        # The caller cuts in: the task that reads receives an Interrupted frame, and Technas has already dropped
+        # the sound not played yet. Cancel this send_audio there. With interruptible=False the sound keeps
+        # playing, and `await stream.flush()` from that task drops it.
 '''
 
 CALLS = {
@@ -650,6 +675,7 @@ CALLS = {
             "@bot.on_call_video stays possible too: in a video call your code sees the images of the camera.",
             "@bot.on_call_camera too: your code is told when the caller turns the camera off or back on.",
             "@bot.on_call_microphone too: your code is told when the caller mutes the microphone or opens it again.",
+            "@bot.on_call_interrupted too: your code is told when the caller cuts the assistant off.",
             f"The same {_bot.MAX_CALL_TOOLS} tools at most as in writing (plus our hand-off to your team), at least one "
             "tool or instructions, "
             f"{_bot.MAX_TOOL_TIMEOUT} seconds per tool, {_bot.MAX_CALL_TOOL_CALLS} tool calls per call (past it, our AI "
@@ -695,6 +721,13 @@ CALLS = {
                  "turn of the conversation. Return None, a Say (the voice says the sentence) or Say(…).hangup(); "
                  "nothing else (no hand-off, menu, live talk, file or written message). Needs @bot.on_call_speech, "
                  "or calls=Calls.AI; it needs nothing of the camera."},
+        {"decorator": "@bot.on_call_interrupted", "receives": "a CallInterrupted", "returns": "None, a Say or a str",
+         "note": "The caller cut the assistant off, by speaking over it or with a key, in any call: interrupted.at "
+                 "(seconds since the call started). It is a moment, not a state, and not a turn of the "
+                 "conversation: what the caller says comes after, in @bot.on_call_speech. Return None (the usual "
+                 "case), a Say (the voice says the sentence) or Say(…).hangup(); nothing else (no hand-off, menu, "
+                 "live talk, file or written message). Needs @bot.on_call_speech, or calls=Calls.AI; it needs "
+                 "neither the camera nor bot.call_stream."},
         {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
          "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts, links and files sent to the caller on WhatsApp, or "
                  "nothing. No choices, no hand-off."},
@@ -801,6 +834,22 @@ CALLS = {
             "The manifest lists call.microphone and carries nothing else for it; without it the event is not sent.",
         ],
     },
+    "interrupted": {
+        "summary": "In any call, @bot.on_call_interrupted tells your code when the caller cuts the assistant off, by "
+                   "speaking over it or with a key: a bot that counts it, and says less to a caller in a hurry.",
+        "example": EXAMPLE_CALL_INTERRUPTED,
+        "manifest": {"evenements": ["call.speech", "call.interrupted"]},
+        "rules": [
+            "Each time the caller cuts off what the assistant was saying: its voice, a sentence of your bot, or "
+            "the sound your server sends on the live stream. Never during the announcement of a call that is "
+            "listened to.",
+            "It is a moment, not a state: interrupted.at says when, and nothing else. It is not a turn of the "
+            "conversation: what the caller says comes after, in call.speech. Most of the time the bot returns None.",
+            "It depends neither on the camera nor on the live stream of the call. A server that reads that stream "
+            "receives the same moment as an Interrupted frame.",
+            "The manifest lists call.interrupted and carries nothing else for it; without it the event is not sent.",
+        ],
+    },
     "stream": {
         "summary": "bot.call_stream(…) asks for the live stream of each call: the sound of the caller and, in a "
                    "video call, the images of the camera, as bytes, read by YOUR server while the call is on. A "
@@ -814,7 +863,7 @@ CALLS = {
                      "flux": {"audio": True, "video": True, "images_par_s": 5}},
         "rules": [
             f"bot.call_stream(audio=True, video=False, fps={_bot.STREAM_FPS}, announce=None, send_audio=False, "
-            "send_video=False): at least one of the four; "
+            "send_video=False, interruptible=True): at least one of audio, video, send_audio and send_video; "
             f"fps is the images a second, {_bot.MIN_STREAM_FPS} to {_bot.MAX_STREAM_FPS}. Called once. "
             "Needs @bot.on_call_start, and @bot.on_call_speech or calls=Calls.AI.",
             "The caller is always told. When the sound is streamed, the first words of the call say that the call "
@@ -830,7 +879,7 @@ CALLS = {
             "The secret is never shown: repr, str and ctx.log write ***. It goes in the header Authorization: "
             "Bearer <secret> of the WebSocket, never in an address.",
             "Your server reads the stream with technas.stream.connect(url, secret) (pip install "
-            "\"technas[stream]\"): Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms), Microphone(on, at_ms), until the call ends. "
+            "\"technas[stream]\"): Audio(pcm, at_ms), Video(jpeg, at_ms), Camera(on, at_ms), Microphone(on, at_ms), Interrupted(at_ms), until the call ends. "
             "stream.format says what the frames carry. decode(frame) reads one frame with no network.",
             "The sound is 16-bit signed little-endian PCM, mono, 16,000 Hz, 20 ms a frame (640 bytes); an image "
             "is one whole JPEG, 640 pixels at most on its long side.",
@@ -862,7 +911,16 @@ CALLS = {
             "await stream.send_video(jpeg): one whole JPEG (it starts with FF D8), 300,000 bytes at most, 15 a "
             "second at most; Technas brings it down to 640 pixels. Two seconds without an image and the face of "
             "the assistant comes back.",
-            "await stream.flush(): drop the sound sent and not played yet, when the caller cuts in. It stops a "
+            "The caller cuts the assistant off (by speaking over it, or with a key): your server receives an "
+            "Interrupted(at_ms) frame, each time, whether the stream carries the sound of the caller or not, and "
+            "never during the announcement. It is a moment, not a state: it is not said again to a reader that "
+            "connects later. When it arrives, Technas has already dropped the sound your server sent that was not "
+            "played yet: stop sending the rest of your sentence.",
+            "bot.call_stream(send_audio=True, interruptible=False): the caller speaking no longer drops the sound "
+            "your server sent, it keeps playing. The Interrupted frame still comes, your server decides, and "
+            "stream.flush() still drops it. interruptible=False without send_audio=True is refused. The manifest "
+            "then carries flux.entrant.coupure: false, and nothing when interruptible is True.",
+            "await stream.flush(): drop the sound sent and not played yet. It stops a "
             "send_audio in progress, and takes with it the sound that waits at Technas: sound sent right before a "
             "flush may never be played.",
             "What is refused is refused on your server, before anything is sent, with a StreamError: not_granted "
@@ -871,7 +929,8 @@ CALLS = {
             "What you cannot count on when you send. The very first frames can be lost: nothing is kept before the "
             "voice of the call is there, nor while a new connection replaces yours. Sound sent while the assistant "
             "says something else waits for the end of its sentence, 3 seconds at most. The sound stops when the "
-            "caller cuts in. Technas tells your server none of this.",
+            "caller cuts in, and an Interrupted frame says so (interruptible=False keeps it playing). Technas "
+            "tells your server nothing of the first two.",
             "Try what you send without a call: for a bot that declares send_audio or send_video, technas run "
             "my_bot --call-stream takes what your server sends with the bounds of Technas, plays none of it and "
             "counts it (received: seconds of sound, images, flushes, ignored, sent too fast); in a test, "
@@ -882,7 +941,7 @@ CALLS = {
             "\"technas[stream]\" brings certifi, which connect then uses.",
         ],
         "frame": "5 bytes then the payload: the type (1 the sound, 2 an image, 3 the camera turned on (1) or off "
-                 "(0), 5 the microphone of the caller open (1) or muted (0), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian). "
+                 "(0), 5 the microphone of the caller open (1) or muted (0), 6 the caller cut the assistant off (no payload), 0 the end), then the milliseconds since the call started (4 bytes, unsigned, big-endian). "
                  "What your server sends has the same shape: 1 the sound, 2 an image, 4 a flush (no payload).",
     },
     "try": ["bot.test_call_start()", "bot.test_call_speech(\"au revoir\")",
@@ -893,6 +952,8 @@ CALLS = {
             "technas run my_bot --call-camera off --camera-at 12.5",
             "bot.test_call_microphone(on=False, at=12.5)",
             "technas run my_bot --call-microphone off --microphone-at 12.5",
+            "bot.test_call_interrupted(at=12.5)",
+            "technas run my_bot --call-interrupted --interrupted-at 12.5",
             "bot.test_call_keys(\"1\", end=KeysEnd.TIMEOUT)", "bot.test_call_end(reason=CallEndReason.SILENCE, duration=95)",
             "technas run my_bot --call-start", "technas run my_bot --call-speech \"Où est ma commande ?\"",
             "technas run my_bot --call-keys 1234", "technas run my_bot --call-keys 1 --keys-end timeout",
@@ -965,7 +1026,7 @@ WIRE = {
     "technas.json": {"runtime": "python | node", "entree": "bot.py | bot.mjs"},
     "manifest": {"nom": "suivi_commande", "runtime": "python", "entree": "bot.py",
                  "evenements": ["whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
-                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone",
+                                "technas_chat.message", "connector.tool", "call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted",
                                 "call.stream", "call.end", "ai.before_reply", "ai.tool_call", "ai.after_reply", "ai.unknown", "task.due",
                                 "task.callback", "whatsapp.status", "channel.connected"],
                  "statuts": ["delivered", "read", "failed"],
@@ -1088,6 +1149,13 @@ WIRE = {
                   "call.microphone, which needs neither call.video nor call.camera. It is not a turn of the "
                   "conversation. The answer is the one of call.camera: usually {}; dire: 1 to 600 characters, said "
                   "by the voice; fin: optional, raccrocher only."},
+        {"event": {"type": "call.interrupted", "call": "k3J9xQ2mLp", "at": 12.4, "turn": 4, "elapsed": 12, **_COMMON},
+         "answer": {"dire": "…", "fin": "raccrocher", "etat": {}},
+         "rules": "Any call. The caller cut the assistant off, by speaking over it or with a key; at: seconds since "
+                  "the call started. Sent only when the manifest lists call.interrupted, which needs neither "
+                  "call.stream nor call.video. It is not a turn of the conversation. The answer is the one of "
+                  "call.microphone: usually {}; dire: 1 to 600 characters, said by the voice; fin: optional, "
+                  "raccrocher only."},
         {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
                    "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},

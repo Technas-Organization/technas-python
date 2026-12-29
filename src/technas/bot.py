@@ -28,6 +28,7 @@ machine, with a sentence that says what to change. Try the bot without network o
 The same bot answers voice calls (``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``
 for the keys the caller types, ``@bot.on_call_video`` for the images of the camera in a video call, ``@bot.on_call_camera`` when the caller
 turns the camera off or back on, ``@bot.on_call_microphone`` when the caller mutes the microphone or opens it again,
+``@bot.on_call_interrupted`` when the caller cuts the assistant off,
 ``bot.call_stream(…)`` for the live sound and images of a call, read by your own server,
 ``@bot.on_call_end``; each returns a ``Say``) and steps into the Technas AI (``@bot.before_reply``, ``@bot.on_tool_call``,
 ``@bot.after_reply``, ``@bot.on_unknown``, ``bot.instructions("…")``). Each has its local try:
@@ -143,7 +144,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -353,6 +354,8 @@ _CALL_CAMERA = "call.camera"
 #: The caller muted the microphone, or opened it again, during a call (audio or video): ``@bot.on_call_microphone``
 #: receives it.
 _CALL_MICROPHONE = "call.microphone"
+#: The caller cut the assistant off, by speaking over it or with a key: ``@bot.on_call_interrupted`` receives it.
+_CALL_INTERRUPTED = "call.interrupted"
 #: The live stream of a call, read by the server of the bot's owner: declared with ``bot.call_stream(…)``. Not an
 #: event the code receives: Technas then offers ``call.stream`` in ``@bot.on_call_start``.
 _CALL_STREAM = "call.stream"
@@ -404,6 +407,7 @@ _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_VIDEO: ("on_call_video", "image: CallVideo, ctx: Context) -> Optional[Say]"),
     _CALL_CAMERA: ("on_call_camera", "camera: CallCamera, ctx: Context) -> Optional[Say]"),
     _CALL_MICROPHONE: ("on_call_microphone", "microphone: CallMicrophone, ctx: Context) -> Optional[Say]"),
+    _CALL_INTERRUPTED: ("on_call_interrupted", "interrupted: CallInterrupted, ctx: Context) -> Optional[Say]"),
     _CALL_END: ("on_call_end", "call: CallEnd, ctx: Context) -> Optional[Reply]"),
     _AI_BEFORE: ("before_reply", "message: Message, ctx: Context) -> Optional[Reply]"),
     _AI_TOOL: ("on_tool_call", "call: ToolCall, ctx: Context) -> Optional[Decision]"),
@@ -1982,6 +1986,51 @@ def _microphone_change(on: Any, *, at: Any = 0.0, turn: int = 1, elapsed: Option
         raise refuse(f"at={at!r}: the seconds since the call started when the microphone changed, 0 or more, e.g. at=12.5.")
     return CallMicrophone(on=on, at=float(at), id=call, turn=turn, elapsed=int(at) if elapsed is None else elapsed,
                       sender=sender, country=country, language=language)
+
+
+@dataclass(frozen=True)
+class CallInterrupted:
+    """The caller cut the assistant off during a call: what ``@bot.on_call_interrupted`` receives.
+
+        interrupted.at                              # seconds since the call started: 12.4
+
+    It is a moment, not a state: it carries when it happened, and nothing else.
+    """
+
+    #: Seconds since the call started when the caller cut the assistant off: ``12.4``.
+    at: float = 0.0
+    #: The call: the same ``id`` as in ``CallStart`` and ``CallEnd``.
+    id: str = ""
+    #: The turn of the call the assistant was cut off in, from 1.
+    turn: int = 1
+    #: Seconds since the call started, whole.
+    elapsed: int = 0
+    #: The caller: a number, digits only, or the id of the person on Technas Chat (``tc-…``).
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: What the voice of the call has used so far, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallInterrupted":
+        return CallInterrupted(at=_seconds(event, "at"), id=str(event.get("call") or ""),
+                               turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
+                               sender=str(event.get("from") or ""), country=_optional(event, "country"),
+                               language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")))
+
+
+def _interruption(*, at: Any = 0.0, turn: int = 1, elapsed: Optional[int] = None, sender: str = "",
+                  country: Optional[str] = None, call: str = "essai", language: Optional[str] = None,
+                  refuse: Callable[[str], Exception]) -> CallInterrupted:
+    """The moment a try plays, when the caller cuts the assistant off. ``refuse`` builds the error of the caller."""
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or at < 0:
+        raise refuse(f"at={at!r}: the seconds since the call started when the caller cut the assistant off, 0 or "
+                     "more, e.g. at=12.5.")
+    return CallInterrupted(at=float(at), id=call, turn=turn, elapsed=int(at) if elapsed is None else elapsed,
+                           sender=sender, country=country, language=language)
 
 
 @dataclass(frozen=True)
@@ -6437,9 +6486,9 @@ class Spoken:
 
 @dataclass(frozen=True)
 class Watched:
-    """What ``bot.test_call_video``, ``bot.test_call_camera`` and ``bot.test_call_microphone`` return: what the bot
-    did with one image of the camera, or when the caller turned the camera off or back on, or muted the microphone
-    or opened it again."""
+    """What ``bot.test_call_video``, ``bot.test_call_camera``, ``bot.test_call_microphone`` and
+    ``bot.test_call_interrupted`` return: what the bot did with one image of the camera, or when the caller turned
+    the camera off or back on, muted the microphone or opened it again, or cut the assistant off."""
 
     #: What the voice says, or ``None`` when the bot only looked (the usual case). ``.say.hangs_up`` ends the call.
     say: Optional[Say] = None
@@ -8246,8 +8295,30 @@ class Bot:
         """
         return self._declare(_CALL_MICROPHONE, function)
 
+    def on_call_interrupted(self, function: F) -> F:
+        """Decorator: the caller cut the assistant off during a call. Return ``None``, or a ``Say``.
+
+            @bot.on_call_interrupted
+            def cut_off(interrupted: CallInterrupted, ctx: Context) -> Optional[Say]:
+                ctx.state["cut_off"] = ctx.state.get("cut_off", 0) + 1      # interrupted.at: seconds since the call started
+                return None                                                 # the caller speaks: the call goes on
+
+        When it comes: during a call only, each time the caller cuts off what the assistant was saying (its
+        voice, or a sentence of your bot), by speaking over it or with a key. Never during the announcement of a
+        call that is listened to. It is not a turn of the conversation: what the caller says comes after, in
+        ``@bot.on_call_speech``.
+
+        Return ``None`` (the usual case), a ``Say`` or a ``str`` (the voice says the sentence), or
+        ``Say("…").hangup()`` (it says it, then ends the call). Nothing else: no hand-off, menu, live talk, file,
+        silence or written message here. Needs ``@bot.on_call_speech``, or ``Bot(…, calls=Calls.AI)``. It needs
+        neither the camera nor ``bot.call_stream``; a server that reads the live stream of the call receives the
+        same moment as an ``Interrupted`` frame.
+        """
+        return self._declare(_CALL_INTERRUPTED, function)
+
     def call_stream(self, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
-                    announce: Optional[str] = None, send_audio: bool = False, send_video: bool = False) -> None:
+                    announce: Optional[str] = None, send_audio: bool = False, send_video: bool = False,
+                    interruptible: bool = True) -> None:
         """Ask for the live stream of each call, read by YOUR server: the sound of the caller, the images of the
         camera, as bytes, while the call is on; and, with ``send_audio`` or ``send_video``, let your server talk
         and show images in the call on the same connection::
@@ -8276,6 +8347,11 @@ class Bot:
         of the assistant, in a video call on Technas Chat (``stream.send_video(jpeg)``). ``call.stream.send``
         says, for each call, what Technas grants. Both are ``False`` when you set nothing.
 
+        ``interruptible``: when the caller cuts the assistant off, Technas drops the sound your server sent that
+        was not played yet, and tells your server with an ``Interrupted`` frame of the stream. ``False`` (with
+        ``send_audio=True``) keeps that sound playing: the frame still comes, your server decides, and
+        ``stream.flush()`` still drops it. ``True`` when you set nothing.
+
         ``audio`` is ``True`` when you leave it out, with ``send_audio`` too: the bot then LISTENS to the caller,
         and the call opens with the announcement. A bot whose server only talks writes ``audio=False`` in full:
         nothing is listened to, nothing is announced, and ``call.stream`` is ``None`` on a call where Technas
@@ -8292,13 +8368,18 @@ class Bot:
         example = "bot.call_stream(audio=True, video=True, fps=5)"
         if self._stream is not None:
             raise BotError("bot.call_stream(…) is called once.")
-        for name, value in (("audio", audio), ("video", video), ("send_audio", send_audio), ("send_video", send_video)):
+        for name, value in (("audio", audio), ("video", video), ("send_audio", send_audio), ("send_video", send_video),
+                            ("interruptible", interruptible)):
             if not isinstance(value, bool):
                 raise BotError(f"bot.call_stream({name}=…): True or False, received {value!r}. E.g. {example}.")
         if not audio and not video and not send_audio and not send_video:
             raise BotError("bot.call_stream(…): a stream carries the sound, the images, or both. Write audio=True, "
                            f"video=True, or the two, e.g. {example} (or send_audio=True for a server that only "
                            "talks).")
+        if not interruptible and not send_audio:
+            raise BotError("bot.call_stream(interruptible=False) without send_audio=True: it keeps the sound YOUR "
+                           "server sends playing when the caller cuts in, and this bot sends none. Write "
+                           "bot.call_stream(send_audio=True, interruptible=False), or leave interruptible out.")
         if isinstance(fps, bool) or not isinstance(fps, int) or not MIN_STREAM_FPS <= fps <= MAX_STREAM_FPS:
             raise BotError(f"bot.call_stream(fps=…): images a second, a whole number from {MIN_STREAM_FPS} to "
                            f"{MAX_STREAM_FPS} ({STREAM_FPS} when you set nothing), received {fps!r}. E.g. {example}.")
@@ -8319,6 +8400,8 @@ class Bot:
             declared["annonce"] = words
         if send_audio or send_video:                    # absent: nothing changes for a bot that only listens
             declared["entrant"] = {"audio": send_audio, "video": send_video}
+            if not interruptible:                       # written only when False: True is what Technas does anyway
+                declared["entrant"]["coupure"] = False
         self._stream = declared
 
     def on_call_end(self, function: F) -> F:
@@ -9298,7 +9381,7 @@ class Bot:
                            "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
         # As Technas reads it: for calls, @bot.on_limit needs a call event (@bot.on_call_speech…) in the manifest.
         for_calls = self._call_wire is not None and any(event in answered for event in
-                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_END))
+                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_INTERRUPTED, _CALL_END))
         if self._on_limit is not None:
             if not self._limits and not for_calls:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and no limit: declare them with "
@@ -9337,7 +9420,7 @@ class Bot:
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
         if _CALL_SPEECH not in answered and not by_ai:
-            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_END) if event in self._hooks), None)
+            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_INTERRUPTED, _CALL_END) if event in self._hooks), None)
             if alone:
                 raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
                                "would answer the caller. Add @bot.on_call_speech above a function that returns a Say.")
@@ -9467,6 +9550,8 @@ class Bot:
             return self._watch(_CALL_CAMERA, CallCamera.from_event(event), context).wire
         if kind == _CALL_MICROPHONE:
             return self._watch(_CALL_MICROPHONE, CallMicrophone.from_event(event), context).wire
+        if kind == _CALL_INTERRUPTED:
+            return self._watch(_CALL_INTERRUPTED, CallInterrupted.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
         if kind == _EVENT_DUE and event.get("referral_reward") is not None:
@@ -9750,7 +9835,8 @@ class Bot:
                        (say.no_voice_line, ".without_voice_line()"), (say.no_sounds, ".without_sounds()"))
             wrong = next((what for there, what in refused if there), None)
             if wrong:
-                after = {_CALL_VIDEO: "an image", _CALL_CAMERA: "the camera goes off or back on"}.get(
+                after = {_CALL_VIDEO: "an image", _CALL_CAMERA: "the camera goes off or back on",
+                         _CALL_INTERRUPTED: "the caller cuts the assistant off"}.get(
                     kind, "the microphone is muted or opened again")
                 raise ReplyError(f"@bot.{_HOOKS[kind][0]} returned {wrong}: after {after}, the voice says a sentence "
                                  "(Say(\"…\")), says it and hangs up (Say(\"…\").hangup()), or the bot returns None "
@@ -10445,6 +10531,22 @@ class Bot:
         subject = _microphone_change(on, at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
                                  language=self._language, refuse=BotError, example="bot.test_call_microphone(on=False)")
         return self._watch(_CALL_MICROPHONE, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
+
+    def test_call_interrupted(self, *, at: float = 0.0, turn: int = 1, elapsed: Optional[int] = None,
+                              sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,
+                              country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
+                              now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                              profile: Optional[Mapping[str, Any]] = None) -> Watched:
+        """Play the caller cutting the assistant off, here. Returns a ``Watched``: ``.say``, ``.state``, ``.logs``.
+
+            watched = bot.test_call_interrupted(at=42.5)                    # the caller spoke over the assistant
+            assert watched.say is None and watched.state == {"cut_off": 1}
+
+        ``at``: seconds since the call started (``interrupted.at``). No call is placed and nobody is cut off.
+        """
+        subject = _interruption(at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
+                                language=self._language, refuse=BotError)
+        return self._watch(_CALL_INTERRUPTED, subject, self._local(state, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_end(self, *, reason: str = "hangup", duration: int = 0, turns: int = 0, transcript: Iterable[Any] = (),
                       sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None, call: str = "essai",
