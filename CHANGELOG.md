@@ -1,5 +1,14 @@
 # Journal des versions
 
+## 0.88.1
+
+- Hosted bots are open to every account: nothing to ask Technas before `technas deploy`. The help, the guide,
+  the README and `AGENTS.md` no longer speak of a pilot that opens on request. `unavailable` now means that
+  hosting is stopped for the moment at Technas (or, with `status` 0, that Technas could not be reached).
+  The JSON API (`technas.web`) still opens account by account.
+- The menu bot that `technas init --menu` writes, and the last examples of the README that had none, name the type of
+  each argument (`pick: Pick, ctx: Context`).
+
 ## 0.88.0
 
 - `@bot.on_call_microphone`: your code is told when the caller mutes the microphone, or opens it again, during a

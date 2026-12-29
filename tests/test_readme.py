@@ -90,7 +90,8 @@ def test_hosted_functions_are_documented_from_the_empty_folder_to_the_rollback(n
         assert word in text, f"{name}: {word} is missing"
     for limit in ("5 000", "5,000"), ("10 Mo", "10 MB"), ("50 Mo", "50 MB"), ("1 à 30", "1 to 30"):
         assert any(written in text for written in limit), f"{name}: the limit {limit} is missing"
-    assert "pilot" in text.lower()          # « pilot » or « pilote »: access opens on request
+    # Hosted bots are open to every account: nothing says a pilot one must ask to join.
+    assert "not in the pilot" not in text and "pas encore dans le pilote" not in text
     # A public repository: no em dash, and the infrastructure behind is nobody's business.
     assert "\u2014" not in text
     assert [w for w in ("AWS", "Lambda", "Amazon") if w in text] == []

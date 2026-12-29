@@ -179,10 +179,10 @@ def test_deploy_lists_the_defects_one_per_line_and_exits_1(tmp_path):
     assert "technas check" in error["fix"]
 
 
-def test_unavailable_says_the_account_is_not_in_the_pilot_yet(tmp_path):
+def test_unavailable_says_hosting_is_stopped_and_no_longer_speaks_of_a_pilot(tmp_path):
     off = lambda _r: httpx.Response(503, json={"code": "unavailable", "message": "Functions are off"})
     code, out, err, _ = _run(["list"], off)
-    assert code == 1 and out == "" and err.startswith("error: unavailable: Functions are off") and "pilot" in err
+    assert code == 1 and out == "" and err.startswith("error: unavailable: Functions are off") and "ask Technas" in err and "pilot" not in err
 
 
 # ── list, versions, rollback, remove, logs ───────────────────────────────────────────────────

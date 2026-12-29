@@ -16,8 +16,8 @@ A function is a folder: ``technas.json`` (the runtime and the entry file) and yo
 and sends nothing; ``run_local("./suivi_commande", message_event("42"))`` plays the bot on your machine.
 The same things from a terminal: the ``technas`` command (``technas guide`` tells everything).
 
-Hosted functions are a **pilot**: access opens on request. ``unavailable`` means your account is not
-in it yet.
+Hosted functions are open to every account. ``unavailable`` means hosting is stopped for the moment
+at Technas.
 
 This module needs neither ``technas-pay`` nor ``technas-accounts``.
 """
@@ -1176,8 +1176,8 @@ class FunctionsError(Exception):
 
     ``code`` is stable: test it, not the message (``invalid_function``, ``not_found``, ``unavailable``,
     ``invalid_request``, ``rate_limited``…). ``invalid_function`` carries ``defects``: what to fix, one
-    sentence each. ``invalid_request`` carries ``errors``. ``unavailable``: hosted functions are a pilot and
-    this account is not in it yet (or Technas could not be reached: ``status`` is then 0).
+    sentence each. ``invalid_request`` carries ``errors``. ``unavailable``: hosting is stopped for
+    the moment at Technas (or Technas could not be reached: ``status`` is then 0).
     """
 
     def __init__(self, code: str, message: str, status: int = 0, errors: Optional[List[Dict[str, Any]]] = None,

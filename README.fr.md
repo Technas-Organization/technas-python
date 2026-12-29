@@ -23,7 +23,7 @@ check = t.accounts.tokens.verify(jeton_d_acces)
 
 t.whatsapp.flows.put(t.whatsapp.lines.list().lines[0].phone_number_id, parcours)   # la conversation que joue un numéro WhatsApp
 
-t.functions.deploy("./suivi_commande")           # votre propre code derrière le bot, hébergé par Technas (pilote)
+t.functions.deploy("./suivi_commande")           # votre propre code derrière le bot, hébergé par Technas
 
 reponse = t.llm.chat(model=Model.FAST, messages=[{"role": Role.USER, "content": "Bonjour"}])
 entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # de la voix au texte
@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.1"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -252,8 +252,8 @@ print(f"Sur WhatsApp, écrivez  test {numeros.pilot_join_code}  au {pilote.displ
 
 ## Héberger le code de votre bot
 
-> **Pilote.** Les fonctions hébergées s'ouvrent sur demande : demandez à Technas d'ajouter votre
-> compte. D'ici là, chaque appel répond `unavailable` : votre compte n'est pas encore dans le pilote.
+> **Ouvert à tout compte.** Rien à demander à Technas : créez votre compte dans la Console et
+> déployez. Un appel qui répond `unavailable` dit que l'hébergement est momentanément arrêté.
 
 Un parcours, c'est de la donnée. Quand le bot a besoin de VOTRE logique (lire une commande,
 calculer un devis, appeler votre API), écrivez un bot : Technas l'héberge et le lance à chaque
@@ -2080,8 +2080,8 @@ t.functions.envelope()                                   # messages restants (En
 ```
 
 Les erreurs sont des `FunctionsError` (`from technas.functions import FunctionsError`) : `invalid_function` (lisez `defects` ; levée
-avant tout appel quand le dossier lui-même est faux), `not_found`, `unavailable` (votre compte n'est
-pas encore dans le pilote), `invalid_request`, `rate_limited`.
+avant tout appel quand le dossier lui-même est faux), `not_found`, `unavailable` (l'hébergement est
+momentanément arrêté chez Technas), `invalid_request`, `rate_limited`.
 
 Les événements d'un appel et de l'IA ont aussi leurs constructeurs, pour `run_local` et `invoke` :
 `call_start_event()`, `call_speech_event("…", turn=1, elapsed=0)`, `call_keys_event("1234", end=KeysEnd.TERMINATOR)`,
@@ -2135,7 +2135,7 @@ finit par `.message`.
 
 ## Une API JSON, hébergée pour vous (`technas.web`)
 
-> **Pilote dans le pilote.** Le web s'ouvre compte par compte. D'ici là `technas deploy` répond par un
+> **Pilote.** Le web s'ouvre compte par compte. D'ici là `technas deploy` répond par un
 > refus clair, et tout marche sur votre machine.
 
 Une fonction hébergée peut aussi être une petite API JSON : une requête web entre, du JSON sort. Pour
@@ -2411,13 +2411,13 @@ le message va à `@bot.on_limit` (un `PersonLimitReached` : `value`, `period`, `
 personne, `ctx.limits.usage(Period.DAY)` lit ce qui est consommé et ce qui reste (un `Usage`).
 
 ```python
-from technas.bot import Bot, Choice, PerUser, Period, Reply
+from technas.bot import Bot, Choice, Context, LimitReached, PerUser, Period, Reply
 
 bot = Bot("coach")
 bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
 
 @bot.on_limit
-def a_la_limite(hit, ctx):
+def a_la_limite(hit: LimitReached, ctx: Context):
     if hit.first:
         return Reply.choices(f"Tu as utilisé tes {hit.value} messages.", Choice("pack", "Acheter 50 messages"))
 ```
@@ -2433,7 +2433,7 @@ personne (`PerUser`, `ParPersonne`) ou pour tout le bot (`PerBot`, `ParBot`), la
 1 à 30 minutes), des alertes avant une limite (`LimitAlert`) et le texte dit et écrit à la limite (`call_message`).
 
 ```python
-from technas.bot import (AlerteDeLimite, Bot, Channel, DureeMaxDAppel, Langue, LimitNear, MessageDeLimite, ParBot,
+from technas.bot import (AlerteDeLimite, Bot, CallTurn, Channel, Context, DureeMaxDAppel, Langue, LimitNear, MessageDeLimite, ParBot,
                          ParPersonne, Periode, PersonLimitReached, Reply, Say)
 
 bot = Bot("accueil")
@@ -2444,17 +2444,17 @@ bot.limites(ParPersonne(appels=3, par=Periode.DAY), ParPersonne(minutes_d_appel=
                                                         Langue.EN: "You can call me again {reprise}."}, fois=1))
 
 @bot.on_call_speech
-def parole(tour, ctx):
+def parole(tour: CallTurn, ctx: Context):
     return Say("Bonjour !")
 
 @bot.on_limit
-def a_la_limite(hit: PersonLimitReached, ctx):
+def a_la_limite(hit: PersonLimitReached, ctx: Context):
     if hit.channel is Channel.CALL and hit.first:          # hit.scope, hit.calls, hit.call_minutes
         ctx.limits.grant(hit, call_minutes=10)             # ou calls=2, unlimited_calls=True, revoke_calls=True
         return Reply.text("J'ai ajouté 10 minutes : rappelle-moi.")
 
 @bot.on_limite_proche
-def bientot(near: LimitNear, ctx):
+def bientot(near: LimitNear, ctx: Context):
     ctx.log(f"{near.percent} % : il reste {near.remaining} sur {near.limit}")
 ```
 

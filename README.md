@@ -22,7 +22,7 @@ check = t.accounts.tokens.verify(access_token)
 
 t.whatsapp.flows.put(t.whatsapp.lines.list().lines[0].phone_number_id, flow)   # the conversation a WhatsApp number plays
 
-t.functions.deploy("./suivi_commande")           # your own code behind the bot, hosted by Technas (pilot)
+t.functions.deploy("./suivi_commande")           # your own code behind the bot, hosted by Technas
 
 answer = t.llm.chat(model=Model.FAST, messages=[{"role": Role.USER, "content": "Bonjour"}])
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.88.1"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -247,8 +247,8 @@ print(f"On WhatsApp, write  test {lines.pilot_join_code}  to {line.display_numbe
 
 ## Host your bot's code
 
-> **Pilot.** Hosted functions open on request: ask Technas to add your account. Until then every
-> call answers `unavailable`, which means your account is not in the pilot yet.
+> **Open to every account.** Nothing to ask Technas: create your account in the Console and
+> deploy. A call that answers `unavailable` means hosting is stopped for the moment.
 
 A flow is data. When the bot needs YOUR logic (look up an order, compute a quote, call your own
 API), write a bot: Technas hosts it and runs it on each message. No server to keep up, no webhook
@@ -2060,7 +2060,7 @@ t.functions.envelope()                                   # messages left today a
 ```
 
 Errors are `FunctionsError` (`from technas.functions import FunctionsError`): `invalid_function` (read `defects`; raised before any call
-when the folder itself is wrong), `not_found`, `unavailable` (your account is not in the pilot yet),
+when the folder itself is wrong), `not_found`, `unavailable` (hosting is stopped for the moment at Technas),
 `invalid_request`, `rate_limited`.
 
 The events of a call and of the AI have their builders too, for `run_local` and `invoke`:
@@ -2113,7 +2113,7 @@ without it Technas hands over none), `equipe` (`{"email": "…"}`: who is told a
 
 ## A JSON API, hosted for you (`technas.web`)
 
-> **Pilot inside the pilot.** The web opens account by account. Until then `technas deploy` answers
+> **Pilot.** The web opens account by account. Until then `technas deploy` answers
 > with a clear refusal, and everything on your machine works.
 
 A hosted function can also be a small JSON API: a web request comes in, JSON goes out. For a booking
@@ -2396,13 +2396,13 @@ the message goes to `@bot.on_limit` (a `PersonLimitReached`: `value`, `period`, 
 lifts it for one person, `ctx.limits.usage(Period.DAY)` reads what is used and left (a `Usage`).
 
 ```python
-from technas.bot import Bot, Choice, PerUser, Period, Reply
+from technas.bot import Bot, Choice, Context, LimitReached, PerUser, Period, Reply
 
 bot = Bot("coach")
 bot.limits(PerUser(messages=50, per=Period.DAY), PerUser(messages=1000, per=Period.MONTH))
 
 @bot.on_limit
-def at_the_limit(hit, ctx):
+def at_the_limit(hit: LimitReached, ctx: Context):
     if hit.first:
         return Reply.choices(f"You used your {hit.value} messages.", Choice("pack", "Buy 50 messages"))
 ```
@@ -2418,7 +2418,7 @@ whole bot (`PerBot`), the longest call (`MaxCallDuration`, 1 to 30 minutes), ale
 the text said and written at a limit (`call_message`).
 
 ```python
-from technas.bot import (Bot, Channel, Language, LimitAlert, LimitMessage, LimitNear, MaxCallDuration, PerBot, PerUser,
+from technas.bot import (Bot, CallTurn, Channel, Context, Language, LimitAlert, LimitMessage, LimitNear, MaxCallDuration, PerBot, PerUser,
                          Period, PersonLimitReached, Reply, Say)
 
 bot = Bot("accueil")
@@ -2429,17 +2429,17 @@ bot.limits(PerUser(calls=3, per=Period.DAY), PerUser(call_minutes=60, per=Period
                                                    Language.FR: "Tu pourras me rappeler {reprise}."}, times=1))
 
 @bot.on_call_speech
-def speech(turn, ctx):
+def speech(turn: CallTurn, ctx: Context):
     return Say("Hello!")
 
 @bot.on_limit
-def at_the_limit(hit: PersonLimitReached, ctx):
+def at_the_limit(hit: PersonLimitReached, ctx: Context):
     if hit.channel is Channel.CALL and hit.first:          # hit.scope, hit.calls, hit.call_minutes
         ctx.limits.grant(hit, call_minutes=10)             # or calls=2, unlimited_calls=True, revoke_calls=True
         return Reply.text("I added 10 minutes: call me back.")
 
 @bot.on_limit_near
-def nearly(near: LimitNear, ctx):
+def nearly(near: LimitNear, ctx: Context):
     ctx.log(f"{near.percent} %: {near.remaining} left of {near.limit}")
 ```
 
