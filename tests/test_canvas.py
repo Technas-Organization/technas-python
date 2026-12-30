@@ -489,9 +489,9 @@ def test_the_other_documents_say_the_canvas_with_objects_and_constants(name: str
     for said in ("0.93.0", "technas.canvas", "ExamQuestion(number=", "ExamPanel(", "Shown.LISTEN", "ClockFormat.MINUTES", "ClockFormat.SECONDS",
                  "ClockFormat.NUMBER", "`5 s`", "Clock.remaining(", "Bar.remaining(", "say.shown.canvas", "ExamLabels.FRENCH"):
         assert said in text, said
-    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert top.startswith("0.93.0\n") and "—" not in top and "technas-node 0.75.0" in top
+    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.93.0\n", 1)[1].split("\n## ", 1)[0]
+    assert "—" not in top and "technas-node 0.75.0" in top
 
 
 def test_the_version() -> None:
-    assert technas.__version__ == "0.93.0"
+    assert technas.__version__ == "0.94.0"

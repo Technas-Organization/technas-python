@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.93.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.94.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -553,6 +553,73 @@ groupes aux bots, et rien n'y change.
 - À essayer :
   `bot.test_message("@dodokpo défi", channel=Channel.TECHNAS_CHAT, group=GroupChat(name="Classe B1", size=12))`.
   Pas encore ouvert sur tout Technas : là où il ne l'est pas, le dépôt d'un bot qui le déclare est refusé.
+
+###### Dans un groupe : répondre en privé, boutons silencieux, message remplacé (0.94.0)
+
+```python
+from typing import Optional
+
+from technas.bot import Bot, Channel, Context, GroupChat, Handle, Message, Reply
+
+bot: Bot = Bot("dodokpo", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+bot.group_chats()
+QUESTION: Handle = Handle("question-3")
+
+
+@bot.on_message
+def certificate(message: Message, ctx: Context) -> Reply:
+    group: Optional[GroupChat] = message.group
+    sent: Reply = Reply.image(ctx.state["certificate_url"], caption="Ton attestation B1.")
+    if group is None:
+        return sent                                   # déjà en privé : rien ne change
+    return sent.privately(notice=f"{message.name}, je te l'ai envoyée en privé.")
+
+
+@bot.on_choice("start")
+def start(message: Message, ctx: Context) -> Reply:
+    group: Optional[GroupChat] = message.group
+    if group is not None and not group.sender_is_admin:
+        return Reply.text("Demande à un admin du groupe.")
+    question: Reply = Reply.choices("Question 3 : « marché » ?", a="market", b="shop", silent=True)
+    return question.keep(QUESTION).close_group()      # seul le bot écrit jusqu'à .open_group()
+
+
+@bot.on_choice("a")
+def answered(message: Message, ctx: Context) -> Optional[Reply]:
+    ctx.state["answers"] = int(ctx.state.get("answers", 0)) + 1
+    if not ctx.can_update:                            # WhatsApp, Telegram : un message ne se remplace pas
+        return Reply.text("Noté.")
+    ctx.update(QUESTION, Reply.text(f"Question 3 : {ctx.state['answers']} ont répondu."))
+    return None                                       # la modification est toute la réponse
+```
+
+- **Répondre en privé.** `reply.privately(notice="…")` envoie ce que la réponse contient JUSQUE-LÀ à la personne
+  qui vient d'écrire, dans sa conversation privée avec le bot, et à elle seule ; ce qui est ajouté après part dans
+  le groupe (`Reply.text("Tes erreurs : 3, 7.").privately().text("Podium : Awa, Koffi.")`). `notice` (200 signes)
+  est la phrase que le groupe lit à la place ; sans elle Technas en écrit une courte, jamais un privé muet. Vous
+  dites OÙ, Technas sait QUI : rien ne prend une personne, un numéro ou un groupe. `reply.audiences` porte un
+  `Audience.GROUP` ou un `Audience.PRIVATE` par partie. `message.group.can_reach_privately` dit si cette personne a
+  déjà une conversation privée avec le bot ; sinon Technas lui montre d'abord, dans le groupe, un bouton qu'elle
+  seule peut toucher.
+- **Qui peut lancer.** `message.group.sender_is_admin` : dit par Technas, jamais deviné.
+- **Un bouton silencieux.** `Reply.choices("…", a="A", b="B", silent=True)` : le toucher parvient au bot
+  (`Addressed.CHOICE`) et n'écrit rien dans le groupe.
+- **Le groupe fermé.** `Reply.close_group()` et `Reply.open_group()`, seuls ou à la suite d'une réponse : entre les
+  deux, seul le bot écrit. Seulement dans un tour dont l'auteur est admin ; ailleurs rien n'est fermé et
+  `technas logs` le dit.
+- **Un message remplacé.** `reply.keep(Handle("question-3"))` nomme le premier message d'une réponse ;
+  `ctx.update(Handle("question-3"), Reply.text("…"))` le remplace plus tard par UN texte ou une question (5 par
+  tour ; Technas garde 20 poignées par conversation, 24 heures). `ctx.can_update` vaut `True` sur Technas Chat
+  seulement : ailleurs un essai refuse `ctx.update` avec une phrase, et en service rien n'est envoyé, une ligne est
+  journalisée, le tour continue.
+- **Le même code partout.** Hors d'un groupe (conversation privée, WhatsApp, Telegram…) `.privately()` ne change
+  rien, un bouton silencieux est un bouton ordinaire, rien n'est fermé, rien n'est gardé : aucune exception, rien
+  à tester sauf `ctx.can_update`.
+- **À essayer :** `turn = bot.test_message("@dodokpo attestation", channel=Channel.TECHNAS_CHAT,
+  group=GroupChat(name="Classe B1", size=12, sender_is_admin=True, can_reach_privately=True))`, puis
+  `turn.reply.private` et `turn.reply.group` (chacun un `Reply`), `turn.reply.notice`, `turn.reply.silent`,
+  `turn.reply.closes_group`, `turn.reply.kept`, `turn.updates`.
+- Un groupe répond à 30 tours par heure : `Limit.GROUP_TURNS_PER_HOUR`.
 
 ##### Connecter un compte par un lien
 

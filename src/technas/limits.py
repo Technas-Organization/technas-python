@@ -39,6 +39,8 @@ class Limit(str, Enum):
     BURST_PER_PERSON = "burst_per_person"
     MESSAGE_SIZE = "message_size"
     HANDOFF_NOTICES_PER_HOUR = "handoff_notices_per_hour"
+    # A group of Technas Chat: the turns a hosted bot answers in ONE group (30 per hour)
+    GROUP_TURNS_PER_HOUR = "group_turns_per_hour"
     # AI
     AI_TOKENS_PER_DAY = "ai_tokens_per_day"
     AI_CREDITS = "ai_credits"
