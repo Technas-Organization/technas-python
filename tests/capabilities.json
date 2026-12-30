@@ -645,6 +645,24 @@
    }
   },
   {
+   "id": "bot.only_to_sender",
+   "what": "In a group of Technas Chat: a message shown in the group to the person who just wrote and to nobody else (only_to_sender; never a recipient named by the code), the parts it holds, and whether Technas can show it. Where it cannot, it leaves in private, never to the group.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Reply.only_to_sender",
+     "technas.bot:Reply.to_sender"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Reply#onlyToSender",
+     "bot.mjs:Reply#toSender"
+    ]
+   }
+  },
+  {
    "id": "bot.group_calls",
    "what": "Group calls on Technas Chat: a bot declares that an admin may invite it to the call of a group (group_calls), reads the group, the people there and who just spoke or typed in each call event, and gives the turn to one person, or listens to nobody.",
    "python": {

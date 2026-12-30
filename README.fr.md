@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.95.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.96.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -603,6 +603,26 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   seule peut toucher (« Recevoir en privé », valable 24 heures) : le contenu n'arrive qu'à ce moment-là. Écrivez
   donc une `notice` qui dit que le contenu ATTEND (« ta réponse t'attend en privé »), jamais qu'il est déjà parti
   (« je te l'ai envoyée ») : la phrase est juste dans les deux cas.
+- **Une réponse que la personne est seule à voir, dans le groupe** (0.96.0). `reply.only_to_sender()` montre ce que la
+  réponse contient JUSQUE-LÀ à sa place dans le fil du groupe, à la personne qui vient d'écrire, avec la mention
+  « Visible par toi seul ». Les autres membres ne la reçoivent pas. Ce qui est ajouté après part au groupe. Ses boutons
+  sont silencieux, elle ne notifie personne et ne se remplace pas : pour une attestation ou un reçu, préférez
+  `.privately()`. Là où elle ne peut pas être montrée (`message.group.can_show_to_sender` n'est pas `True`), elle part
+  en privé, jamais au groupe ; `notice="…"` est la phrase que le groupe lit alors. À l'essai :
+  `GroupChat(…, can_show_to_sender=True)`, `turn.reply.to_sender`.
+
+  ```python
+  from technas.bot import Bot, Channel, Context, Message, Reply
+
+  bot: Bot = Bot("quiz", channels=[Channel.TECHNAS_CHAT])
+  bot.group_chats()
+
+
+  @bot.on_message
+  def answer(message: Message, ctx: Context) -> Reply:
+      mark: Reply = Reply.text("14 sur 20. Revois le passé simple.")
+      return mark.only_to_sender()
+  ```
 - **Qui peut lancer.** `message.group.sender_is_admin` : dit par Technas, jamais deviné.
 - **Un bouton silencieux.** `Reply.choices("…", a="A", b="B", silent=True)` : le toucher parvient au bot
   (`Addressed.CHOICE`) et n'écrit rien dans le groupe.

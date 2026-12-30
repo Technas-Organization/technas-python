@@ -13,7 +13,8 @@
   },
   "bot.Audience": {
    "GROUP": "groupe",
-   "PRIVATE": "prive"
+   "PRIVATE": "prive",
+   "SENDER": "auteur"
   },
   "bot.Blocked": {
    "WINDOW_CLOSED": "window_closed",
