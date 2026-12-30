@@ -402,7 +402,7 @@ _EVENT_ACCOUNT_CHANGED = "account.changed"
 _EVENT_CALLBACK = "task.callback"
 #: WhatsApp says what became of a message the bot sent with ``Reply.….track(key)``: ``@bot.on_status`` receives it.
 _EVENT_STATUS = "whatsapp.status"
-#: An Instagram account or a Facebook page was just connected to the bot with a link: ``@bot.on_channel_connected``
+#: A WhatsApp number, an Instagram account or a Facebook page was just connected to the bot with a link: ``@bot.on_channel_connected``
 #: receives it.
 _EVENT_CHANNEL_CONNECTED = "channel.connected"
 #: A person went past a limit of ``bot.limits(PerUser(…))``: ``@bot.on_limit`` receives it.
@@ -2696,17 +2696,17 @@ class Status:
 
 @dataclass(frozen=True)
 class ChannelConnected:
-    """An Instagram account or a Facebook page was just connected to the bot with a link: what
+    """A WhatsApp number, an Instagram account or a Facebook page was just connected to the bot with a link: what
     ``@bot.on_channel_connected`` receives.
 
-        connected.channel              # Channel.INSTAGRAM or Channel.MESSENGER
-        connected.account_id           # the id Meta gives the account or the page
+        connected.channel              # Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER
+        connected.account_id           # the id Meta gives the number, the account or the page
         connected.account_name         # its name there ("salon.awa")
 
     Nobody wrote: the handler returns ``None`` and nothing is sent to anyone.
     """
 
-    #: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
+    #: ``Channel.WHATSAPP``, ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
     channel: Union[Channel, str] = Channel.INSTAGRAM
     #: The id Meta gives the account or the page.
     account_id: str = ""
@@ -10118,15 +10118,15 @@ class Bot:
         return function
 
     def on_channel_connected(self, function: Any = None) -> Any:
-        """Decorator: an Instagram account or a Facebook page was just connected to this bot with a link
-        (``t.functions.channels.link``, or ``technas channels connect``).
+        """Decorator: a WhatsApp number, an Instagram account or a Facebook page was just connected to this bot with
+        a link (``t.functions.channels.link``, or ``technas channels connect``).
 
             @bot.on_channel_connected
             def connected(connected: ChannelConnected, ctx: Context) -> None:
                 ctx.log(f"connected on {connected.channel}: {connected.account_name}")
 
-        It returns ``None``: nobody wrote, nothing is sent to anyone. Needs ``Channel.INSTAGRAM`` or
-        ``Channel.MESSENGER`` in ``Bot(…, channels=[…])``. One ``@bot.on_channel_connected`` per bot.
+        It returns ``None``: nobody wrote, nothing is sent to anyone. Needs ``Channel.WHATSAPP``,
+        ``Channel.INSTAGRAM`` or ``Channel.MESSENGER`` in ``Bot(…, channels=[…])``. One ``@bot.on_channel_connected`` per bot.
         """
         if not callable(function) or isinstance(function, (str, Enum)):
             raise BotError("@bot.on_channel_connected takes no argument: write it without parentheses, above a "
@@ -10242,10 +10242,10 @@ class Bot:
                                "Messenger, Telegram and Technas Chat send no status. Add Channel.WHATSAPP to channels, or remove @bot.on_status.")
             events.append(_EVENT_STATUS)
         if self._on_channel_connected is not None:
-            if Channel.INSTAGRAM not in self._channels and Channel.MESSENGER not in self._channels:
-                raise BotError(f"The bot {self._name!r} has @bot.on_channel_connected and neither Channel.INSTAGRAM nor "
-                               "Channel.MESSENGER: only an Instagram account or a Facebook page is connected with a "
-                               "link. Add one of them to Bot(…, channels=[…]), or remove @bot.on_channel_connected.")
+            if not any(c in self._channels for c in (Channel.WHATSAPP, Channel.INSTAGRAM, Channel.MESSENGER)):
+                raise BotError(f"The bot {self._name!r} has @bot.on_channel_connected and none of Channel.WHATSAPP, "
+                               "Channel.INSTAGRAM and Channel.MESSENGER: only a WhatsApp number, an Instagram account or a "
+                               "Facebook page is connected with a link. Add one of them to Bot(…, channels=[…]), or remove @bot.on_channel_connected.")
             events.append(_EVENT_CHANNEL_CONNECTED)
         takes_calls = self._calls is Calls.AI or _CALL_SPEECH in answered
         if self._call_wire is not None and not takes_calls:
@@ -11237,12 +11237,12 @@ class Bot:
             turn = bot.test_channel_connected(Channel.MESSENGER, account_id="100000000000001", account_name="Salon Awa")
             assert turn.wire == {}                             # nothing is sent to anyone
 
-        ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, one the bot declares (``Bot(…, channels=[…])``).
+        ``channel``: ``Channel.WHATSAPP``, ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, one the bot declares (``Bot(…, channels=[…])``).
         """
         where = _plain(channel)
-        if where not in (Channel.INSTAGRAM.value, Channel.MESSENGER.value):
-            raise BotError(f"test_channel_connected({channel!r}): Channel.INSTAGRAM or Channel.MESSENGER. Only an "
-                           "Instagram account or a Facebook page is connected with a link.")
+        if where not in (Channel.WHATSAPP.value, Channel.INSTAGRAM.value, Channel.MESSENGER.value):
+            raise BotError(f"test_channel_connected({channel!r}): Channel.WHATSAPP, Channel.INSTAGRAM or "
+                           "Channel.MESSENGER. Only a WhatsApp number, an Instagram account or a Facebook page is connected with a link.")
         if where not in [c.value for c in self._channels]:
             raise BotError(f"The bot {self._name!r} does not answer on {where.capitalize()}: declare it, "
                            f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")

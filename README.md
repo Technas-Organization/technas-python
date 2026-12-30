@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.95.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.96.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -663,8 +663,8 @@ person has no credit left, say it aloud and hand over: `Say("…").text(how_to_t
 
 ##### Connect an account with a link
 
-The owner of an Instagram account or of a Facebook page opens a link, accepts on the page of Meta, and the bot
-answers the messages of that account. You ask for the link, they open it:
+The owner of an Instagram account, of a Facebook page or of a WhatsApp number opens a link, accepts on the page of
+Meta, and the bot answers the messages of that account. You ask for the link, they open it:
 
 ```python
 from technas.bot import Channel
@@ -684,7 +684,7 @@ list accueil`.
 - `return_url` is a page of yours, in `https://` (`http://` for localhost only), with no query and no fragment. It
   must be on the list of your app in the Technas Console (app › API access › return URLs); otherwise the call
   raises `FunctionsError` `return_url_not_allowed`. `expires_in`: 300 to 86,400 seconds.
-- The return page receives `?channel=<instagram|messenger>&result=<…>`. Anyone can open that address: it proves
+- The return page receives `?channel=<instagram|messenger|whatsapp>&result=<…>`. Anyone can open that address: it proves
   nothing. `t.functions.channels.list(name)` says what is really connected.
 
 | `result` | What happened |
@@ -693,6 +693,9 @@ list accueil`.
 | `refused` | The person said no on the page of Meta |
 | `missing_permission` | The person left out a permission the bot needs: they open a new link and leave every permission on |
 | `choose_one_page` | The person ticked several Facebook pages: they start again with a new link and tick only one |
+| `choose_one_number` | WhatsApp: the person has several numbers and none was chosen: they open a new link and choose one |
+| `already_has_number` | WhatsApp: this app already has a number of its own: disconnect it first |
+| `two_step_pin` | WhatsApp: the number has a two-step verification code: the person turns it off in WhatsApp Manager, then opens a new link |
 | `taken` | This account already answers for another customer |
 | `error` | The connection failed on the way: the person opens a new link |
 
@@ -705,11 +708,17 @@ def connected(connected: ChannelConnected, ctx: Context) -> None:
 ```
 
 Try it here with `bot.test_channel_connected(Channel.INSTAGRAM, account_id="17841400000000001",
-account_name="salon.awa")`, or `technas run . --channel-connected instagram`. The bot needs `Channel.INSTAGRAM` or
-`Channel.MESSENGER` in its `channels`, and one `@bot.on_channel_connected` at most.
+account_name="salon.awa")`, or `technas run . --channel-connected instagram`. The bot needs `Channel.WHATSAPP`,
+`Channel.INSTAGRAM` or `Channel.MESSENGER` in its `channels`, and one `@bot.on_channel_connected` at most.
 
 Connecting with a link opens account by account: `FunctionsError` `channel_link_unavailable` means it is not open
 yet for this channel. Until Meta has approved it, only the accounts that have a role on the app can accept the link.
+
+**A WhatsApp number of the customer** (0.96.0). `Channel.WHATSAPP` in the same call: the owner chooses their business
+and their number in the window of Meta, and your bot answers there. The number, the WhatsApp account and the card are
+theirs: Meta bills them, so these messages are not counted in your credits or in your envelope. Compute and AI are, as
+usual. One number per app: for several customers, one app each. A number still used in the WhatsApp Business app on a
+phone, and voice calls on that number, do not work yet. When the owner disconnects it, the bot goes silent there and nothing leaves from another number.
 
 Two common cases, with what already exists. A photo of a receipt, kept at your own API, then
 acknowledged under the person's message; a voice note, written down by our AI and answered by
@@ -2195,7 +2204,7 @@ When a step fails, Technas decides:
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
-| `technas channels connect <name> <instagram\|messenger> --return-url URL [--expires-in N]` | A link that connects an Instagram account or a Facebook page to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
+| `technas channels connect <name> <instagram\|messenger\|whatsapp> --return-url URL [--expires-in N]` | A link that connects an Instagram account, a Facebook page or a WhatsApp number to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
 | `technas channels list <name>` | The accounts connected: channel, name, open or not, minutes of silence after a reply of the team |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` looks every 2 seconds and prints the new runs, until Ctrl-C |
 | `technas invoke <name> --message "42"` | Runs the version in service once. Also `--choice`, `--state`, `--tool … --arg key=value`, `--raw`, `--media https://…` (an address the hosted bot reads), `--reply-to`, `--location`, the call and AI options of `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), or the event as JSON. Sends nothing to anyone |

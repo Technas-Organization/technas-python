@@ -952,6 +952,9 @@
    "REFUSED": "refused",
    "MISSING_PERMISSION": "missing_permission",
    "CHOOSE_ONE_PAGE": "choose_one_page",
+   "CHOOSE_ONE_NUMBER": "choose_one_number",
+   "ALREADY_HAS_NUMBER": "already_has_number",
+   "TWO_STEP_PIN": "two_step_pin",
    "TAKEN": "taken",
    "ERROR": "error"
   },
