@@ -28,7 +28,7 @@ t.functions.deploy("./suivi_commande")           # votre propre code derrière l
 reponse = t.llm.chat(model=Model.FAST, messages=[{"role": Role.USER, "content": "Bonjour"}])
 entendu = t.speech.transcribe(open("note.ogg", "rb"))                        # de la voix au texte
 dit = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)         # du texte à la voix
-t.images.generate("A red bicycle against a blue wall").save("velo.png")      # une image, FLUX sur notre carte
+t.images.generate("A red bicycle against a blue wall").save("velo.png")      # une image, par FLUX
 link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # un nom correspond-il à une pièce d'identité ?
 insta = t.social.account("user-42").connect(return_url="https://example.com/profil")   # son Instagram, avec son accord
 numeros = t.phone.numbers.list().numbers         # les vrais numéros de téléphone où votre bot décroche
@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.96.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.97.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -603,7 +603,7 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   seule peut toucher (« Recevoir en privé », valable 24 heures) : le contenu n'arrive qu'à ce moment-là. Écrivez
   donc une `notice` qui dit que le contenu ATTEND (« ta réponse t'attend en privé »), jamais qu'il est déjà parti
   (« je te l'ai envoyée ») : la phrase est juste dans les deux cas.
-- **Une réponse que la personne est seule à voir, dans le groupe** (0.96.0). `reply.only_to_sender()` montre ce que la
+- **Une réponse que la personne est seule à voir, dans le groupe** (0.97.0). `reply.only_to_sender()` montre ce que la
   réponse contient JUSQUE-LÀ à sa place dans le fil du groupe, à la personne qui vient d'écrire, avec la mention
   « Visible par toi seul ». Les autres membres ne la reçoivent pas. Ce qui est ajouté après part au groupe. Ses boutons
   sont silencieux, elle ne notifie personne et ne se remplace pas : pour une attestation ou un reçu, préférez
@@ -700,8 +700,8 @@ dites-le à voix haute et passez la parole : `Say("…").text(comment_recharger)
 
 ##### Connecter un compte par un lien
 
-Le propriétaire d'un compte Instagram ou d'une page Facebook ouvre un lien, accepte sur la page de Meta, et le bot
-répond aux messages de ce compte. Vous demandez le lien, il l'ouvre :
+Le propriétaire d'un compte Instagram, d'une page Facebook ou d'un numéro WhatsApp ouvre un lien, accepte sur la page
+de Meta, et le bot répond aux messages de ce compte. Vous demandez le lien, il l'ouvre :
 
 ```python
 from technas.bot import Channel
@@ -721,7 +721,7 @@ list accueil`.
 - `return_url` est une page à vous, en `https://` (`http://` pour localhost seulement), sans paramètres ni ancre.
   Elle doit être dans la liste de votre app dans la Console Technas (app › API access › return URLs) ; sinon l'appel
   lève `FunctionsError` `return_url_not_allowed`. `expires_in` : de 300 à 86 400 secondes.
-- La page de retour reçoit `?channel=<instagram|messenger>&result=<…>`. N'importe qui peut ouvrir cette adresse :
+- La page de retour reçoit `?channel=<instagram|messenger|whatsapp>&result=<…>`. N'importe qui peut ouvrir cette adresse :
   elle ne prouve rien. `t.functions.channels.list(nom)` dit ce qui est vraiment connecté.
 
 | `result` | Ce qui s'est passé |
@@ -730,6 +730,9 @@ list accueil`.
 | `refused` | La personne a refusé sur la page de Meta |
 | `missing_permission` | La personne a retiré une autorisation dont le bot a besoin : elle ouvre un nouveau lien et laisse toutes les autorisations |
 | `choose_one_page` | La personne a coché plusieurs pages Facebook : elle recommence avec un nouveau lien et n'en coche qu'une |
+| `choose_one_number` | WhatsApp : la personne a plusieurs numéros et n'en a choisi aucun : elle ouvre un nouveau lien et en choisit un |
+| `already_has_number` | WhatsApp : cette app a déjà un numéro à elle : retirez-le d'abord |
+| `two_step_pin` | WhatsApp : le numéro a un code de vérification en deux étapes : la personne le désactive dans WhatsApp Manager, puis ouvre un nouveau lien |
 | `taken` | Ce compte répond déjà pour un autre client |
 | `error` | La connexion a échoué en route : la personne ouvre un nouveau lien |
 
@@ -742,12 +745,19 @@ def connected(connected: ChannelConnected, ctx: Context) -> None:
 ```
 
 Essayez ici avec `bot.test_channel_connected(Channel.INSTAGRAM, account_id="17841400000000001",
-account_name="salon.awa")`, ou `technas run . --channel-connected instagram`. Le bot a besoin de `Channel.INSTAGRAM`
-ou de `Channel.MESSENGER` dans ses `channels`, et d'un seul `@bot.on_channel_connected` au plus.
+account_name="salon.awa")`, ou `technas run . --channel-connected instagram`. Le bot a besoin de `Channel.WHATSAPP`,
+de `Channel.INSTAGRAM` ou de `Channel.MESSENGER` dans ses `channels`, et d'un seul `@bot.on_channel_connected` au plus.
 
 La connexion par lien s'ouvre compte par compte : `FunctionsError` `channel_link_unavailable` veut dire qu'elle n'est
 pas encore ouverte pour ce canal. Avant l'accord de Meta, seuls les comptes qui ont un rôle sur l'app peuvent accepter
 le lien.
+
+**Un numéro WhatsApp du client** (0.96.0). `Channel.WHATSAPP` dans le même appel : le propriétaire choisit son
+entreprise et son numéro dans la fenêtre de Meta, et votre bot y répond. Le numéro, le compte WhatsApp et la carte sont à
+lui : c'est lui que Meta facture, donc ces messages ne sortent ni de vos crédits ni de votre enveloppe. Le calcul et l'IA
+se paient comme d'habitude. Un numéro par app : pour plusieurs clients, une app chacun. Un numéro encore utilisé dans l'app
+WhatsApp Business d'un téléphone, et les appels sur ce numéro, ne marchent pas encore. Quand le propriétaire le retire,
+le bot s'y tait et rien ne part d'un autre numéro.
 
 Deux cas courants, avec ce qui existe déjà. La photo d'un reçu, gardée par votre propre API, puis
 saluée sous le message de la personne ; un message vocal, mis par écrit par notre IA puis traité par
@@ -2238,7 +2248,7 @@ Quand une reprise échoue, c'est Technas qui décide :
 | `technas secrets unset <nom> <CLE>` / `technas secrets list <nom>` | Retire un secret / liste les noms (les valeurs ne reviennent jamais) |
 | `technas settings set <nom> <réglage> <valeur>` | Change un réglage du bot (`ctx.settings`) sans redéployer : l'événement suivant le porte |
 | `technas settings unset <nom> <réglage>` / `technas settings list <nom>` | Retour au défaut / chaque réglage avec son type, ses choix, son défaut et sa valeur actuelle |
-| `technas channels connect <nom> <instagram\|messenger> --return-url URL [--expires-in N]` | Un lien qui connecte un compte Instagram ou une page Facebook au bot : son propriétaire l'ouvre. Écrit le lien, sa durée, et ce que la page de retour reçoit |
+| `technas channels connect <nom> <instagram\|messenger\|whatsapp> --return-url URL [--expires-in N]` | Un lien qui connecte un compte Instagram, une page Facebook ou un numéro WhatsApp au bot : son propriétaire l'ouvre. Écrit le lien, sa durée, et ce que la page de retour reçoit |
 | `technas channels list <nom>` | Les comptes connectés : canal, nom, ouvert ou non, minutes de silence après une réponse de l'équipe |
 | `technas logs <nom> [-n 20] [--follow]` | Les dernières exécutions : issue, durée, ce que `ctx.log` a écrit. `--follow` relève toutes les 2 secondes et écrit les nouvelles exécutions, jusqu'à Ctrl-C |
 | `technas invoke <nom> --message "42"` | Lance une fois la version en service. Aussi `--choice`, `--state`, `--tool … --arg cle=valeur`, `--raw`, `--media https://…` (une adresse que le bot hébergé lit), `--reply-to`, `--location`, les options d'appel et de reprise de `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), ou l'événement en JSON. N'envoie rien à personne |

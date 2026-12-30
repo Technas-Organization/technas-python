@@ -27,7 +27,7 @@ t.functions.deploy("./suivi_commande")           # your own code behind the bot,
 answer = t.llm.chat(model=Model.FAST, messages=[{"role": Role.USER, "content": "Bonjour"}])
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
 said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text to speech
-t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, FLUX on our own card
+t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, by FLUX
 link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # does a name match an ID document?
 insta = t.social.account("user-42").connect(return_url="https://example.com/profile")   # their Instagram, once they agree
 numbers = t.phone.numbers.list().numbers         # the real phone numbers your bot answers calls on
@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.96.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.97.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -589,7 +589,7 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   they can tap (« Recevoir en privé », valid for 24 hours): the content arrives only then. So write a `notice` that
   says the content is WAITING ("your answer is waiting for you in private"), never that it has already been sent
   ("I sent it to you"): the sentence is then true in both cases.
-- **An answer only the person sees, in the group** (0.96.0). `reply.only_to_sender()` shows what the reply holds SO
+- **An answer only the person sees, in the group** (0.97.0). `reply.only_to_sender()` shows what the reply holds SO
   FAR at its place in the conversation of the group, to the person who just wrote, marked « Visible par toi seul ».
   The other members do not receive it. What you chain after it goes to the group. Its buttons are silent, it sends no
   notification and cannot be kept: for a certificate or a receipt, prefer `.privately()`. Where it cannot be shown
@@ -682,8 +682,8 @@ person has no credit left, say it aloud and hand over: `Say("…").text(how_to_t
 
 ##### Connect an account with a link
 
-The owner of an Instagram account or of a Facebook page opens a link, accepts on the page of Meta, and the bot
-answers the messages of that account. You ask for the link, they open it:
+The owner of an Instagram account, of a Facebook page or of a WhatsApp number opens a link, accepts on the page of
+Meta, and the bot answers the messages of that account. You ask for the link, they open it:
 
 ```python
 from technas.bot import Channel
@@ -703,7 +703,7 @@ list accueil`.
 - `return_url` is a page of yours, in `https://` (`http://` for localhost only), with no query and no fragment. It
   must be on the list of your app in the Technas Console (app › API access › return URLs); otherwise the call
   raises `FunctionsError` `return_url_not_allowed`. `expires_in`: 300 to 86,400 seconds.
-- The return page receives `?channel=<instagram|messenger>&result=<…>`. Anyone can open that address: it proves
+- The return page receives `?channel=<instagram|messenger|whatsapp>&result=<…>`. Anyone can open that address: it proves
   nothing. `t.functions.channels.list(name)` says what is really connected.
 
 | `result` | What happened |
@@ -712,6 +712,9 @@ list accueil`.
 | `refused` | The person said no on the page of Meta |
 | `missing_permission` | The person left out a permission the bot needs: they open a new link and leave every permission on |
 | `choose_one_page` | The person ticked several Facebook pages: they start again with a new link and tick only one |
+| `choose_one_number` | WhatsApp: the person has several numbers and none was chosen: they open a new link and choose one |
+| `already_has_number` | WhatsApp: this app already has a number of its own: disconnect it first |
+| `two_step_pin` | WhatsApp: the number has a two-step verification code: the person turns it off in WhatsApp Manager, then opens a new link |
 | `taken` | This account already answers for another customer |
 | `error` | The connection failed on the way: the person opens a new link |
 
@@ -724,11 +727,17 @@ def connected(connected: ChannelConnected, ctx: Context) -> None:
 ```
 
 Try it here with `bot.test_channel_connected(Channel.INSTAGRAM, account_id="17841400000000001",
-account_name="salon.awa")`, or `technas run . --channel-connected instagram`. The bot needs `Channel.INSTAGRAM` or
-`Channel.MESSENGER` in its `channels`, and one `@bot.on_channel_connected` at most.
+account_name="salon.awa")`, or `technas run . --channel-connected instagram`. The bot needs `Channel.WHATSAPP`,
+`Channel.INSTAGRAM` or `Channel.MESSENGER` in its `channels`, and one `@bot.on_channel_connected` at most.
 
 Connecting with a link opens account by account: `FunctionsError` `channel_link_unavailable` means it is not open
 yet for this channel. Until Meta has approved it, only the accounts that have a role on the app can accept the link.
+
+**A WhatsApp number of the customer** (0.96.0). `Channel.WHATSAPP` in the same call: the owner chooses their business
+and their number in the window of Meta, and your bot answers there. The number, the WhatsApp account and the card are
+theirs: Meta bills them, so these messages are not counted in your credits or in your envelope. Compute and AI are, as
+usual. One number per app: for several customers, one app each. A number still used in the WhatsApp Business app on a
+phone, and voice calls on that number, do not work yet. When the owner disconnects it, the bot goes silent there and nothing leaves from another number.
 
 Two common cases, with what already exists. A photo of a receipt, kept at your own API, then
 acknowledged under the person's message; a voice note, written down by our AI and answered by
@@ -2214,7 +2223,7 @@ When a step fails, Technas decides:
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
-| `technas channels connect <name> <instagram\|messenger> --return-url URL [--expires-in N]` | A link that connects an Instagram account or a Facebook page to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
+| `technas channels connect <name> <instagram\|messenger\|whatsapp> --return-url URL [--expires-in N]` | A link that connects an Instagram account, a Facebook page or a WhatsApp number to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
 | `technas channels list <name>` | The accounts connected: channel, name, open or not, minutes of silence after a reply of the team |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` looks every 2 seconds and prints the new runs, until Ctrl-C |
 | `technas invoke <name> --message "42"` | Runs the version in service once. Also `--choice`, `--state`, `--tool … --arg key=value`, `--raw`, `--media https://…` (an address the hosted bot reads), `--reply-to`, `--location`, the call and AI options of `run` (`--call-start`, `--call-speech`, `--call-keys`, `--call-end`, `--before-reply`, `--tool-call`, `--after-reply`, `--unknown`), or the event as JSON. Sends nothing to anyone |

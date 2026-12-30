@@ -1581,7 +1581,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("settings set <name> <setting> <value>", "change a setting of the bot (ctx.settings), without deploying"),
         ("settings unset <name> <setting>", "give a setting back its default"),
         ("settings list <name>", "the settings of the bot: type, choices, default, value now"),
-        ("channels connect <name> <instagram|messenger> --return-url URL",
+        ("channels connect <name> <instagram|messenger|whatsapp> --return-url URL",
          "a link that connects an Instagram account or a Facebook page to the bot"),
         ("channels list <name>", "the Instagram accounts and Facebook pages connected to the bot"),
         ("profile get <name> <number>", "what a bot keeps of one person (ctx.profile)"),
@@ -1792,7 +1792,8 @@ def _settings(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     return 0
 
 
-_CHANNEL_NAMES = {"instagram": ("Instagram", "Instagram account"), "messenger": ("Messenger", "Facebook page")}
+_CHANNEL_NAMES = {"instagram": ("Instagram", "Instagram account"), "messenger": ("Messenger", "Facebook page"),
+                  "whatsapp": ("WhatsApp", "WhatsApp number")}
 
 
 def _lasts(seconds: int) -> str:
@@ -2140,8 +2141,8 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--status", choices=("sent", "delivered", "read", "failed"), default=None,
                          help="Meta says how a message sent with .track(key) went (@bot.on_status), e.g. --status read "
                               "--key q1. read may never come: never wait for it")
-        sub.add_argument("--channel-connected", choices=("instagram", "messenger"), default=None,
-                         help="an Instagram account or a Facebook page was just connected to the bot with a link "
+        sub.add_argument("--channel-connected", choices=("instagram", "messenger", "whatsapp"), default=None,
+                         help="an Instagram account, a Facebook page or a WhatsApp number was just connected to the bot with a link "
                               "(@bot.on_channel_connected), e.g. --channel-connected instagram. Nothing is connected")
         sub.add_argument("--callback", metavar="BODY_JSON", nargs="?", const="null",
                          help="a return address asked with ctx.callback was called (@bot.on_callback): the body your "
@@ -2335,8 +2336,8 @@ def _parser() -> argparse.ArgumentParser:
         if action == "set":
             sub.add_argument("value", nargs="?", help="the value: a text, a number, true or false")
 
-    channels = commands.add_parser("channels", help="connect an Instagram account or a Facebook page to a bot with a link",
-                                   description="connect an Instagram account or a Facebook page to a bot with a link",
+    channels = commands.add_parser("channels", help="connect an Instagram account, a Facebook page or a WhatsApp number to a bot",
+                                   description="connect an Instagram account, a Facebook page or a WhatsApp number to a bot",
                                    parents=[common])
     actions = channels.add_subparsers(dest="action", metavar="connect|list", parser_class=_Parser)
     for action, help_, examples in (
@@ -2349,8 +2350,9 @@ def _parser() -> argparse.ArgumentParser:
         sub = add(actions, action, help_, examples)
         sub.add_argument("name", help="the name of the bot")
         if action == "connect":
-            sub.add_argument("channel", choices=("instagram", "messenger"),
-                             help="instagram (an Instagram professional account) or messenger (a Facebook page)")
+            sub.add_argument("channel", choices=("instagram", "messenger", "whatsapp"),
+                             help="instagram (an Instagram professional account), messenger (a Facebook page) or "
+                                  "whatsapp (a number of its owner, who pays Meta: one per app)")
             sub.add_argument("--return-url", metavar="URL", default=None,
                              help="the page of yours the person lands on afterwards, in https:// and on the list of "
                                   "your app in the Technas Console; it receives ?channel=…&result=…")

@@ -316,7 +316,7 @@ WRITING = {
                "(0.94.0): message.group.sender_is_admin and message.group.can_reach_privately are said by Technas; "
                "reply.privately(notice=\"…\") sends what the reply holds so far in private to the person who just wrote "
                "(the code never names anyone; what is chained after it goes to the group; reply.audiences holds "
-               "Audience.GROUP, Audience.PRIVATE or Audience.SENDER per part); reply.only_to_sender() (0.96.0) shows it IN "
+               "Audience.GROUP, Audience.PRIVATE or Audience.SENDER per part); reply.only_to_sender() (0.97.0) shows it IN "
                "the group to that person only, nobody else receives it (it leaves in private when "
                "message.group.can_show_to_sender is not True); Reply.choices(\"…\", a=\"A\", silent=True) makes silent "
                "buttons: choosing one writes nothing in the group; Reply.close_group() and Reply.open_group() (an admin's turn) let "
@@ -1393,11 +1393,11 @@ WIRE = {
                   "off: never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. "
                   "reply_window_until (also in whatsapp.message, task.due and task.callback): until when a free message "
                   "may still go, in seconds since 1970, null once closed."},
-        {"event": {"type": "channel.connected", "channel": "instagram | messenger",
+        {"event": {"type": "channel.connected", "channel": "instagram | messenger | whatsapp",
                    "account": {"id": "17841400000000001", "name": "salon.awa"}},
          "answer": {},
-         "rules": "Only for a function whose manifest lists channel.connected (with instagram.message or "
-                  "messenger.message): an Instagram account or a Facebook page was just connected to it with a link "
+         "rules": "Only for a function whose manifest lists channel.connected (with instagram.message, "
+                  "messenger.message or whatsapp.message): an Instagram account, a Facebook page or a WhatsApp number was just connected to it with a link "
                   "(POST /v1/functions/{name}/channels/{channel}/link gives the link, its owner opens it). Nobody "
                   "wrote: the answer sends nothing to anyone."},
         {"event": {"type": "limit.reached", "text": "one more question", "choice": None,

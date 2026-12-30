@@ -96,12 +96,13 @@ def test_the_new_names_and_the_version():
                  "MAX_LINK_SECONDS"):
         assert name in module.__all__ and hasattr(module, name)
     assert CHANNEL_CONNECTED_EVENT == "channel.connected" and CHANNEL_CONNECTED_EVENT in module.EVENTS
-    assert module.LINK_CHANNELS == ("instagram", "messenger")
+    assert module.LINK_CHANNELS == ("instagram", "messenger", "whatsapp")
     assert (module.MIN_LINK_SECONDS, module.MAX_LINK_SECONDS) == (300, 86400)
     assert [r.value for r in ChannelLinkResult] == ["connected", "refused", "missing_permission", "choose_one_page",
-                                                    "taken", "error"]
+                                                    "choose_one_number", "already_has_number", "two_step_pin", "taken",
+                                                    "error"]
     assert str(ChannelLinkResult.TAKEN) == "taken" == ChannelLinkResult.TAKEN
-    assert technas.__version__ == "0.96.0"
+    assert technas.__version__ == "0.97.0"
 
 
 # ── The client ────────────────────────────────────────────────────────────────────────────────
@@ -135,9 +136,7 @@ def test_list_reads_each_account():
     assert accounts[0].channel is Channel.INSTAGRAM
 
 
-@pytest.mark.parametrize("channel, said", [(Channel.WHATSAPP, "WhatsApp number is not connected with a link"),
-                                           ("whatsapp", "WhatsApp number is not connected with a link"),
-                                           (Channel.CALL, "voice call has no account"),
+@pytest.mark.parametrize("channel, said", [(Channel.CALL, "voice call has no account"),
                                            ("telegram", "Channel.INSTAGRAM or Channel.MESSENGER"),
                                            (None, "Channel.INSTAGRAM or Channel.MESSENGER")])
 def test_link_refuses_a_channel_that_has_no_link_before_any_call(channel, said):
@@ -227,7 +226,7 @@ def test_the_return_page_reads_every_result_on_the_two_channels():
     (f"{BACK}?channel=instagram&result=linked", "result='linked'"),
     (f"{BACK}?channel=instagram&result=Connected", "result='Connected'"),
     (f"{BACK}?channel=instagram", "result=nothing"),
-    (f"{BACK}?channel=whatsapp&result=connected", "channel='whatsapp'"),
+    (f"{BACK}?channel=telegram&result=connected", "channel='telegram'"),
     (f"{BACK}?channel=call&result=connected", "channel='call'"),
     (f"{BACK}?result=connected", "channel=nothing"),
     (BACK, "channel=nothing"),
@@ -256,10 +255,10 @@ def test_the_manifest_lists_the_event_only_with_the_handler():
 
 
 def test_the_manifest_refuses_the_handler_without_a_channel_that_connects():
-    bot = Bot("accueil")
+    bot = Bot("accueil", channels=[Channel.TELEGRAM])
     bot.on_message(lambda message, ctx: Reply.text("Bonjour"))
     bot.on_channel_connected(lambda connected, ctx: None)
-    with pytest.raises(BotError, match="neither Channel.INSTAGRAM nor Channel.MESSENGER"):
+    with pytest.raises(BotError, match="none of Channel.WHATSAPP, Channel.INSTAGRAM and Channel.MESSENGER"):
         bot.manifest()
 
 
@@ -319,7 +318,7 @@ def test_the_sentence_of_an_unknown_event_names_this_one():
 
 def test_the_try_refuses_what_technas_would_not_send():
     bot = _bot()
-    for channel in (Channel.WHATSAPP, Channel.CALL, "telegram"):
+    for channel in (Channel.CALL, "telegram"):
         with pytest.raises(BotError, match="Channel.INSTAGRAM or Channel.MESSENGER"):
             bot.test_channel_connected(channel)
     with pytest.raises(BotError, match="does not answer on Messenger"):
@@ -335,7 +334,7 @@ def test_the_event_to_play():
     assert channel_connected_event() == {"type": "channel.connected", "channel": "instagram",
                                          "account": {"id": "17841400000000001", "name": "salon.awa"}}
     assert channel_connected_event(Channel.MESSENGER, "100000000000001", "Salon Awa")["channel"] == "messenger"
-    for wrong in ((Channel.WHATSAPP,), ("call",), ("instagram", ""), ("instagram", 12), ("instagram", "1", None),
+    for wrong in ((Channel.TELEGRAM,), ("call",), ("instagram", ""), ("instagram", 12), ("instagram", "1", None),
                   ("instagram", "1" * 201)):
         with pytest.raises(FunctionsError) as error:
             channel_connected_event(*wrong)
@@ -344,10 +343,10 @@ def test_the_event_to_play():
 
 def test_check_refuses_the_event_without_a_channel_that_connects():
     base = {"nom": "accueil", "runtime": "python", "entree": "bot.py"}
-    said = "\"channel.connected\" without \"instagram.message\" nor \"messenger.message\""
-    assert any(said in d for d in module._manifest_defects({**base, "evenements": ["whatsapp.message", "channel.connected"]}))
-    for channel in ("instagram", "messenger"):
-        events = ["whatsapp.message", f"{channel}.message", "channel.connected"]
+    said = "\"channel.connected\" without \"whatsapp.message\", \"instagram.message\" nor \"messenger.message\""
+    assert any(said in d for d in module._manifest_defects({**base, "evenements": ["telegram.message", "channel.connected"]}))
+    for channel in ("instagram", "messenger", "whatsapp"):
+        events = [f"{channel}.message", "channel.connected"]
         assert module._manifest_defects({**base, "evenements": events}) == []
 
 
@@ -374,7 +373,7 @@ def test_technas_run_plays_it(tmp_path):
     assert "instagram:17841400000000001:salon.awa" in out
     code, out, err, _ = _run(["run", str(root), "--channel-connected", "instagram", "--message", "menu"])
     assert code == 2 and "--channel-connected instagram" in err
-    code, _, err, _ = _run(["run", str(root), "--channel-connected", "whatsapp"])
+    code, _, err, _ = _run(["run", str(root), "--channel-connected", "telegram"])
     assert code == 2
     code, _, err, _ = _run(["run", str(root), "--channel-connected", "instagram", "--state", "{}"])
     assert code == 2 and "--state" in err
@@ -391,7 +390,8 @@ def test_channels_connect_prints_the_link_its_duration_and_what_comes_back():
     assert lines[1] == LINK["url"]
     assert "open this link" in lines[0] and "Instagram account" in lines[0] and "valid for 30 minutes" in lines[0]
     assert lines[2] == ("Your return page then receives ?channel=instagram&result=… (connected, refused, "
-                        "missing_permission, choose_one_page, taken, error).")
+                        "missing_permission, choose_one_page, choose_one_number, already_has_number, "
+                        "two_step_pin, taken, error).")
     lowered = out.lower()
     for banned in ("click", "tap ", "press"):
         assert banned not in lowered
@@ -414,7 +414,7 @@ def test_a_duration_reads_in_its_largest_whole_unit(seconds, said):
 
 @pytest.mark.parametrize("argv, said", [
     (["channels", "connect", "accueil", "instagram"], "--return-url is missing"),
-    (["channels", "connect", "accueil", "whatsapp", "--return-url", BACK], "whatsapp"),
+    (["channels", "connect", "accueil", "telegram", "--return-url", BACK], "telegram"),
     (["channels", "connect", "accueil"], "channel"),
     (["channels"], "a command is missing")])
 def test_channels_refuses_a_wrong_command_line_before_any_call(argv, said):
@@ -460,7 +460,7 @@ def test_channels_list_with_nothing_connected_says_how_to_connect():
 
 def test_the_help_and_the_guide_know_the_command():
     code, out, _, _ = _run(["--help"])
-    assert code == 0 and "channels connect <name> <instagram|messenger> --return-url URL" in out
+    assert code == 0 and "channels connect <name> <instagram|messenger|whatsapp> --return-url URL" in out
     assert "channels list <name>" in out
     code, out, _, _ = _run(["guide", "--json"])
     data = json.loads(out)
@@ -483,3 +483,33 @@ def test_the_documents_say_it_and_promise_nothing_more(name):
                  name, ("compte par compte", "ont un rôle sur l'app"))
     for said in words:
         assert said in text, f"{name}: {said}"
+
+
+# ── A WhatsApp number of the customer (0.96.0) ────────────────────────────────────────────────
+
+def test_a_whatsapp_number_is_connected_like_the_others():
+    seen: List[httpx.Request] = []
+    _functions(seen).channels.link("accueil", Channel.WHATSAPP, return_url=BACK)
+    assert [r.url.path for r in seen] == ["/v1/functions/accueil/channels/whatsapp/link"]
+    assert parse_channel_return(f"{BACK}?channel=whatsapp&result=already_has_number") == (
+        Channel.WHATSAPP, ChannelLinkResult.ALREADY_HAS_NUMBER)
+    code, out, err, _ = _run(["channels", "connect", "accueil", "whatsapp", "--return-url", BACK])
+    assert (code, err) == (0, "") and "owner of the WhatsApp number" in out
+
+
+def test_a_bot_on_whatsapp_alone_hears_its_number():
+    bot = Bot("accueil")
+
+    @bot.on_message
+    def answer(message, ctx):
+        return Reply.text("Bonjour")
+
+    heard = []
+
+    @bot.on_channel_connected
+    def connected(connected: ChannelConnected, ctx: Context) -> None:
+        heard.append((connected.channel, connected.account_id))
+
+    assert bot.manifest()["evenements"] == ["whatsapp.message", "channel.connected"]
+    bot.test_channel_connected(Channel.WHATSAPP, account_id="555000111222333", account_name="Salon Awa")
+    assert heard == [(Channel.WHATSAPP, "555000111222333")]

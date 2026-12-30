@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.96.0
+## 0.97.0
 
 - **In a group of Technas Chat, a bot answers one person IN the group, and nobody else receives it.**
   `reply.only_to_sender(notice="…")` shows what the reply holds so far at its place in the conversation of the group,
@@ -11,8 +11,20 @@
 - `message.group.can_show_to_sender`: `True`, `False` (not for this person), or `None` (this Technas does not do it
   yet). Where it cannot be shown, the message leaves in private as with `.privately()`, never to the group: `notice`
   is the sentence the group reads in that case only. Outside a group nothing changes.
-- technas-node 0.78.0 has the same names (`reply.onlyToSender({ notice })`, `Audience.SENDER`, `turn.reply.toSender`,
+- technas-node 0.79.0 has the same names (`reply.onlyToSender({ notice })`, `Audience.SENDER`, `turn.reply.toSender`,
   `message.group.canShowToSender`).
+
+## 0.96.0
+
+- **A customer connects their own WhatsApp number with a link.** `t.functions.channels.link("accueil",
+  Channel.WHATSAPP, return_url="…")`, or `technas channels connect accueil whatsapp --return-url …`, as for Instagram
+  and Messenger. The number and the card are theirs: Meta bills them, and these messages count neither in your credits
+  nor in your envelope. One number per app. `t.functions.channels.list(…)` shows it and `@bot.on_channel_connected`
+  hears it.
+- `ChannelLinkResult` has three more: `CHOOSE_ONE_NUMBER`, `ALREADY_HAS_NUMBER`, `TWO_STEP_PIN`. `LINK_CHANNELS` has
+  `"whatsapp"`.
+- Not open yet: until then the call raises `FunctionsError` `channel_link_unavailable`.
+- technas-node 0.78.0 has the same names.
 
 ## 0.95.0
 
