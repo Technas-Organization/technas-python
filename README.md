@@ -652,6 +652,15 @@ everywhere. Off unless the bot writes `bot.group_calls()` (with `bot.group_chats
 manifest then lists `EventType.TECHNAS_CHAT_GROUP_CALLS`. Not open on every Technas yet: where it is not, a bot
 that declares it is refused at deploy.
 
+Each person pays for their own turns. In a turn of a group call (`@bot.on_call_speech`, `@bot.on_call_keys`),
+`ctx.credits` and the limits are those of `turn.speaker`, not of the admin who invited the bot: a
+`ctx.credits.charge(…)` spends the speaker's free uses and balance, and `ctx.credits.packs_reply()` offers packs to
+that person. What the turn writes (`Say(…).text(…)`, `.link(…)`) goes to the speaker, in their private chat with the
+bot, never to the group. A speaker who has no private chat with the bot yet gets a « Recevoir en privé » button in the
+group, for them only (valid for 24 hours): the content arrives when they tap it. `@bot.on_call_start` and
+`@bot.on_call_end` have no speaker: there, credits and writings are those of the admin who invited the bot. When a
+person has no credit left, say it aloud and hand over: `Say("…").text(how_to_top_up).listen_to(turn.next_participant())`.
+
 ##### Connect an account with a link
 
 The owner of an Instagram account or of a Facebook page opens a link, accepts on the page of Meta, and the bot
