@@ -668,6 +668,16 @@ ignoré : le même code sert partout. Éteint tant que le bot n'écrit pas `bot.
 et `@bot.on_call_speech`) : le manifeste liste alors `EventType.TECHNAS_CHAT_GROUP_CALLS`. Pas encore ouvert sur tout
 Technas : là où il ne l'est pas, le dépôt d'un bot qui le déclare est refusé.
 
+Chacun paie ses propres tours. Dans un tour d'appel de groupe (`@bot.on_call_speech`, `@bot.on_call_keys`),
+`ctx.credits` et les limites sont ceux de `turn.speaker`, pas de l'admin qui a invité le bot : un
+`ctx.credits.charge(…)` dépense les usages offerts et le solde de la personne qui parle, et
+`ctx.credits.packs_reply()` propose les packs à cette personne. Ce que le tour écrit (`Say(…).text(…)`, `.link(…)`)
+part chez la personne qui parle, dans sa discussion privée avec le bot, jamais dans le groupe. Si elle n'a pas encore
+de discussion privée avec le bot, elle reçoit dans le groupe un bouton « Recevoir en privé », pour elle seule (valable
+24 heures) : le contenu arrive quand elle le touche. `@bot.on_call_start` et `@bot.on_call_end` n'ont pas de
+`speaker` : là, crédits et écrits sont ceux de l'admin qui a invité le bot. Quand une personne n'a plus de crédit,
+dites-le à voix haute et passez la parole : `Say("…").text(comment_recharger).listen_to(turn.next_participant())`.
+
 ##### Connecter un compte par un lien
 
 Le propriétaire d'un compte Instagram ou d'une page Facebook ouvre un lien, accepte sur la page de Meta, et le bot
