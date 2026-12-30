@@ -889,7 +889,8 @@ nothing to add when the bot declares `Channel.TECHNAS_CHAT`. The person opens «
 picks a pack and pays on Technas Pay; the money goes to your Technas Pay account. Technas credits the pack once the payment
 is confirmed, once per payment, and a full refund takes it back. `@bot.on_paid` receives the sale (`sale.amount`,
 `sale.currency`; `sale.stars` is 0). Technas opens this account by account: until then `ctx.credits.checkout` gives a payment link,
-as before. Try it: `bot.test_paid("credits_pack_100", sender="tc-…")`.
+as before. Cards are not open to outside developers there yet: give every pack a `cfa` price, a pack with only `eur` is not
+shown. The buyer stays anonymous to you: the Console shows a buyer reference, with no name or e-mail. Try it: `bot.test_paid("credits_pack_100", sender="tc-…")`.
 
 **Outside the bot**: the switch, the history, the receipt (a PDF), the refund.
 

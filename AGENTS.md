@@ -452,7 +452,7 @@ handle = bot.handle
 
 Déclarer chaque produit et dire la vérité sur sa nature : numérique (`Kind.DIGITAL`), objet (`Kind.OBJECT`), rendez-vous (`Kind.APPOINTMENT`).
 `ctx.sales.request("exam").reply` rend la demande de paiement permise sur la messagerie de la personne, ou une phrase sans prix (`.ok` faux, `.reason`).
-Numérique : Telegram Stars sur Telegram, refusé sur WhatsApp, Instagram et Messenger. Crédits dans Technas Chat : les packs `cfa` / `eur` de `bot.credits` y sont vendus par le bouton « Recharger » de la discussion privée (compte par compte), crédités par Technas une fois le paiement confirmé ; rien à écrire, `@bot.on_paid` reçoit `sale.amount` et `sale.currency`. Objet ou rendez-vous : Technas Pay partout, avec la page créée par
+Numérique : Telegram Stars sur Telegram, refusé sur WhatsApp, Instagram et Messenger. Crédits dans Technas Chat : les packs `cfa` / `eur` de `bot.credits` y sont vendus par le bouton « Recharger » de la discussion privée (compte par compte ; carte fermée aux autres développeurs : un pack sans `cfa` n'y est pas montré), crédités par Technas une fois le paiement confirmé ; rien à écrire, `@bot.on_paid` reçoit `sale.amount` et `sale.currency`. Objet ou rendez-vous : Technas Pay partout, avec la page créée par
 `ctx.technas.pay.payments.create(…)` passée dans `payment`. **Ne jamais** contourner un refus par un lien écrit à la main ni déclarer « objet » un produit numérique : Technas vérifie, et la messagerie ferme le bot.
 `@bot.on_paid` reçoit une `Sale` une fois par paiement en Stars : livrer là, ranger `sale.id`. `@bot.on_refunded` : reprendre ce qui a été livré.
 `support` et `terms` obligatoires pour vendre en Stars. Une Star n'est pas un euro reçu : ne jamais l'afficher ni la compter ainsi.
