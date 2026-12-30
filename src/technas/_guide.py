@@ -1391,11 +1391,11 @@ WIRE = {
                   "off: never wait for it, never make it a condition. The answer sends nothing: {} or {etat}. "
                   "reply_window_until (also in whatsapp.message, task.due and task.callback): until when a free message "
                   "may still go, in seconds since 1970, null once closed."},
-        {"event": {"type": "channel.connected", "channel": "instagram | messenger",
+        {"event": {"type": "channel.connected", "channel": "instagram | messenger | whatsapp",
                    "account": {"id": "17841400000000001", "name": "salon.awa"}},
          "answer": {},
-         "rules": "Only for a function whose manifest lists channel.connected (with instagram.message or "
-                  "messenger.message): an Instagram account or a Facebook page was just connected to it with a link "
+         "rules": "Only for a function whose manifest lists channel.connected (with instagram.message, "
+                  "messenger.message or whatsapp.message): an Instagram account, a Facebook page or a WhatsApp number was just connected to it with a link "
                   "(POST /v1/functions/{name}/channels/{channel}/link gives the link, its owner opens it). Nobody "
                   "wrote: the answer sends nothing to anyone."},
         {"event": {"type": "limit.reached", "text": "one more question", "choice": None,

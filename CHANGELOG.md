@@ -1,5 +1,17 @@
 # Journal des versions
 
+## 0.96.0
+
+- **A customer connects their own WhatsApp number with a link.** `t.functions.channels.link("accueil",
+  Channel.WHATSAPP, return_url="…")`, or `technas channels connect accueil whatsapp --return-url …`, as for Instagram
+  and Messenger. The number and the card are theirs: Meta bills them, and these messages count neither in your credits
+  nor in your envelope. One number per app. `t.functions.channels.list(…)` shows it and `@bot.on_channel_connected`
+  hears it.
+- `ChannelLinkResult` has three more: `CHOOSE_ONE_NUMBER`, `ALREADY_HAS_NUMBER`, `TWO_STEP_PIN`. `LINK_CHANNELS` has
+  `"whatsapp"`.
+- Not open yet: until then the call raises `FunctionsError` `channel_link_unavailable`.
+- technas-node 0.78.0 has the same names.
+
 ## 0.95.0
 
 - **A bot can be invited to the CALL of a group, on Technas Chat.** `bot.group_calls()` once (with

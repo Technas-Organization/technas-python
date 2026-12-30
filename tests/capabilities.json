@@ -551,7 +551,7 @@
   },
   {
    "id": "bot.channel_connect",
-   "what": "Connect an Instagram account or a Facebook page to a bot with a link: ask for the link, read what the return page received, list the accounts connected, and hear in the bot that one was just connected.",
+   "what": "Connect an Instagram account, a Facebook page or a WhatsApp number to a bot with a link: ask for the link, read what the return page received, list the accounts connected, and hear in the bot that one was just connected.",
    "python": {
     "state": "present",
     "where": [

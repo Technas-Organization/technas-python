@@ -138,7 +138,7 @@ ENVELOPE_EVENT = "envelope.threshold"
 #: A limit of calls is nearly reached (``bot.limits(…, call_alerts=[LimitAlert.percent(80)])``): what a bot with
 #: ``@bot.on_limit_near`` receives.
 LIMIT_NEAR_EVENT = "limit.near"
-#: An Instagram account or a Facebook page was just connected with a link (``t.functions.channels.link``): what a
+#: A WhatsApp number, an Instagram account or a Facebook page was just connected with a link (``t.functions.channels.link``): what a
 #: bot with ``@bot.on_channel_connected`` receives.
 CHANNEL_CONNECTED_EVENT = "channel.connected"
 #: A payment in Telegram Stars is received, or given back: what a bot with ``@bot.on_paid`` or ``@bot.on_refunded``
@@ -147,7 +147,7 @@ SALE_PAID_EVENT, SALE_REFUNDED_EVENT = "sale.paid", "sale.refunded"
 #: A conversation joined or left an account: what a bot with ``@bot.on_account_change`` receives.
 ACCOUNT_CHANGED_EVENT = "account.changed"
 #: The channels whose account is connected with a link.
-LINK_CHANNELS = ("instagram", "messenger")
+LINK_CHANNELS = ("instagram", "messenger", "whatsapp")
 #: How long a link of ``t.functions.channels.link`` may stay valid, in seconds: 5 minutes to 24 hours.
 MIN_LINK_SECONDS, MAX_LINK_SECONDS = 300, 86400
 MESSAGE_EVENTS = ("whatsapp.message", "instagram.message", "messenger.message", "telegram.message",
@@ -660,6 +660,13 @@ class ChannelLinkResult(str, Enum):
     MISSING_PERMISSION = "missing_permission"
     #: The person ticked several Facebook pages: they start again with a new link and tick only one.
     CHOOSE_ONE_PAGE = "choose_one_page"
+    #: WhatsApp: the person has several numbers and none was chosen: they open a new link and choose one.
+    CHOOSE_ONE_NUMBER = "choose_one_number"
+    #: WhatsApp: this app already has a number of its own. Disconnect it before you connect another one.
+    ALREADY_HAS_NUMBER = "already_has_number"
+    #: WhatsApp: the number has a two-step verification code. The person turns it off in WhatsApp Manager, then opens a
+    #: new link.
+    TWO_STEP_PIN = "two_step_pin"
     #: This account already answers for another customer: it cannot be connected here.
     TAKEN = "taken"
     #: The connection failed on the way: the person opens a new link.
@@ -670,18 +677,15 @@ class ChannelLinkResult(str, Enum):
 
 
 def _link_channel(channel: Any) -> Any:
-    """``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, refused with a sentence otherwise, before any call."""
+    """``Channel.WHATSAPP``, ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, refused with a sentence otherwise."""
     from .bot import Channel  # here: the constants of the channels live with the bot
 
     where = getattr(channel, "value", channel)
-    if where == "whatsapp":
-        raise FunctionsError("invalid_request", "a WhatsApp number is not connected with a link: Technas sets it up "
-                                                "with you. channel is Channel.INSTAGRAM or Channel.MESSENGER")
     if where == "call":
         raise FunctionsError("invalid_request", "a voice call has no account to connect: calls come with the WhatsApp "
-                                                "number. channel is Channel.INSTAGRAM or Channel.MESSENGER")
+                                                "number. channel is Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER")
     if where not in LINK_CHANNELS:
-        raise FunctionsError("invalid_request", "channel is Channel.INSTAGRAM or Channel.MESSENGER "
+        raise FunctionsError("invalid_request", "channel is Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER "
                                                 f"(got {str(where)[:40]!r})")
     return Channel(where)
 
@@ -711,14 +715,14 @@ def _return_url(url: Any) -> str:
 
 @dataclass(frozen=True)
 class ChannelLink:
-    """A link that connects an Instagram account or a Facebook page to a bot (``t.functions.channels.link``).
+    """A link that connects a WhatsApp number, an Instagram account or a Facebook page to a bot (``t.functions.channels.link``).
     The owner of the account opens ``url`` and accepts on the page of Meta; they then land on your return page."""
 
     #: The address to open. It works once, and until ``expires_in`` is over.
     url: str
     #: Seconds the link stays valid.
     expires_in: int = 0
-    #: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
+    #: ``Channel.WHATSAPP``, ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
     channel: Any = None
     #: The name of the bot that will answer.
     function: str = ""
@@ -734,11 +738,11 @@ class ChannelLink:
 
 @dataclass(frozen=True)
 class ConnectedAccount:
-    """One Instagram account or Facebook page connected to a bot (``t.functions.channels.list``)."""
+    """One WhatsApp number, Instagram account or Facebook page connected to a bot (``t.functions.channels.list``)."""
 
-    #: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
+    #: ``Channel.WHATSAPP``, ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``.
     channel: Any
-    #: The id Meta gives the account or the page.
+    #: The id Meta gives the number, the account or the page.
     account: str
     #: Its name there (``salon.awa``), or ``None``.
     name: Optional[str] = None
@@ -1515,9 +1519,10 @@ def _manifest_defects(manifest: Any) -> List[str]:
             defects.append("`evenements` lists \"whatsapp.status\" without \"whatsapp.message\": a status follows a "
                            "message your bot sent with .track(key) in @bot.on_message. Add @bot.on_message above a function")
         elif CHANNEL_CONNECTED_EVENT in events and not any(f"{channel}.message" in events for channel in LINK_CHANNELS):
-            defects.append(f"`evenements` lists \"{CHANNEL_CONNECTED_EVENT}\" without \"instagram.message\" nor "
-                           "\"messenger.message\": only an Instagram account or a Facebook page is connected with a "
-                           "link. Add Channel.INSTAGRAM or Channel.MESSENGER to Bot(…, channels=[…])")
+            defects.append(f"`evenements` lists \"{CHANNEL_CONNECTED_EVENT}\" without \"whatsapp.message\", "
+                           "\"instagram.message\" nor \"messenger.message\": only a WhatsApp number, an Instagram "
+                           "account or a Facebook page is connected with a link. Add one of these channels to "
+                           "Bot(…, channels=[…])")
         elif not by_ai and not wrong_calls and "call.speech" not in events and "call.keys" in events:
             defects.append("`evenements` lists \"call.keys\" without \"call.speech\": nobody would answer what the "
                            "caller says. Add @bot.on_call_speech above a function that returns a Say, or write "
@@ -3021,13 +3026,14 @@ class _Channels:
             raise FunctionsError(error.code, said, error.status, error.errors, error.defects) from None
 
     def link(self, name: str, channel: Any, *, return_url: str, expires_in: Optional[int] = None) -> ChannelLink:
-        """A link the owner of an Instagram account or of a Facebook page opens to connect it to the bot ``name``.
+        """A link the owner of a WhatsApp number, of an Instagram account or of a Facebook page opens to connect it to
+        the bot ``name``.
 
             link = t.functions.channels.link("accueil", Channel.INSTAGRAM, return_url="https://example.com/connected")
             link.url                                         # send it to the owner of the account: they open it
 
-        ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER`` (a WhatsApp number is not connected with a
-        link). ``return_url``: the page of yours the person lands on afterwards, in ``https://`` (``http://`` for
+        ``channel``: ``Channel.WHATSAPP`` (a number of theirs, which they pay to Meta themselves: one number per app),
+        ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``. ``return_url``: the page of yours the person lands on afterwards, in ``https://`` (``http://`` for
         localhost only), with no query and no fragment; Technas adds ``?channel=…&result=…`` to it
         (``parse_channel_return`` reads them). It must be on the list of your app in the Technas Console
         (``return_url_not_allowed`` otherwise). ``expires_in``: seconds the link stays valid, 300 to 86,400.
@@ -3044,7 +3050,7 @@ class _Channels:
         return self._ask(_Call("POST", path, ChannelLink.parse, body))
 
     def list(self, name: str) -> List[ConnectedAccount]:
-        """The Instagram accounts and Facebook pages connected to the bot ``name``."""
+        """The WhatsApp numbers, Instagram accounts and Facebook pages connected to the bot ``name`` with a link."""
         return self._ask(_Call("GET", _path(name, "/channels"),
                                lambda raw: [ConnectedAccount.parse(x) for x in raw.get("accounts") or []
                                             if isinstance(x, Mapping)]))
