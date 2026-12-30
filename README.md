@@ -558,7 +558,7 @@ def certificate(message: Message, ctx: Context) -> Reply:
     sent: Reply = Reply.image(ctx.state["certificate_url"], caption="Ton attestation B1.")
     if group is None:
         return sent                                   # already private: nothing changes
-    return sent.privately(notice=f"{message.name}, je te l'ai envoyée en privé.")
+    return sent.privately(notice=f"{message.name}, ton attestation t'attend en privé.")
 
 
 @bot.on_choice("start")
@@ -586,7 +586,9 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   You say WHERE, Technas knows WHO: nothing takes a person, a number or a group. `reply.audiences` holds one
   `Audience.GROUP` or `Audience.PRIVATE` per part. `message.group.can_reach_privately` says whether that person
   already has a private conversation with the bot; when not, Technas first shows them, in the group, a button only
-  they can tap.
+  they can tap (« Recevoir en privé », valid for 24 hours): the content arrives only then. So write a `notice` that
+  says the content is WAITING ("your answer is waiting for you in private"), never that it has already been sent
+  ("I sent it to you"): the sentence is then true in both cases.
 - **Who may start.** `message.group.sender_is_admin`: said by Technas, never guessed.
 - **A silent button.** `Reply.choices("…", a="A", b="B", silent=True)`: a tap reaches the bot
   (`Addressed.CHOICE`) and writes nothing in the group.
