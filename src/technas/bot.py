@@ -1401,9 +1401,14 @@ class GroupChat:
     #: ``True`` when the person who wrote already has a private conversation with this bot: what
     #: ``reply.privately()`` sends reaches them at once. ``False``: Technas first asks them, in the group.
     can_reach_privately: bool = False
+    #: ``True`` when ``reply.only_to_sender()`` shows its message in the group, to the person who wrote and to nobody
+    #: else. ``False``: not for this person (an older app, the bot blocked); ``None``: this Technas does not do it yet.
+    #: In both cases what ``only_to_sender`` holds leaves in private, as ``reply.privately()`` does: never to the group.
+    can_show_to_sender: Optional[bool] = None
 
     def __post_init__(self) -> None:
-        for said, value in (("sender_is_admin", self.sender_is_admin), ("can_reach_privately", self.can_reach_privately)):
+        for said, value in (("sender_is_admin", self.sender_is_admin), ("can_reach_privately", self.can_reach_privately),
+                            ("can_show_to_sender", self.can_show_to_sender or False)):
             if not isinstance(value, bool):
                 raise BotError(f"GroupChat({said}=…): True or False, received {value!r}.")
         if not isinstance(self.id, str) or not self.id.startswith(_GROUP_PREFIX) or len(self.id) <= len(_GROUP_PREFIX):
@@ -1439,6 +1444,8 @@ class GroupChat:
         # Said by Technas, or false: an older Technas says nothing of them.
         object.__setattr__(chat, "sender_is_admin", group.get("sender_is_admin") is True)
         object.__setattr__(chat, "can_reach_privately", group.get("can_reach_privately") is True)
+        shown = group.get("can_show_to_sender")
+        object.__setattr__(chat, "can_show_to_sender", shown if isinstance(shown, bool) else None)
         return chat
 
     def to_wire(self) -> Dict[str, Any]:
@@ -1447,6 +1454,8 @@ class GroupChat:
             wire["sender_is_admin"] = True
         if self.can_reach_privately:
             wire["can_reach_privately"] = True
+        if self.can_show_to_sender is not None:
+            wire["can_show_to_sender"] = self.can_show_to_sender
         return wire
 
 
@@ -1454,11 +1463,13 @@ class Audience(_Constant):
     """Who reads a part of an answer written in a group: ``reply.audiences``, one per part.
 
     ``GROUP``: everyone in the group (the default). ``PRIVATE``: the person who wrote, in their private conversation
-    with the bot (``reply.privately()``). Technas knows who that person is: the code never names anyone.
+    with the bot (``reply.privately()``). ``SENDER``: the person who wrote, IN the group, where nobody else receives it
+    (``reply.only_to_sender()``). Technas knows who that person is: the code never names anyone.
     """
 
     GROUP = "groupe"
     PRIVATE = "prive"
+    SENDER = "auteur"
 
 
 class _Writing(_Constant):
@@ -3584,7 +3595,8 @@ class Context:
     __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_concealed", "_callbacks", "_callback_refused", "_cancelled",
                  "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
-                 "_can_update", "_updates", "_update_refused", "_update_ignored", "_trial", "_in_group", "_admin")
+                 "_can_update", "_updates", "_update_refused", "_update_ignored", "_trial", "_in_group", "_admin",
+                 "_shows")
 
     def __init__(self, raw: Any = None, event: Optional[Mapping[str, Any]] = None, *,
                  timezone: Optional[str] = None, sdk: bool = False, technas: Any = None) -> None:
@@ -3646,6 +3658,8 @@ class Context:
         self._trial = False
         #: Is this turn in a group, and is its author an admin of it? ``None``: Technas did not say (a reminder).
         self._in_group, self._admin = _group_scope(event)
+        found = GroupChat.from_event(event.get("group"))
+        self._shows = found is not None and found.can_show_to_sender is not None
         self._cancel_refused: Optional[str] = _CANCEL_ELSEWHERE
         #: What ``ctx.send`` asked (a scheduled task only).
         self._sends: List[Send] = []
@@ -5428,7 +5442,7 @@ class Reply:
     #: ``Bubbles.JOINED``, ``Bubbles.SEPARATE``, ``Bubbles.PER_TEXT``, or ``None``: the run's or the bot's choice.
     bubbles: Optional[Bubbles] = None
     #: In a group, who reads each part, one ``Audience`` per action: ``Audience.GROUP`` unless ``.privately()``
-    #: marked it ``Audience.PRIVATE``. Outside a group everything goes to the conversation, as before.
+    #: marked it ``Audience.PRIVATE`` or ``.only_to_sender()`` marked it ``Audience.SENDER``. Outside a group everything goes to the conversation, as before.
     audiences: Tuple[Audience, ...] = ()
     #: The sentence left in the group for what leaves in private (``.privately(notice=…)``), or ``None``: Technas
     #: writes its own.
@@ -5451,8 +5465,9 @@ class Reply:
         object.__setattr__(self, "actions", actions)
         audiences = tuple(self.audiences) or (Audience.GROUP,) * len(actions)
         if len(audiences) != len(actions) or any(not isinstance(one, Audience) for one in audiences):
-            raise ReplyError("Reply(audiences=…) is one Audience per part of the reply (Audience.GROUP or "
-                             "Audience.PRIVATE). Write reply.privately() rather than building it by hand.")
+            raise ReplyError("Reply(audiences=…) is one Audience per part of the reply (Audience.GROUP, "
+                             "Audience.PRIVATE or Audience.SENDER). Write reply.privately() or reply.only_to_sender() "
+                             "rather than building it by hand.")
         object.__setattr__(self, "audiences", audiences)
         if self.notice is not None:
             _text(self.notice, "The notice of .privately(notice=…)", MAX_NOTICE,
@@ -5461,6 +5476,10 @@ class Reply:
         if self.kept is not None and not isinstance(self.kept, Handle):
             raise ReplyError(f"reply.keep(…) takes a Handle, e.g. reply.keep(Handle(\"question-3\")), not "
                              f"{_kind(self.kept)}.")
+        if self.kept is not None and audiences and audiences[0] is Audience.SENDER:
+            raise ReplyError("reply.keep(…) names the first message of the reply, and .only_to_sender() shows that one to "
+                             "one person: it cannot be replaced later. Keep the message of the group in a reply that "
+                             "starts with it.")
         if self._writing is not None and not isinstance(self._writing, _Writing):
             raise ReplyError("Close or open a group with Reply.close_group() and Reply.open_group().")
         if any(not isinstance(action, (_Text, Link, _Handoff, _Ask, Attachment, Card, Report, Payment)) for action in actions):
@@ -5685,6 +5704,33 @@ class Reply:
         return dataclasses.replace(self, audiences=(Audience.PRIVATE,) * len(self.actions),
                                    notice=notice if notice is not None else self.notice)
 
+    def only_to_sender(self, *, notice: Optional[str] = None) -> "Reply":
+        """In a group: show what this reply holds SO FAR in the group, to the person who just wrote and to NOBODY else.
+
+            mark: Reply = Reply.text("14 sur 20. Revois le passé simple.")
+            return mark.only_to_sender()
+
+        The message is at its place in the conversation of the group, marked « Visible par toi seul »; the other
+        members do not receive it (Technas filters, not the app), and nothing tells them it exists. What you chain
+        AFTER it goes to the group: ``Reply.text("Ta note : 14.").only_to_sender().text("Question suivante !")``.
+        Buttons under it are silent. It cannot be kept (``.keep``), and it sends no notification: for what must be
+        found again later (a certificate, a receipt), use ``.privately()``.
+
+        You say WHERE; Technas knows WHO (the person who wrote this turn): nothing here takes a person or a number.
+        Where it cannot be shown (``message.group.can_show_to_sender`` is not ``True``: an older app, an older
+        Technas), it leaves in private, never to the group, exactly as ``.privately(notice=notice)``: ``notice`` is
+        the sentence the group reads in that case only. Outside a group this changes nothing.
+        """
+        if not self.actions:
+            raise ReplyError("Nothing to show yet: write the reply first, then .only_to_sender(), e.g. "
+                             "Reply.text(\"Ta note : 14/20.\").only_to_sender().")
+        if self.hands_off:
+            raise ReplyError("A hand-off is never for one person of a group: the team takes the conversation where the "
+                             "person wrote. Answer in one reply, hand over in another.")
+        return dataclasses.replace(
+            self, audiences=tuple(Audience.SENDER if one is Audience.GROUP else one for one in self.audiences),
+            notice=notice if notice is not None else self.notice)
+
     def keep(self, handle: Handle) -> "Reply":
         """Keep the FIRST message of this reply under a name of yours, to replace it in a later turn.
 
@@ -5818,12 +5864,18 @@ class Reply:
     @property
     def group(self) -> "Reply":
         """The parts everyone reads, as a reply of their own: ``turn.reply.group.texts``. In a group, what was not
-        sent with ``.privately()``; outside a group, the whole reply."""
+        sent with ``.privately()`` nor ``.only_to_sender()``; outside a group, the whole reply."""
         return self._only(Audience.GROUP)
+
+    @property
+    def to_sender(self) -> "Reply":
+        """The parts shown in the group to the person who wrote only (``.only_to_sender()``), as a reply of their own:
+        ``turn.reply.to_sender.texts``. Empty outside a group."""
+        return self._only(Audience.SENDER)
 
     def _only(self, audience: Audience) -> "Reply":
         mine = tuple(action for action, one in zip(self.actions, self.audiences) if one is audience)
-        if audience is Audience.PRIVATE:
+        if audience is not Audience.GROUP:
             return Reply(mine, audiences=(audience,) * len(mine), notice=self.notice if mine else None)
         return dataclasses.replace(self, actions=mine, audiences=(audience,) * len(mine), notice=None)
 
@@ -5843,12 +5895,17 @@ class Reply:
         """``True`` when the reply opens the group again (``.open_group()``)."""
         return self._writing is _Writing.OPEN
 
-    def _fitted(self, in_group: Optional[bool], admin: Optional[bool], can_update: Optional[bool]) -> "Reply":
+    def _fitted(self, in_group: Optional[bool], admin: Optional[bool], can_update: Optional[bool],
+                shows: bool = True) -> "Reply":
         """This reply as it leaves HERE. Outside a group (``in_group`` False): no audience, no notice, ordinary
         buttons, no group closed. A group whose author is not an admin (``admin`` False): no group closed. Where a
         message cannot be replaced (``can_update`` False): no handle. ``None``: Technas did not say, nothing is taken
-        away and Technas decides."""
+        away and Technas decides. ``shows`` False: this Technas does not know ``.only_to_sender()``, which then leaves in
+        private: written to the group it would be read by everyone."""
         fitted = self
+        if in_group is not False and not shows and Audience.SENDER in fitted.audiences:
+            fitted = dataclasses.replace(fitted, audiences=tuple(
+                Audience.PRIVATE if one is Audience.SENDER else one for one in fitted.audiences))
         if in_group is False:
             fitted = dataclasses.replace(
                 fitted, audiences=(), notice=None,
@@ -5870,14 +5927,14 @@ class Reply:
         if self.actions and all(isinstance(action, Link) for action in self.actions):
             raise ReplyError("A reply needs at least one text, file, question or hand-off: a link alone says nothing. "
                              "Write Reply.text(\"…\").link(…).")
-        written = [{**one, "audience": Audience.PRIVATE.value} if audience is Audience.PRIVATE else one
+        written = [one if audience is Audience.GROUP else {**one, "audience": audience.value}
                    for one, audience in zip(_wire_actions(self.actions), self.audiences)]
         if self._writing is not None:
             # Closed BEFORE what is posted (nobody writes over the question), opened AFTER it.
             turned = {"type": "groupe", "ecriture": self._writing.value}
             written = [turned] + written if self._writing is _Writing.CLOSED else written + [turned]
         wire: Dict[str, Any] = {"actions": written}
-        if self.notice is not None and Audience.PRIVATE in self.audiences:
+        if self.notice is not None and any(one is not Audience.GROUP for one in self.audiences):
             wire["avis_prive"] = self.notice
         if self.kept is not None:
             wire["poignee"] = self.kept.name
@@ -5905,11 +5962,11 @@ class Update:
                            f"given to reply.keep(…), not {_kind(self.handle)}.")
         reply = self.reply
         if not isinstance(reply, Reply) or len(reply.actions) != 1 or not isinstance(reply.actions[0], (_Text, _Ask)) \
-                or Audience.PRIVATE in reply.audiences or reply.kept is not None or reply._writing is not None \
+                or reply.audiences != (Audience.GROUP,) or reply.kept is not None or reply._writing is not None \
                 or reply.quoted is not None or reply.tracked is not None:
             raise BotError("ctx.update(handle, reply): the reply that replaces a message is ONE text "
                            "(Reply.text(\"…\")) or ONE question (Reply.choices(\"…\", a=\"A\")), nothing else: no "
-                           "file, no link, no hand-off, no .privately(), .keep(), .quote() or .track().")
+                           "file, no link, no hand-off, no .privately(), .only_to_sender(), .keep(), .quote() or .track().")
 
     def to_wire(self) -> Dict[str, Any]:
         return {"poignee": self.handle.name, "actions": _wire_actions(self.reply.actions)}
@@ -10579,6 +10636,7 @@ class Bot:
         # What Technas said of the group goes with the message (a try builds the message, not the event).
         context._in_group = message.group is not None
         context._admin = message.group is not None and message.group.sender_is_admin
+        context._shows = message.group is not None and message.group.can_show_to_sender is not None
         if value is None and (context._updates or context._update_ignored) and self._tree is None:
             reply = Reply()                      # the whole answer is what ctx.update replaced: no new message
         else:
@@ -10602,7 +10660,7 @@ class Bot:
         if reply._writing is not None and context._in_group and context._admin is False:
             context.log(f"Reply.{'close' if reply.closes_group else 'open'}_group() did nothing: the person who wrote "
                         "is not an admin of the group (message.group.sender_is_admin is False).")
-        return reply._fitted(context._in_group, context._admin, context._can_update)
+        return reply._fitted(context._in_group, context._admin, context._can_update, context._shows)
 
     def _later_refused(self) -> Optional[str]:
         """Why ``ctx.later`` cannot work in a handler of messages of this bot, or ``None``."""

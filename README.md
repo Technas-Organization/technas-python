@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.96.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.98.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -589,6 +589,25 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   they can tap (« Recevoir en privé », valid for 24 hours): the content arrives only then. So write a `notice` that
   says the content is WAITING ("your answer is waiting for you in private"), never that it has already been sent
   ("I sent it to you"): the sentence is then true in both cases.
+- **An answer only the person sees, in the group** (0.97.0). `reply.only_to_sender()` shows what the reply holds SO
+  FAR at its place in the conversation of the group, to the person who just wrote, marked « Visible par toi seul ».
+  The other members do not receive it. What you chain after it goes to the group. Its buttons are silent, it sends no
+  notification and cannot be kept: for a certificate or a receipt, prefer `.privately()`. Where it cannot be shown
+  (`message.group.can_show_to_sender` is not `True`), it leaves in private, never to the group; `notice="…"` is the
+  sentence the group reads in that case. In a try: `GroupChat(…, can_show_to_sender=True)`, `turn.reply.to_sender`.
+
+  ```python
+  from technas.bot import Bot, Channel, Context, Message, Reply
+
+  bot: Bot = Bot("quiz", channels=[Channel.TECHNAS_CHAT])
+  bot.group_chats()
+
+
+  @bot.on_message
+  def answer(message: Message, ctx: Context) -> Reply:
+      mark: Reply = Reply.text("14 sur 20. Revois le passé simple.")
+      return mark.only_to_sender()
+  ```
 - **Who may start.** `message.group.sender_is_admin`: said by Technas, never guessed.
 - **A silent button.** `Reply.choices("…", a="A", b="B", silent=True)`: a tap reaches the bot
   (`Addressed.CHOICE`) and writes nothing in the group.

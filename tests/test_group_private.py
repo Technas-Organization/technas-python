@@ -94,9 +94,9 @@ def test_the_handler_reads_them_in_a_try() -> None:
 
 # ── A part of the answer in private ──────────────────────────────────────────────────────────
 
-def test_the_two_audiences_are_constants() -> None:
+def test_the_audiences_are_constants() -> None:
     assert Audience.GROUP.value == "groupe" and Audience.PRIVATE.value == "prive"
-    assert [one.name for one in Audience] == ["GROUP", "PRIVATE"]
+    assert [one.name for one in Audience] == ["GROUP", "PRIVATE", "SENDER"]
 
 
 def test_privately_marks_what_was_written_before_it_and_leaves_the_sentence_for_the_group() -> None:
@@ -452,7 +452,7 @@ def test_the_version_and_the_changelog_tell_it() -> None:
     import technas
 
     top = next(part for part in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ") if part.startswith("0.94.0\n"))
-    assert technas.__version__ == "0.96.0" and "technas-node 0.76.0" in top
+    assert technas.__version__ == "0.98.0" and "technas-node 0.76.0" in top
     for said in SAID + ("turn.reply.private", "turn.reply.group", "turn.updates", "tc-"):
         assert said in top, said
     assert "—" not in top

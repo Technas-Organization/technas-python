@@ -15,6 +15,20 @@
   `bot.test_channel_connected(…, reference="pro-42")`.
 - technas-node 0.80.0 has the same names.
 
+## 0.97.0
+
+- **In a group of Technas Chat, a bot answers one person IN the group, and nobody else receives it.**
+  `reply.only_to_sender(notice="…")` shows what the reply holds so far at its place in the conversation of the group,
+  to the person who just wrote, marked « Visible par toi seul ». Technas filters, not the app: the other members
+  receive nothing. What is chained after it goes to the group. The code says WHERE, Technas knows WHO: no method
+  takes a person. Its buttons are silent, it sends no notification, and it cannot be kept to be replaced.
+- `Audience.SENDER` in `reply.audiences`, and `turn.reply.to_sender` in a try.
+- `message.group.can_show_to_sender`: `True`, `False` (not for this person), or `None` (this Technas does not do it
+  yet). Where it cannot be shown, the message leaves in private as with `.privately()`, never to the group: `notice`
+  is the sentence the group reads in that case only. Outside a group nothing changes.
+- technas-node 0.79.0 has the same names (`reply.onlyToSender({ notice })`, `Audience.SENDER`, `turn.reply.toSender`,
+  `message.group.canShowToSender`).
+
 ## 0.96.0
 
 - **A customer connects their own WhatsApp number with a link.** `t.functions.channels.link("accueil",
