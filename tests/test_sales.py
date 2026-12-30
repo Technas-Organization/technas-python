@@ -200,3 +200,70 @@ def test_the_switch_the_refund_the_history_and_the_receipt():
     with pytest.raises(FunctionsError) as refused:
         t.sales.open("shop")
     assert refused.value.code == "stars_not_available" and Method.TELEGRAM_STARS.value == "telegram_stars"
+
+
+# ── Technas Chat: the packs in francs and euros ──
+
+ME = "tc-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c"
+
+
+def chat_tutor(channels=(Channel.WHATSAPP, Channel.TECHNAS_CHAT)):
+    bot = Bot("tutor", channels=list(channels), language="en")
+    bot.credits(Credits(prices={"exam": 60}, packs=[Pack(100, cfa=500, eur=0.99), Pack(50, cfa=250), Pack(9, eur=0.999)], language="en"))
+
+    @bot.on_message
+    def answer(message, ctx):
+        pack = ctx.credits.pack_of(message.choice)
+        return ctx.credits.checkout(pack) if pack else ctx.credits.packs_reply()
+    return bot
+
+
+def test_the_packs_of_a_bot_of_technas_chat_are_products_in_money():
+    manifest = chat_tutor().manifest()
+    assert manifest["ventes"] == {"produits": [
+        {"id": "credits_pack_100", "titre": "100 credits", "description": "100 credits", "nature": "numerique",
+         "prix": {"cfa": 500, "eur": "0.99"}},
+        {"id": "credits_pack_50", "titre": "50 credits", "description": "50 credits", "nature": "numerique", "prix": {"cfa": 250}}]}
+    assert {"sale.paid", "sale.refunded"} <= set(manifest["evenements"])
+    assert "ventes" not in chat_tutor(channels=[Channel.WHATSAPP]).manifest()
+
+
+def test_in_technas_chat_the_packs_are_listed_then_paid_with_the_button():
+    bot = chat_tutor()
+    listed = bot.test_message("buy", channel=Channel.TECHNAS_CHAT)
+    assert "500 FCFA / 0,99 €" in listed.reply.texts[0] and [c.id for c in listed.reply.offered] == ["credits_pack_100", "credits_pack_50"]
+    asked = bot.test_message(choice="credits_pack_50", channel=Channel.TECHNAS_CHAT)
+    assert asked.reply.payment.product == "credits_pack_50" and asked.reply.payment.url is None
+
+
+def test_until_technas_chat_sells_nothing_changes_there():
+    event = {"type": "technas_chat.message", "from": ME, "text": "buy", "channel": "technas_chat"}
+    closed = chat_tutor().handle(event)
+    open_ = chat_tutor().handle({**event, "sales": {"stars": "stars_off", "technas_chat": "open"}})
+    assert "FCFA" not in json.dumps(closed) and "0,99" in json.dumps(closed, ensure_ascii=False)
+    assert "500 FCFA / 0,99" in json.dumps(open_, ensure_ascii=False)
+
+
+def test_a_pack_paid_in_money_is_credited_once_and_taken_back_once():
+    bot = chat_tutor()
+    paid = bot.test_paid("credits_pack_100", sender=ME)
+    again = bot.test_paid("credits_pack_100", sender=ME, profile=paid.profile)
+    assert paid.profile["_cr"]["s"] == again.profile["_cr"]["s"] == 100
+    back = bot.test_refunded("credits_pack_100", sender=ME, profile=again.profile)
+    assert back.profile["_cr"]["s"] == 0
+
+
+def test_the_sale_in_money_says_its_amount_and_no_star():
+    seen = []
+    bot = chat_tutor()
+    bot.on_paid(lambda sale, ctx: seen.append(sale) or Reply.text("ok"))
+    bot.handle(sale_event("credits_pack_100", amount="0.99", currency="EUR", sender=ME))
+    assert (seen[0].amount, seen[0].currency, seen[0].stars, seen[0].sender) == ("0.99", "EUR", 0, ME)
+    bot.handle(sale_event("credits_pack_100", stars=77))
+    assert (seen[1].amount, seen[1].currency, seen[1].stars) == ("77", "XTR", 77)
+
+
+def test_a_price_in_money_refused_before_the_deploy():
+    for wrong in ({"cfa": 0}, {"cfa": 1_000_001}, {"cfa": True}, {"eur": 0.999}, {"eur": 0}, {"cfa": 5, "kind": Kind.OBJECT}):
+        with pytest.raises(SalesError):
+            Product("e", "x", **wrong)

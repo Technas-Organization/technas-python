@@ -3764,7 +3764,7 @@ class Context:
 
     __slots__ = ("_stream_closed", "_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_concealed", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_chat", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
                  "_can_update", "_updates", "_update_refused", "_update_ignored", "_trial", "_in_group", "_admin",
                  "_shows")
 
@@ -3855,6 +3855,7 @@ class Context:
         self._sales_language: Optional[str] = None
         sales = event.get("sales")
         self._sales_stars: Optional[str] = str(sales.get("stars") or "") if isinstance(sales, Mapping) else None
+        self._sales_chat: Optional[str] = str(sales.get("technas_chat") or "") if isinstance(sales, Mapping) else None
 
     @property
     def sales(self) -> "SalesView":
@@ -3863,7 +3864,7 @@ class Context:
         if self._sales_declared is None:
             raise BotError("ctx.sales needs bot.sell(Product(\"exam\", \"Mock exam\", stars=77), …) first.")
         from .sales import SalesView
-        return SalesView(self, self._sales_declared, self._sales_language, self._sales_stars)
+        return SalesView(self, self._sales_declared, self._sales_language, self._sales_stars, self._sales_chat)
 
     @property
     def referral(self) -> "ReferralLink":
@@ -9768,16 +9769,22 @@ class Bot:
         self._sales_products, self._sales_contact = tuple(products), (support, terms)
 
     def _sales(self) -> Optional["Sales"]:
-        """Everything on sale: the products of ``bot.sell`` and the packs of credits in Stars. ``None``: nothing."""
-        packs = self._credits_declared.star_products(self._language) if self._credits_declared is not None else ()
+        """Everything on sale: the products of ``bot.sell`` and the packs of credits (in Stars, and in money for a bot
+        of Technas Chat). ``None``: nothing."""
+        packs = self._packs_on_sale()
         if self._sales_contact is None and not packs:
             return None
         from .sales import Sales        # travels only with a bot that sells: never imported otherwise
         support, terms = self._sales_contact or (None, None)
         return Sales(self._sales_products + tuple(packs), support, terms)
 
+    def _packs_on_sale(self) -> Tuple[Any, ...]:
+        if self._credits_declared is None:
+            return ()
+        return self._credits_declared.star_products(self._language, Channel.TECHNAS_CHAT in self._channels)
+
     def on_paid(self, function: F) -> F:
-        """Decorator: a payment in Telegram Stars is received. Deliver here; it answers like ``@bot.on_message``.
+        """Decorator: a payment is received, in Telegram Stars or in money in Technas Chat. Deliver here; it answers like ``@bot.on_message``.
 
             @bot.on_paid
             def paid(sale: Sale, ctx: Context) -> Optional[Reply]:
@@ -10548,11 +10555,11 @@ class Bot:
             if sales is None or not sales.products or not hears:
                 raise BotError(f"The bot {self._name!r} has @bot.on_paid, @bot.on_refunded or bot.sell(…) and nothing to "
                                "sell in a conversation: declare bot.sell(Product(…), …) and @bot.on_message.")
-            packs = self._credits_declared.star_products(self._language) if self._credits_declared is not None else ()
-            if self._on_paid is None and any(p.stars is not None and p not in packs for p in sales.products):
-                raise BotError(f"The bot {self._name!r} sells in Telegram Stars and has no @bot.on_paid: nobody would "
+            packs = self._packs_on_sale()
+            if self._on_paid is None and any((p.stars is not None or p.in_money) and p not in packs for p in sales.products):
+                raise BotError(f"The bot {self._name!r} sells a digital product and has no @bot.on_paid: nobody would "
                                "deliver what is paid. Add @bot.on_paid above a function that receives a Sale.")
-            if sales.in_stars:
+            if sales.in_stars or sales.in_money:
                 events += [_EVENT_PAID, _EVENT_REFUNDED]
         if self._on_callback is not None:
             if not hears:
@@ -11655,7 +11662,7 @@ class Bot:
         context._credits_declared = self._credits_declared
         context._account = AccountLink(None, self._links_accounts)
         context._sales_declared, context._sales_language = self._sales(), self._language
-        context._sales_stars = "open"           # a local trial costs nothing: the switch of Technas is not needed
+        context._sales_stars = context._sales_chat = "open"     # a local trial costs nothing: no switch is needed
         context._can_update = _plain(channel) == Channel.TECHNAS_CHAT.value
         return context
 
@@ -11665,6 +11672,7 @@ class Bot:
                   now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
                   refunded: bool = False) -> DueTurn:
         """Play a payment in Telegram Stars, here, without money: what ``@bot.on_paid`` answers. Returns a ``DueTurn``.
+        With ``sender="tc-…"`` (a ``message.sender`` of Technas Chat): a payment in money, in Technas Chat.
 
             asked = bot.test_message("buy", channel=Channel.TELEGRAM)
             paid = bot.test_paid(asked.reply.payment, state=asked.state)        # or bot.test_paid("exam", data={…})
@@ -11676,10 +11684,14 @@ class Bot:
             product, data = product.product, product.data if data is None else data
         sales = self._sales()
         found = sales.get(product) if sales is not None else None
-        if found is None or found.stars is None:
-            raise SalesError(f"test_paid({product!r}): a product of bot.sell with a price in Stars (or the id of a pack).")
+        in_chat = _channel_of(sender) == Channel.TECHNAS_CHAT.value
+        if found is None or not (found.in_money if in_chat else found.stars is not None):
+            raise SalesError(f"test_paid({product!r}): a product of bot.sell with a price in {'cfa or eur' if in_chat else 'Stars'} "
+                             "(or the id of a pack).")
+        amount, currency = (str(found.stars), "XTR") if not in_chat else (
+            (str(found.cfa), "XOF") if found.cfa is not None else (f"{found.eur:.2f}", "EUR"))
         moment = datetime.fromtimestamp(now if now is not None else time.time(), tz=_utc_holder.utc)
-        sale = Sale(id=id, product=found.id, title=found.name, stars=found.stars, data=dict(data or {}), paid_at=moment,
+        sale = Sale(id=id, product=found.id, title=found.name, stars=0 if in_chat else found.stars or 0, amount=amount, currency=currency, data=dict(data or {}), paid_at=moment,
                     refunded_at=moment if refunded else None, charge_id="test", test=True, sender=sender)
         return self._sold(_EVENT_REFUNDED if refunded else _EVENT_PAID, sale,
                           self._local(state, secrets, now, technas, settings=settings, profile=profile, person=sender))

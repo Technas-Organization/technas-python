@@ -884,6 +884,13 @@ def order(ctx: Context, customer) -> Reply:
 **Credits**: give the pack a price in Stars, `Pack(100, cfa=500, eur=0.99, stars=77)`. On Telegram the
 packs, the invoice and the credit are then handled for you, once per payment, and a refund takes the pack back.
 
+**Credits, in Technas Chat (chat.technas.fr).** The same packs, with their `cfa` (mobile money) and `eur` (card) prices:
+nothing to add when the bot declares `Channel.TECHNAS_CHAT`. The person opens « Top up » in their private conversation with the bot,
+picks a pack and pays on Technas Pay; the money goes to your Technas Pay account. Technas credits the pack once the payment
+is confirmed, once per payment, and a full refund takes it back. `@bot.on_paid` receives the sale (`sale.amount`,
+`sale.currency`; `sale.stars` is 0). Technas opens this account by account: until then `ctx.credits.checkout` gives a payment link,
+as before. Try it: `bot.test_paid("credits_pack_100", sender="tc-…")`.
+
 **Outside the bot**: the switch, the history, the receipt (a PDF), the refund.
 
 ```python

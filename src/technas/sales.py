@@ -47,6 +47,8 @@ __all__ = ["Kind", "Product", "Sales", "Method", "RefusalReason", "Request", "Sa
 
 #: The currency of Telegram Stars.
 STARS = "XTR"
+#: What a price in money may be on Technas Chat.
+MAX_CFA, MAX_EUR = 1_000_000, 9_999.99
 MAX_PRODUCTS, MAX_NAME, MAX_DESCRIPTION, MAX_STARS, MAX_DATA_BYTES = 50, 32, 255, 100_000, 1024
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _CONTACT = re.compile(r"^(?:[^@\s]+@[^@\s]+\.[^@\s]+|https://[^\s]+)$")
@@ -107,7 +109,9 @@ class RefusalReason(str, Enum):
 @dataclass(frozen=True)
 class Product:
     """One thing the bot sells. ``id``: lower-case letters, digits and _. ``name``: 32 characters at most, what the
-    invoice shows. ``stars``: its price in Telegram Stars, for a digital product only. ``photo``: an https image."""
+    invoice shows. ``stars``: its price in Telegram Stars, for a digital product only. ``photo``: an https image.
+    ``cfa`` and ``eur``: its price in Technas Chat (mobile money, card), for a digital product only; the packs of
+    ``bot.credits`` fill them by themselves."""
 
     id: str
     name: str
@@ -115,6 +119,8 @@ class Product:
     kind: Kind = Kind.DIGITAL
     stars: Optional[int] = None
     photo: Optional[str] = None
+    cfa: Optional[int] = None
+    eur: Optional[float] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not _ID.match(self.id):
@@ -134,13 +140,27 @@ class Product:
                                  "Remove stars=…, it is paid with Technas Pay.")
             if isinstance(self.stars, bool) or not isinstance(self.stars, int) or not 1 <= self.stars <= MAX_STARS:
                 raise SalesError(f"Product({self.id!r}, stars=…): a whole number of Stars from 1 to {MAX_STARS:,}.")
+        if self.in_money and self.kind is not Kind.DIGITAL:
+            raise SalesError(f"The product {self.id!r} is not digital: remove cfa=… and eur=…, its Technas Pay page has its price.")
+        if self.cfa is not None and (isinstance(self.cfa, bool) or not isinstance(self.cfa, int) or not 1 <= self.cfa <= MAX_CFA):
+            raise SalesError(f"Product({self.id!r}, cfa=…): a whole number of CFA francs from 1 to {MAX_CFA:,}.")
+        if self.eur is not None and (isinstance(self.eur, bool) or not isinstance(self.eur, (int, float))
+                                     or not 0.01 <= self.eur <= MAX_EUR or round(self.eur, 2) != self.eur):
+            raise SalesError(f"Product({self.id!r}, eur=…): a price in euros with 2 decimals at most, e.g. eur=0.99.")
         if self.photo is not None and (not isinstance(self.photo, str) or not self.photo.startswith("https://")):
             raise SalesError(f"The photo of the product {self.id!r} is an https:// address.")
 
+    @property
+    def in_money(self) -> bool:
+        """Has it a price in Technas Chat?"""
+        return self.cfa is not None or self.eur is not None
+
     def to_wire(self) -> Dict[str, Any]:
+        money = {**({"cfa": self.cfa} if self.cfa is not None else {}),
+                 **({"eur": f"{self.eur:.2f}"} if self.eur is not None else {})}
         return {"id": self.id, "titre": self.name.strip(), "description": self.description.strip(),
                 "nature": _WIRE_KINDS[self.kind], **({"etoiles": self.stars} if self.stars is not None else {}),
-                **({"photo": self.photo} if self.photo else {})}
+                **({"prix": money} if money else {}), **({"photo": self.photo} if self.photo else {})}
 
 
 @dataclass(frozen=True)
@@ -173,6 +193,10 @@ class Sales:
     def in_stars(self) -> bool:
         return any(p.stars is not None for p in self.products)
 
+    @property
+    def in_money(self) -> bool:
+        return any(p.in_money for p in self.products)
+
     def get(self, product: Any) -> Optional[Product]:
         named = product.id if isinstance(product, Product) else product
         return next((p for p in self.products if p.id == named), None)
@@ -183,15 +207,17 @@ class Sales:
 
 
 def choose(product: Optional[Product], channel: str, stars: str,
-           page: Optional[str] = None) -> Tuple[Optional[Method], Optional[RefusalReason]]:
-    """(the means, None) or (None, why not). ``stars``: ``"open"``, or the reason Technas gives. The same table as
-    Technas, which decides again when the reply leaves."""
+           page: Optional[str] = None, technas_chat: str = "") -> Tuple[Optional[Method], Optional[RefusalReason]]:
+    """(the means, None) or (None, why not). ``stars``: ``"open"``, or the reason Technas gives. ``technas_chat``:
+    ``"open"`` when Technas Chat sells for this bot. The same table as Technas, which decides again when the reply leaves."""
     if product is None:
         return None, RefusalReason.UNKNOWN_PRODUCT
     if product.kind is not Kind.DIGITAL:
         if isinstance(page, str) and _PAGE.match(page):
             return Method.TECHNAS_PAY, None
         return None, RefusalReason.NO_PAYMENT_PAGE
+    if channel == "technas_chat" and technas_chat == "open" and product.in_money:
+        return Method.TECHNAS_PAY, None
     if channel != "telegram":
         return None, RefusalReason.DIGITAL_NOT_ALLOWED
     if product.stars is None:
@@ -222,8 +248,10 @@ class Request:
 class SalesView:
     """``ctx.sales``: what the person of this turn may buy, here."""
 
-    def __init__(self, ctx: Any, declared: Sales, language: Optional[str], stars: Optional[str]) -> None:
+    def __init__(self, ctx: Any, declared: Sales, language: Optional[str], stars: Optional[str],
+                 technas_chat: Optional[str] = None) -> None:
         self._ctx, self._declared, self._language, self._stars = ctx, declared, language, stars or "stars_off"
+        self._technas_chat = technas_chat or ""
 
     @property
     def channel(self) -> str:
@@ -237,7 +265,7 @@ class SalesView:
         found = self._declared.get(product)
         if found is not None and found.kind is not Kind.DIGITAL:
             return Method.TECHNAS_PAY
-        return choose(found, self.channel, self._stars)[0]
+        return choose(found, self.channel, self._stars, technas_chat=self._technas_chat)[0]
 
     @property
     def products(self) -> List[Product]:
@@ -260,7 +288,7 @@ class SalesView:
 
         page = payment if isinstance(payment, str) else getattr(payment, "checkout_url", None)
         found = self._declared.get(product)
-        method, reason = choose(found, self.channel, self._stars, page)
+        method, reason = choose(found, self.channel, self._stars, page, self._technas_chat)
         if method is None:
             spoken = (language or self._language or "fr")[:2]
             sentence = _NO.get(spoken, _NO["fr"]).format(channel=_CHANNEL_NAMES[self.channel])
@@ -277,7 +305,7 @@ class SalesView:
             if value is not None and (not isinstance(value, str) or not 1 <= len(value.strip()) <= most):
                 raise SalesError(f"{what} has 1 to {most:,} characters.")
         return Request(True, Reply((Payment(found.id, plain, text, button,
-                                            page if method is Method.TECHNAS_PAY else None),)), method)
+                                            page if found.kind is not Kind.DIGITAL else None),)), method)
 
 
 def _when(value: Any) -> Optional[datetime]:
@@ -286,7 +314,8 @@ def _when(value: Any) -> Optional[datetime]:
 
 @dataclass(frozen=True)
 class Sale:
-    """A payment in Telegram Stars, received (``@bot.on_paid``) or given back (``@bot.on_refunded``).
+    """A payment received (``@bot.on_paid``) or given back (``@bot.on_refunded``): in Telegram Stars, or in money in
+    Technas Chat.
 
     ``id`` names this payment for ever: Technas calls ``@bot.on_paid`` once, and again only if your code failed. Keep
     ``id`` with what you deliver, and the same payment never delivers twice."""
@@ -294,8 +323,9 @@ class Sale:
     id: str
     product: str
     title: str = ""
-    #: The price paid, in Stars. Never euros.
+    #: The price paid, in Stars. Never euros: 0 for a payment in money.
     stars: int = 0
+    #: ``"XTR"`` (Stars), or in Technas Chat ``"XOF"``, ``"XAF"`` or ``"EUR"``.
     currency: str = STARS
     #: What ``ctx.sales.request(data=…)`` gave.
     data: Dict[str, Any] = field(default_factory=dict)
@@ -307,14 +337,17 @@ class Sale:
     test: bool = False
     #: The person: ``"telegram-…"``, as ``message.sender``.
     sender: str = ""
+    #: The price paid, as written, in ``currency``: ``"77"``, ``"500"``, ``"0.99"``.
+    amount: str = ""
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "Sale":
         p = event.get("payment") if isinstance(event.get("payment"), Mapping) else {}
         assert isinstance(p, Mapping)
-        data = p.get("data")
+        data, currency = p.get("data"), str(p.get("currency") or STARS)
         return Sale(id=str(p.get("id") or ""), product=str(p.get("product") or ""), title=str(p.get("title") or ""),
-                    stars=int(p.get("amount") or 0), currency=str(p.get("currency") or STARS),
+                    stars=int(p.get("amount") or 0) if currency == STARS else 0, currency=currency,
+                    amount=str(p.get("amount") or ""),
                     data=dict(data) if isinstance(data, Mapping) else {}, paid_at=_when(p.get("paid_at")),
                     refunded_at=_when(p.get("refunded_at")), charge_id=str(p.get("charge_id") or ""),
                     test=p.get("test") is True, sender=str(event.get("from") or ""))

@@ -197,6 +197,14 @@ class Pack:
     def id(self) -> str:
         return f"{PACK_PREFIX}{self.credits}"
 
+    @property
+    def money(self) -> Dict[str, Any]:
+        """Its prices in Technas Chat, ``{"cfa": 500, "eur": 0.99}``: whole francs up to 1,000,000, euros with 2
+        decimals up to 9,999.99. A price beyond is not sold there."""
+        return {**({"cfa": self.cfa} if self.cfa is not None and self.cfa <= 1_000_000 else {}),
+                **({"eur": self.eur} if self.eur is not None and 0.01 <= self.eur <= 9_999.99
+                   and round(self.eur, 2) == self.eur else {})}
+
     def price_in(self, country: Optional[str]) -> Optional[Tuple[float, str]]:
         """(amount, currency) for a buyer in ``country``, or ``None``: not sold there."""
         country = (country or "").upper()
@@ -261,13 +269,15 @@ class Credits:
         if isinstance(self.round_to, bool) or not isinstance(self.round_to, int) or self.round_to < 1:
             raise CreditsError("round_to: a whole number of credits, 1 or more.")
 
-    def star_products(self, language: Optional[str] = None) -> Tuple[Any, ...]:
-        """The packs with a price in Stars, as products of ``technas.sales`` (``bot.sell`` adds them by itself)."""
-        if not any(p.stars is not None for p in self.packs):
+    def star_products(self, language: Optional[str] = None, technas_chat: bool = False) -> Tuple[Any, ...]:
+        """The packs with a price in Stars, as products of ``technas.sales`` (``bot.sell`` adds them by itself).
+        ``technas_chat``: the bot answers there, and the packs in francs or euros are products too."""
+        if not any(p.stars is not None or (technas_chat and p.money) for p in self.packs):
             return ()
         from .sales import Product
         word = _WORD.get((language or self.language)[:2], _WORD["en"])
-        return tuple(Product(p.id, f"{p.credits} {word}", stars=p.stars) for p in self.packs if p.stars is not None)
+        return tuple(Product(p.id, f"{p.credits} {word}", stars=p.stars, **(p.money if technas_chat else {}))
+                     for p in self.packs if p.stars is not None or (technas_chat and p.money))
 
     def settings(self) -> List[Any]:
         """The setting ``bot.credits`` declares: the prices, changed without deploying."""
@@ -611,6 +621,12 @@ def _on_telegram(ctx: Any) -> bool:
     return str(getattr(getattr(ctx, "user", None), "phone", "") or "").startswith("telegram-")
 
 
+def _sold_by_the_chat(ctx: Any) -> bool:
+    """Is this person on Technas Chat, where Technas sells the packs of this bot (its « Top up » button)?"""
+    return (str(getattr(getattr(ctx, "user", None), "phone", "") or "").startswith("tc-")
+            and getattr(ctx, "_sales_chat", None) == "open")
+
+
 def _free_used(value: Any, stamp: str) -> int:
     """The free uses already taken in the period ``stamp``. Stored as the stamp alone for one use (what every
     profile written before ``uses`` holds), then ``"<stamp>#<n>"``."""
@@ -835,12 +851,15 @@ class CreditsView:
     def packs(self) -> List[Tuple[Pack, float, str]]:
         """The packs sold to this person: (pack, amount, currency). On Telegram, the packs with a price in Stars
         (currency ``XTR``), once selling in Stars is open for the bot; never another price: Telegram closes the bots
-        that sell digital goods another way."""
+        that sell digital goods another way. In Technas Chat, once it sells for the bot, both prices exist there: the
+        one of the country, else the francs."""
         if _on_telegram(self._ctx):
             if getattr(self._ctx, "_sales_stars", None) != "open":
                 return []
             return [(p, float(p.stars), "XTR") for p in self._declared.packs if p.stars is not None]
         country = _country(self._ctx)
+        if _sold_by_the_chat(self._ctx):
+            return [(p, *(p.price_in(country) or (float(p.cfa or 0), "XOF"))) for p in self._declared.packs if p.money]
         return [(p, *price) for p in self._declared.packs if (price := p.price_in(country))]
 
     def balance_text(self, language: Optional[str] = None) -> str:
@@ -858,9 +877,15 @@ class CreditsView:
         t, sold = self._t(language), self.packs()
         if not sold:
             return Reply.text(t["none"])
-        lines = "\n".join(t["pack"].format(credits=p.credits, price=_money_text(a, cur)) for p, a, cur in sold)
+        lines = "\n".join(t["pack"].format(credits=p.credits, price=self._price_text(p, a, cur)) for p, a, cur in sold)
         return Reply.text(t["packs"].format(balance=self.balance_text(language), lines=lines)).choices(
             t["pick"], *[Choice(p.id, f"{p.credits}") for p, _, _ in sold])
+
+    def _price_text(self, pack: Pack, amount: float, currency: str) -> str:
+        """In Technas Chat, the buyer picks mobile money or a card: both prices."""
+        if not _sold_by_the_chat(self._ctx):
+            return _money_text(amount, currency)
+        return " / ".join(_money_text(float(v), "XOF" if k == "cfa" else "EUR") for k, v in pack.money.items())
 
     def pack_of(self, choice: Optional[str]) -> Optional[Pack]:
         """The pack a button named (``message.choice``), if it is sold in this country."""
@@ -874,8 +899,11 @@ class CreditsView:
         answers the same payment to the same reference); without it, one is drawn.
 
         On Telegram: the invoice in Stars of the pack (``pay`` and ``customer`` are not needed), credited by itself
-        once paid."""
+        once paid. In Technas Chat, once it sells for the bot: the person is shown the « Top up » button of the
+        conversation, and credited by itself too."""
         from .bot import Reply
+        if _sold_by_the_chat(self._ctx) and pack.money:
+            return self._ctx.sales.request(pack.id).reply
         if _on_telegram(self._ctx) and any(p.id == pack.id for p, _, _ in self.packs()):
             return self._ctx.sales.request(pack.id).reply
         if _on_telegram(self._ctx):
@@ -927,9 +955,9 @@ class CreditsView:
         return int(credits)
 
     def _sold(self, sale: Any, paid: bool) -> Any:
-        """A pack paid in Stars, or given back: moves the balance once. Its sentence, or ``None``: not a pack."""
+        """A pack paid in Stars or in Technas Chat, or given back: moves the balance once. Its sentence, or ``None``: not a pack."""
         from .bot import Reply
-        pack = next((p for p in self._declared.packs if p.stars is not None and p.id == sale.product), None)
+        pack = next((p for p in self._declared.packs if (p.stars is not None or p.money) and p.id == sale.product), None)
         if pack is None:
             return None
         c, reference = self._read(), sale.id if paid else f"r-{sale.id}"
