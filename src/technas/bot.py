@@ -144,7 +144,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
-    "Channel", "Addressed", "GroupChat", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Audience", "Handle", "Update", "MAX_NOTICE", "MAX_UPDATES", "MAX_HANDLE", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
+    "Channel", "Addressed", "GroupChat", "CallGroup", "Participant", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Audience", "Handle", "Update", "MAX_NOTICE", "MAX_UPDATES", "MAX_HANDLE", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -369,6 +369,10 @@ _CALL_SHOW = "call.show"
 #: The groups of Technas Chat (``bot.group_chats()``): listed in ``evenements`` to ask for them, never received as
 #: an event. Technas then hands over the messages written TO the bot in a group, with ``message.group``.
 _GROUP_CHATS = "technas_chat.groups"
+#: The calls of a group of Technas Chat (``bot.group_calls()``): listed in ``evenements`` to ask for them, never
+#: received as an event. Technas then says ``call.group``, ``call.participants`` and ``call.speaker``.
+_GROUP_CALLS = "technas_chat.group_calls"
+_PERSON_PREFIX = "tc-"
 #: The prefix of the id of a group on Technas Chat (``message.group.id``): ``tcg-<uuid>``.
 _GROUP_PREFIX = "tcg-"
 #: A group has two people at least, the bot aside; its name has ``MAX_GROUP_NAME`` characters at most.
@@ -1797,6 +1801,127 @@ def _local_stream(declared: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class Participant:
+    """A person in the call of a group, on Technas Chat: ``call.participants``, ``call.speaker``.
+
+        @bot.on_call_speech
+        def answer(turn: CallTurn, ctx: Context) -> Say:
+            speaker: Optional[Participant] = turn.speaker
+            if speaker is None:
+                return Say("Bonjour.")                      # a call with one person, as before
+            following: Optional[Participant] = turn.next_participant()
+            if following is None:
+                return Say(f"Merci {speaker.name}.")
+            return Say(f"Merci {speaker.name}. À toi, {following.name}.").listen_to(following)
+
+    Technas says who is there and who spoke: the code never does. The bot hears ONE person at a time, the one it
+    listens to; the keys of everyone always reach ``@bot.on_call_keys``.
+    """
+
+    #: The id of the person on Technas Chat, the same in every call and every message: ``"tc-3f2a9c1e-…"``.
+    id: str = "tc-00000000-0000-4000-8000-000000000001"
+    #: The name the person shows, ``""`` when Technas does not say it.
+    name: str = ""
+    #: ``True`` when the person agreed to show their camera to the bot in this call.
+    camera: bool = False
+    #: In ``CallEnd`` only: how many turns (speech or keys) were theirs in this call. ``0`` before the end.
+    turns: int = 0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.startswith(_PERSON_PREFIX) or len(self.id) <= len(_PERSON_PREFIX):
+            raise BotError(f"Participant(id=…): the id of a person on Technas Chat starts with {_PERSON_PREFIX!r}, "
+                           f"e.g. \"tc-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c\", received {self.id!r}.")
+        if not isinstance(self.name, str):
+            raise BotError(f"Participant(name=…): a str, received {self.name!r}.")
+        if not isinstance(self.camera, bool):
+            raise BotError(f"Participant(camera=…): True or False, received {self.camera!r}.")
+        if isinstance(self.turns, bool) or not isinstance(self.turns, int) or self.turns < 0:
+            raise BotError(f"Participant(turns=…): a whole number, 0 at least, received {self.turns!r}.")
+
+    @staticmethod
+    def from_event(raw: Any) -> Optional["Participant"]:
+        """The person carried by a call event, or ``None``. Only what Technas wrote is read."""
+        if not isinstance(raw, Mapping):
+            return None
+        found, turns = raw.get("id"), raw.get("turns")
+        if not isinstance(found, str) or not found.startswith(_PERSON_PREFIX) or len(found) <= len(_PERSON_PREFIX):
+            return None
+        return Participant(id=found, name=str(raw.get("name") or ""), camera=raw.get("camera") is True,
+                           turns=turns if isinstance(turns, int) and not isinstance(turns, bool) and turns >= 0 else 0)
+
+
+@dataclass(frozen=True)
+class CallGroup:
+    """The group whose call the bot was invited to, on Technas Chat: ``call.group``. ``None`` in a call with one
+    person, and on every other channel.
+
+        bot.group_calls()                                   # once: an admin may invite this bot to a group call
+
+        @bot.on_call_start
+        def greet(call: CallStart, ctx: Context) -> Say:
+            group: Optional[CallGroup] = call.group
+            if group is None:
+                return Say("Bonjour !")
+            return Say(f"Bonjour « {group.name} », je vous écoute un par un.")
+    """
+
+    #: The id of the group, the same as ``message.group.id``: ``"tcg-3f2a9c1e-7b4d-4e8a-9c2f-5d6e7f8a9b0c"``.
+    id: str = "tcg-00000000-0000-4000-8000-000000000001"
+    #: The name the group gave itself, ``""`` when it has none.
+    name: str = ""
+    #: How many people are in the group, the bot aside (those in the call are ``call.participants``).
+    size: int = MIN_GROUP_SIZE
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.startswith(_GROUP_PREFIX) or len(self.id) <= len(_GROUP_PREFIX):
+            raise BotError(f"CallGroup(id=…): the id of a group starts with {_GROUP_PREFIX!r}, received {self.id!r}.")
+        if not isinstance(self.name, str) or len(self.name) > MAX_GROUP_NAME:
+            raise BotError(f"CallGroup(name=…): a str of {MAX_GROUP_NAME} characters at most.")
+        if isinstance(self.size, bool) or not isinstance(self.size, int) or self.size < MIN_GROUP_SIZE:
+            raise BotError(f"CallGroup(size=…): how many people are in the group, {MIN_GROUP_SIZE} at least, "
+                           f"received {self.size!r}.")
+
+    @staticmethod
+    def from_event(raw: Any) -> Optional["CallGroup"]:
+        """The group carried by a call event (``call_group``), or ``None`` (one person, another channel, an older
+        Technas). Only what Technas wrote is read."""
+        if not isinstance(raw, Mapping):
+            return None
+        found, size = raw.get("id"), raw.get("size")
+        if not isinstance(found, str) or not found.startswith(_GROUP_PREFIX) or len(found) <= len(_GROUP_PREFIX):
+            return None
+        return CallGroup(id=found, name=str(raw.get("name") or "")[:MAX_GROUP_NAME],
+                         size=size if isinstance(size, int) and not isinstance(size, bool) and size >= MIN_GROUP_SIZE
+                         else MIN_GROUP_SIZE)
+
+
+def _call_participants(event: Mapping[str, Any]) -> Tuple[Participant, ...]:
+    """``participants`` of a call event: nobody outside the call of a group."""
+    if CallGroup.from_event(event.get("call_group")) is None:
+        return ()
+    said = event.get("participants")
+    return tuple(p for p in (Participant.from_event(raw) for raw in (said if isinstance(said, list) else [])) if p)
+
+
+def _call_speaker(event: Mapping[str, Any]) -> Optional[Participant]:
+    return Participant.from_event(event.get("speaker")) if _call_participants(event) else None
+
+
+def _next_participant(participants: Tuple[Participant, ...], speaker: Optional[Participant]) -> Optional[Participant]:
+    """Who comes after ``speaker`` in ``participants``, back to the first after the last. ``None`` when there is
+    nobody else (one person, or no group)."""
+    others = [p for p in participants if speaker is None or p.id != speaker.id]
+    if not others or (speaker is None and len(participants) < 2):
+        return None
+    if speaker is None:
+        return participants[0]
+    ids = [p.id for p in participants]
+    if speaker.id not in ids:
+        return others[0]
+    return participants[(ids.index(speaker.id) + 1) % len(participants)]
+
+
+@dataclass(frozen=True)
 class CallStart:
     """A person calls the number of the bot: what ``@bot.on_call_start`` receives.
 
@@ -1826,13 +1951,19 @@ class CallStart:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The group whose call this is (a ``CallGroup``), for a bot with ``bot.group_calls()`` invited by an admin of
+    #: the group. ``None`` in a call with one person, and on every channel but Technas Chat.
+    group: Optional[CallGroup] = None
+    #: The people in the call right now (``Participant``), the bot aside. Empty outside the call of a group.
+    participants: Tuple[Participant, ...] = ()
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallStart":
         return CallStart(id=str(event.get("call") or ""), sender=str(event.get("from") or ""),
                          country=_optional(event, "country"), language=_optional(event, "language"),
                          channel=_call_channel(event), stream=CallStream.from_event(event.get("stream")),
-                         can_show=_can_show(event))
+                         can_show=_can_show(event), group=CallGroup.from_event(event.get("call_group")),
+                         participants=_call_participants(event))
 
 
 @dataclass(frozen=True)
@@ -1891,6 +2022,18 @@ class CallTurn:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The group whose call this is (a ``CallGroup``), for a bot with ``bot.group_calls()`` invited by an admin of
+    #: the group. ``None`` in a call with one person, and on every channel but Technas Chat.
+    group: Optional[CallGroup] = None
+    #: The people in the call right now (``Participant``), the bot aside. Empty outside the call of a group.
+    participants: Tuple[Participant, ...] = ()
+    #: Who just spoke or typed (a ``Participant``), said by Technas. ``None`` outside the call of a group.
+    speaker: Optional[Participant] = None
+
+    def next_participant(self) -> Optional[Participant]:
+        """Who comes after ``speaker`` among ``participants``, back to the first after the last: to go round the
+        group, ``Say("À toi.").listen_to(turn.next_participant())``. ``None`` when nobody else is in the call."""
+        return _next_participant(self.participants, self.speaker)
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallTurn":
@@ -1898,7 +2041,9 @@ class CallTurn:
                         turn=_count(event, "turn", 1), elapsed=_count(event, "elapsed"),
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"), usage=CallUsage.from_event(event.get("usage")),
-                        channel=_call_channel(event), can_show=_can_show(event))
+                        channel=_call_channel(event), can_show=_can_show(event),
+                        group=CallGroup.from_event(event.get("call_group")),
+                        participants=_call_participants(event), speaker=_call_speaker(event))
 
 
 @dataclass(frozen=True)
@@ -1948,6 +2093,19 @@ class CallKeys:
         """The digits typed, without ``*`` and ``#``: ``"12*3"`` gives ``"123"``."""
         return "".join(key for key in self.keys if key.isdigit())
 
+    #: The group whose call this is (a ``CallGroup``), for a bot with ``bot.group_calls()`` invited by an admin of
+    #: the group. ``None`` in a call with one person, and on every channel but Technas Chat.
+    group: Optional[CallGroup] = None
+    #: The people in the call right now (``Participant``), the bot aside. Empty outside the call of a group.
+    participants: Tuple[Participant, ...] = ()
+    #: Who just spoke or typed (a ``Participant``), said by Technas. ``None`` outside the call of a group.
+    speaker: Optional[Participant] = None
+
+    def next_participant(self) -> Optional[Participant]:
+        """Who comes after ``speaker`` among ``participants``, back to the first after the last: to go round the
+        group, ``Say("À toi.").listen_to(turn.next_participant())``. ``None`` when nobody else is in the call."""
+        return _next_participant(self.participants, self.speaker)
+
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallKeys":
         # A voice of before does not say how the entry ended: what it does is end it after a silence.
@@ -1956,7 +2114,9 @@ class CallKeys:
                         sender=str(event.get("from") or ""), country=_optional(event, "country"),
                         language=_optional(event, "language"), spoken=event.get("spoken") is True,
                         usage=CallUsage.from_event(event.get("usage")), silent=event.get("silent") is True,
-                        channel=_call_channel(event), can_show=_can_show(event))
+                        channel=_call_channel(event), can_show=_can_show(event),
+                        group=CallGroup.from_event(event.get("call_group")),
+                        participants=_call_participants(event), speaker=_call_speaker(event))
 
 
 def _jpeg_size(data: bytes) -> Tuple[int, int]:
@@ -2268,6 +2428,12 @@ class CallEnd:
     def __post_init__(self) -> None:
         object.__setattr__(self, "transcript", tuple(self.transcript))
 
+    #: The group whose call this is (a ``CallGroup``), for a bot with ``bot.group_calls()`` invited by an admin of
+    #: the group. ``None`` in a call with one person, and on every channel but Technas Chat.
+    group: Optional[CallGroup] = None
+    #: The people still in the call at its end (``Participant``), each with their ``turns``. Empty outside the call of a group.
+    participants: Tuple[Participant, ...] = ()
+
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallEnd":
         said = event.get("transcript")
@@ -2276,7 +2442,8 @@ class CallEnd:
         return CallEnd(id=str(event.get("call") or ""), reason=str(event.get("reason") or "hangup"),
                        duration=_count(event, "duration"), turns=_count(event, "turns"), transcript=lines,
                        sender=str(event.get("from") or ""), usage=CallUsage.from_event(event.get("usage")),
-                       channel=_call_channel(event))
+                       channel=_call_channel(event), group=CallGroup.from_event(event.get("call_group")),
+                       participants=_call_participants(event))
 
 
 @dataclass(frozen=True)
@@ -6283,6 +6450,9 @@ class Say:
     #: for a ``Canvas`` or a template, is shown in the video of the call) or ``False`` after ``.show(None)`` (the
     #: image is taken away, the face comes back).
     shown: Any = None
+    #: After ``.listen_to(participant)``: the id of the person the bot listens to next, in the call of a group.
+    #: ``""`` after ``.listen_to_nobody()``. ``None``: nothing changes.
+    listening_to: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.shown is not None and self.shown is not False and not isinstance(self.shown, Show):
@@ -6459,6 +6629,34 @@ class Say:
         """
         return Say("", silent=True, wait=wait)
 
+    def listen_to(self, participant: Optional["Participant"]) -> "Say":
+        """In the call of a GROUP: after this sentence, listen to this person (``call.participants``,
+        ``turn.next_participant()``).
+
+            @bot.on_call_speech
+            def answer(turn: CallTurn, ctx: Context) -> Say:
+                following: Optional[Participant] = turn.next_participant()
+                return Say("Merci. À la personne suivante.").listen_to(following)
+
+        The bot hears one person at a time: the admin who invited it first, then whoever it listens to. The keys
+        of everyone always reach ``@bot.on_call_keys``. ``None`` changes nothing (nobody else is in the call), and
+        so does a person who has left. Outside the call of a group, and on every other channel, it is ignored.
+        """
+        if participant is None:
+            return self
+        if not isinstance(participant, Participant):
+            raise BotError("Say(…).listen_to(…): a Participant of this call (call.participants, "
+                           f"turn.next_participant()), received {participant!r}.")
+        return dataclasses.replace(self, listening_to=participant.id)
+
+    def listen_to_nobody(self) -> "Say":
+        """In the call of a GROUP: after this sentence, listen to nobody. The keys of everyone still reach
+        ``@bot.on_call_keys``: an exam answered on the keypad, each person for themselves.
+
+            return Say("Question 1. Tapez 1, 2 ou 3.").listen_to_nobody()
+        """
+        return dataclasses.replace(self, listening_to="")
+
     def without_voice_line(self) -> "Say":
         """In ``@bot.on_call_start`` only: run this whole call WITHOUT the voice model (no realtime line).
 
@@ -6598,6 +6796,8 @@ class Say:
             wire["sans_ligne"] = True
         if self.no_sounds:
             wire["sans_sons"] = True
+        if self.listening_to is not None:
+            wire["ecouter"] = self.listening_to
         if self.menu is not None:
             wire["menu"] = self.menu.to_wire()
         if self.wait is not None:
@@ -8597,6 +8797,7 @@ class Bot:
         self._stream: Optional[Dict[str, Any]] = None
         self._shows = False
         self._group_chats = False
+        self._group_calls = False
         self._personas: Tuple[Persona, ...] = ()
         self._default_persona: Optional[str] = None
         self._personas_live = False
@@ -9025,6 +9226,32 @@ class Bot:
         channel=Channel.TECHNAS_CHAT, group=GroupChat(name="Classe B1", size=12))``.
         """
         self._group_chats = True
+
+    def group_calls(self) -> None:
+        """Say that an admin of a group may invite this bot to the CALL of the group, on Technas Chat.
+
+            bot = Bot("dodokpo", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+            bot.group_chats()
+            bot.group_calls()
+
+            @bot.on_call_speech
+            def answer(turn: CallTurn, ctx: Context) -> Say:
+                speaker: Optional[Participant] = turn.speaker
+                if speaker is None:
+                    return Say("Je t'écoute.")              # a call with one person, as before
+                return Say(f"Merci {speaker.name}.").listen_to(turn.next_participant())
+
+        In such a call ``call.group`` is the group (a ``CallGroup``), ``call.participants`` the people there, and
+        ``turn.speaker`` who just spoke or typed: Technas says it, the code never does. The bot hears ONE person at
+        a time: the admin who invited it first, then whoever ``Say(…).listen_to(participant)`` names;
+        ``Say(…).listen_to_nobody()`` hears nobody, and the keys of everyone always reach ``@bot.on_call_keys``.
+        ``ctx.state`` is the state of the call; count each person under their ``participant.id``.
+
+        On Technas Chat only: on the other channels, and in a call with one person, ``group`` is ``None`` and
+        ``participants`` is empty. Needs ``bot.group_chats()`` and ``@bot.on_call_speech``. Not open on every
+        Technas yet: where it is not, the deploy is refused.
+        """
+        self._group_calls = True
 
     def call_show(self) -> None:
         """Say that this bot shows images in its video calls: ``Say("…").show(url)`` then works, without a server.
@@ -10125,6 +10352,15 @@ class Bot:
                 raise BotError(f"The bot {self._name!r} has bot.group_chats() and nothing that answers a message: "
                                "add @bot.on_message above a function that returns a Reply.")
             events.append(_GROUP_CHATS)                 # not an event the code receives: Technas then says message.group
+        if self._group_calls:
+            if not self._group_chats:
+                raise BotError(f"The bot {self._name!r} has bot.group_calls() without bot.group_chats(): the bot is "
+                               "first a member of the group. Add bot.group_chats() under the bot.")
+            if "call.speech" not in events:
+                raise BotError(f"The bot {self._name!r} has bot.group_calls() and nothing that answers a call: add "
+                               "@bot.on_call_speech above a function that returns a Say (a call led by Calls.AI "
+                               "is not offered in a group).")
+            events.append(_GROUP_CALLS)                 # not an event the code receives: Technas then says call.group
         if self._shows:
             if not any(event in events for event in _HOOKS if event.startswith("call.") and event != _CALL_END):
                 raise BotError(f"The bot {self._name!r} has bot.call_show() and nothing that answers a call: an "

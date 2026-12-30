@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.94.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.95.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -606,6 +606,51 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   `turn.reply.private` and `turn.reply.group` (each a `Reply`), `turn.reply.notice`, `turn.reply.silent`,
   `turn.reply.closes_group`, `turn.reply.kept`, `turn.updates`.
 - A group answers 30 turns per hour: `Limit.GROUP_TURNS_PER_HOUR`.
+
+###### The call of a group: who is there, who speaks, whose turn it is (0.95.0)
+
+```python
+from typing import Optional
+
+from technas.bot import Bot, CallGroup, CallKeys, CallStart, CallTurn, Channel, Context, Participant, Say
+
+bot = Bot("dodokpo", channels=[Channel.WHATSAPP, Channel.TECHNAS_CHAT])
+bot.group_chats()
+bot.group_calls()                      # once: an admin of a group may invite this bot to the call of the group
+
+
+@bot.on_call_start
+def greet(call: CallStart, ctx: Context) -> Say:
+    group: Optional[CallGroup] = call.group
+    if group is None:
+        return Say("Bonjour !")                              # a call with one person, as before
+    return Say(f"Bonjour « {group.name} ». Je vous écoute un par un.")
+
+
+@bot.on_call_speech
+def answer(turn: CallTurn, ctx: Context) -> Say:
+    speaker: Optional[Participant] = turn.speaker
+    if speaker is None:
+        return Say("Je t'écoute.")
+    following: Optional[Participant] = turn.next_participant()
+    return Say(f"Merci {speaker.name}.").listen_to(following)
+
+
+@bot.on_call_keys
+def count(entry: CallKeys, ctx: Context) -> Say:
+    if entry.speaker is not None:
+        ctx.state[entry.speaker.id] = entry.keys             # each person answers for themselves
+    return Say.silence()
+```
+
+Technas says who is in the call (`call.participants`) and who just spoke or typed (`turn.speaker`): the code never
+does. The bot hears ONE person at a time: the admin who invited it first, then whoever `Say(…).listen_to(participant)`
+names; `Say(…).listen_to_nobody()` hears nobody, and the keys of everyone always reach `@bot.on_call_keys`.
+`CallEnd.participants` carries the `turns` of each person. In a call with one person and on every other channel,
+`group` is `None`, `participants` is empty, `speaker` is `None` and `.listen_to(…)` is ignored: the same code serves
+everywhere. Off unless the bot writes `bot.group_calls()` (with `bot.group_chats()` and `@bot.on_call_speech`): the
+manifest then lists `EventType.TECHNAS_CHAT_GROUP_CALLS`. Not open on every Technas yet: where it is not, a bot
+that declares it is refused at deploy.
 
 ##### Connect an account with a link
 

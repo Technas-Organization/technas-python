@@ -451,8 +451,8 @@ SAID = ("privately(notice=", "Audience.GROUP", "Audience.PRIVATE", "sender_is_ad
 def test_the_version_and_the_changelog_tell_it() -> None:
     import technas
 
-    top = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ", 2)[1]
-    assert technas.__version__ == "0.94.0" and top.startswith("0.94.0\n") and "technas-node 0.76.0" in top
+    top = next(part for part in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ") if part.startswith("0.94.0\n"))
+    assert technas.__version__ == "0.95.0" and "technas-node 0.76.0" in top
     for said in SAID + ("turn.reply.private", "turn.reply.group", "turn.updates", "tc-"):
         assert said in top, said
     assert "—" not in top
