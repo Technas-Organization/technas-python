@@ -27,7 +27,7 @@ t.functions.deploy("./suivi_commande")           # your own code behind the bot,
 answer = t.llm.chat(model=Model.FAST, messages=[{"role": Role.USER, "content": "Bonjour"}])
 heard = t.speech.transcribe(open("note.ogg", "rb"))                      # speech to text
 said = t.speech.synthesize("Bonjour et bienvenue.", voice=Voice.NINA)    # text to speech
-t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, FLUX on our own card
+t.images.generate("A red bicycle against a blue wall").save("velo.png")  # an image, by FLUX
 link = t.identity.start(person="user-42", declared_name="Awa Mensah")   # does a name match an ID document?
 insta = t.social.account("user-42").connect(return_url="https://example.com/profile")   # their Instagram, once they agree
 numbers = t.phone.numbers.list().numbers         # the real phone numbers your bot answers calls on
