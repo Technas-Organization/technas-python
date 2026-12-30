@@ -1583,6 +1583,7 @@ GROUPS: Tuple[Tuple[str, str, Tuple[Tuple[str, str], ...]], ...] = (
         ("settings list <name>", "the settings of the bot: type, choices, default, value now"),
         ("channels connect <name> <instagram|messenger|whatsapp> --return-url URL",
          "a link that connects an Instagram account or a Facebook page to the bot"),
+        ("channels disconnect <name> <channel> <account>", "the bot answers nothing on this account any more"),
         ("channels list <name>", "the Instagram accounts and Facebook pages connected to the bot"),
         ("profile get <name> <number>", "what a bot keeps of one person (ctx.profile)"),
         ("profile delete <name> <number>", "forget what a bot keeps of one person"),
@@ -1807,7 +1808,7 @@ def _lasts(seconds: int) -> str:
 def _account_wire(account: Any) -> Dict[str, Any]:
     return {"channel": str(account.channel), "account": account.account, "name": account.name,
             "function": account.function, "open": account.open, "connected_at": account.connected_at,
-            "quiet_after_team_reply_min": account.quiet_after_team_reply_min}
+            "quiet_after_team_reply_min": account.quiet_after_team_reply_min, "reference": account.reference}
 
 
 def _show_accounts(name: str, accounts: Sequence[Any]) -> str:
@@ -1818,7 +1819,8 @@ def _show_accounts(name: str, accounts: Sequence[Any]) -> str:
     for x in accounts:
         quiet = ("" if x.quiet_after_team_reply_min is None
                  else f"  silent {x.quiet_after_team_reply_min} min after a reply of the team")
-        lines.append(f"{str(x.channel):<10} {x.name or '-'} ({x.account})  {'open' if x.open else 'not open'}{quiet}")
+        lines.append(f"{str(x.channel):<10} {x.name or '-'} ({x.account})  {'open' if x.open else 'not open'}{quiet}"
+                     + (f"  reference {x.reference}" if x.reference else ""))
     return "\n".join(lines)
 
 
@@ -1827,10 +1829,17 @@ def _channels(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
         found = functions.channels.list(args.name)
         out.say(_show_accounts(args.name, found), {"accounts": [_account_wire(x) for x in found]})
         return 0
+    if args.action == "disconnect":
+        gone = functions.channels.disconnect(args.name, args.channel, args.account)
+        out.say(f"{args.name}: {args.account} is disconnected from {_CHANNEL_NAMES[args.channel][0]}" if gone
+                else f"{args.account} is not connected to {args.name} on {_CHANNEL_NAMES[args.channel][0]}",
+                {"disconnected": gone})
+        return 0
     if args.return_url is None:
         raise _Usage("--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels "
                      f"connect {args.name} {args.channel} --return-url https://example.com/connected")
-    link = functions.channels.link(args.name, args.channel, return_url=args.return_url, expires_in=args.expires_in)
+    link = functions.channels.link(args.name, args.channel, return_url=args.return_url, expires_in=args.expires_in,
+                                   reference=args.reference)
     where, account = _CHANNEL_NAMES[args.channel]
     results = ", ".join(member.value for member in _functions.ChannelLinkResult)
     out.say(f"Send this link to the owner of the {account}: they open this link to connect it to {args.name} on "
@@ -2339,16 +2348,21 @@ def _parser() -> argparse.ArgumentParser:
     channels = commands.add_parser("channels", help="connect an Instagram account, a Facebook page or a WhatsApp number to a bot",
                                    description="connect an Instagram account, a Facebook page or a WhatsApp number to a bot",
                                    parents=[common])
-    actions = channels.add_subparsers(dest="action", metavar="connect|list", parser_class=_Parser)
+    actions = channels.add_subparsers(dest="action", metavar="connect|disconnect|list", parser_class=_Parser)
     for action, help_, examples in (
             ("connect", "a link the owner of the account opens: the bot then answers its messages. Technas opens this "
                         "account by account",
              ["technas channels connect my_bot instagram --return-url https://example.com/connected",
               "technas channels connect my_bot messenger --return-url https://example.com/connected --expires-in 3600"]),
+            ("disconnect", "the bot answers nothing on this account any more; its owner connects it again with a new link",
+             ["technas channels disconnect my_bot instagram 17841400000000001"]),
             ("list", "the accounts connected: channel, name, open or not, minutes of silence after a reply of the team",
              ["technas channels list my_bot", "technas channels list my_bot --json"])):
         sub = add(actions, action, help_, examples)
         sub.add_argument("name", help="the name of the bot")
+        if action == "disconnect":
+            sub.add_argument("channel", choices=("instagram", "messenger", "whatsapp"), help="where the account is")
+            sub.add_argument("account", help="the id of the account, as technas channels list gives it")
         if action == "connect":
             sub.add_argument("channel", choices=("instagram", "messenger", "whatsapp"),
                              help="instagram (an Instagram professional account), messenger (a Facebook page) or "
@@ -2358,6 +2372,9 @@ def _parser() -> argparse.ArgumentParser:
                                   "your app in the Technas Console; it receives ?channel=…&result=…")
             sub.add_argument("--expires-in", metavar="SECONDS", type=int, default=None,
                              help="how long the link stays valid, 300 to 86400 seconds")
+            sub.add_argument("--reference", metavar="ID", default=None,
+                             help="whose account it is on your side, when one bot answers for many customers (Instagram "
+                                  "and Messenger): it comes back in message.receiver.reference")
 
     profile = commands.add_parser("profile", help="what a bot keeps of one person (ctx.profile), by phone number",
                                   description="what a bot keeps of one person (ctx.profile), by phone number. Never a list "

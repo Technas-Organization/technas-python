@@ -494,4 +494,4 @@ def test_the_other_documents_say_the_canvas_with_objects_and_constants(name: str
 
 
 def test_the_version() -> None:
-    assert technas.__version__ == "0.96.0"
+    assert technas.__version__ == "0.97.0"

@@ -18,19 +18,19 @@ import technas
 from technas import _guide
 from technas import bot as bot_module
 from technas import functions as module
-from technas.bot import Bot, BotError, Channel, ChannelConnected, ChannelConnectedTurn, Context, Reply, ReplyError
+from technas.bot import Bot, BotError, Channel, ChannelConnected, ChannelConnectedTurn, Context, Message, Receiver, Reply, ReplyError
 from technas.cli import main
 from technas.functions import (CHANNEL_CONNECTED_EVENT, ChannelLink, ChannelLinkResult, ConnectedAccount, Functions,
-                               FunctionsError, channel_connected_event, parse_channel_return, run_local)
+                               FunctionsError, channel_connected_event, message_event, parse_channel_return, run_local)
 
 SECRET = "tps_test_pk_x.whsec_y"
 BACK = "https://example.com/connected"
 LINK = {"url": "https://connect.example.com/l/abc", "expires_in": 1800, "channel": "instagram", "function": "accueil"}
 ACCOUNTS = {"accounts": [
     {"channel": "instagram", "account": "17841400000000001", "name": "salon.awa", "function": "accueil", "open": True,
-     "connected_at": 1797000000, "quiet_after_team_reply_min": 30},
+     "connected_at": 1797000000, "quiet_after_team_reply_min": 30, "reference": "pro-42"},
     {"channel": "messenger", "account": "100000000000001", "name": None, "function": "accueil", "open": False,
-     "connected_at": None, "quiet_after_team_reply_min": None}]}
+     "connected_at": None, "quiet_after_team_reply_min": None, "reference": None}]}
 
 CONNECT_BOT = '''from technas.bot import Bot, Channel, ChannelConnected, Context, Message, Reply
 
@@ -56,7 +56,7 @@ def _functions(seen: List[httpx.Request], status: int = 200, payload: Any = None
         seen.append(request)
         if status != 200:
             return httpx.Response(status, json=payload)
-        return httpx.Response(200, json=LINK if request.method == "POST" else ACCOUNTS)
+        return httpx.Response(200, json=payload or (LINK if request.method == "POST" else ACCOUNTS))
     return Functions(SECRET, http_client=httpx.Client(transport=httpx.MockTransport(answer)))
 
 
@@ -102,7 +102,7 @@ def test_the_new_names_and_the_version():
                                                     "choose_one_number", "already_has_number", "two_step_pin", "taken",
                                                     "error"]
     assert str(ChannelLinkResult.TAKEN) == "taken" == ChannelLinkResult.TAKEN
-    assert technas.__version__ == "0.96.0"
+    assert technas.__version__ == "0.97.0"
 
 
 # ── The client ────────────────────────────────────────────────────────────────────────────────
@@ -130,10 +130,115 @@ def test_list_reads_each_account():
     assert [(r.method, r.url.path) for r in seen] == [("GET", "/v1/functions/accueil/channels")]
     assert accounts == [
         ConnectedAccount(channel=Channel.INSTAGRAM, account="17841400000000001", name="salon.awa", function="accueil",
-                         open=True, connected_at=1797000000, quiet_after_team_reply_min=30),
+                         open=True, connected_at=1797000000, quiet_after_team_reply_min=30, reference="pro-42"),
         ConnectedAccount(channel=Channel.MESSENGER, account="100000000000001", name=None, function="accueil",
                          open=False, connected_at=None, quiet_after_team_reply_min=None)]
     assert accounts[0].channel is Channel.INSTAGRAM
+
+
+def test_the_reference_goes_in_the_body_of_the_link():
+    seen: List[httpx.Request] = []
+    channels = _functions(seen).channels
+    channels.link("accueil", Channel.INSTAGRAM, return_url=BACK, reference="pro-42")
+    assert json.loads(seen[0].content) == {"return_url": BACK, "reference": "pro-42"} and "pro-42" not in str(seen[0].url)
+    for wrong in ("", "Awa Salon", "é", "a" * 65, "pro-42\n", 42):
+        with pytest.raises(FunctionsError, match="reference is 1 to 64"):
+            channels.link("accueil", Channel.INSTAGRAM, return_url=BACK, reference=wrong)  # type: ignore[arg-type]
+    with pytest.raises(FunctionsError, match="one WhatsApp number"):
+        channels.link("accueil", Channel.WHATSAPP, return_url=BACK, reference="pro-42")
+    assert len(seen) == 1
+
+
+def test_disconnect_answers_true_or_false():
+    seen: List[httpx.Request] = []
+    assert _functions(seen, payload={"disconnected": True}).channels.disconnect(
+        "accueil", Channel.INSTAGRAM, "17841400000000001") is True
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("DELETE", "/v1/functions/accueil/channels/instagram/17841400000000001")]
+    assert _functions([], 404, {"code": "not_found", "message": "x"}).channels.disconnect(
+        "accueil", Channel.MESSENGER, "100000000000001") is False
+    with pytest.raises(FunctionsError):
+        _functions([], 503, {"code": "unavailable", "message": "x"}).channels.disconnect(
+            "accueil", Channel.INSTAGRAM, "17841400000000001")
+    untouched: List[httpx.Request] = []
+    for wrong in ("salon.awa", "../x", "", 17841400000000001):
+        with pytest.raises(FunctionsError, match="digits only"):
+            _functions(untouched).channels.disconnect("accueil", Channel.INSTAGRAM, wrong)  # type: ignore[arg-type]
+    assert untouched == []
+
+
+# ── One bot, one account per customer ─────────────────────────────────────────────────────────
+
+def _of_many() -> Bot:
+    bot = Bot("accueil", channels=[Channel.WHATSAPP, Channel.INSTAGRAM])
+
+    @bot.on_message
+    def answer(message: Message, ctx: Context) -> Reply:
+        ctx.state["seen"] = True
+        if message.receiver is not None and message.receiver.reference == "paused":
+            return Reply.silence()
+        return Reply.text(str(message.receiver and (message.receiver.id, message.receiver.reference)))
+
+    @bot.on_channel_connected
+    def connected(connected: ChannelConnected, ctx: Context) -> None:
+        ctx.log(connected.reference)
+
+    return bot
+
+
+def test_each_message_says_which_account_received_it():
+    bot = _of_many()
+    one, two = Receiver("17841400000000001", reference="pro-42"), Receiver("17841400000000002", reference="pro-43")
+    assert bot.test_message("hi", channel=Channel.INSTAGRAM, receiver=one).reply.texts == ("('17841400000000001', 'pro-42')",)
+    assert bot.test_message("hi", channel=Channel.INSTAGRAM, receiver=two).reply.texts == ("('17841400000000002', 'pro-43')",)
+    assert bot.test_message("hi").reply.texts == ("None",)
+    # As Technas sends it: an account connected without a reference.
+    event = {**message_event("hi", channel="instagram"), "receiver": {"id": "17841400000000003", "reference": None}}
+    assert bot.handle(event)["actions"] == [{"type": "texte", "texte": "('17841400000000003', None)"}]
+    assert "receiver" not in message_event("hi", channel="instagram")
+    assert message_event("hi", channel="instagram", receiver=one)["receiver"] == {"id": one.id, "reference": "pro-42"}
+    with pytest.raises(BotError, match="only Instagram and Messenger"):
+        bot.test_message("hi", receiver=one)
+    with pytest.raises(BotError, match="a Receiver"):
+        bot.test_message("hi", channel=Channel.INSTAGRAM, receiver="1784")  # type: ignore[arg-type]
+    with pytest.raises(BotError, match="1 to 64"):
+        Receiver("1784", reference="Awa Salon")
+    with pytest.raises(FunctionsError, match="on Instagram or Messenger"):
+        message_event("hi", receiver=one)
+
+
+def test_the_connection_says_the_reference():
+    assert _of_many().test_channel_connected(reference="pro-42").logs == ("pro-42",)
+    assert _of_many().test_channel_connected().logs == ("None",)
+    assert channel_connected_event(reference="pro-42")["account"]["reference"] == "pro-42"
+    assert "reference" not in channel_connected_event()["account"]
+
+
+def test_silence_sends_nothing_and_keeps_the_memory():
+    paused = Receiver("17841400000000001", reference="paused")
+    turn = _of_many().test_message("hi", channel=Channel.INSTAGRAM, receiver=paused)
+    assert turn.reply.says_nothing and turn.wire["actions"] == [] and turn.wire["silence"] is True and turn.state == {"seen": True}
+    event = message_event("hi", channel="instagram", receiver=paused)
+    assert _of_many().handle(event) == {"actions": [], "silence": True, "etat": {"seen": True}}
+    assert not Reply.text("ok").says_nothing and "silence" not in Reply.text("ok").to_wire()
+
+
+@pytest.mark.parametrize("chained", [lambda r: r.text("x"), lambda r: r.quote("wamid.1"), lambda r: r.track("k"),
+                                     lambda r: r.close_group(), lambda r: r.handoff("x")])
+def test_nothing_follows_silence(chained):
+    with pytest.raises(ReplyError, match="stands alone"):
+        chained(Reply.silence())
+
+
+def test_silence_is_said_never_guessed():
+    bot = Bot("accueil")
+    bot.on_message(lambda message, ctx: None)
+    with pytest.raises(ReplyError, match="Reply.silence"):
+        bot.test_message("hi")
+    ai = Bot("accueil")
+    ai.before_reply(lambda message, ctx: Reply.silence())
+    with pytest.raises(ReplyError, match="handler of messages"):
+        ai.handle({"type": "ai.before_reply", "text": "hi", "from": "22890000000", "name": "Awa"})
 
 
 @pytest.mark.parametrize("channel, said", [(Channel.CALL, "voice call has no account"),
@@ -397,6 +502,21 @@ def test_channels_connect_prints_the_link_its_duration_and_what_comes_back():
         assert banned not in lowered
 
 
+def test_channels_connect_passes_the_reference():
+    code, _, err, seen = _run(["channels", "connect", "accueil", "instagram", "--return-url", BACK, "--reference", "pro-42"])
+    assert (code, err) == (0, "") and json.loads(seen[0].content) == {"return_url": BACK, "reference": "pro-42"}
+
+
+def test_channels_disconnect_says_what_happened():
+    argv = ["channels", "disconnect", "accueil", "instagram", "17841400000000001"]
+    code, out, err, seen = _run(argv, payload={"disconnected": True})
+    assert (code, err) == (0, "") and "is disconnected from Instagram" in out
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("DELETE", "/v1/functions/accueil/channels/instagram/17841400000000001")]
+    code, out, _, _ = _run(argv, 404, {"code": "not_found", "message": "no such account"})
+    assert code == 0 and "is not connected to accueil on Instagram" in out
+
+
 def test_channels_connect_passes_the_duration_and_speaks_json():
     code, out, _, seen = _run(["channels", "connect", "accueil", "messenger", "--return-url", BACK, "--expires-in",
                                "3600", "--json"])
@@ -438,7 +558,7 @@ def test_channels_list_shows_each_account():
     assert (code, err) == (0, "") and [(r.method, r.url.path) for r in seen] == [("GET", "/v1/functions/accueil/channels")]
     first, second = out.strip().splitlines()
     assert first.split() == ["instagram", "salon.awa", "(17841400000000001)", "open", "silent", "30", "min", "after", "a",
-                             "reply", "of", "the", "team"]
+                             "reply", "of", "the", "team", "reference", "pro-42"]
     assert second.split() == ["messenger", "-", "(100000000000001)", "not", "open"]
     code, out, _, _ = _run(["channels", "list", "accueil", "--json"])
     assert code == 0 and json.loads(out) == {"accounts": [
