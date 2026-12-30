@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 0.97.0
+## 0.98.0
 
 - **One bot answers for many Instagram accounts and Facebook pages, one per customer of yours.**
   `t.functions.channels.link("accueil", Channel.INSTAGRAM, return_url="…", reference="pro-42")`, or `--reference pro-42`.
@@ -13,7 +13,7 @@
   message is not counted in your envelope (the compute is). `reply.says_nothing`. Returning `None` is still an error.
 - In a test: `bot.test_message(…, receiver=Receiver("17841400000000001", reference="pro-42"))` and
   `bot.test_channel_connected(…, reference="pro-42")`.
-- technas-node 0.79.0 has the same names.
+- technas-node 0.80.0 has the same names.
 
 ## 0.96.0
 

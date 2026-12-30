@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.97.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.96.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -714,7 +714,7 @@ account_name="salon.awa")`, or `technas run . --channel-connected instagram`. Th
 Connecting with a link opens account by account: `FunctionsError` `channel_link_unavailable` means it is not open
 yet for this channel. Until Meta has approved it, only the accounts that have a role on the app can accept the link.
 
-**One bot, one account per customer** (0.97.0). Give each link the id of your customer, and one bot answers for all of
+**One bot, one account per customer** (0.98.0). Give each link the id of your customer, and one bot answers for all of
 them without ever mixing two:
 
 ```python
