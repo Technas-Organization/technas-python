@@ -962,6 +962,7 @@
    "TELEGRAM_MESSAGE": "telegram.message",
    "TECHNAS_CHAT_MESSAGE": "technas_chat.message",
    "TECHNAS_CHAT_GROUPS": "technas_chat.groups",
+   "TECHNAS_CHAT_GROUP_CALLS": "technas_chat.group_calls",
    "CONNECTOR_TOOL": "connector.tool",
    "CALL_START": "call.start",
    "CALL_SPEECH": "call.speech",

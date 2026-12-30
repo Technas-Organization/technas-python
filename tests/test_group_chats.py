@@ -162,7 +162,7 @@ def test_a_try_in_a_group_takes_a_group_chat_never_a_dict() -> None:
 # ── The version and what is written about it ─────────────────────────────────────────────────
 
 def test_the_version() -> None:
-    assert technas.__version__ == "0.94.0"
+    assert technas.__version__ == "0.95.0"
 
 
 def test_the_changelog_tells_the_version() -> None:

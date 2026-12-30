@@ -645,6 +645,36 @@
    }
   },
   {
+   "id": "bot.group_calls",
+   "what": "Group calls on Technas Chat: a bot declares that an admin may invite it to the call of a group (group_calls), reads the group, the people there and who just spoke or typed in each call event, and gives the turn to one person, or listens to nobody.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.group_calls",
+     "technas.bot:CallGroup",
+     "technas.bot:Participant",
+     "technas.bot:CallTurn.next_participant",
+     "technas.bot:Say.listen_to",
+     "technas.bot:Say.listen_to_nobody",
+     "technas.functions:GROUP_CALLS_EVENT",
+     "technas.functions:EventType.TECHNAS_CHAT_GROUP_CALLS"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#groupCalls",
+     "bot.mjs:CallGroup",
+     "bot.mjs:Participant",
+     "bot.mjs:CallTurn#nextParticipant",
+     "bot.mjs:Say#listenTo",
+     "bot.mjs:Say#listenToNobody",
+     "functions.js:GROUP_CALLS_EVENT",
+     "functions.js:EventType.TECHNAS_CHAT_GROUP_CALLS"
+    ]
+   }
+  },
+  {
    "id": "bot.channels.phone",
    "what": "Calls on a real phone number: the same call handlers answer them, and each call event says where the call takes place (phone, WhatsApp or Technas Chat). Nothing is declared in the channels of the bot.",
    "python": {

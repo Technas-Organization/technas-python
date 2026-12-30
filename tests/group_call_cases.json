@@ -1,0 +1,276 @@
+{
+ "_": "The same file, byte for byte, in technas-python (tests/) and technas-node (test/).",
+ "events": [
+  {
+   "name": "a turn in the call of a group",
+   "event": {
+    "type": "call.speech",
+    "call": "c1",
+    "text": "Bonjour",
+    "from": "tc-a1",
+    "channel": "technas_chat",
+    "call_group": {
+     "id": "tcg-g1",
+     "name": "Classe B1",
+     "size": 12
+    },
+    "participants": [
+     {
+      "id": "tc-a1",
+      "name": "Jonas",
+      "camera": false
+     },
+     {
+      "id": "tc-b2",
+      "name": "Awa",
+      "camera": true
+     },
+     {
+      "id": "tc-c3",
+      "name": "",
+      "camera": false
+     }
+    ],
+    "speaker": {
+     "id": "tc-b2",
+     "name": "Awa"
+    }
+   },
+   "group": {
+    "id": "tcg-g1",
+    "name": "Classe B1",
+    "size": 12
+   },
+   "participants": [
+    "tc-a1",
+    "tc-b2",
+    "tc-c3"
+   ],
+   "cameras": [
+    false,
+    true,
+    false
+   ],
+   "speaker": "tc-b2",
+   "next": "tc-c3"
+  },
+  {
+   "name": "the last one gives the turn back to the first",
+   "event": {
+    "type": "call.keys",
+    "call": "c1",
+    "keys": "2",
+    "from": "tc-a1",
+    "call_group": {
+     "id": "tcg-g1",
+     "name": "",
+     "size": 2
+    },
+    "participants": [
+     {
+      "id": "tc-a1",
+      "name": "Jonas"
+     },
+     {
+      "id": "tc-b2",
+      "name": "Awa"
+     }
+    ],
+    "speaker": {
+     "id": "tc-b2",
+     "name": "Awa"
+    }
+   },
+   "group": {
+    "id": "tcg-g1",
+    "name": "",
+    "size": 2
+   },
+   "participants": [
+    "tc-a1",
+    "tc-b2"
+   ],
+   "cameras": [
+    false,
+    false
+   ],
+   "speaker": "tc-b2",
+   "next": "tc-a1"
+  },
+  {
+   "name": "alone in the call of a group: nobody to give the turn to",
+   "event": {
+    "type": "call.speech",
+    "call": "c1",
+    "text": "Allô",
+    "from": "tc-a1",
+    "call_group": {
+     "id": "tcg-g1",
+     "name": "G",
+     "size": 3
+    },
+    "participants": [
+     {
+      "id": "tc-a1",
+      "name": "Jonas"
+     }
+    ],
+    "speaker": {
+     "id": "tc-a1",
+     "name": "Jonas"
+    }
+   },
+   "group": {
+    "id": "tcg-g1",
+    "name": "G",
+    "size": 3
+   },
+   "participants": [
+    "tc-a1"
+   ],
+   "cameras": [
+    false
+   ],
+   "speaker": "tc-a1",
+   "next": null
+  },
+  {
+   "name": "a call with one person says nothing of a group",
+   "event": {
+    "type": "call.speech",
+    "call": "c1",
+    "text": "Allô",
+    "from": "22890000000"
+   },
+   "group": null,
+   "participants": [],
+   "cameras": [],
+   "speaker": null,
+   "next": null
+  },
+  {
+   "name": "participants without a group are not read",
+   "event": {
+    "type": "call.speech",
+    "call": "c1",
+    "text": "Allô",
+    "from": "tc-a1",
+    "participants": [
+     {
+      "id": "tc-a1",
+      "name": "Jonas"
+     }
+    ],
+    "speaker": {
+     "id": "tc-a1",
+     "name": "Jonas"
+    }
+   },
+   "group": null,
+   "participants": [],
+   "cameras": [],
+   "speaker": null,
+   "next": null
+  },
+  {
+   "name": "a malformed person is left out",
+   "event": {
+    "type": "call.speech",
+    "call": "c1",
+    "text": "Allô",
+    "from": "tc-a1",
+    "call_group": {
+     "id": "tcg-g1",
+     "name": "G",
+     "size": 3
+    },
+    "participants": [
+     {
+      "id": "22890000000",
+      "name": "X"
+     },
+     "tc-z",
+     {
+      "id": "tc-b2",
+      "name": "Awa"
+     }
+    ],
+    "speaker": {
+     "id": "@awa:matrix",
+     "name": "Awa"
+    }
+   },
+   "group": {
+    "id": "tcg-g1",
+    "name": "G",
+    "size": 3
+   },
+   "participants": [
+    "tc-b2"
+   ],
+   "cameras": [
+    false
+   ],
+   "speaker": null,
+   "next": null
+  }
+ ],
+ "end": {
+  "event": {
+   "type": "call.end",
+   "call": "c1",
+   "from": "tc-a1",
+   "reason": "hangup",
+   "duration": 30,
+   "turns": 3,
+   "call_group": {
+    "id": "tcg-g1",
+    "name": "G",
+    "size": 3
+   },
+   "participants": [
+    {
+     "id": "tc-a1",
+     "name": "Jonas",
+     "camera": false,
+     "turns": 0
+    },
+    {
+     "id": "tc-b2",
+     "name": "Awa",
+     "camera": false,
+     "turns": 3
+    }
+   ]
+  },
+  "turns": {
+   "tc-a1": 0,
+   "tc-b2": 3
+  }
+ },
+ "says": [
+  {
+   "name": "listen to a person",
+   "listen": "tc-b2",
+   "wire": {
+    "dire": "À toi.",
+    "ecouter": "tc-b2"
+   }
+  },
+  {
+   "name": "listen to nobody",
+   "listen": "",
+   "wire": {
+    "dire": "À toi.",
+    "ecouter": ""
+   }
+  },
+  {
+   "name": "nothing asked",
+   "listen": null,
+   "wire": {
+    "dire": "À toi."
+   }
+  }
+ ]
+}
