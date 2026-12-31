@@ -68,7 +68,7 @@ __all__ = [
     "Handoffs", "Handoff", "HandoffBy", "HandoffMessage", "Envelope", "EnvelopePeriod", "Zone", "MessageCategory",
     "MessagePrice", "RateCard", "OwnNumber", "EnvelopeAlertSent", "CountryRules",
     "Check", "read_manifest", "pack", "check", "install_packages", "run_local", "message_event", "tool_event",
-    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_camera_event", "call_microphone_event", "call_interrupted_event", "STREAM_EVENT", "SHOW_EVENT", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "call_end_event", "before_reply_event", "tool_call_event",
+    "call_start_event", "call_speech_event", "call_keys_event", "call_video_event", "call_camera_event", "call_microphone_event", "call_interrupted_event", "call_stream_event", "STREAM_EVENT", "SHOW_EVENT", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "call_end_event", "before_reply_event", "tool_call_event",
     "after_reply_event", "unknown_event", "due_event", "callback_event", "status_event", "web_event", "FunctionWeb", "CALL_EVENTS",
     "AI_EVENTS", "DUE_EVENT", "CALLBACK_EVENT", "STATUS_EVENT", "LIMIT_EVENT", "LIMIT_NEAR_EVENT", "SALE_PAID_EVENT", "SALE_REFUNDED_EVENT", "ACCOUNT_CHANGED_EVENT", "ENVELOPE_EVENT", "STATUSES", "WEB_EVENT",
     "WEB_METHODS", "MAX_INSTRUCTIONS",
@@ -91,9 +91,10 @@ RUNTIMES = ("python", "node")
 #: Voice calls: what a bot with ``@bot.on_call_start``, ``@bot.on_call_speech``, ``@bot.on_call_keys``,
 #: ``@bot.on_call_video`` (an image of the camera, in a video call), ``@bot.on_call_camera`` (the camera turned off
 #: or back on), ``@bot.on_call_microphone`` (the microphone muted or opened again, in any call),
-#: ``@bot.on_call_interrupted`` (the caller cut the assistant off) and ``@bot.on_call_end`` receives.
+#: ``@bot.on_call_interrupted`` (the caller cut the assistant off), ``@bot.on_call_stream`` (your server connected to
+#: the live stream, left it, another was refused, or a person stopped it) and ``@bot.on_call_end`` receives.
 CALL_EVENTS = ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted",
-               "call.end")
+               "call.stream_state", "call.end")
 #: The live stream of a call (``bot.call_stream(…)``): listed in ``evenements`` to ask for it, never received as
 #: an event. Technas then offers ``stream`` in ``call.start``.
 STREAM_EVENT = "call.stream"
@@ -517,6 +518,7 @@ class EventType(_Constant):
     CALL_VIDEO = "call.video"
     CALL_CAMERA = "call.camera"
     CALL_MICROPHONE = "call.microphone"
+    CALL_STREAM_STATE = "call.stream_state"
     CALL_INTERRUPTED = "call.interrupted"
     CALL_STREAM = "call.stream"
     CALL_SHOW = "call.show"
@@ -1284,6 +1286,9 @@ def _stream_defects(manifest: Mapping[str, Any]) -> List[str]:
     """``flux``: the live stream of each call, read by the server of the bot's owner (``bot.call_stream(…)``)."""
     events = manifest.get("evenements")
     listed = isinstance(events, list) and STREAM_EVENT in events
+    if isinstance(events, list) and "call.stream_state" in events and not listed:
+        return ["`evenements` lists \"call.stream_state\" without \"call.stream\": there is no live stream to follow. "
+                "Add bot.call_stream(…), or remove @bot.on_call_stream"]
     if "flux" not in manifest:
         return (["`evenements` lists \"call.stream\" without `flux`: say what the stream carries, "
                  "bot.call_stream(audio=True, video=True, fps=5)"] if listed else [])
@@ -2480,6 +2485,22 @@ def call_interrupted_event(sender: str = "22890000000", *, at: float = 0.0, turn
                         "elapsed": moment.elapsed}, can_show), state)
 
 
+def call_stream_event(state: str = "connected", sender: str = "22890000000", *, reason: Optional[str] = None,
+                      duration: Optional[int] = None, resumed: bool = False, turn: int = 1, elapsed: int = 0,
+                      memory: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """A ``call.stream_state`` event to give to ``invoke``: what becomes of the live stream (``@bot.on_call_stream``).
+
+    ``state``: ``connected``, ``disconnected``, ``refused`` or ``stopped`` (``CallStreamState``). ``reason`` and
+    ``duration`` (seconds) go with the second and the last. ``memory``: the memory of the conversation.
+    """
+    from . import bot as _bot  # here: only a call needs it
+
+    change = _bot._stream_change(state, reason=reason, duration=duration, resumed=resumed, turn=turn, elapsed=elapsed,
+                                 refuse=lambda said: FunctionsError("invalid_request", said.rstrip(".")))
+    return _with_state({"type": "call.stream_state", "stream": change.to_event(), "from": sender,
+                        "turn": change.turn, "elapsed": change.elapsed}, memory)
+
+
 def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1, name: str = "Test",
               state: Optional[Mapping[str, Any]] = None, channel: str = "whatsapp",
               key: Optional[str] = None) -> Dict[str, Any]:
@@ -2714,7 +2735,7 @@ _DECORATORS = {"whatsapp.message": "@bot.on_message",
                "messenger.message": "Channel.MESSENGER to Bot(…, channels=[…]) and @bot.on_message",
                "telegram.message": "Channel.TELEGRAM to Bot(…, channels=[…]) and @bot.on_message",
                "technas_chat.message": "Channel.TECHNAS_CHAT to Bot(…, channels=[…]) and @bot.on_message", "connector.tool": "@bot.tool", "call.start": "@bot.on_call_start",
-               "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.video": "@bot.on_call_video", "call.camera": "@bot.on_call_camera", "call.microphone": "@bot.on_call_microphone", "call.interrupted": "@bot.on_call_interrupted", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
+               "call.speech": "@bot.on_call_speech", "call.keys": "@bot.on_call_keys", "call.video": "@bot.on_call_video", "call.camera": "@bot.on_call_camera", "call.microphone": "@bot.on_call_microphone", "call.interrupted": "@bot.on_call_interrupted", "call.stream_state": "@bot.on_call_stream and bot.call_stream(…)", "call.end": "@bot.on_call_end", "ai.before_reply": "@bot.before_reply",
                "ai.tool_call": "@bot.on_tool_call", "ai.after_reply": "@bot.after_reply", "ai.unknown": "@bot.on_unknown",
                DUE_EVENT: "@bot.on_due", CALLBACK_EVENT: "@bot.on_callback", STATUS_EVENT: "@bot.on_status", CHANNEL_CONNECTED_EVENT: "@bot.on_channel_connected", ACCOUNT_CHANGED_EVENT: "@bot.on_account_change", LIMIT_EVENT: "@bot.on_limit", LIMIT_NEAR_EVENT: "@bot.on_limit_near", ENVELOPE_EVENT: "@bot.on_envelope(Threshold.percent(20))", SCHEDULE_EVENT: "@bot.on_schedule(…)", SALE_PAID_EVENT: "bot.sell(…) and @bot.on_paid", SALE_REFUNDED_EVENT: "bot.sell(…) and @bot.on_refunded", WEB_EVENT: "@app.get(\"/api/…\"), with an App of technas.web,"}
 #: What the server fills in when an event given to ``invoke`` leaves it out. ``run_local`` does the same.
@@ -2728,6 +2749,8 @@ _EVENT_DEFAULTS: Dict[str, Tuple[Tuple[str, Any], ...]] = {
     "call.camera": (("call", "essai"), ("camera", {"on": False}), ("at", 0), ("turn", 1), ("elapsed", 0)),
     "call.microphone": (("call", "essai"), ("microphone", {"on": False}), ("at", 0), ("turn", 1), ("elapsed", 0)),
     "call.interrupted": (("call", "essai"), ("at", 0), ("turn", 1), ("elapsed", 0)),
+    "call.stream_state": (("call", "essai"), ("stream", {"state": "connected", "resumed": False}), ("turn", 1),
+                          ("elapsed", 0)),
     "call.end": (("call", "essai"), ("reason", "hangup"), ("duration", 0), ("turns", 0), ("transcript", [])),
     "ai.before_reply": (("text", ""),),
     LIMIT_EVENT: (("choice", None), ("limit", {"messages": 3, "period": "day"}), ("count", 3), ("resets_at", 0),

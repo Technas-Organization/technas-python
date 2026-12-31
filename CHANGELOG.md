@@ -1,5 +1,23 @@
 # Journal des versions
 
+## 0.101.0
+
+- **Your bot knows what happens to the live stream of a call.** `@bot.on_call_stream` receives a `CallStreamChange`:
+  `change.state` is a `CallStreamState` (`CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), with `change.reason`
+  (`CallStreamEnd`), `change.duration` and `change.resumed`. What your code answers is said after the sentence of Technas.
+- `call.stream.close()`, `turn.stream.close()` and `change.stream.close()` end the stream without ending the call.
+- **One client per call.** The first one that shows the secret keeps the place; any other gets `StreamTaken`. After a cut,
+  call `connect(url, secret)` again from the same process: it resumes by itself. When a person or your bot stops the
+  stream, the reader gets `StreamStopped`, for the rest of the call.
+- **Update the SDK of the server that reads the calls.** The secret opens the stream once: a server on an older version
+  that loses its connection cannot come back.
+- **Technas alone tells the caller.** When your server connects, a short sound then a sentence of Technas are heard, and no
+  byte leaves before their end. `bot.call_stream(announce=…)` is obsolete: accepted with a warning, no longer sent nor
+  said. Your bot can speak in its greeting.
+- To try it: `technas run my_bot --call-stream-state connected`, `bot.test_call_stream(…)`.
+- Said in the docs: no camera leaves a group call, and its stream carries the sound of the admin who invited the bot only.
+- technas-node 0.83.0 has the same (`bot.onCallStream`).
+
 ## 0.100.0
 
 - `Limit.GROUP_TAPS_PER_PERSON_HOUR` (`group_taps_per_person_hour`, 60) and `Limit.GROUP_TAPS_PER_DAY`

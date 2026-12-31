@@ -50,7 +50,7 @@ from . import functions as _functions
 from .bot import CALL_REASONS, LATER_INTERVALS, MAX_LATER_CHAIN, MEDIA_KEPT_HOURS, MEDIA_LINK_MINUTES, UNKNOWN_REASONS
 from .functions import (CACHE_DIR, DB_FILE, CALL_EVENTS, KEY_SECRET, MANIFEST, MAX_ARCHIVE_BYTES, RUNTIMES, SECRET_ENVS, WEB_EVENT,
                         WEB_METHODS, Function, Functions, FunctionsError, HandoffBy, Log, TestTrack, Tracks, qr_text, after_reply_event,
-                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, call_camera_event, call_microphone_event, call_interrupted_event, callback_event, channel_connected_event, due_event, message_event, status_event,
+                        before_reply_event, call_end_event, call_keys_event, call_speech_event, call_start_event, call_video_event, call_camera_event, call_microphone_event, call_interrupted_event, call_stream_event, callback_event, channel_connected_event, due_event, message_event, status_event,
                         _track, run_local,
                         tool_call_event, tool_event, unknown_event, web_event)
 from .phone import NumberMode, Phone, PhoneError
@@ -313,7 +313,7 @@ _PLAYED = ("one of: --message \"text\" (and/or --choice id, --media file, --loca
 _WEB_FLAGS = tuple(method.lower() for method in WEB_METHODS)
 
 
-_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_microphone", "microphone_at", "call_interrupted", "interrupted_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "before_reply", "tool_call",
+_BOT_FLAGS = ("message", "choice", "tool", "state", "call_start", "call_speech", "call_keys", "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_microphone", "microphone_at", "call_interrupted", "interrupted_at", "call_stream_state", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "before_reply", "tool_call",
               "after_reply", "unknown", "reason", "media", "reply_to", "location", "arg", "event", "due", "attempt", "callback",
               "expired", "channel", "key", "status", "schedule", "channel_connected")
 
@@ -380,6 +380,7 @@ def _described(args: argparse.Namespace) -> Dict[str, Any]:
         ("call_camera", args.call_camera is not None),
         ("call_microphone", args.call_microphone is not None),
         ("call_interrupted", args.call_interrupted),
+        ("call_stream_state", args.call_stream_state is not None),
         ("call_stream", bool(getattr(args, "call_stream", False))),
         ("call_end", args.call_end),
         ("before_reply", args.before_reply is not None), ("tool_call", args.tool_call is not None),
@@ -478,6 +479,11 @@ def _described(args: argparse.Namespace) -> Dict[str, Any]:
             return call_interrupted_event(args.sender, at=args.interrupted_at or 0.0, state=state)
         except FunctionsError as error:
             raise _Usage(f"--call-interrupted: {error.message}") from None
+    if kind == "call_stream_state":
+        try:
+            return call_stream_event(args.call_stream_state, args.sender, memory=state)
+        except FunctionsError as error:
+            raise _Usage(f"--call-stream-state: {error.message}") from None
     if kind == "call_end":
         return call_end_event(args.sender, reason=args.reason or "hangup", state=state)
     if kind == "schedule":
@@ -959,7 +965,7 @@ def _run_web(args: argparse.Namespace, out: _Out, root: Path, secrets: Dict[str,
     """`technas run . --web`: the web app of the folder on this machine, one line per request, until Ctrl-C."""
     style = out.style
     given = [flag for flag in ("message", "choice", "tool", "media", "location", "call_start", "call_speech", "call_keys",
-                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_microphone", "microphone_at", "call_interrupted", "interrupted_at", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "due", "attempt", "callback", "expired",
+                               "keys_end", "call_video", "video_at", "call_camera", "camera_at", "call_microphone", "microphone_at", "call_interrupted", "interrupted_at", "call_stream_state", "call_stream", "stream_audio", "stream_video", "stream_seconds", "stream_port", "call_end", "due", "attempt", "callback", "expired",
                                "before_reply", "tool_call", "after_reply", "unknown", "data", "origin", "raw", *_WEB_FLAGS)
              if getattr(args, flag, None) not in (None, False)]
     if given:
@@ -2120,6 +2126,9 @@ def _parser() -> argparse.ArgumentParser:
                               "(@bot.on_call_interrupted). No call is placed")
         sub.add_argument("--interrupted-at", metavar="SECONDS", type=float, default=None,
                          help="with --call-interrupted: seconds since the call started when the caller cut in (interrupted.at)")
+        sub.add_argument("--call-stream-state", choices=("connected", "disconnected", "refused", "stopped"), default=None,
+                         help="a call: your server connected to the live stream, left it, another client was refused, "
+                              "or a person stopped it (@bot.on_call_stream). No call is placed")
         sub.add_argument("--can-show", action="store_true",
                          help="with a turn of a call: the call can show an image (can_show), as a video call on "
                               "Technas Chat for a bot with bot.call_show(). The answer says what the bot shows")

@@ -46,7 +46,7 @@ STREAM_BOT = '''import json
 from technas.bot import Bot, CallStart, CallTurn, Context, Say
 
 bot = Bot("ecoute", fallback="Un instant, je vous passe quelqu'un.")
-bot.call_stream(audio=True, video=True, fps=5, announce="  Cet appel est écouté par notre assistant.  ")
+bot.call_stream(audio=True, video=True, fps=5)
 
 
 @bot.on_call_start
@@ -154,7 +154,7 @@ def _sends(*messages: Any, close: Optional[int] = 1000) -> Callable[[Any], Any]:
 # ── One frame, with no network ───────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.100.0"
+    assert technas.__version__ == "0.101.0"
     assert EventType.CALL_STREAM == "call.stream" and module.STREAM_EVENT == "call.stream"
     assert "call.stream" not in module.EVENTS and "call.stream" not in module.CALL_EVENTS      # never received
     for name in ("CallStream", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE"):
@@ -489,7 +489,7 @@ def test_replay_refuses_a_wrong_secret_or_address_as_technas_does():
     assert (played.refused, played.connections) == (3, 1)
 
 
-def test_one_reader_at_a_time_a_new_one_replaces_the_old():
+def test_the_same_reader_that_comes_back_ends_its_old_connection():
     async def play() -> Tuple[List[Any], List[Any], stream.Stream, StreamError]:
         async with replay(seconds=0.4) as played:
             first = connect(played.url, played.secret)
@@ -505,7 +505,7 @@ def test_one_reader_at_a_time_a_new_one_replaces_the_old():
     assert len(whole) == 20 and len(replaced) < 20 and first.ended is False
     # As Technas closes the reader another one replaces: 4000, never a refusal.
     assert (told.code, told.close_code, first.close_code, stream.REPLACED_CLOSE) == ("closed", 4000, 4000, 4000)
-    assert "replaces the first" in told.message and not isinstance(told, StreamRefused)
+    assert "connected again" in told.message and not isinstance(told, StreamRefused)
 
 
 def test_a_reader_that_sends_more_than_1_kb_is_closed():
@@ -567,13 +567,9 @@ def test_the_declaration_writes_the_event_and_the_stream_in_the_manifest():
     assert bot.manifest()["evenements"] == ["call.start", "call.speech", "call.stream"]
     assert bot.manifest()["flux"] == {"audio": True, "video": False, "images_par_s": 5}
     bot = _bot()
-    bot.call_stream(audio=False, video=True, fps=15, announce="  Cet appel est écouté par notre assistant.\n")
-    assert bot.manifest()["flux"] == {"audio": False, "video": True, "images_par_s": 15,
-                                      "annonce": "Cet appel est écouté par notre assistant."}
+    bot.call_stream(audio=False, video=True, fps=15)
+    assert bot.manifest()["flux"] == {"audio": False, "video": True, "images_par_s": 15}
     assert module._manifest_defects({**bot.manifest(), "entree": "bot.py"}) == []
-    folded = _bot()
-    folded.call_stream(announce=" Cet appel   est\nécouté. ")
-    assert folded.manifest()["flux"]["annonce"] == "Cet appel est écouté."        # spaces folded, as Technas keeps them
     from technas.bot import _local_stream
     assert _local_stream({})["audio"] is True and _local_stream({"audio": False, "video": True})["audio"] is False
     ai = _bot(calls=Calls.AI)
@@ -592,12 +588,6 @@ def test_the_declaration_writes_the_event_and_the_stream_in_the_manifest():
     ({"fps": 0}, "a whole number from 1 to 15 (5 when you set nothing), received 0"),
     ({"fps": 16}, "from 1 to 15"), ({"fps": -5}, "from 1 to 15"), ({"fps": 5.0}, "received 5.0"),
     ({"fps": True}, "received True"), ({"fps": "5"}, "received '5'"), ({"fps": None}, "received None"),
-    ({"announce": ""}, "The announcement is mandatory"),
-    ({"announce": "   \n "}, "The announcement is mandatory"),
-    ({"announce": "Trop court"[:9]}, "10 to 300 characters, this one has 9"),
-    ({"announce": "  123456789  "}, "this one has 9"),
-    ({"announce": "a   \n\t     b"}, "this one has 3"),
-    ({"announce": "x" * 301}, "this one has 301"),
     ({"announce": 12}, "a text, received 12"),
 ])
 def test_what_the_hub_would_refuse_is_refused_at_the_declaration(asked, said):
@@ -607,17 +597,18 @@ def test_what_the_hub_would_refuse_is_refused_at_the_declaration(asked, said):
 
 
 def test_the_bounds_themselves_are_accepted():
-    for asked in ({"fps": 1}, {"fps": 15}, {"announce": "x" * 10}, {"announce": " " + "x" * 300 + " "}, {"audio": False, "video": True}):
+    for asked in ({"fps": 1}, {"fps": 15}, {"audio": False, "video": True}):
         bot = _bot()
         bot.call_stream(**asked)
         assert module._manifest_defects({**bot.manifest(), "entree": "bot.py"}) == [], asked
 
 
-def test_an_empty_announcement_says_that_only_the_words_change():
-    with pytest.raises(BotError) as refused:
-        _bot().call_stream(announce="")
-    said = str(refused.value)
-    assert "is empty" in said and "only its words are yours" in said and "leave announce out" in said
+@pytest.mark.parametrize("words", ["", "Trop", "Mais non, rien n'est transmis.", "x" * 900])
+def test_announce_is_obsolete_accepted_with_a_warning_and_never_sent(words):
+    bot = _bot()
+    with pytest.warns(FutureWarning, match="obsolete and is no longer said.*in its greeting"):
+        bot.call_stream(announce=words)
+    assert bot.manifest()["flux"] == {"audio": True, "video": False, "images_par_s": 5}
 
 
 def test_the_stream_is_declared_once_with_named_arguments_and_needs_who_receives_it():
@@ -817,7 +808,7 @@ def test_run_local_offers_the_stream_as_the_server_does(tmp_path):
 
 def test_run_local_refuses_a_stream_for_a_bot_that_declares_none(tmp_path):
     root = _folder(tmp_path, STREAM_BOT.replace(
-        'bot.call_stream(audio=True, video=True, fps=5, announce="  Cet appel est écouté par notre assistant.  ")\n', "")
+        'bot.call_stream(audio=True, video=True, fps=5)\n', "")
         .replace('ctx.log("stream", call.stream, call.stream.secret, call.stream.url)', 'ctx.log("stream", call.stream)')
         .replace('print("printed", call.stream.secret)', "").replace("if out:", "if False:"))
     run = run_local(root, call_start_event(), secrets={"OUT": "nowhere"})
@@ -992,10 +983,10 @@ def test_the_guide_tells_the_stream_and_its_examples_run():
     manifest = scope["bot"].manifest()
     assert {"evenements": manifest["evenements"], "flux": manifest["flux"]} == told["manifest"]
     rules = " ".join(told["rules"])
-    for said in ("bot.call_stream(audio=True, video=False, fps=5, announce=None, send_audio=False, send_video=False, interruptible=True)", "1 to 15", "10 to 300 characters",
-                 "The caller is always told", "the announcement is not optional", "call.stream (None for a bot without",
+    for said in ("bot.call_stream(audio=True, video=False, fps=5, announce=None, send_audio=False, send_video=False, interruptible=True)", "1 to 15",
+                 "The caller is always told", "The announcement is not optional", "is obsolete: accepted with a warning, never said", "call.stream (None for a bot without",
                  "Authorization: Bearer <secret>", "never in an address", "technas.stream.connect(url, secret)",
-                 'pip install "technas[stream]"', "One reader at a time", "technas run my_bot --call-stream",
+                 'pip install "technas[stream]"', "One client per call", "technas run my_bot --call-stream",
                  "16,000 Hz", "never log them", "On a real call: call.stream can be None",
                  "its first instant is above 0", "says the current state", "Nothing is kept for a reader that connects late"):
         assert said in rules, said

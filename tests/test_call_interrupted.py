@@ -75,9 +75,9 @@ def _event(**more: Any) -> dict:
 # ── The names and the object ─────────────────────────────────────────────────────────────────
 
 def test_the_new_names():
-    assert technas.__version__ == "0.100.0"
+    assert technas.__version__ == "0.101.0"
     assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone",
-                                  "call.interrupted", "call.end")
+                                  "call.interrupted", "call.stream_state", "call.end")
     assert "call.interrupted" in module.EVENTS and EventType.CALL_INTERRUPTED.value == "call.interrupted"
     assert "CallInterrupted" in bot_module.__all__ and "call_interrupted_event" in module.__all__
     assert stream.FRAME_INTERRUPTED == 6 and "Interrupted" in stream.__all__ and "FRAME_INTERRUPTED" in stream.__all__

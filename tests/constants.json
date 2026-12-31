@@ -33,6 +33,19 @@
    "LIMIT": "limit",
    "ERROR": "error"
   },
+  "bot.CallStreamEnd": {
+   "CLOSED": "closed",
+   "LOST": "lost",
+   "TOO_LARGE": "too_large",
+   "STOPPED": "stopped",
+   "CLOSED_BY_BOT": "closed_by_bot"
+  },
+  "bot.CallStreamState": {
+   "CONNECTED": "connected",
+   "DISCONNECTED": "disconnected",
+   "REFUSED": "refused",
+   "STOPPED": "stopped"
+  },
   "bot.Calls": {
    "AI": "ia",
    "CODE": "code"
@@ -974,6 +987,7 @@
    "CALL_VIDEO": "call.video",
    "CALL_CAMERA": "call.camera",
    "CALL_MICROPHONE": "call.microphone",
+   "CALL_STREAM_STATE": "call.stream_state",
    "CALL_INTERRUPTED": "call.interrupted",
    "CALL_STREAM": "call.stream",
    "CALL_SHOW": "call.show",
@@ -1560,6 +1574,7 @@
   ],
   "reason": [
    "bot.CallEndReason",
+   "bot.CallStreamEnd",
    "bot.UnknownReason",
    "credits.Reason",
    "sales.RefusalReason"

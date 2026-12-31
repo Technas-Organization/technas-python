@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.100.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.101.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -667,6 +667,8 @@ def count(entry: CallKeys, ctx: Context) -> Say:
 Technas says who is in the call (`call.participants`) and who just spoke or typed (`turn.speaker`): the code never
 does. The bot hears ONE person at a time: the admin who invited it first, then whoever `Say(…).listen_to(participant)`
 names; `Say(…).listen_to_nobody()` hears nobody, and the keys of everyone always reach `@bot.on_call_keys`.
+No camera leaves a group call, not even the one of the admin who invited the bot: `Participant.camera` is `False`,
+`@bot.on_call_video` receives nothing, and `bot.call_stream` gives the sound of that admin only, never of the others.
 `CallEnd.participants` carries the `turns` of each person. In a call with one person and on every other channel,
 `group` is `None`, `participants` is empty, `speaker` is `None` and `.listen_to(…)` is ignored: the same code serves
 everywhere. Off unless the bot writes `bot.group_calls()` (with `bot.group_chats()` and `@bot.on_call_speech`): the
@@ -1188,7 +1190,7 @@ What is true today, said plainly:
 - **Silence arrives at the end.** There is no silence event during a call: a long silence ends the
   call, and `@bot.on_call_end` receives the reason `silence`.
 - **One bot per account answers calls.** A second bot with a call handler is refused at deploy.
-  `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone`, `@bot.on_call_interrupted` or `@bot.on_call_end` without
+  `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone`, `@bot.on_call_interrupted`, `@bot.on_call_stream` or `@bot.on_call_end` without
   `@bot.on_call_speech` is refused too: nobody would answer the caller (except with `calls=Calls.AI`, below).
 - **The camera, in a video call** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
   gives your code an image of the camera of the caller every 5 seconds (`every`: 1 to 60; `@bot.on_call_video`
@@ -1334,10 +1336,36 @@ What is true today, said plainly:
       print(f"call over: {seconds:.1f} s of sound, {images} images")
   ```
 
-  - **The caller is always told.** When the sound is streamed, the first words of the call say that the call is
-    listened to. Technas says them itself, in the language of the call, before your greeting. `announce="…"` only
-    changes the words (10 to 300 characters): an empty one is refused, the announcement is mandatory. If it
-    cannot be said, no sound is streamed.
+  - **The caller is always told, by Technas.** When your server really connects, the caller hears a short sound, then
+    a sentence of Technas, in the language of the call: the sound (or the image) of this call is sent live to an
+    outside service used by your bot. No byte leaves before the end of that sentence, nothing is said for a stream
+    nobody reads, and another sound says when your server leaves. `announce="…"` is
+    obsolete: accepted with a warning, never said; your bot can speak in its greeting. In Technas Chat, a red band stays on the screen of everyone in the call, with
+    a button that stops the stream without ending the call. In short, the announcement is mandatory: if it cannot be said, nothing is streamed.
+  - **One client per call.** The first one that shows the secret keeps the place; any other is refused
+    (`StreamTaken`), even after the first left. After a cut, call `connect(url, secret)` again from the same process:
+    the package shows the resume token it received (`stream.resume_token`; `connect(url, secret, resume=token)` from
+    another process), and the caller is not told twice. When a person stops the stream, the loop ends,
+    `stream.stopped` is `True` (`stream.stopped_by`: `"person"` or `"bot"`), and connecting again raises
+    `StreamStopped`.
+  - **Your bot is told too.** `@bot.on_call_stream` receives a `CallStreamChange`: `change.state`
+    (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason` (`CallStreamEnd`),
+    `change.duration`, `change.resumed`. What it returns is said after the sentence of Technas, and neither replaces
+    nor delays it. `change.stream.close()`, like `call.stream.close()` and `turn.stream.close()`, ends the stream:
+
+    ```python
+    from technas.bot import CallStreamChange, CallStreamState
+
+    @bot.on_call_stream
+    def stream_changed(change: CallStreamChange, ctx: Context) -> Optional[Say]:
+        if change.state == CallStreamState.REFUSED:         # someone else has the secret
+            change.stream.close()
+        if change.state == CallStreamState.STOPPED:
+            return Say("D'accord, je continue sans transmettre l'appel.")
+        return None
+    ```
+
+    Try it: `bot.test_call_stream(CallStreamState.STOPPED, duration=12)`, or `technas run . --call-stream-state stopped`.
   - At least one of `audio` and `video` (or of `send_audio` and `send_video`, below); `fps` is the images a second, 1 to 15. `call.stream.video` is `True`
     only in a video call on Technas Chat whose caller agreed that the bot sees the camera; otherwise no image is
     sent. Needs `@bot.on_call_start`, and `@bot.on_call_speech` or `calls=Calls.AI`. Not open on every Technas
@@ -1357,8 +1385,8 @@ What is true today, said plainly:
     `StreamRefused` means an unknown or finished stream or a wrong secret. On a real call: `call.stream` can be
     `None` even for a bot that declares a stream; the sound starts after the announcement (its first instant is
     above 0); a `Camera` frame says the current state, said again to each new reader; nothing is kept for a reader
-    that connects late; a refused connection means no stream for this call, never retry it in a loop. One reader at
-    a time: a new connection replaces the old one. A reader too slow loses frames, the images first. `decode(frame)`
+    that connects late; a refused connection means no stream for this call, never retry it in a loop. One client
+    per call, the first one. A reader too slow loses frames, the images first. `decode(frame)`
     reads one frame with
     no network (5 bytes: the type, then the milliseconds since the call started, big-endian; then the payload),
     `encode(frame)` writes one.
@@ -1408,7 +1436,7 @@ What is true today, said plainly:
       `not_granted` (this stream does not take it for this call), `invalid_frame` (half a sample, less than
       20 ms, not a JPEG, an image too big), `closed`.
     - What you cannot count on: the very first frames can be lost (nothing is kept before the voice of the call
-      is there, nor while a new connection replaces yours); sound sent while the assistant says something else
+      is there, nor while your own connection comes back); sound sent while the assistant says something else
       waits for the end of its sentence, 3 seconds at most; the sound stops when the caller cuts in. Technas
       tells your server none of this.
     - Try it without a call: for a bot that declares `send_audio` or `send_video`, `technas run . --call-stream`

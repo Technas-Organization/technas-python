@@ -22,7 +22,7 @@ from ._version import __version__
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
 _CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Receiver", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
-            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
+            "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallStream", "CallStreamLink", "CallStreamChange", "CallStreamState", "CallStreamEnd", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",
             "CallbackResult", "CallbackTurn", "Setting", "Settings", "PerUser", "PersonLimitReached", "Limits", "LimitTurn",
             "PerBot", "MaxCallDuration", "LimitAlert", "LimitNear", "LimitNearTurn")
@@ -654,7 +654,7 @@ import urllib.request
 from technas.bot import Bot, CallStart, CallTurn, Context, Say
 
 bot = Bot("ecoute", fallback="Un instant, je vous passe quelqu'un.", network=["api.example.com"])
-bot.call_stream(audio=True, video=True, fps=5)   # announce="…" changes the words that tell the caller
+bot.call_stream(audio=True, video=True, fps=5)   # announce="…" is added after the sentence of Technas
 
 @bot.on_call_start
 def greet(call: CallStart, ctx: Context) -> Say:
@@ -797,6 +797,12 @@ CALLS = {
                  "case), a Say (the voice says the sentence) or Say(…).hangup(); nothing else (no hand-off, menu, "
                  "live talk, file or written message). Needs @bot.on_call_speech, or calls=Calls.AI; it needs "
                  "neither the camera nor bot.call_stream."},
+        {"decorator": "@bot.on_call_stream", "receives": "a CallStreamChange", "returns": "None, a Say or a str",
+         "note": "Your server connected to the live stream of the call, left it, another client was refused, or a "
+                 "person of the call stopped it: change.state (CallStreamState), change.reason (CallStreamEnd), "
+                 "change.duration, change.resumed. Technas ALWAYS tells the caller first, with its own sentence; what "
+                 "you return comes after. change.stream.close() ends the stream; so do call.stream.close() and "
+                 "turn.stream.close() in the other handlers of a call. Needs bot.call_stream(…)."},
         {"decorator": "@bot.on_call_end", "receives": "a CallEnd", "returns": "a Reply, a str or None",
          "note": f"After the call: up to {_bot.MAX_CALL_MESSAGES} texts, links and files sent to the caller on WhatsApp, or "
                  "nothing. No choices, no hand-off."},
@@ -1019,11 +1025,16 @@ CALLS = {
             "send_video=False, interruptible=True): at least one of audio, video, send_audio and send_video; "
             f"fps is the images a second, {_bot.MIN_STREAM_FPS} to {_bot.MAX_STREAM_FPS}. Called once. "
             "Needs @bot.on_call_start, and @bot.on_call_speech or calls=Calls.AI.",
-            "The caller is always told. When the sound is streamed, the first words of the call say that the call "
-            "is listened to; Technas says them itself, in the language of the call, before your greeting. "
-            f"announce=\"…\" only changes the words ({_bot.MIN_STREAM_ANNOUNCE} to {_bot.MAX_STREAM_ANNOUNCE} "
-            "characters): an empty one is refused, the announcement is not optional. If it cannot be said, no "
-            "sound is streamed.",
+            "The caller is always told, by Technas. When your server really connects: a short sound, then a sentence "
+            "of Technas in the language of the call (this call is sent live to an outside service used by your bot). "
+            "No byte leaves before its end; nothing is said for a stream nobody reads; another sound says when your "
+            "server leaves. announce=\"…\" is obsolete: accepted with a warning, never said; your bot can speak in "
+            "its greeting. The announcement is not optional. In Technas Chat a band "
+            "stays on the screen of everyone, with a button that stops the stream without ending the call.",
+            "@bot.on_call_stream receives a CallStreamChange: change.state (CallStreamState.CONNECTED, DISCONNECTED, "
+            "REFUSED, STOPPED), change.reason, change.duration, change.resumed. What it returns is said after the "
+            "sentence of Technas. change.stream.close(), call.stream.close() and turn.stream.close() end the stream; "
+            "the call goes on.",
             "When a call is answered, @bot.on_call_start receives call.stream (None for a bot without "
             "bot.call_stream): url, secret, audio, video, fps. Your code gives url and secret to your server by "
             "its own means, in the body of a request.",
@@ -1036,7 +1047,10 @@ CALLS = {
             "stream.format says what the frames carry. decode(frame) reads one frame with no network.",
             "The sound is 16-bit signed little-endian PCM, mono, 16,000 Hz, 20 ms a frame (640 bytes); an image "
             "is one whole JPEG, 640 pixels at most on its long side.",
-            "The stream lives as long as the call. One reader at a time: a new connection replaces the old one. "
+            "The stream lives as long as the call. One client per call: the first that shows the secret keeps the "
+            "place, any other is refused (StreamTaken), even after it left. After a cut, connect(url, secret) again "
+            "from the same process; from another one, connect(url, secret, resume=stream.resume_token). When a "
+            "person stops the stream the loop ends, stream.stopped is True, and connecting raises StreamStopped. "
             "A reader too slow loses frames, the images first: Technas never holds the call for it. Nothing is kept "
             "for a reader that connects late.",
             "On a real call: call.stream can be None even for a bot that declares a stream; the sound starts after "
@@ -1080,7 +1094,7 @@ CALLS = {
             "(this stream does not take it for this call), invalid_frame (half a sample, less than 20 ms, not a "
             "JPEG, an image too big), closed.",
             "What you cannot count on when you send. The very first frames can be lost: nothing is kept before the "
-            "voice of the call is there, nor while a new connection replaces yours. Sound sent while the assistant "
+            "voice of the call is there, nor while your own connection comes back. Sound sent while the assistant "
             "says something else waits for the end of its sentence, 3 seconds at most. The sound stops when the "
             "caller cuts in, and an Interrupted frame says so (interruptible=False keeps it playing). Technas "
             "tells your server nothing of the first two.",
@@ -1319,6 +1333,16 @@ WIRE = {
                   "call.stream nor call.video. It is not a turn of the conversation. The answer is the one of "
                   "call.microphone: usually {}; dire: 1 to 600 characters, said by the voice; fin: optional, "
                   "raccrocher only."},
+        {"event": {"type": "call.stream_state", "call": "k3J9xQ2mLp",
+                   "stream": {"state": "connected | disconnected | refused | stopped", "resumed": False,
+                              "reason": "closed | lost | too_large | stopped | closed_by_bot", "duration": 42},
+                   "turn": 4, "elapsed": 31, **_COMMON},
+         "answer": {"dire": "…", "fin": "raccrocher", "flux": "fermer", "etat": {}},
+         "rules": "What becomes of the live stream of the call. resumed comes with connected; reason and duration "
+                  "(seconds read) with disconnected and stopped. Sent only when the manifest lists "
+                  "call.stream_state, which needs call.stream. Technas has already told the caller; dire comes "
+                  "after. flux: fermer, optional, ends the stream; the same key works in the answer of every other "
+                  "event of a call but call.end. fin: optional, raccrocher only."},
         {"event": {"type": "call.end", "call": "k3J9xQ2mLp", "reason": "hangup | silence | bot | handoff | limit | error",
                    "duration": 95, "turns": 6, "transcript": [{"who": "caller | bot", "text": "…"}], **_COMMON},
          "answer": {"actions": [{"type": "texte", "texte": "…"}], "etat": {}},
@@ -1690,10 +1714,6 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "call_stream_fps", "value": [b.MIN_STREAM_FPS, b.MAX_STREAM_FPS], "unit": "images a second",
          "text": f"bot.call_stream(fps=…): {b.MIN_STREAM_FPS} to {b.MAX_STREAM_FPS} images a second in the live stream "
                  f"of a video call, {b.STREAM_FPS} when you set nothing."},
-        {"name": "call_stream_announce", "value": [b.MIN_STREAM_ANNOUNCE, b.MAX_STREAM_ANNOUNCE], "unit": "characters",
-         "text": f"bot.call_stream(announce=…): {b.MIN_STREAM_ANNOUNCE} to {b.MAX_STREAM_ANNOUNCE} characters, the words "
-                 "that tell the caller the call is listened to. The announcement itself is mandatory: left out, "
-                 "Technas says its own."},
         {"name": "call_stream_send_audio", "value": [640, 3200], "unit": "bytes",
          "text": "stream.send_audio(pcm): one frame of sound Technas takes is 20 to 100 ms of 16-bit PCM, mono, "
                  "16,000 Hz (640 to 3,200 bytes); a longer buffer is cut for you, a shorter one is refused."},

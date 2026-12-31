@@ -89,7 +89,7 @@ def _event(**more: Any) -> dict:
 # ── The names and the object ─────────────────────────────────────────────────────────────────
 
 def test_the_new_names_and_the_limits():
-    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.end")
+    assert module.CALL_EVENTS == ("call.start", "call.speech", "call.keys", "call.video", "call.camera", "call.microphone", "call.interrupted", "call.stream_state", "call.end")
     assert "call.video" in module.EVENTS and EventType.CALL_VIDEO.value == "call.video"
     assert (bot_module.MIN_VIDEO_EVERY, bot_module.MAX_VIDEO_EVERY, bot_module.VIDEO_EVERY) == (1, 60, 5)
     assert (module.MIN_VIDEO_EVERY, module.MAX_VIDEO_EVERY) == (bot_module.MIN_VIDEO_EVERY, bot_module.MAX_VIDEO_EVERY)
@@ -448,7 +448,8 @@ def test_the_guide_tells_the_camera():
                  "never log it", "1 to 60", "@bot.on_call_video(every=5)"):
         assert said in video["note"], said
     assert list(handlers) == ["@bot.on_call_start", "@bot.on_call_speech", "@bot.on_call_keys", "@bot.on_call_video",
-                              "@bot.on_call_camera", "@bot.on_call_microphone", "@bot.on_call_interrupted", "@bot.on_call_end"]
+                              "@bot.on_call_camera", "@bot.on_call_microphone", "@bot.on_call_interrupted", "@bot.on_call_stream",
+                              "@bot.on_call_end"]
     assert "technas run my_bot --call-video face.jpg --video-at 12.5" in _guide.CALLS["try"]
     assert any(tried.startswith("bot.test_call_video(") for tried in _guide.CALLS["try"])
     scope: dict = {}
