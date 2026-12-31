@@ -45,7 +45,7 @@ import time
 import urllib.parse
 import zipfile
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, ClassVar, Dict, Generic, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar, Union
@@ -3025,6 +3025,24 @@ def _reference(value: Any) -> str:
     return str(value)
 
 
+def _account_id(value: Any) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{5,25}", value):
+        raise FunctionsError("invalid_request", "account is the id Meta gives the account, digits only, as "
+                                                f"channels.list(name) gives it (got {value!r})")
+    return value
+
+
+def _quiet_minutes(value: Any, channel: Any) -> int:
+    """The minutes of ``quiet_after_team_reply``, or a sentence that says what it is."""
+    from . import bot as _bot
+    if not isinstance(value, timedelta) or not timedelta(0) <= value <= _bot.MAX_SILENCE or value % timedelta(minutes=1):
+        raise FunctionsError("invalid_request", "quiet_after_team_reply is a datetime.timedelta from 0 to 24 hours, counted "
+                                                f"to the minute: timedelta(minutes=60) (got {value!r})")
+    if _link_channel(channel).value == "whatsapp":
+        raise FunctionsError("invalid_request", "quiet_after_team_reply is for Instagram and Messenger")
+    return value // timedelta(minutes=1)
+
+
 class _Channels:
     """Connect an Instagram account or a Facebook page to a bot with a link, and list the accounts connected.
 
@@ -3045,7 +3063,7 @@ class _Channels:
             raise FunctionsError(error.code, said, error.status, error.errors, error.defects) from None
 
     def link(self, name: str, channel: Any, *, return_url: str, expires_in: Optional[int] = None,
-             reference: Optional[str] = None) -> ChannelLink:
+             reference: Optional[str] = None, quiet_after_team_reply: Optional[timedelta] = None) -> ChannelLink:
         """A link the owner of a WhatsApp number, of an Instagram account or of a Facebook page opens to connect it to
         the bot ``name``.
 
@@ -3064,6 +3082,10 @@ class _Channels:
         ``message.receiver.reference``, in ``@bot.on_channel_connected`` and in ``list(name)``, never in an address.
         An account already connected with another reference is refused (``ChannelLinkResult.TAKEN``) and nothing
         changes: ``disconnect`` it first. Give an id of yours, never a name or a phone number.
+
+        ``quiet_after_team_reply`` (Instagram and Messenger): when the owner answers a person themselves, in the inbox of
+        Instagram or Facebook, the bot stays silent for THIS person that long: ``timedelta(minutes=60)``, 0 to 24 hours.
+        Left out: a new account has 0 (the bot is never silent), an account connected again keeps its own.
         """
         path = _path(name, f"/channels/{_link_channel(channel).value}/link")
         body: Dict[str, Any] = {"return_url": _return_url(return_url)}
@@ -3078,7 +3100,22 @@ class _Channels:
             if _link_channel(channel).value == "whatsapp":
                 raise FunctionsError("invalid_request", "reference is for Instagram and Messenger: an app has one WhatsApp "
                                                         "number, it needs none")
+        if quiet_after_team_reply is not None:
+            body["quiet_after_team_reply_min"] = _quiet_minutes(quiet_after_team_reply, channel)
         return self._ask(_Call("POST", path, ChannelLink.parse, body))
+
+    def set_quiet_after_team_reply(self, name: str, channel: Any, account: str, quiet: timedelta) -> ConnectedAccount:
+        """How long the bot ``name`` stays silent for a person after the owner of this connected account answered them:
+        ``timedelta(0)`` to 24 hours. Instagram and Messenger.
+
+            t.functions.channels.set_quiet_after_team_reply("accueil", Channel.INSTAGRAM, "17841400000000001",
+                                                            timedelta(minutes=60))
+
+        Returns the account as it is now. ``FunctionsError`` ``not_found``: it is not connected to this bot.
+        """
+        path = _path(name, f"/channels/{_link_channel(channel).value}/{_account_id(account)}")
+        return self._ask(_Call("PUT", path, ConnectedAccount.parse,
+                               {"quiet_after_team_reply_min": _quiet_minutes(quiet, channel)}))
 
     def list(self, name: str) -> List[ConnectedAccount]:
         """The WhatsApp numbers, Instagram accounts and Facebook pages connected to the bot ``name`` with a link."""
@@ -3096,9 +3133,7 @@ class _Channels:
         new link; with another ``reference``, nothing the bot kept of its conversations follows.
         """
         where = _link_channel(channel).value
-        if not isinstance(account, str) or not re.fullmatch(r"[0-9]{5,25}", account):
-            raise FunctionsError("invalid_request", "account is the id Meta gives the account, digits only, as "
-                                                    f"channels.list(name) gives it (got {account!r})")
+        account = _account_id(account)
         try:
             return self._ask(_Call("DELETE", _path(name, f"/channels/{where}/{account}"),
                                    lambda raw: raw.get("disconnected") is True))

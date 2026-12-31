@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.98.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.99.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -751,6 +751,10 @@ def answer(message: Message, ctx: Context) -> Reply:
   in `message.receiver.reference`, `connected.reference` and `ConnectedAccount.reference`, never in an address.
   `message.receiver.id` is the account at Meta. Instagram and Messenger only: elsewhere `message.receiver` is `None`.
 - The memory (`ctx.state`, `ctx.profile`) and the silence after a reply of the team belong to one account.
+- `quiet_after_team_reply=timedelta(minutes=60)` (0.99.0): when the owner answers a person themselves, on Instagram or
+  Facebook, the bot stays silent for that person this long (0 to 24 h). Without it, a new account has 0: the bot is never
+  silent. On an account already connected: `t.functions.channels.set_quiet_after_team_reply("accueil",
+  Channel.INSTAGRAM, account, timedelta(minutes=60))`. In a terminal: `--quiet-after-team-reply 60`.
 - An account already connected with another reference is refused (`TAKEN`), nothing changes. `t.functions.channels.disconnect(
   "accueil", Channel.INSTAGRAM, account)` first: `True` when it was connected to this bot. In a terminal: `--reference`, and
   `technas channels disconnect accueil instagram <account>`. Connected again with another reference, it starts from nothing.
@@ -2248,7 +2252,7 @@ When a step fails, Technas decides:
 | `technas secrets unset <name> <KEY>` / `technas secrets list <name>` | Removes a secret / lists the names (values never come back) |
 | `technas settings set <name> <setting> <value>` | Changes a setting of the bot (`ctx.settings`), without deploying: the next event carries it |
 | `technas settings unset <name> <setting>` / `technas settings list <name>` | Back to the default / each setting with its type, choices, default and value now |
-| `technas channels connect <name> <instagram\|messenger\|whatsapp> --return-url URL [--expires-in N] [--reference ID]` | A link that connects an Instagram account, a Facebook page or a WhatsApp number to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
+| `technas channels connect <name> <instagram\|messenger\|whatsapp> --return-url URL [--expires-in N] [--reference ID] [--quiet-after-team-reply MINUTES]` | A link that connects an Instagram account, a Facebook page or a WhatsApp number to the bot: its owner opens it. Prints the link, how long it is valid, and what the return page receives |
 | `technas channels disconnect <name> <channel> <account>` | The bot answers nothing on this account any more |
 | `technas channels list <name>` | The accounts connected: channel, name, open or not, minutes of silence after a reply of the team |
 | `technas logs <name> [-n 20] [--follow]` | The last runs: outcome, duration, what `ctx.log` wrote. `--follow` looks every 2 seconds and prints the new runs, until Ctrl-C |

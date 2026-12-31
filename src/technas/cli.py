@@ -39,6 +39,7 @@ import re
 import shlex
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO, Tuple
 
@@ -1838,8 +1839,9 @@ def _channels(args: argparse.Namespace, out: _Out, functions: Functions) -> int:
     if args.return_url is None:
         raise _Usage("--return-url is missing: the page of yours the person lands on afterwards, e.g. technas channels "
                      f"connect {args.name} {args.channel} --return-url https://example.com/connected")
+    quiet = None if args.quiet_after_team_reply is None else timedelta(minutes=args.quiet_after_team_reply)
     link = functions.channels.link(args.name, args.channel, return_url=args.return_url, expires_in=args.expires_in,
-                                   reference=args.reference)
+                                   reference=args.reference, quiet_after_team_reply=quiet)
     where, account = _CHANNEL_NAMES[args.channel]
     results = ", ".join(member.value for member in _functions.ChannelLinkResult)
     out.say(f"Send this link to the owner of the {account}: they open this link to connect it to {args.name} on "
@@ -2375,6 +2377,9 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument("--reference", metavar="ID", default=None,
                              help="whose account it is on your side, when one bot answers for many customers (Instagram "
                                   "and Messenger): it comes back in message.receiver.reference")
+            sub.add_argument("--quiet-after-team-reply", metavar="MINUTES", type=int, default=None,
+                             help="how long the bot stays silent for a person after the owner answered them, 0 to 1440 "
+                                  "minutes (Instagram and Messenger)")
 
     profile = commands.add_parser("profile", help="what a bot keeps of one person (ctx.profile), by phone number",
                                   description="what a bot keeps of one person (ctx.profile), by phone number. Never a list "

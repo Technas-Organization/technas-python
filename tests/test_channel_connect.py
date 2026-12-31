@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -102,7 +103,7 @@ def test_the_new_names_and_the_version():
                                                     "choose_one_number", "already_has_number", "two_step_pin", "taken",
                                                     "error"]
     assert str(ChannelLinkResult.TAKEN) == "taken" == ChannelLinkResult.TAKEN
-    assert technas.__version__ == "0.98.0"
+    assert technas.__version__ == "0.99.0"
 
 
 # ── The client ────────────────────────────────────────────────────────────────────────────────
@@ -165,6 +166,38 @@ def test_disconnect_answers_true_or_false():
         with pytest.raises(FunctionsError, match="digits only"):
             _functions(untouched).channels.disconnect("accueil", Channel.INSTAGRAM, wrong)  # type: ignore[arg-type]
     assert untouched == []
+
+
+def test_the_silence_goes_with_the_link_and_on_a_connected_account():
+    seen: List[httpx.Request] = []
+    channels = _functions(seen).channels
+    for minutes in (0, 60, 1440):
+        channels.link("accueil", Channel.INSTAGRAM, return_url=BACK, quiet_after_team_reply=timedelta(minutes=minutes))
+        assert json.loads(seen[-1].content) == {"return_url": BACK, "quiet_after_team_reply_min": minutes}
+    one = _functions(seen, payload=ACCOUNTS["accounts"][0]).channels.set_quiet_after_team_reply(
+        "accueil", Channel.INSTAGRAM, "17841400000000001", timedelta(minutes=30))
+    assert isinstance(one, ConnectedAccount) and one.quiet_after_team_reply_min == 30
+    assert (seen[-1].method, seen[-1].url.path, json.loads(seen[-1].content)) == (
+        "PUT", "/v1/functions/accueil/channels/instagram/17841400000000001", {"quiet_after_team_reply_min": 30})
+    with pytest.raises(FunctionsError) as missing:
+        _functions([], 404, {"code": "not_found", "message": "x"}).channels.set_quiet_after_team_reply(
+            "accueil", Channel.INSTAGRAM, "17841400000000001", timedelta(0))
+    assert missing.value.code == "not_found"
+
+
+def test_a_wrong_silence_is_refused_before_any_call():
+    seen: List[httpx.Request] = []
+    channels = _functions(seen).channels
+    for wrong in (60, "60", True, timedelta(minutes=-1), timedelta(hours=25), timedelta(seconds=90)):
+        with pytest.raises(FunctionsError, match="datetime.timedelta from 0 to 24 hours"):
+            channels.link("accueil", Channel.INSTAGRAM, return_url=BACK, quiet_after_team_reply=wrong)  # type: ignore[arg-type]
+        with pytest.raises(FunctionsError, match="datetime.timedelta from 0 to 24 hours"):
+            channels.set_quiet_after_team_reply("accueil", Channel.INSTAGRAM, "17841400000000001", wrong)  # type: ignore[arg-type]
+    with pytest.raises(FunctionsError, match="Instagram and Messenger"):
+        channels.link("accueil", Channel.WHATSAPP, return_url=BACK, quiet_after_team_reply=timedelta(minutes=60))
+    with pytest.raises(FunctionsError, match="digits only"):
+        channels.set_quiet_after_team_reply("accueil", Channel.INSTAGRAM, "salon.awa", timedelta(minutes=60))
+    assert seen == []
 
 
 # ── One bot, one account per customer ─────────────────────────────────────────────────────────
@@ -505,6 +538,14 @@ def test_channels_connect_prints_the_link_its_duration_and_what_comes_back():
 def test_channels_connect_passes_the_reference():
     code, _, err, seen = _run(["channels", "connect", "accueil", "instagram", "--return-url", BACK, "--reference", "pro-42"])
     assert (code, err) == (0, "") and json.loads(seen[0].content) == {"return_url": BACK, "reference": "pro-42"}
+
+
+def test_channels_connect_passes_the_silence():
+    base = ["channels", "connect", "accueil", "instagram", "--return-url", BACK, "--quiet-after-team-reply"]
+    code, _, err, seen = _run([*base, "60"])
+    assert (code, err) == (0, "") and json.loads(seen[0].content) == {"return_url": BACK, "quiet_after_team_reply_min": 60}
+    code, _, err, seen = _run([*base, "2000"])
+    assert code == 1 and seen == [] and "0 to 24 hours" in err
 
 
 def test_channels_disconnect_says_what_happened():
