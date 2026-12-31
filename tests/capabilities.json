@@ -551,13 +551,14 @@
   },
   {
    "id": "bot.channel_connect",
-   "what": "Connect an Instagram account, a Facebook page or a WhatsApp number to a bot with a link: ask for the link, read what the return page received, list the accounts connected, hear in the bot that one was just connected, know which account received a message and whose it is, and disconnect one.",
+   "what": "Connect an Instagram account, a Facebook page or a WhatsApp number to a bot with a link: ask for the link, read what the return page received, list the accounts connected, hear in the bot that one was just connected, know which account received a message and whose it is, keep the bot silent after the owner answers there, and disconnect one.",
    "python": {
     "state": "present",
     "where": [
      "client:functions.channels.link",
      "client:functions.channels.list",
      "client:functions.channels.disconnect",
+     "client:functions.channels.set_quiet_after_team_reply",
      "technas.bot:Receiver",
      "technas.functions:ChannelLink",
      "technas.functions:ConnectedAccount",
@@ -575,6 +576,7 @@
      "client:functions.channels.link",
      "client:functions.channels.list",
      "client:functions.channels.disconnect",
+     "client:functions.channels.setQuietAfterTeamReply",
      "bot.mjs:Receiver",
      "functions.js:ChannelLinkResult",
      "functions.js:parseChannelReturn",
