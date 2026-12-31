@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.101.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.102.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -883,6 +883,17 @@ def order(ctx: Context, customer) -> Reply:
 
 **Credits**: give the pack a price in Stars, `Pack(100, cfa=500, eur=0.99, stars=77)`. On Telegram the
 packs, the invoice and the credit are then handled for you, once per payment, and a refund takes the pack back.
+
+**Credits, in Technas Chat (chat.technas.fr).** The same packs, with their `cfa` (mobile money) and `eur` (card) prices:
+nothing to add when the bot declares `Channel.TECHNAS_CHAT`. The person opens « Top up » in their private conversation with the bot,
+picks a pack and pays on Technas Pay; the money goes to your Technas Pay account. Technas credits the pack once the payment
+is confirmed, once per payment, and a full refund takes it back. `@bot.on_paid` receives the sale (`sale.amount`,
+`sale.currency`; `sale.stars` is 0). Technas opens this account by account: until then `ctx.credits.checkout` gives a payment link,
+as before. Cards are not open to outside developers there yet: give every pack a `cfa` price, a pack with only `eur` is not
+shown. The buyer stays anonymous to you: the Console shows a buyer reference, with no name or e-mail. On the web only for now:
+the mobile app shows no payment. **Real payments are not open yet.** Until then your testers alone see the button, no money moves, and
+`ctx.sales.test` is true: a bot in trial receives the sale with `sale.test`, a bot open to everyone receives nothing, so a test
+never gives real credits. Try it: `bot.test_paid("credits_pack_100", sender="tc-…")`.
 
 **Outside the bot**: the switch, the history, the receipt (a PDF), the refund.
 

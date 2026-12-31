@@ -2527,13 +2527,18 @@ def due_event(data: Any = None, sender: str = "22890000000", *, attempt: int = 1
 
 def sale_event(product: str, *, title: str = "Test", stars: int = 1, data: Optional[Mapping[str, Any]] = None,
                sender: str = "telegram-7000000001", id: str = "0" * 32, refunded: bool = False,
-               state: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+               state: Optional[Mapping[str, Any]] = None, amount: Optional[str] = None,
+               currency: str = "XOF") -> Dict[str, Any]:
     """A ``sale.paid`` event to give to ``run_local``: a payment in Telegram Stars is received (``@bot.on_paid``), or
-    given back (``refunded=True``, ``@bot.on_refunded``). No money moves."""
+    given back (``refunded=True``, ``@bot.on_refunded``). No money moves. ``amount="500"`` (and ``currency``): paid in
+    money in Technas Chat, by a ``sender`` such as ``"tc-…"``."""
     moment = int(time.time())
-    return _with_state({"type": SALE_REFUNDED_EVENT if refunded else SALE_PAID_EVENT, "from": sender, "channel": "telegram",
-                        "payment": {"id": id, "charge_id": "test", "product": product, "title": title, "amount": stars,
-                                    "currency": "XTR", "method": "telegram_stars", "data": dict(data or {}), "test": True,
+    money = amount is not None
+    return _with_state({"type": SALE_REFUNDED_EVENT if refunded else SALE_PAID_EVENT, "from": sender,
+                        "channel": "technas_chat" if money else "telegram",
+                        "payment": {"id": id, "charge_id": "" if money else "test", "product": product, "title": title,
+                                    "amount": amount if money else stars, "currency": currency if money else "XTR",
+                                    "method": "technas_pay" if money else "telegram_stars", "data": dict(data or {}), "test": True,
                                     "paid_at": moment, "refunded_at": moment if refunded else None}}, state)
 
 
