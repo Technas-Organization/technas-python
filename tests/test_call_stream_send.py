@@ -108,9 +108,8 @@ def test_the_manifest_carries_entrant_only_when_the_server_sends():
     assert talks.manifest()["flux"] == {"audio": True, "video": False, "images_par_s": 5,
                                         "entrant": {"audio": True, "video": False}}
     shows = _bot()
-    shows.call_stream(video=True, fps=10, send_video=True, announce="Cet appel est écouté par notre assistant.")
+    shows.call_stream(video=True, fps=10, send_video=True)
     assert shows.manifest()["flux"] == {"audio": True, "video": True, "images_par_s": 10,
-                                        "annonce": "Cet appel est écouté par notre assistant.",
                                         "entrant": {"audio": False, "video": True}}
     both = _bot()
     both.call_stream(send_audio=True, send_video=True)
@@ -615,7 +614,7 @@ def test_send_audio_never_sends_faster_than_the_replay_takes():
 # ── technas run . --call-stream ──────────────────────────────────────────────────────────────
 
 TALKING_BOT = STREAM_BOT.replace(
-    'bot.call_stream(audio=True, video=True, fps=5, announce="  Cet appel est écouté par notre assistant.  ")',
+    'bot.call_stream(audio=True, video=True, fps=5)',
     "bot.call_stream(audio=False, send_audio=True, send_video=True)")
 
 
@@ -669,7 +668,7 @@ def test_check_says_what_your_server_may_send(tmp_path, tmp_path_factory):
     said = " ".join((out + err).split())
     assert code == 0 and "your server may send sound and images into each call (call_stream)" in said
     assert "is told first that the call is listened to" not in said        # nothing is listened to: no announcement
-    code, out, err, _ = _run(["check", str(_folder(tmp_path_factory.mktemp("listens"), STREAM_BOT.replace("fps=5,", "fps=5, send_audio=True,")))])
+    code, out, err, _ = _run(["check", str(_folder(tmp_path_factory.mktemp("listens"), STREAM_BOT.replace("fps=5)", "fps=5, send_audio=True)")))])
     said = " ".join((out + err).split())
     assert "the caller is told first that the call is listened to; your server may send sound into each call" in said
 

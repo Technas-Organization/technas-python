@@ -1028,8 +1028,8 @@ CALLS = {
             "The caller is always told, by Technas. When your server really connects: a short sound, then a sentence "
             "of Technas in the language of the call (this call is sent live to an outside service used by your bot). "
             "No byte leaves before its end; nothing is said for a stream nobody reads; another sound says when your "
-            f"server leaves. announce=\"…\" ({_bot.MIN_STREAM_ANNOUNCE} to {_bot.MAX_STREAM_ANNOUNCE} characters) is "
-            "ADDED after that sentence and never replaces it: the announcement is not optional. In Technas Chat a band "
+            "server leaves. announce=\"…\" is obsolete: accepted with a warning, never said; your bot can speak in "
+            "its greeting. The announcement is not optional. In Technas Chat a band "
             "stays on the screen of everyone, with a button that stops the stream without ending the call.",
             "@bot.on_call_stream receives a CallStreamChange: change.state (CallStreamState.CONNECTED, DISCONNECTED, "
             "REFUSED, STOPPED), change.reason, change.duration, change.resumed. What it returns is said after the "
@@ -1714,10 +1714,6 @@ def limits() -> List[Dict[str, Any]]:
         {"name": "call_stream_fps", "value": [b.MIN_STREAM_FPS, b.MAX_STREAM_FPS], "unit": "images a second",
          "text": f"bot.call_stream(fps=…): {b.MIN_STREAM_FPS} to {b.MAX_STREAM_FPS} images a second in the live stream "
                  f"of a video call, {b.STREAM_FPS} when you set nothing."},
-        {"name": "call_stream_announce", "value": [b.MIN_STREAM_ANNOUNCE, b.MAX_STREAM_ANNOUNCE], "unit": "characters",
-         "text": f"bot.call_stream(announce=…): {b.MIN_STREAM_ANNOUNCE} to {b.MAX_STREAM_ANNOUNCE} characters, said "
-                 "after the sentence of Technas that tells the caller the call is sent out. That sentence is "
-                 "mandatory, and always said."},
         {"name": "call_stream_send_audio", "value": [640, 3200], "unit": "bytes",
          "text": "stream.send_audio(pcm): one frame of sound Technas takes is 20 to 100 ms of 16-bit PCM, mono, "
                  "16,000 Hz (640 to 3,200 bytes); a longer buffer is cut for you, a shorter one is refused."},

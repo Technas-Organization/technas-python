@@ -29,8 +29,8 @@ turned off or back on, 5 the microphone of the caller muted or open again, 6 the
 payload), 0 the end), the instant in milliseconds since the call started (unsigned, big-endian), then
 the bytes. ``decode(frame)`` reads one, with no network.
 
-A caller hears, as the first words of the call, that the call is listened to: Technas says it itself, your bot
-only chooses the words (``announce=``).
+When your server connects, the caller hears that the call is sent live to an outside service: Technas says it itself,
+always, and your bot cannot change or complete these words.
 
 The sound and the images show a person: never log them. ``repr`` of a frame shows sizes, never bytes.
 

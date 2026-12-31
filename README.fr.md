@@ -1374,8 +1374,8 @@ Ce qui est vrai aujourd'hui, dit simplement :
   - **La personne est toujours prévenue, par Technas.** Quand votre serveur se connecte pour de vrai, elle entend un son
     court, puis une phrase de Technas, dans la langue de l'appel : le son (ou l'image) de cet appel est transmis en
     direct à un service extérieur utilisé par votre bot. Aucun octet ne part avant la fin de cette phrase, rien n'est
-    dit pour un flux que personne ne lit, et un autre son dit le départ de votre serveur. `announce="…"` (10 à 300
-    caractères) s'AJOUTE après cette phrase et ne la remplace jamais. Dans Technas Chat, une bande rouge reste à l'écran
+    dit pour un flux que personne ne lit, et un autre son dit le départ de votre serveur. `announce="…"` est
+    obsolète : accepté avec un avertissement, jamais dit ; votre bot peut parler dans son accueil. Dans Technas Chat, une bande rouge reste à l'écran
     de tous ceux qui sont dans l'appel, avec un bouton qui arrête la transmission sans raccrocher. En bref, l'annonce est obligatoire : si
     elle ne peut pas être dite, rien n'est transmis.
   - **Un seul client par appel.** Le premier qui présente le secret garde la place ; tout autre est refusé

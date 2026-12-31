@@ -83,6 +83,7 @@ import sys
 import time
 import types
 import typing
+import warnings
 import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as _dt_time, timedelta, timezone as _utc_holder, tzinfo
@@ -391,6 +392,8 @@ _SHOW = "montrer"
 MIN_STREAM_FPS, MAX_STREAM_FPS, STREAM_FPS = 1, 15, 5
 #: Characters of the announcement a bot writes (``bot.call_stream(announce=…)``), once stripped.
 MIN_STREAM_ANNOUNCE, MAX_STREAM_ANNOUNCE = 10, 300
+#: What ``bot.call_stream(announce=…)`` answers since Technas alone announces a stream.
+STREAM_ANNOUNCE_OBSOLETE = ("bot.call_stream(announce=…) is obsolete and is no longer said: Technas announces the stream itself; your bot can speak in its greeting. Leave it out.")
 #: What an image of the camera is: a JPEG.
 _JPEG_MIME, _JPEG_START = "image/jpeg", b"\xff\xd8"
 #: The keys of a phone keypad, as ``CallKeys.keys`` holds them.
@@ -9489,8 +9492,8 @@ class Bot:
 
         The caller is always told, by Technas: when your server connects, a short sound, then a sentence in the
         language of the call says that the call is sent live to an outside service. No byte leaves before its end.
-        ``announce`` (10 to 300 characters) is ADDED after that sentence and never replaces it: the announcement is
-        not optional. ``@bot.on_call_stream`` tells your code who connects, leaves, is refused, or stops it.
+        ``announce`` is obsolete: still accepted, with a warning, and never said. Your bot can speak in its greeting.
+        The announcement is not optional. ``@bot.on_call_stream`` tells your code who connects, leaves, is refused, or stops it.
 
         Needs ``@bot.on_call_start`` (the stream arrives there), and ``@bot.on_call_speech`` or
         ``Bot(…, calls=Calls.AI)``. Called once. Not open on every Technas yet: where it is not, the deploy
@@ -9517,18 +9520,8 @@ class Bot:
         declared: Dict[str, Any] = {"audio": audio, "video": video, "images_par_s": fps}
         if announce is not None:
             if not isinstance(announce, str):
-                raise BotError("bot.call_stream(announce=…): the words that tell the caller the call is listened to, "
-                               f"a text, received {announce!r}.")
-            words = " ".join(announce.split())                  # as Technas keeps it: spaces folded, then measured
-            if not words:
-                raise BotError("bot.call_stream(announce=…) is empty. The announcement is mandatory: the caller is "
-                               "always told that the call is listened to, only its words are yours. Write them, or "
-                               "leave announce out and Technas says its own.")
-            if not MIN_STREAM_ANNOUNCE <= len(words) <= MAX_STREAM_ANNOUNCE:
-                raise BotError(f"bot.call_stream(announce=…): {MIN_STREAM_ANNOUNCE} to {MAX_STREAM_ANNOUNCE} "
-                               f"characters, this one has {len(words):,}. E.g. announce=\"Cet appel est écouté par "
-                               "notre assistant.\"")
-            declared["annonce"] = words
+                raise BotError(f"bot.call_stream(announce=…): a text, received {announce!r}. {STREAM_ANNOUNCE_OBSOLETE}")
+            warnings.warn(STREAM_ANNOUNCE_OBSOLETE, FutureWarning, stacklevel=2)      # accepted, never sent nor said
         if send_audio or send_video:                    # absent: nothing changes for a bot that only listens
             declared["entrant"] = {"audio": send_audio, "video": send_video}
             if not interruptible:                       # written only when False: True is what Technas does anyway

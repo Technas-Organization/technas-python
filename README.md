@@ -1337,8 +1337,8 @@ What is true today, said plainly:
   - **The caller is always told, by Technas.** When your server really connects, the caller hears a short sound, then
     a sentence of Technas, in the language of the call: the sound (or the image) of this call is sent live to an
     outside service used by your bot. No byte leaves before the end of that sentence, nothing is said for a stream
-    nobody reads, and another sound says when your server leaves. `announce="…"` (10 to 300 characters) is ADDED after
-    that sentence; it never replaces it. In Technas Chat, a red band stays on the screen of everyone in the call, with
+    nobody reads, and another sound says when your server leaves. `announce="…"` is
+    obsolete: accepted with a warning, never said; your bot can speak in its greeting. In Technas Chat, a red band stays on the screen of everyone in the call, with
     a button that stops the stream without ending the call. In short, the announcement is mandatory: if it cannot be said, nothing is streamed.
   - **One client per call.** The first one that shows the secret keeps the place; any other is refused
     (`StreamTaken`), even after the first left. After a cut, call `connect(url, secret)` again from the same process:
