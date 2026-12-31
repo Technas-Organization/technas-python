@@ -309,7 +309,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
                           "tool_parameters", "flow", "calls", "ai", "server", "limits", "errors", "outcomes", "wire", "web", "update", "mcp"]
     assert data["version"] == technas.__version__
     assert [c["name"] for c in data["commands"]] == ["guide", "init", "run", "chat", "check", "deploy", "list", "versions", "promote", "tracks", "rollback",
-                                                     "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels list",
+                                                     "secrets set", "secrets unset", "secrets list", "settings set", "settings unset", "settings list", "channels connect", "channels disconnect", "channels list",
                                                      "profile get", "profile delete", "profile export", "profile erase", "menus record",
                                                      "logs", "invoke", "phone", "handoffs", "handback",
                                                      "remove", "login", "logout", "upgrade", "mcp"]
@@ -322,7 +322,7 @@ def test_guide_json_is_the_same_knowledge_as_data():
     assert (limits["archive"], limits["archive_unzipped"], limits["archive_files"]) == (10, 50, 5000)
     assert (limits["timeout"], limits["timeout_with_tools"], limits["memory"], limits["state"]) == ([1, 30], 6, 128, 4096)
     assert (limits["actions"], limits["text"], limits["links"], limits["button"], limits["choices"], limits["tools"]) == (5, 3500, 2, 20, 10, 8)
-    assert [c["name"] for c in data["classes"]][:16] == ["Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice",
+    assert [c["name"] for c in data["classes"]][:17] == ["Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Receiver", "Context", "Reply", "Choice",
                                                          "Link", "Attachment", "ToolResult", "Turn", "Tool", "Parameter"]
     members = {c["name"]: [m["name"] for m in c["members"]] for c in data["classes"]}
     assert {"on_message", "on_choice", "tool", "manifest", "handle", "test_message", "test_tool", "sdk"} <= set(members["Bot"])

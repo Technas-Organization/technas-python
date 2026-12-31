@@ -20,7 +20,7 @@ from ._serve import DEFAULT_PORT as _PORT, HOST as _HOST
 from ._version import __version__
 
 #: The classes of ``technas.bot``, in the order a newcomer meets them.
-_CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Context", "Reply", "Choice", "Link", "Attachment",
+_CLASSES = ("Bot", "Team", "Notify", "Message", "Media", "Location", "Quoted", "Receiver", "Context", "Reply", "Choice", "Link", "Attachment",
             "ToolResult", "Turn", "Tool", "Parameter",
             "Say", "CallStart", "CallTurn", "CallKeys", "KeysEnd", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "Show", "CallStream", "CallStreamSend", "CallEnd", "Line", "Spoken", "Watched", "AfterCall",
             "ToolCall", "Decision", "AiReply", "Hooked", "Guarded", "Later", "Due", "Blocked", "DueTurn", "Callback",

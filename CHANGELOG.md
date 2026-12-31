@@ -1,5 +1,20 @@
 # Journal des versions
 
+## 0.98.0
+
+- **One bot answers for many Instagram accounts and Facebook pages, one per customer of yours.**
+  `t.functions.channels.link("accueil", Channel.INSTAGRAM, return_url="…", reference="pro-42")`, or `--reference pro-42`.
+  Every message then says which account received it: `message.receiver` (a `Receiver`: `id`, `reference`), `None` on the
+  other channels. The same reference is in `ChannelConnected.reference` and in `ConnectedAccount.reference`. Memory and
+  the silence after a reply of the team are kept per account.
+- `t.functions.channels.disconnect(name, channel, account)`, or `technas channels disconnect`: `True` when it was
+  connected to this bot. An account connected with another reference is refused (`ChannelLinkResult.TAKEN`) until then.
+- `Reply.silence()`: say nothing, on purpose. Nothing is sent, not even the `fallback`, and in a private conversation the
+  message is not counted in your envelope (the compute is). `reply.says_nothing`. Returning `None` is still an error.
+- In a test: `bot.test_message(…, receiver=Receiver("17841400000000001", reference="pro-42"))` and
+  `bot.test_channel_connected(…, reference="pro-42")`.
+- technas-node 0.80.0 has the same names.
+
 ## 0.97.0
 
 - **In a group of Technas Chat, a bot answers one person IN the group, and nobody else receives it.**

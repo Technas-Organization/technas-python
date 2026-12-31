@@ -144,7 +144,7 @@ __all__ = [
     "Schedule", "ScheduledRun", "ScheduleError", "Weekday", "Send", "ScheduleTurn",
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
-    "Channel", "Addressed", "GroupChat", "CallGroup", "Participant", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Audience", "Handle", "Update", "MAX_NOTICE", "MAX_UPDATES", "MAX_HANDLE", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
+    "Channel", "Addressed", "GroupChat", "CallGroup", "Participant", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Audience", "Handle", "Update", "MAX_NOTICE", "MAX_UPDATES", "MAX_HANDLE", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Receiver", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
     "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
@@ -1540,6 +1540,48 @@ class LimitNearTurn:
 
 
 @dataclass(frozen=True)
+class Receiver:
+    """The Instagram account or the Facebook page that received a message: ``message.receiver``.
+
+        message.receiver.id            # the id Meta gives the account or the page, the ``account`` of channels.list
+        message.receiver.reference     # yours: the reference= of the link that connected it, or None
+
+    One bot may answer for many accounts, one per customer of yours: ``reference`` says whose account it is.
+    """
+
+    #: The id Meta gives the account or the page.
+    id: str
+    #: The ``reference`` given to ``t.functions.channels.link(…, reference=…)``, or ``None``.
+    reference: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise BotError("Receiver(id): the id Meta gives the account or the page, e.g. "
+                           "Receiver(\"17841400000000001\", reference=\"pro-42\").")
+        if self.reference is not None and not _is_reference(self.reference):
+            raise BotError(f"Receiver(reference=…) is {REFERENCE_RULE} (got {self.reference!r}).")
+
+    @staticmethod
+    def from_event(raw: Any) -> Optional["Receiver"]:
+        """The account carried by an event, or ``None`` (WhatsApp, Telegram, Technas Chat, a call)."""
+        if not isinstance(raw, Mapping) or not raw.get("id"):
+            return None
+        reference = raw.get("reference")
+        return Receiver(str(raw["id"]), reference if _is_reference(reference) else None)
+
+    def to_wire(self) -> Dict[str, Any]:
+        return {"id": self.id, "reference": self.reference}
+
+
+#: What a ``reference`` is, in the words of the errors.
+REFERENCE_RULE = "1 to 64 characters among A-Z a-z 0-9 _ -"
+
+
+def _is_reference(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) is not None
+
+
+@dataclass(frozen=True)
 class Message:
     """What a person sent to the bot."""
 
@@ -1585,6 +1627,9 @@ class Message:
     #: named the bot, answered one of its messages or tapped one of its buttons. ``None`` in a private conversation,
     #: and everywhere but Technas Chat. ``sender`` and ``name`` are then the person who wrote, in that group.
     group: Optional[GroupChat] = None
+    #: The Instagram account or the Facebook page that received this message (a ``Receiver``: ``.id``, ``.reference``),
+    #: when one bot answers for several. ``None`` on the other channels.
+    receiver: Optional[Receiver] = None
 
     def __post_init__(self) -> None:
         # A message alone: its text and its file, so that ``texts`` and ``medias`` are always the whole message.
@@ -1608,7 +1653,8 @@ class Message:
                        media_refused=_constant(refused, MediaRefused) if refused else None,
                        choice_typed=_optional(event, "choice_typed") if _optional(event, "choice") else None,
                        texts=_texts(event), medias=_medias(event),
-                       group=GroupChat.from_event(event.get("group")))
+                       group=GroupChat.from_event(event.get("group")),
+                       receiver=Receiver.from_event(event.get("receiver")))
 
 
 def _texts(event: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -2713,6 +2759,7 @@ class ChannelConnected:
         connected.channel              # Channel.WHATSAPP, Channel.INSTAGRAM or Channel.MESSENGER
         connected.account_id           # the id Meta gives the number, the account or the page
         connected.account_name         # its name there ("salon.awa")
+        connected.reference            # yours: the reference= of the link, or None
 
     Nobody wrote: the handler returns ``None`` and nothing is sent to anyone.
     """
@@ -2723,13 +2770,16 @@ class ChannelConnected:
     account_id: str = ""
     #: The name of the account or of the page, ``""`` when Technas does not know it.
     account_name: str = ""
+    #: The ``reference`` given to ``t.functions.channels.link(…, reference=…)``, or ``None``.
+    reference: Optional[str] = None
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "ChannelConnected":
         """The account carried by a ``channel.connected`` event."""
         account = event.get("account") if isinstance(event.get("account"), Mapping) else {}
         return ChannelConnected(channel=_constant(str(event.get("channel") or ""), Channel),
-                                account_id=str(account.get("id") or ""), account_name=str(account.get("name") or ""))
+                                account_id=str(account.get("id") or ""), account_name=str(account.get("name") or ""),
+                                reference=account.get("reference") if _is_reference(account.get("reference")) else None)
 
 
 def _callback_seconds(expires: Any) -> int:
@@ -3820,6 +3870,8 @@ class Context:
             raise BotError(f"ctx.send(to=…) is the number, digits only with the country code (6 to 15 digits): "
                            f"\"22890000000\" (got {to!r}). message.sender gives it in this form.")
         written = Reply.of(reply)
+        if written.says_nothing:
+            raise ReplyError("ctx.send(…, Reply.silence()) sends nothing: do not call ctx.send for this person.")
         actions = written.to_wire()["actions"]
         if any(action.get("type") == "humain" for action in actions):
             raise ReplyError("ctx.send(…) cannot hand over (Reply.handoff): there is nobody to hand over in a "
@@ -5399,8 +5451,14 @@ class Reply:
     kept: Optional[Handle] = None
     #: Set by ``.close_group()`` and ``.open_group()``; read it with ``.closes_group`` and ``.opens_group``.
     _writing: Optional[_Writing] = None
+    #: Set by ``Reply.silence()``; read it with ``.says_nothing``.
+    _nothing: bool = False
 
     def __post_init__(self) -> None:
+        if self._nothing and (self.actions or self.quoted is not None or self.tracked is not None or self.kept is not None
+                              or self._writing is not None or self.notice is not None or self.bubbles is not None):
+            raise ReplyError("Reply.silence() stands alone: the person receives nothing, so nothing can follow it. "
+                             "To say something, start with Reply.text(\"…\").")
         if self.bubbles is not None:
             object.__setattr__(self, "bubbles", _bubbles(self.bubbles, "Reply.with_bubbles(…)"))
         actions = tuple(self.actions)
@@ -5717,6 +5775,24 @@ class Reply:
         return self._then(Link(text, button, url))
 
     @staticmethod
+    def silence() -> "Reply":
+        """Say nothing, on purpose: the person receives nothing, not even the ``fallback`` of the bot.
+
+            if paused(message.receiver.reference):
+                return Reply.silence()              # someone of the salon answers this conversation
+
+        The run is not an error, and in a private conversation the message is not counted in your envelope (the
+        compute of the run is, as usual). What the handler kept in ``ctx.state`` is kept. A handler that returns
+        ``None`` by mistake is still an error: silence is said, never guessed. Not for ``@bot.before_reply``, where
+        ``None`` lets the AI answer, nor on a call (``Say.silence()``)."""
+        return Reply(_nothing=True)
+
+    @property
+    def says_nothing(self) -> bool:
+        """``True`` for ``Reply.silence()``."""
+        return self._nothing
+
+    @staticmethod
     def of(value: Any) -> "Reply":
         """What a handler may return: a ``Reply``, or a ``str`` (the same as ``Reply.text(str)``)."""
         if isinstance(value, Reply):
@@ -5727,7 +5803,8 @@ class Reply:
         if isinstance(value, str):
             return Reply((_Text(value),))
         if value is None:
-            raise ReplyError("The handler returned nothing: return a Reply, e.g. return Reply.text(\"Bonjour !\").")
+            raise ReplyError("The handler returned nothing: return a Reply, e.g. return Reply.text(\"Bonjour !\"), "
+                             "or Reply.silence() to say nothing on purpose.")
         raise ReplyError(f"The handler returned a {_kind(value)}: return a Reply (Reply.text(…)) or a str. "
                          "Raw dicts are not needed any more.")
 
@@ -5842,6 +5919,8 @@ class Reply:
 
     def to_wire(self) -> Dict[str, Any]:
         """The answer in the format Technas reads: ``{"actions": […]}``, with ``"citer"`` when it quotes."""
+        if self._nothing:
+            return {"actions": [], "silence": True}
         if not self.actions and self._writing is None:
             raise ReplyError("An empty reply cannot be sent: start with Reply.text(\"…\")"
                              + (", then .quote(…): a quote alone says nothing." if self.quoted else "."))
@@ -7050,7 +7129,7 @@ def _come_back(value: Any, on_call: bool, where: str, subject: str,
     Written (``on_call`` False): a ``Reply`` or a ``str``, as for a message. During the call (``on_call`` True):
     a ``Say`` (its ``.text(…)``, ``.link(…)`` and files leave by message), a ``str``, or a ``Reply``: its texts
     are said as one sentence, its links, files and choices leave by message, a hand-off at the end ends the call."""
-    if value is None:
+    if value is None or isinstance(value, Reply) and value.says_nothing:
         return None, None, {"actions": []}
     if not on_call:
         if isinstance(value, Say):
@@ -7095,7 +7174,7 @@ def _come_back(value: Any, on_call: bool, where: str, subject: str,
 def _reply_wire(reply: Reply) -> Dict[str, Any]:
     """The answer of a reply; one that holds nothing any more (it only replaced messages, or only closed a group
     where it may not) sends no message."""
-    return reply.to_wire() if reply.actions or reply._writing is not None else {"actions": []}
+    return reply.to_wire() if reply.actions or reply._writing is not None or reply._nothing else {"actions": []}
 
 
 @dataclass(frozen=True)
@@ -10671,6 +10750,8 @@ class Bot:
         if value is not None and isinstance(value, Say):
             raise ReplyError("@bot.on_limit returned a Say: " + ("the call was refused and the voice already said why, "
                              if hit.on_call else "the person wrote, ") + "return a Reply (or None to send nothing).")
+        if isinstance(value, Reply) and value.says_nothing:
+            value = None
         reply = self._fit(Reply.of(value), context) if value is not None else None
         wire, state = self._closed(self._with_later(_reply_wire(reply) if reply is not None else {"actions": []}, context),
                                    context)
@@ -10834,7 +10915,7 @@ class Bot:
         if isinstance(value, Say):
             raise ReplyError("@bot.on_call_end returned a Say, and the call is over: nobody hears it. Return "
                              "Reply.text(\"…\") to write to the caller on WhatsApp, or None.")
-        reply = None if value is None else Reply.of(value)
+        reply = None if value is None or isinstance(value, Reply) and value.says_nothing else Reply.of(value)
         wire: Dict[str, Any] = {}
         if reply is not None:
             if any(not isinstance(action, (_Text, Link, Attachment)) for action in reply.actions):
@@ -10850,6 +10931,9 @@ class Bot:
     def _hooked(self, event: str, subject: Any, context: Context) -> Hooked:
         value = self._play(event, subject, context)
         reply = None if value is None else Reply.of(value)
+        if reply is not None and reply.says_nothing:
+            raise ReplyError(f"@bot.{_HOOKS[event][0]} returned Reply.silence(), which belongs to a handler of messages "
+                             "(@bot.on_message, @bot.on_choice, @bot.on_media). Here None lets Technas go on.")
         if reply is not None and reply.offered:
             raise ReplyError(f"No .choices(…) in what @bot.{_HOOKS[event][0]} returns: texts, links, files and a hand-off "
                              "only. Ask the question in a text and read the answer typed.")
@@ -10878,7 +10962,8 @@ class Bot:
                      location: Union[Location, Tuple[float, float], None] = None,
                      channel: Union[Channel, str] = Channel.WHATSAPP,
                      proofs: Union[bool, Iterable[str]] = False, after: Optional[Turn] = None,
-                     account: Any = None, group: Optional[GroupChat] = None) -> Turn:
+                     account: Any = None, group: Optional[GroupChat] = None,
+                     receiver: Optional[Receiver] = None) -> Turn:
         """Play one message as a person would send it, here. Returns a ``Turn``: ``.reply``, ``.state``, ``.logs``.
 
             turn = bot.test_message("42")
@@ -10900,6 +10985,8 @@ class Bot:
         ``group``: the group the message is written in, for a bot with ``bot.group_chats()``, on
         ``channel=Channel.TECHNAS_CHAT``: ``group=GroupChat(name="Classe B1", size=12)``. ``state`` is then the state
         of the group. Left out: a private conversation.
+        ``receiver``: the account the person wrote to, on ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, when one bot
+        answers for several: ``receiver=Receiver("17841400000000001", reference="pro-42")``.
         ``after``: the turn this message answers. When it ended with buttons and ``text`` names one of them
         (« changer langue » for « Changer de langue »), the message arrives as the tap, as on WhatsApp:
         ``message.choice`` is set and ``message.choice_typed`` keeps what was written.
@@ -10925,6 +11012,14 @@ class Bot:
         played = self._played(text, None, choice, sender, name, country, id, reply_to, location, channel, typed=typed)
         if group is not None:
             played = dataclasses.replace(played, group=self._in_group(group, channel))
+        if receiver is not None:
+            if not isinstance(receiver, Receiver):
+                raise BotError("test_message(receiver=…): a Receiver, e.g. receiver=Receiver(\"17841400000000001\", "
+                               f"reference=\"pro-42\"), not {_kind(receiver)}.")
+            if _plain(channel) not in (Channel.INSTAGRAM.value, Channel.MESSENGER.value):
+                raise BotError("test_message(receiver=…): only Instagram and Messenger say which account received the "
+                               "message, write channel=Channel.INSTAGRAM or channel=Channel.MESSENGER with it.")
+            played = dataclasses.replace(played, receiver=receiver)
         return _no_payment_on_telegram(self._answer(played, context))
 
     def _in_group(self, group: Any, channel: Any) -> GroupChat:
@@ -11286,6 +11381,7 @@ class Bot:
 
     def test_channel_connected(self, channel: Union[Channel, str] = Channel.INSTAGRAM, *,
                                account_id: str = "17841400000000001", account_name: str = "salon.awa",
+                               reference: Optional[str] = None,
                                state: Optional[Mapping[str, Any]] = None, secrets: Optional[Mapping[str, str]] = None,
                                now: Optional[float] = None, technas: Any = None,
                                settings: Optional[Mapping[str, Any]] = None) -> ChannelConnectedTurn:
@@ -11296,8 +11392,11 @@ class Bot:
             assert turn.wire == {}                             # nothing is sent to anyone
 
         ``channel``: ``Channel.WHATSAPP``, ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``, one the bot declares (``Bot(…, channels=[…])``).
+        ``reference``: the one given to the link (``t.functions.channels.link(…, reference=…)``).
         """
         where = _plain(channel)
+        if reference is not None and not _is_reference(reference):
+            raise BotError(f"test_channel_connected(reference=…) is {REFERENCE_RULE} (got {reference!r}).")
         if where not in (Channel.WHATSAPP.value, Channel.INSTAGRAM.value, Channel.MESSENGER.value):
             raise BotError(f"test_channel_connected({channel!r}): Channel.WHATSAPP, Channel.INSTAGRAM or "
                            "Channel.MESSENGER. Only a WhatsApp number, an Instagram account or a Facebook page is connected with a link.")
@@ -11306,7 +11405,8 @@ class Bot:
                            f"Bot(…, channels=[Channel.WHATSAPP, Channel.{where.upper()}]).")
         if not isinstance(account_id, str) or not account_id.strip():
             raise BotError("account_id is the id Meta gives the account or the page, e.g. \"17841400000000001\".")
-        subject = ChannelConnected(channel=Channel(where), account_id=account_id, account_name=str(account_name))
+        subject = ChannelConnected(channel=Channel(where), account_id=account_id, account_name=str(account_name),
+                                   reference=reference)
         return self._channel_connected(subject, self._local(state, secrets, now, technas, settings=settings))
 
     def test_tool(self, name: str, arguments: Optional[Mapping[str, Any]] = None, /, *,

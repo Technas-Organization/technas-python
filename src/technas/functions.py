@@ -754,6 +754,8 @@ class ConnectedAccount:
     connected_at: Optional[int] = None
     #: Minutes the bot stays silent in a conversation after someone of the team answered there, or ``None``.
     quiet_after_team_reply_min: Optional[int] = None
+    #: Yours: the ``reference=`` of the link that connected it (whose account it is on your side), or ``None``.
+    reference: Optional[str] = None
 
     @staticmethod
     def parse(raw: Mapping[str, Any]) -> "ConnectedAccount":
@@ -765,7 +767,8 @@ class ConnectedAccount:
                                 account=str(raw.get("account") or ""),
                                 name=raw.get("name") if isinstance(raw.get("name"), str) and raw.get("name") else None,
                                 function=str(raw.get("function") or ""), open=raw.get("open") is True,
-                                connected_at=whole(at), quiet_after_team_reply_min=whole(quiet))
+                                connected_at=whole(at), quiet_after_team_reply_min=whole(quiet),
+                                reference=raw.get("reference") if isinstance(raw.get("reference"), str) and raw.get("reference") else None)
 
 
 def parse_channel_return(url_or_query: Any) -> Tuple[Any, ChannelLinkResult]:
@@ -2243,7 +2246,7 @@ def _check(directory: Union[str, "os.PathLike[str]"], cache: bool, watch: _Watch
 def message_event(text: str = "", sender: str = "22890000000", name: str = "Test", *, choice: Optional[str] = None,
                   state: Optional[Mapping[str, Any]] = None, media: Any = None, reply_to: Optional[str] = None,
                   location: Any = None, choice_typed: Optional[str] = None,
-                  channel: str = "whatsapp") -> Dict[str, Any]:
+                  channel: str = "whatsapp", receiver: Any = None) -> Dict[str, Any]:
     """A ``whatsapp.message`` event to give to ``invoke``, as your code receives it from a real person.
 
     ``choice``: the id of the button the person picked. ``state``: the memory of the conversation to
@@ -2254,7 +2257,8 @@ def message_event(text: str = "", sender: str = "22890000000", name: str = "Test
     answers to. ``location``: a ``(latitude, longitude)`` pair the person shares. ``choice_typed``: with
     ``choice``, what the person wrote when Technas read it as that pick (``text`` is then the title).
     ``channel``: ``Channel.INSTAGRAM``, ``Channel.MESSENGER``, ``Channel.TELEGRAM`` or ``Channel.TECHNAS_CHAT`` for a
-    bot that declares it (``Bot(…, channels=[…])``).
+    bot that declares it (``Bot(…, channels=[…])``). ``receiver``: on Instagram and Messenger, the account the person
+    wrote to: ``Receiver("17841400000000001", reference="pro-42")`` (``technas.bot``).
     """
     where = str(getattr(channel, "value", channel))
     if f"{where}.message" not in MESSAGE_EVENTS:
@@ -2276,6 +2280,12 @@ def message_event(text: str = "", sender: str = "22890000000", name: str = "Test
             raise FunctionsError("invalid_request", f"reply_to is the id of the message the person answers to, a text of "
                                                     f"{MAX_QUOTE} characters at most, e.g. reply_to=\"wamid.1\"")
         event["reply_to"] = {"id": reply_to}
+    if receiver is not None:
+        from . import bot as _bot
+        if not isinstance(receiver, _bot.Receiver) or where not in ("instagram", "messenger"):
+            raise FunctionsError("invalid_request", "receiver is a Receiver of technas.bot, on Instagram or Messenger: "
+                                                    "receiver=Receiver(\"17841400000000001\", reference=\"pro-42\")")
+        event["receiver"] = receiver.to_wire()
     if location is not None:
         from . import bot as _bot
 
@@ -2537,12 +2547,12 @@ def status_event(status: Any = "read", sender: str = "22890000000", *, key: Opti
 
 
 def channel_connected_event(channel: Any = "instagram", account_id: str = "17841400000000001",
-                            account_name: str = "salon.awa") -> Dict[str, Any]:
+                            account_name: str = "salon.awa", *, reference: Optional[str] = None) -> Dict[str, Any]:
     """A ``channel.connected`` event to give to ``run_local``: an Instagram account or a Facebook page was just
     connected to the bot with a link (``@bot.on_channel_connected``).
 
     ``channel``: ``Channel.INSTAGRAM`` or ``Channel.MESSENGER``. ``account_id``: the id Meta gives the account or the
-    page. ``account_name``: its name there. Nobody wrote: the bot sends nothing back.
+    page. ``account_name``: its name there. ``reference``: the one given to the link. Nobody wrote: the bot sends nothing back.
     """
     where = _link_channel(channel).value
     if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 200:
@@ -2551,7 +2561,8 @@ def channel_connected_event(channel: Any = "instagram", account_id: str = "17841
     if not isinstance(account_name, str) or len(account_name) > 200:
         raise FunctionsError("invalid_request", "account_name is the name of the account or the page, 200 characters "
                                                 "at most")
-    return {"type": CHANNEL_CONNECTED_EVENT, "channel": where, "account": {"id": account_id, "name": account_name}}
+    return {"type": CHANNEL_CONNECTED_EVENT, "channel": where, "account": {
+        "id": account_id, "name": account_name, **({} if reference is None else {"reference": _reference(reference)})}}
 
 
 def _attempt_and_key(attempt: Any, key: Any) -> None:
@@ -3006,6 +3017,14 @@ _LINK_ERRORS = {
 }
 
 
+def _reference(value: Any) -> str:
+    """The ``reference`` of a connected account, or a sentence that says what it is."""
+    from . import bot as _bot
+    if not _bot._is_reference(value):
+        raise FunctionsError("invalid_request", f"reference is {_bot.REFERENCE_RULE} (got {value!r})")
+    return str(value)
+
+
 class _Channels:
     """Connect an Instagram account or a Facebook page to a bot with a link, and list the accounts connected.
 
@@ -3025,7 +3044,8 @@ class _Channels:
                 raise
             raise FunctionsError(error.code, said, error.status, error.errors, error.defects) from None
 
-    def link(self, name: str, channel: Any, *, return_url: str, expires_in: Optional[int] = None) -> ChannelLink:
+    def link(self, name: str, channel: Any, *, return_url: str, expires_in: Optional[int] = None,
+             reference: Optional[str] = None) -> ChannelLink:
         """A link the owner of a WhatsApp number, of an Instagram account or of a Facebook page opens to connect it to
         the bot ``name``.
 
@@ -3038,6 +3058,12 @@ class _Channels:
         (``parse_channel_return`` reads them). It must be on the list of your app in the Technas Console
         (``return_url_not_allowed`` otherwise). ``expires_in``: seconds the link stays valid, 300 to 86,400.
         ``channel_link_unavailable``: connecting with a link is not open yet for this channel.
+
+        ``reference`` (Instagram and Messenger): whose account it is on your side, when one bot answers for many
+        customers of yours: ``reference="pro-42"``, 1 to 64 characters among A-Z a-z 0-9 _ -. It comes back in
+        ``message.receiver.reference``, in ``@bot.on_channel_connected`` and in ``list(name)``, never in an address.
+        An account already connected with another reference is refused (``ChannelLinkResult.TAKEN``) and nothing
+        changes: ``disconnect`` it first. Give an id of yours, never a name or a phone number.
         """
         path = _path(name, f"/channels/{_link_channel(channel).value}/link")
         body: Dict[str, Any] = {"return_url": _return_url(return_url)}
@@ -3047,6 +3073,11 @@ class _Channels:
                 raise FunctionsError("invalid_request", f"expires_in is a whole number of seconds from {MIN_LINK_SECONDS} "
                                                         f"to {MAX_LINK_SECONDS:,} (got {expires_in!r})")
             body["expires_in"] = expires_in
+        if reference is not None:
+            body["reference"] = _reference(reference)
+            if _link_channel(channel).value == "whatsapp":
+                raise FunctionsError("invalid_request", "reference is for Instagram and Messenger: an app has one WhatsApp "
+                                                        "number, it needs none")
         return self._ask(_Call("POST", path, ChannelLink.parse, body))
 
     def list(self, name: str) -> List[ConnectedAccount]:
@@ -3054,6 +3085,27 @@ class _Channels:
         return self._ask(_Call("GET", _path(name, "/channels"),
                                lambda raw: [ConnectedAccount.parse(x) for x in raw.get("accounts") or []
                                             if isinstance(x, Mapping)]))
+
+    def disconnect(self, name: str, channel: Any, account: str) -> bool:
+        """Disconnect one account from the bot ``name``: it answers nothing there any more, and Technas forgets the
+        access its owner gave. ``account``: the ``account`` of ``list(name)``, or ``message.receiver.id``.
+
+            t.functions.channels.disconnect("accueil", Channel.INSTAGRAM, "17841400000000001")
+
+        True when it was connected to THIS bot, False otherwise (nothing changes). The owner connects it again with a
+        new link; with another ``reference``, nothing the bot kept of its conversations follows.
+        """
+        where = _link_channel(channel).value
+        if not isinstance(account, str) or not re.fullmatch(r"[0-9]{5,25}", account):
+            raise FunctionsError("invalid_request", "account is the id Meta gives the account, digits only, as "
+                                                    f"channels.list(name) gives it (got {account!r})")
+        try:
+            return self._ask(_Call("DELETE", _path(name, f"/channels/{where}/{account}"),
+                                   lambda raw: raw.get("disconnected") is True))
+        except FunctionsError as error:
+            if error.status == 404:
+                return False
+            raise
 
 
 class _Listings:

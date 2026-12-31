@@ -1,4 +1,4 @@
-"""0.97.0: in a group of Technas Chat, a message shown to the person who wrote and to nobody else
+"""0.98.0: in a group of Technas Chat, a message shown to the person who wrote and to nobody else
 (``reply.only_to_sender``, ``Audience.SENDER``, ``message.group.can_show_to_sender``). Where Technas cannot show it, it
 leaves in private: never to the group. No test here reaches a network."""
 
