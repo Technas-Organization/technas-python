@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 0.100.0
+
+- `Limit.GROUP_TAPS_PER_PERSON_HOUR` (`group_taps_per_person_hour`, 60) and `Limit.GROUP_TAPS_PER_DAY`
+  (`group_taps_per_day`, 20,000 for your account, fewer if the code of your bot is slow): the limits of the silent
+  buttons in the groups of Technas Chat. They do not count as messages.
+- technas-node 0.82.0 has the same names.
+
 ## 0.99.0
 
 - **The bot stays silent when the owner of the account answers themselves.** `t.functions.channels.link("accueil",

@@ -41,6 +41,9 @@ class Limit(str, Enum):
     HANDOFF_NOTICES_PER_HOUR = "handoff_notices_per_hour"
     # A group of Technas Chat: the turns a hosted bot answers in ONE group (30 per hour)
     GROUP_TURNS_PER_HOUR = "group_turns_per_hour"
+    # The silent buttons of a group: what ONE person taps (60 per hour), and all the taps of your account (20,000 per day)
+    GROUP_TAPS_PER_PERSON_HOUR = "group_taps_per_person_hour"
+    GROUP_TAPS_PER_DAY = "group_taps_per_day"
     # AI
     AI_TOKENS_PER_DAY = "ai_tokens_per_day"
     AI_CREDITS = "ai_credits"

@@ -84,7 +84,8 @@ def test_pay_other_refusals_pass_unchanged():
 
 def test_each_limit_of_the_console_is_a_constant():
     codes = {"messages_per_person_day", "team_messages_per_person_day", "burst_per_person", "message_size",
-             "handoff_notices_per_hour", "group_turns_per_hour", "ai_tokens_per_day", "ai_credits", "function_calls_per_day",
+             "handoff_notices_per_hour", "group_turns_per_hour",
+             "group_taps_per_person_hour", "group_taps_per_day", "ai_tokens_per_day", "ai_credits", "function_calls_per_day",
              "function_calls_per_minute", "function_concurrent_calls", "pending_reminders", "scheduled_sends_per_run",
              "web_requests_per_day",
              "web_requests_per_minute", "web_requests_per_visitor_minute", "api_requests_per_minute",

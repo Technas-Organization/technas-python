@@ -103,7 +103,7 @@ def test_the_new_names_and_the_version():
                                                     "choose_one_number", "already_has_number", "two_step_pin", "taken",
                                                     "error"]
     assert str(ChannelLinkResult.TAKEN) == "taken" == ChannelLinkResult.TAKEN
-    assert technas.__version__ == "0.99.0"
+    assert technas.__version__ == "0.100.0"
 
 
 # ── The client ────────────────────────────────────────────────────────────────────────────────

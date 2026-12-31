@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.99.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.100.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -642,6 +642,8 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   `turn.reply.private` et `turn.reply.group` (chacun un `Reply`), `turn.reply.notice`, `turn.reply.silent`,
   `turn.reply.closes_group`, `turn.reply.kept`, `turn.updates`.
 - Un groupe répond à 30 tours par heure : `Limit.GROUP_TURNS_PER_HOUR`.
+- Les boutons silencieux ont leurs limites : 60 par heure et par personne (`Limit.GROUP_TAPS_PER_PERSON_HOUR`), 20 000 par
+  jour pour ton compte (`Limit.GROUP_TAPS_PER_DAY`), moins si le code de ton bot est long. Ils ne comptent pas dans tes messages.
 
 ###### L'appel d'un groupe : qui est là, qui parle, à qui le tour (0.95.0)
 
