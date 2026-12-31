@@ -684,7 +684,9 @@ def count(entry: CallKeys, ctx: Context) -> Say:
 Technas dit qui est dans l'appel (`call.participants`) et qui vient de parler ou de taper (`turn.speaker`) : le code
 ne le dit jamais. Le bot entend UNE personne à la fois : l'admin qui l'a invité d'abord, puis celle que
 `Say(…).listen_to(participant)` désigne ; `Say(…).listen_to_nobody()` n'écoute personne, et les touches de tous
-arrivent toujours à `@bot.on_call_keys`. `CallEnd.participants` porte les `turns` de chacun. Dans un appel à deux et
+arrivent toujours à `@bot.on_call_keys`. Aucune caméra ne sort d'un appel de groupe, pas même celle de l'admin qui a
+invité le bot : `Participant.camera` vaut `False`, `@bot.on_call_video` ne reçoit rien, et `bot.call_stream` ne donne
+que le son de cet admin, jamais celui des autres. `CallEnd.participants` porte les `turns` de chacun. Dans un appel à deux et
 sur tout autre canal, `group` vaut `None`, `participants` est vide, `speaker` vaut `None` et `.listen_to(…)` est
 ignoré : le même code sert partout. Éteint tant que le bot n'écrit pas `bot.group_calls()` (avec `bot.group_chats()`
 et `@bot.on_call_speech`) : le manifeste liste alors `EventType.TECHNAS_CHAT_GROUP_CALLS`. Pas encore ouvert sur tout

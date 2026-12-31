@@ -15,6 +15,7 @@
   byte leaves before their end. `bot.call_stream(announce=…)` is obsolete: accepted with a warning, no longer sent nor
   said. Your bot can speak in its greeting.
 - To try it: `technas run my_bot --call-stream-state connected`, `bot.test_call_stream(…)`.
+- Said in the docs: no camera leaves a group call, and its stream carries the sound of the admin who invited the bot only.
 - technas-node 0.83.0 has the same (`bot.onCallStream`).
 
 ## 0.100.0
