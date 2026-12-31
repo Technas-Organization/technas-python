@@ -84,7 +84,7 @@ import time
 import types
 import typing
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time as _dt_time, timedelta, timezone as _utc_holder, tzinfo
 from enum import Enum, IntEnum
 from typing import (Any, Callable, Dict, FrozenSet, Generic, Iterable, Iterator, List, Mapping, Optional, Tuple, Type, TypeVar, Union,
@@ -145,7 +145,7 @@ __all__ = [
     "Bot", "Team", "Notify", "Message", "Reply", "Link", "Choice", "ToolResult", "Context", "AccountLink", "LinkingError", "Turn", "Tool", "Parameter",
     "CallEndReason", "UnknownReason", "Speaker", "DecisionKind", "CardFamily", "CardFormat", "CardStyle", "CardModel",
     "Channel", "Addressed", "GroupChat", "CallGroup", "Participant", "MIN_GROUP_SIZE", "MAX_GROUP_NAME", "Audience", "Handle", "Update", "MAX_NOTICE", "MAX_UPDATES", "MAX_HANDLE", "Track", "Bubbles", "bubbles_sent", "MAX_JOINED_BODY", "Media", "MediaKind", "MediaRefused", "Location", "Quoted", "Receiver", "Attachment", "Card", "card_models", "Proofs", "CARD_STYLES", "CARD_PREMIUM_STYLES", "CARD_UI_LANGUAGES", "Report", "ReportQuestion", "ConversationReport", "ConversationError", "TestMode", "SkillScore", "TestRun",
-    "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
+    "Say", "Play", "Show", "Live", "MAX_LIVE_INSTRUCTIONS", "CallStart", "CallTurn", "CallKeys", "CallVideo", "CallCamera", "CallMicrophone", "CallInterrupted", "CallStream", "CallStreamLink", "CallStreamChange", "CallStreamState", "CallStreamEnd", "CallStreamSend", "Watched", "MIN_VIDEO_EVERY", "MAX_VIDEO_EVERY", "VIDEO_EVERY", "MIN_STREAM_FPS", "MAX_STREAM_FPS", "STREAM_FPS", "MIN_STREAM_ANNOUNCE", "MAX_STREAM_ANNOUNCE", "LOCAL_STREAM_URL", "CallUsage", "KeysEnd", "KeySound", "Persona", "Warmth", "Preload", "MAX_PRELOADS", "MAX_PERSONA_MANNER", "MAX_PERSONAS", "MAX_PERSONA_TONE", "PERSONA_PACE", "PERSONA_CHOICE_PREFIX", "Menu", "MenuChoice", "MenuPhrases", "MAX_MENU_CHOICES", "CallEnd", "Line", "ToolCall", "Decision", "AiReply",
     "Spoken", "AfterCall", "Hooked", "Guarded", "Due", "Blocked", "Later", "DueTurn",
     "Status", "StatusKind", "StatusTurn",
     "ChannelConnected", "ChannelConnectedTurn", "AccountChange", "AccountChangeKind", "AccountChangeTurn",
@@ -358,6 +358,10 @@ _CALL_CAMERA = "call.camera"
 #: The caller muted the microphone, or opened it again, during a call (audio or video): ``@bot.on_call_microphone``
 #: receives it.
 _CALL_MICROPHONE = "call.microphone"
+#: What becomes of the live stream of a call (``bot.call_stream``): ``@bot.on_call_stream``
+_CALL_STREAM_STATE = "call.stream_state"
+#: What an answer carries to end the live stream of the call: ``call.stream.close()``
+_CLOSE_STREAM = {"flux": "fermer"}
 #: The caller cut the assistant off, by speaking over it or with a key: ``@bot.on_call_interrupted`` receives it.
 _CALL_INTERRUPTED = "call.interrupted"
 #: The live stream of a call, read by the server of the bot's owner: declared with ``bot.call_stream(…)``. Not an
@@ -432,6 +436,7 @@ _HOOKS: Dict[str, Tuple[str, str]] = {
     _CALL_CAMERA: ("on_call_camera", "camera: CallCamera, ctx: Context) -> Optional[Say]"),
     _CALL_MICROPHONE: ("on_call_microphone", "microphone: CallMicrophone, ctx: Context) -> Optional[Say]"),
     _CALL_INTERRUPTED: ("on_call_interrupted", "interrupted: CallInterrupted, ctx: Context) -> Optional[Say]"),
+    _CALL_STREAM_STATE: ("on_call_stream", "change: CallStreamChange, ctx: Context) -> Optional[Say]"),
     _CALL_END: ("on_call_end", "call: CallEnd, ctx: Context) -> Optional[Reply]"),
     _AI_BEFORE: ("before_reply", "message: Message, ctx: Context) -> Optional[Reply]"),
     _AI_TOOL: ("on_tool_call", "call: ToolCall, ctx: Context) -> Optional[Decision]"),
@@ -626,6 +631,35 @@ class UnknownReason(_Constant):
     NO_CREDITS = "no_credits"
     #: The AI is switched off for the account.
     OFF = "off"
+
+
+class CallStreamState(_Constant):
+    """What just happened to the live stream of a call (``change.state``)."""
+
+    #: Your server connected: the caller hears that the call is sent out, then the frames leave.
+    CONNECTED = "connected"
+    #: Your server left, or was lost (``change.reason``, ``change.duration``).
+    DISCONNECTED = "disconnected"
+    #: ANOTHER client showed the secret while the place was taken. It received nothing. If it is not one of your
+    #: servers, the secret leaked: end the stream (``change.stream.close()``).
+    REFUSED = "refused"
+    #: A person of the call stopped the stream. The call goes on; nobody can read it any more.
+    STOPPED = "stopped"
+
+
+class CallStreamEnd(_Constant):
+    """Why the live stream of a call is no longer read (``change.reason``)."""
+
+    #: Your server closed the connection.
+    CLOSED = "closed"
+    #: The connection broke.
+    LOST = "lost"
+    #: Your server sent a message too big.
+    TOO_LARGE = "too_large"
+    #: A person of the call stopped it.
+    STOPPED = "stopped"
+    #: Your bot ended it (``call.stream.close()``).
+    CLOSED_BY_BOT = "closed_by_bot"
 
 
 class Speaker(_Constant):
@@ -1742,7 +1776,7 @@ class CallStream:
     neither JSON nor pickled (give ``stream.url`` and ``stream.secret`` yourself, where you mean to). Read only.
     """
 
-    __slots__ = ("_url", "_secret", "_audio", "_video", "_fps", "_id", "_send")
+    __slots__ = ("_url", "_secret", "_audio", "_video", "_fps", "_id", "_send", "_link")
 
     def __init__(self, url: str, secret: str, *, audio: bool = True, video: bool = False, fps: int = STREAM_FPS,
                  id: str = "", send_audio: bool = False, send_video: bool = False) -> None:
@@ -1754,6 +1788,7 @@ class CallStream:
         put(self, "_fps", fps if isinstance(fps, int) and not isinstance(fps, bool) and fps > 0 else STREAM_FPS)
         put(self, "_id", str(id or ""))
         put(self, "_send", CallStreamSend(audio=send_audio is True, video=send_video is True))
+        put(self, "_link", None)
 
     def __setattr__(self, name: str, value: Any) -> None:
         raise AttributeError("A CallStream is read only.")
@@ -1793,6 +1828,13 @@ class CallStream:
     def id(self) -> str:
         """The public name of the stream, the last part of ``url``. Not a secret."""
         return self._id
+
+    def close(self) -> None:
+        """No stream for this call: nobody will be able to read it, and the caller is not told of one. The call goes
+        on. During the call, the same gesture is ``turn.stream.close()``."""
+        if self._link is None:
+            raise BotError("stream.close() works in a handler of the bot, while it answers the event.")
+        self._link.close()
 
     @staticmethod
     def from_event(raw: Any) -> Optional["CallStream"]:
@@ -1834,6 +1876,31 @@ class CallStream:
 
     def __reduce__(self) -> Any:
         raise TypeError("A CallStream is not pickled: it holds a secret. Give stream.url and stream.secret yourself.")
+
+
+class CallStreamLink:
+    """The live stream of the call an event belongs to: ``turn.stream``, ``change.stream``… in a bot that declared
+    ``bot.call_stream(…)``. It holds neither the address nor the secret: those come once, in ``@bot.on_call_start``.
+
+        @bot.on_call_speech
+        def answer(turn: CallTurn, ctx: Context) -> Say:
+            if turn.stream is not None and "arrête d'écouter" in turn.text:
+                turn.stream.close()                     # your server is disconnected; the call goes on
+                return Say("C'est fait, votre appel n'est plus transmis.")
+    """
+
+    __slots__ = ("_context",)
+
+    def __init__(self, context: "Context") -> None:
+        self._context = context
+
+    def close(self) -> None:
+        """End the stream, once this handler returns: your server is disconnected (``stream.closed_by_bot``), the
+        caller hears that the call is no longer sent out, and nobody can read it again in this call."""
+        self._context._stream_closed = True
+
+    def __repr__(self) -> str:
+        return "CallStreamLink()"
 
 
 #: Where the stream of a call played on this machine points: nothing listens there.
@@ -2079,6 +2146,8 @@ class CallTurn:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``; ``None`` for a bot without ``bot.call_stream(…)``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
     #: The group whose call this is (a ``CallGroup``), for a bot with ``bot.group_calls()`` invited by an admin of
     #: the group. ``None`` in a call with one person, and on every channel but Technas Chat.
     group: Optional[CallGroup] = None
@@ -2144,6 +2213,8 @@ class CallKeys:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``; ``None`` for a bot without ``bot.call_stream(…)``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
 
     @property
     def digits(self) -> str:
@@ -2232,6 +2303,8 @@ class CallVideo:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``; ``None`` for a bot without ``bot.call_stream(…)``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
 
     def __repr__(self) -> str:  # never the image: it shows a person
         return (f"CallVideo(data=<{len(self.data):,} bytes hidden>, mime={self.mime!r}, width={self.width!r}, "
@@ -2313,6 +2386,8 @@ class CallCamera:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``; ``None`` for a bot without ``bot.call_stream(…)``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallCamera":
@@ -2371,6 +2446,8 @@ class CallMicrophone:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``; ``None`` for a bot without ``bot.call_stream(…)``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallMicrophone":
@@ -2428,6 +2505,8 @@ class CallInterrupted:
     #: ``True`` when this call can show an image (``Say(…).show(url)``): a video call on Technas Chat, for a bot with
     #: ``bot.call_show()``. ``False`` anywhere else: ``.show(…)`` is then ignored, without an error.
     can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``; ``None`` for a bot without ``bot.call_stream(…)``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
 
     @staticmethod
     def from_event(event: Mapping[str, Any]) -> "CallInterrupted":
@@ -2457,6 +2536,94 @@ class Line:
     who: str
     #: What was said (300 characters at most).
     text: str = ""
+
+
+@dataclass(frozen=True)
+class CallStreamChange:
+    """What becomes of the live stream of a call: what ``@bot.on_call_stream`` receives.
+
+        change.state == CallStreamState.CONNECTED       # your server reads the call
+        change.reason, change.duration                  # once it left: why, and how many seconds it read
+        change.stream.close()                           # end it yourself
+    """
+
+    #: ``CallStreamState.CONNECTED``, ``DISCONNECTED``, ``REFUSED`` or ``STOPPED``. A word this version does not know
+    #: arrives as it is.
+    state: Union[CallStreamState, str] = CallStreamState.CONNECTED
+    #: Why it is no longer read (``CallStreamEnd``); ``None`` for ``CONNECTED`` and ``REFUSED``.
+    reason: Union[CallStreamEnd, str, None] = None
+    #: How long your server read, in seconds; ``None`` for ``CONNECTED`` and ``REFUSED``.
+    duration: Optional[int] = None
+    #: ``True`` when your server came back after a cut. The caller, already told, does not hear it again.
+    resumed: bool = False
+    #: The call: the same ``id`` as in ``CallStart`` and ``CallEnd``.
+    id: str = ""
+    #: The turn of the call it happened in.
+    turn: int = 0
+    #: Seconds since the call started, whole.
+    elapsed: int = 0
+    #: The caller: a number, digits only, or the id of the person on Technas Chat (``tc-…``).
+    sender: str = ""
+    #: The country of the number, two letters, when it is known.
+    country: Optional[str] = None
+    #: The language of the bot (``Bot(language=…)``).
+    language: Optional[str] = None
+    #: What the voice of the call has used so far, or None when Technas does not say it.
+    usage: Optional[CallUsage] = None
+    #: ``True`` when this call can show an image (``Say(…).show(url)``).
+    can_show: bool = False
+    #: The live stream of this call, to end it with ``stream.close()``.
+    stream: Optional[CallStreamLink] = field(default=None, compare=False)
+
+    @staticmethod
+    def from_event(event: Mapping[str, Any]) -> "CallStreamChange":
+        raw = event.get("stream")
+        change: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+        lasted = change.get("duration")
+        return CallStreamChange(
+            state=_constant(str(change.get("state") or ""), CallStreamState),
+            reason=_constant(change["reason"], CallStreamEnd) if isinstance(change.get("reason"), str) else None,
+            duration=lasted if isinstance(lasted, int) and not isinstance(lasted, bool) and lasted >= 0 else None,
+            resumed=change.get("resumed") is True, id=str(event.get("call") or ""), turn=_count(event, "turn"),
+            elapsed=_count(event, "elapsed"), sender=str(event.get("from") or ""),
+            country=_optional(event, "country"), language=_optional(event, "language"),
+            usage=CallUsage.from_event(event.get("usage")), can_show=_can_show(event))
+
+    def to_event(self) -> Dict[str, Any]:
+        """The ``stream`` of a ``call.stream_state`` event, as Technas sends it."""
+        wire: Dict[str, Any] = {"state": _plain(self.state)}
+        if self.state == CallStreamState.CONNECTED:
+            wire["resumed"] = self.resumed
+        if self.reason is not None:
+            wire["reason"] = _plain(self.reason)
+        if self.duration is not None:
+            wire["duration"] = self.duration
+        return wire
+
+
+def _stream_change(state: Any, *, reason: Any = None, duration: Optional[int] = None, resumed: bool = False,
+                   turn: int = 1, elapsed: int = 0, sender: str = "", country: Optional[str] = None,
+                   call: str = "essai", language: Optional[str] = None,
+                   refuse: Callable[[str], Exception]) -> CallStreamChange:
+    """The change of the stream a try plays. ``refuse`` builds the error of the caller."""
+    states, reasons = [c.value for c in CallStreamState], [c.value for c in CallStreamEnd]
+    state, reason = _plain(state), _plain(reason)
+    if state not in states:
+        raise refuse(f"state={state!r}: one of {', '.join(states)}, e.g. CallStreamState.CONNECTED.")
+    over = state in ("disconnected", "stopped")
+    if not over and (reason is not None or duration is not None):
+        raise refuse(f"reason and duration go with disconnected and stopped, not with {state}.")
+    if over:
+        reason = reason or ("stopped" if state == "stopped" else "closed")
+        duration = 0 if duration is None else duration
+    if reason is not None and reason not in reasons:
+        raise refuse(f"reason={reason!r}: one of {', '.join(reasons)}, e.g. CallStreamEnd.LOST.")
+    if duration is not None and (isinstance(duration, bool) or not isinstance(duration, int) or duration < 0):
+        raise refuse(f"duration={duration!r}: how many seconds your server read, a whole number, 0 or more.")
+    return CallStreamChange(state=_constant(state, CallStreamState),
+                            reason=None if reason is None else _constant(reason, CallStreamEnd), duration=duration,
+                            resumed=resumed is True and state == "connected", id=call, turn=turn, elapsed=elapsed,
+                            sender=sender, country=country, language=language)
 
 
 @dataclass(frozen=True)
@@ -3592,7 +3759,7 @@ class AccountLink:
 class Context:
     """What Technas gives to each run: secrets, memory of the conversation, clock, logs."""
 
-    __slots__ = ("_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
+    __slots__ = ("_stream_closed", "_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_concealed", "_callbacks", "_callback_refused", "_cancelled",
                  "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
                  "_can_update", "_updates", "_update_refused", "_update_ignored", "_trial", "_in_group", "_admin",
@@ -3638,6 +3805,8 @@ class Context:
         self._later_refused: Optional[str] = _LATER_ELSEWHERE
         #: The return addresses Technas prepared for this run (``None``: it prepared none), and those asked.
         self._offers: Optional[List[Dict[str, str]]] = _offers(event)
+        #: ``stream.close()`` was called: the answer ends the live stream of the call.
+        self._stream_closed = False
         #: What ``ctx.log`` never writes: the secret and the name of the stream of the call (``call.stream``).
         offered = CallStream.from_event(event.get("stream"))
         self._concealed: List[str] = [] if offered is None else [text for text in (offered.secret, offered.id) if text]
@@ -7410,6 +7579,11 @@ class Spoken:
     #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
     profile: Dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def closes_stream(self) -> bool:
+        """True when the handler ended the live stream of the call (``stream.close()``)."""
+        return self.wire.get("flux") == _CLOSE_STREAM["flux"]
+
 
 @dataclass(frozen=True)
 class Watched:
@@ -7427,6 +7601,11 @@ class Watched:
     wire: Dict[str, Any] = field(default_factory=dict)
     #: What the bot keeps of this person after this event (``ctx.profile``): give it to the next ``test_…(profile=…)``.
     profile: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def closes_stream(self) -> bool:
+        """True when the handler ended the live stream of the call (``stream.close()``)."""
+        return self.wire.get("flux") == _CLOSE_STREAM["flux"]
 
 
 @dataclass(frozen=True)
@@ -9225,6 +9404,27 @@ class Bot:
         """
         return self._declare(_CALL_MICROPHONE, function)
 
+    def on_call_stream(self, function: F) -> F:
+        """Decorator: your server connected to the live stream of the call, left it, another client was refused, or
+        a person stopped it. Return ``None``, or a ``Say``.
+
+            @bot.on_call_stream
+            def stream_changed(change: CallStreamChange, ctx: Context) -> Optional[Say]:
+                if change.state == CallStreamState.STOPPED:             # a person said no
+                    return Say("D'accord, je continue sans transmettre l'appel.")
+                if change.state == CallStreamState.REFUSED:             # someone else has the secret
+                    change.stream.close()
+                return None
+
+        When your server connects, Technas ALWAYS tells the caller first: a short sound, then its own sentence, in
+        the language of the call. No byte leaves before the end of that sentence. What you return comes after: it
+        neither replaces it nor delays it. A server that comes back after a short cut is not announced again.
+
+        Return ``None``, a ``Say`` or a ``str`` (the voice says the sentence), or ``Say("…").hangup()``. Nothing
+        else: no hand-off, menu, live talk, file, silence or written message here. Needs ``bot.call_stream(…)``.
+        """
+        return self._declare(_CALL_STREAM_STATE, function)
+
     def on_call_interrupted(self, function: F) -> F:
         """Decorator: the caller cut the assistant off during a call. Return ``None``, or a ``Say``.
 
@@ -9287,9 +9487,10 @@ class Bot:
         nothing is listened to, nothing is announced, and ``call.stream`` is ``None`` on a call where Technas
         grants nothing to send.
 
-        The caller is always told: when the sound is streamed, the first words of the call say that the call is
-        listened to. Technas says them itself, in the language of the call. ``announce`` only changes the words
-        (10 to 300 characters): it cannot be empty, the announcement is not optional.
+        The caller is always told, by Technas: when your server connects, a short sound, then a sentence in the
+        language of the call says that the call is sent live to an outside service. No byte leaves before its end.
+        ``announce`` (10 to 300 characters) is ADDED after that sentence and never replaces it: the announcement is
+        not optional. ``@bot.on_call_stream`` tells your code who connects, leaves, is refused, or stops it.
 
         Needs ``@bot.on_call_start`` (the stream arrives there), and ``@bot.on_call_speech`` or
         ``Bot(…, calls=Calls.AI)``. Called once. Not open on every Technas yet: where it is not, the deploy
@@ -10389,7 +10590,11 @@ class Bot:
                            "@bot.on_call_speech above a function that returns a Say, or write calls=Calls.AI.")
         # As Technas reads it: for calls, @bot.on_limit needs a call event (@bot.on_call_speech…) in the manifest.
         for_calls = self._call_wire is not None and any(event in answered for event in
-                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_INTERRUPTED, _CALL_END))
+                                                        (_CALL_START, _CALL_SPEECH, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_INTERRUPTED,
+                                                         _CALL_STREAM_STATE, _CALL_END))
+        if _CALL_STREAM_STATE in answered and self._stream is None:
+            raise BotError(f"The bot {self._name!r} has @bot.on_call_stream and no live stream: add bot.call_stream(…), "
+                           "or remove the function.")
         if self._on_limit is not None:
             if not self._limits and not for_calls:
                 raise BotError(f"The bot {self._name!r} has @bot.on_limit and no limit: declare them with "
@@ -10428,7 +10633,7 @@ class Bot:
                            "(it steps in before the AI)." + (" bot.instructions(…) alone declares nothing to run."
                                                              if self._instructions else ""))
         if _CALL_SPEECH not in answered and not by_ai:
-            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_INTERRUPTED, _CALL_END) if event in self._hooks), None)
+            alone = next((event for event in (_CALL_START, _CALL_KEYS, _CALL_VIDEO, _CALL_CAMERA, _CALL_MICROPHONE, _CALL_INTERRUPTED, _CALL_STREAM_STATE, _CALL_END) if event in self._hooks), None)
             if alone:
                 raise BotError(f"The bot {self._name!r} has @bot.{_HOOKS[alone][0]} and no @bot.on_call_speech: nobody "
                                "would answer the caller. Add @bot.on_call_speech above a function that returns a Say.")
@@ -10584,6 +10789,8 @@ class Bot:
             return self._watch(_CALL_MICROPHONE, CallMicrophone.from_event(event), context).wire
         if kind == _CALL_INTERRUPTED:
             return self._watch(_CALL_INTERRUPTED, CallInterrupted.from_event(event), context).wire
+        if kind == _CALL_STREAM_STATE:
+            return self._watch(_CALL_STREAM_STATE, CallStreamChange.from_event(event), context).wire
         if kind == _CALL_END:
             return self._after_call(CallEnd.from_event(event), context).wire
         if kind == _EVENT_DUE and event.get("referral_reward") is not None:
@@ -10827,6 +11034,7 @@ class Bot:
         if handler is None:
             raise BotError(f"The bot {self._name!r} received {event} and has no @bot.{_HOOKS[event][0]}: add one.")
         function, takes_context = handler
+        subject = self._linked(subject, context)
         return _settle(function(subject, context) if takes_context else function(subject))
 
     @staticmethod
@@ -10835,7 +11043,19 @@ class Bot:
         send, state = context._state_to_wire()
         if send:
             wire["etat"] = state
+        if context._stream_closed:
+            wire.update(_CLOSE_STREAM)
         return _weigh(context._with_profile(wire), ReplyError), state or {}
+
+    def _linked(self, subject: Any, context: Context) -> Any:
+        """The event with ``stream.close()`` in reach, for a bot that declared ``bot.call_stream(…)``."""
+        offered = getattr(subject, "stream", None)
+        if isinstance(offered, CallStream):
+            object.__setattr__(offered, "_link", CallStreamLink(context))
+            return subject
+        if self._stream is None or isinstance(subject, (CallStart, CallEnd)) or not hasattr(subject, "stream"):
+            return subject
+        return replace(subject, stream=CallStreamLink(context))
 
     def _speak(self, event: str, subject: Any, context: Context) -> Spoken:
         # A turn of a call may ask to be called back (ctx.later, ctx.callback): the person stays on the line meanwhile.
@@ -10900,7 +11120,8 @@ class Bot:
             wrong = next((what for there, what in refused if there), None)
             if wrong:
                 after = {_CALL_VIDEO: "an image", _CALL_CAMERA: "the camera goes off or back on",
-                         _CALL_INTERRUPTED: "the caller cuts the assistant off"}.get(
+                         _CALL_INTERRUPTED: "the caller cuts the assistant off",
+                         _CALL_STREAM_STATE: "a change of the live stream"}.get(
                     kind, "the microphone is muted or opened again")
                 raise ReplyError(f"@bot.{_HOOKS[kind][0]} returned {wrong}: after {after}, the voice says a sentence "
                                  "(Say(\"…\")), says it and hangs up (Say(\"…\").hangup()), or the bot returns None "
@@ -11655,6 +11876,25 @@ class Bot:
         subject = _microphone_change(on, at=at, turn=turn, elapsed=elapsed, sender=sender, country=country, call=call,
                                  language=self._language, refuse=BotError, example="bot.test_call_microphone(on=False)")
         return self._watch(_CALL_MICROPHONE, _showing(subject, can_show, "test_call_microphone"), self._local(state, secrets, now, technas, settings=settings, profile=profile))
+
+    def test_call_stream(self, state: Union[CallStreamState, str], *, reason: Union[CallStreamEnd, str, None] = None,
+                         duration: Optional[int] = None, resumed: bool = False, turn: int = 1, elapsed: int = 0,
+                         sender: str = "22890000000", memory: Optional[Mapping[str, Any]] = None,
+                         country: Optional[str] = None, call: str = "essai", secrets: Optional[Mapping[str, str]] = None,
+                         now: Optional[float] = None, technas: Any = None, settings: Optional[Mapping[str, Any]] = None,
+                         profile: Optional[Mapping[str, Any]] = None) -> Watched:
+        """Play a change of the live stream of a call, here. Returns a ``Watched``: ``.say``, ``.state``, ``.closes_stream``.
+
+            watched = bot.test_call_stream(CallStreamState.STOPPED, duration=12)      # a person stopped it
+            assert watched.say.sentence == "D'accord, je continue sans transmettre l'appel."
+            assert bot.test_call_stream(CallStreamState.REFUSED).closes_stream        # the bot ended the stream
+
+        ``memory``: the memory of the conversation (``ctx.state``), named ``state`` in the other ``test_…``. No call is
+        placed, nothing is sent out.
+        """
+        subject = _stream_change(state, reason=reason, duration=duration, resumed=resumed, turn=turn, elapsed=elapsed,
+                                 sender=sender, country=country, call=call, language=self._language, refuse=BotError)
+        return self._watch(_CALL_STREAM_STATE, subject, self._local(memory, secrets, now, technas, settings=settings, profile=profile))
 
     def test_call_interrupted(self, *, at: float = 0.0, turn: int = 1, elapsed: Optional[int] = None,
                               sender: str = "22890000000", state: Optional[Mapping[str, Any]] = None,

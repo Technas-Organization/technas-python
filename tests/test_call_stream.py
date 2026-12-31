@@ -489,7 +489,7 @@ def test_replay_refuses_a_wrong_secret_or_address_as_technas_does():
     assert (played.refused, played.connections) == (3, 1)
 
 
-def test_one_reader_at_a_time_a_new_one_replaces_the_old():
+def test_the_same_reader_that_comes_back_ends_its_old_connection():
     async def play() -> Tuple[List[Any], List[Any], stream.Stream, StreamError]:
         async with replay(seconds=0.4) as played:
             first = connect(played.url, played.secret)
@@ -505,7 +505,7 @@ def test_one_reader_at_a_time_a_new_one_replaces_the_old():
     assert len(whole) == 20 and len(replaced) < 20 and first.ended is False
     # As Technas closes the reader another one replaces: 4000, never a refusal.
     assert (told.code, told.close_code, first.close_code, stream.REPLACED_CLOSE) == ("closed", 4000, 4000, 4000)
-    assert "replaces the first" in told.message and not isinstance(told, StreamRefused)
+    assert "connected again" in told.message and not isinstance(told, StreamRefused)
 
 
 def test_a_reader_that_sends_more_than_1_kb_is_closed():
@@ -995,7 +995,7 @@ def test_the_guide_tells_the_stream_and_its_examples_run():
     for said in ("bot.call_stream(audio=True, video=False, fps=5, announce=None, send_audio=False, send_video=False, interruptible=True)", "1 to 15", "10 to 300 characters",
                  "The caller is always told", "the announcement is not optional", "call.stream (None for a bot without",
                  "Authorization: Bearer <secret>", "never in an address", "technas.stream.connect(url, secret)",
-                 'pip install "technas[stream]"', "One reader at a time", "technas run my_bot --call-stream",
+                 'pip install "technas[stream]"', "One client per call", "technas run my_bot --call-stream",
                  "16,000 Hz", "never log them", "On a real call: call.stream can be None",
                  "its first instant is above 0", "says the current state", "Nothing is kept for a reader that connects late"):
         assert said in rules, said

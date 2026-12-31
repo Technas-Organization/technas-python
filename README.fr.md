@@ -1220,7 +1220,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
 - **Le silence arrive à la fin.** Il n'y a pas d'événement de silence pendant l'appel : un long
   silence termine l'appel, et `@bot.on_call_end` reçoit la raison `silence`.
 - **Un seul bot par compte répond aux appels.** Un second bot qui déclare une fonction d'appel est
-  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone`, `@bot.on_call_interrupted` ou `@bot.on_call_end` sans
+  refusé au déploiement. `@bot.on_call_start`, `@bot.on_call_keys`, `@bot.on_call_video`, `@bot.on_call_camera`, `@bot.on_call_microphone`, `@bot.on_call_interrupted`, `@bot.on_call_stream` ou `@bot.on_call_end` sans
   `@bot.on_call_speech` est refusé aussi : personne ne répondrait (sauf avec `calls=Calls.AI`, plus bas).
 - **La caméra, en appel vidéo** (0.79.0). `@bot.on_call_video(every=5)` (`from technas.bot import CallVideo`)
   remet à votre code une image de la caméra de l'appelant toutes les 5 secondes (`every` : de 1 à 60 ;
@@ -1371,10 +1371,37 @@ Ce qui est vrai aujourd'hui, dit simplement :
       print(f"appel fini : {seconds:.1f} s de son, {images} images")
   ```
 
-  - **L'appelant est toujours prévenu.** Quand le son part, les premiers mots de l'appel disent que l'appel est
-    écouté. Technas les dit lui-même, dans la langue de l'appel, avant votre accueil. `announce="…"` ne change que
-    les mots (10 à 300 signes) : un texte vide est refusé, l'annonce est obligatoire. Si elle ne peut pas être
-    dite, aucun son ne part.
+  - **La personne est toujours prévenue, par Technas.** Quand votre serveur se connecte pour de vrai, elle entend un son
+    court, puis une phrase de Technas, dans la langue de l'appel : le son (ou l'image) de cet appel est transmis en
+    direct à un service extérieur utilisé par votre bot. Aucun octet ne part avant la fin de cette phrase, rien n'est
+    dit pour un flux que personne ne lit, et un autre son dit le départ de votre serveur. `announce="…"` (10 à 300
+    caractères) s'AJOUTE après cette phrase et ne la remplace jamais. Dans Technas Chat, une bande rouge reste à l'écran
+    de tous ceux qui sont dans l'appel, avec un bouton qui arrête la transmission sans raccrocher. En bref, l'annonce est obligatoire : si
+    elle ne peut pas être dite, rien n'est transmis.
+  - **Un seul client par appel.** Le premier qui présente le secret garde la place ; tout autre est refusé
+    (`StreamTaken`), même après le départ du premier. Après une coupure, rappelez `connect(url, secret)` depuis le même
+    processus : le paquet présente le jeton de reprise qu'il a reçu (`stream.resume_token` ; `connect(url, secret,
+    resume=token)` depuis un autre processus), et la personne n'est pas prévenue deux fois. Quand une personne arrête la
+    transmission, la boucle finit, `stream.stopped` vaut `True` (`stream.stopped_by` : `"person"` ou `"bot"`), et se
+    reconnecter lève `StreamStopped`.
+  - **Votre bot le sait aussi.** `@bot.on_call_stream` reçoit un `CallStreamChange` : `change.state`
+    (`CallStreamState.CONNECTED`, `DISCONNECTED`, `REFUSED`, `STOPPED`), `change.reason` (`CallStreamEnd`),
+    `change.duration`, `change.resumed`. Ce qu'il rend se dit après la phrase de Technas, sans la remplacer ni la
+    retarder. `change.stream.close()`, comme `call.stream.close()` et `turn.stream.close()`, met fin à la transmission :
+
+    ```python
+    from technas.bot import CallStreamChange, CallStreamState
+
+    @bot.on_call_stream
+    def stream_changed(change: CallStreamChange, ctx: Context) -> Optional[Say]:
+        if change.state == CallStreamState.REFUSED:         # quelqu'un d'autre a le secret
+            change.stream.close()
+        if change.state == CallStreamState.STOPPED:
+            return Say("D'accord, je continue sans transmettre l'appel.")
+        return None
+    ```
+
+    Pour essayer : `bot.test_call_stream(CallStreamState.STOPPED, duration=12)`, ou `technas run . --call-stream-state stopped`.
   - Au moins un de `audio` et `video` ; `fps` est le nombre d'images par seconde, de 1 à 15. `call.stream.video`
     vaut `True` seulement en appel vidéo sur Technas Chat, quand la personne a accepté que le bot voie sa caméra ;
     sinon aucune image ne part. Exige `@bot.on_call_start`, et `@bot.on_call_speech` ou `calls=Calls.AI`. Pas
@@ -1396,7 +1423,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
     `call.stream` peut valoir `None` même pour un bot qui déclare un flux ; le son commence après l'annonce (son
     premier instant est au-dessus de 0) ; une trame `Camera` dit l'état courant, redit à chaque nouveau lecteur ;
     rien n'est gardé pour un lecteur qui arrive tard ; une connexion refusée veut dire pas de flux pour cet appel,
-    ne jamais la réessayer en boucle. Un seul lecteur à la fois : une nouvelle connexion remplace l'ancienne. Un
+    ne jamais la réessayer en boucle. Un seul client par appel, le premier. Un
     lecteur trop lent perd des trames, les images d'abord.
     `decode(frame)` lit une trame sans réseau (5 octets : le type, puis les millisecondes depuis le début de
     l'appel, gros-boutiste ; puis la charge), `encode(frame)` en écrit une.
@@ -1448,7 +1475,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
       `not_granted` (ce flux ne le prend pas pour cet appel), `invalid_frame` (un demi-échantillon, moins de
       20 ms, pas un JPEG, une image trop lourde), `closed`.
     - Ce sur quoi vous ne pouvez pas compter : les toutes premières trames peuvent se perdre (rien n'est gardé
-      avant que la voix de l'appel soit là, ni pendant qu'une nouvelle connexion remplace la vôtre) ; le son envoyé
+      avant que la voix de l'appel soit là, ni pendant que votre propre connexion revient) ; le son envoyé
       pendant que l'assistant dit autre chose attend la fin de sa phrase, 3 secondes au plus ; le son se tait
       quand l'appelant coupe la parole. Technas n'en dit rien à votre serveur.
     - À essayer sans appel : pour un bot qui déclare `send_audio` ou `send_video`, `technas run . --call-stream`

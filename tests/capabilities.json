@@ -436,6 +436,34 @@
    }
   },
   {
+   "id": "bot.call_stream_state",
+   "what": "Calls: who receives the live stream. One client per call, its resume after a cut, the stop by a person of the call; the bot is told of each change (connected, disconnected, refused, stopped) and may end the stream itself; the reader is told too.",
+   "python": {
+    "state": "present",
+    "where": [
+     "technas.bot:Bot.on_call_stream",
+     "technas.bot:Bot.test_call_stream",
+     "technas.bot:CallStreamChange",
+     "technas.bot:CallStreamLink",
+     "technas.functions:call_stream_event",
+     "technas.stream:StreamTaken",
+     "technas.stream:StreamStopped"
+    ]
+   },
+   "node": {
+    "state": "present",
+    "where": [
+     "bot.mjs:Bot#onCallStream",
+     "bot.mjs:Bot#testCallStream",
+     "bot.mjs:CallStreamChange",
+     "bot.mjs:CallStreamLink",
+     "functions.js:callStreamEvent",
+     "stream.js:StreamTaken",
+     "stream.js:StreamStopped"
+    ]
+   }
+  },
+  {
    "id": "bot.keypad",
    "what": "How a keypad entry ends during a call (Keypad(max_keys=1)).",
    "python": {

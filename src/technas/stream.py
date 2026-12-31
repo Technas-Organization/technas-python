@@ -77,7 +77,7 @@ from ._version import __version__
 __all__ = [
     "connect", "decode", "encode", "replay", "Stream", "Audio", "Video", "Camera", "Microphone", "Interrupted", "End", "Unknown", "Frame",
     "Flush", "Format", "AudioTrack", "VideoTrack", "SendFormat", "SendVideoTrack", "Replay", "StreamError",
-    "StreamRefused",
+    "StreamRefused", "StreamTaken", "StreamStopped", "STOPPED_CLOSE", "CLOSED_BY_BOT_CLOSE",
     "FRAME_END", "FRAME_AUDIO", "FRAME_VIDEO", "FRAME_CAMERA", "FRAME_FLUSH", "FRAME_MICROPHONE", "FRAME_INTERRUPTED", "HEADER_BYTES", "AUDIO_RATE",
     "AUDIO_FRAME_MS", "AUDIO_FRAME_BYTES", "MIN_FPS", "MAX_FPS", "DEFAULT_FPS", "MIN_ANNOUNCE", "MAX_ANNOUNCE",
     "STREAM_PATH", "REPLACED_CLOSE", "SEND_AUDIO_MIN_BYTES", "SEND_AUDIO_MAX_BYTES", "SEND_IMAGE_MAX_BYTES",
@@ -106,6 +106,10 @@ MIN_ANNOUNCE, MAX_ANNOUNCE = 10, 300
 STREAM_PATH = "/fonctions/flux/"
 #: The close code a reader receives when another connection to the same stream takes its place.
 REPLACED_CLOSE = 4000
+#: The close code of a stream a person of the call stopped.
+STOPPED_CLOSE = 4003
+#: The close code of a stream the bot ended (``call.stream.close()``).
+CLOSED_BY_BOT_CLOSE = 4004
 #: What your server may send. One frame of sound: 20 to 100 ms (640 to 3,200 bytes, whole samples);
 #: ``stream.send_audio`` cuts a longer buffer for you. One image: a JPEG of 300,000 bytes at most, 15 a second
 #: at most.
@@ -123,6 +127,9 @@ _MAX_TEXT_BYTES = 1024
 _MAX_AT_MS = 0xFFFFFFFF
 _JPEG_START = b"\xff\xd8"
 #: Sent with the handshake: the edge of Technas refuses a call without one.
+#: What each stream read by this process gave to come back after a cut: (address, secret) -> token.
+_RESUME: Dict[Tuple[str, str], str] = {}
+_RESUME_MAX = 1000
 _USER_AGENT = f"technas-python/{__version__}"
 #: The hosts a stream may be read from without TLS: this machine only (``replay``).
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
@@ -375,6 +382,29 @@ class SendFormat:
     video: Optional[SendVideoTrack] = None
 
 
+class StreamTaken(StreamRefused):
+    """Another client reads this stream, or already read it: the secret of ``call.stream`` opens it once. ``code`` is
+    ``taken``. The same reader comes back with its resume token, which this package keeps for you in the process that
+    was reading; in another process, give it: ``connect(url, secret, resume=token)`` (``stream.resume_token``)."""
+
+    def __init__(self) -> None:
+        super().__init__("This stream has a reader already, and it keeps the place: the secret of call.stream opens a "
+                         "stream once. If the reader is yours, come back from the process that was reading, or with "
+                         "connect(url, secret, resume=stream.resume_token). If it is not, the secret leaked: end the "
+                         "stream from the bot, change.stream.close() in @bot.on_call_stream.")
+        self.code = "taken"
+
+
+class StreamStopped(StreamRefused):
+    """This stream was stopped, by a person of the call or by your bot, and stays so until the call ends. ``code`` is
+    ``stopped``. The call goes on without your server: do not try again."""
+
+    def __init__(self) -> None:
+        super().__init__("This stream was stopped, by a person of the call or by your bot: it stays closed until the "
+                         "call ends. Do not connect again.")
+        self.code = "stopped"
+
+
 @dataclass(frozen=True)
 class Format:
     """The first message of a stream, the only one that is text: what the frames carry (``stream.format``).
@@ -390,6 +420,8 @@ class Format:
     video: Optional[VideoTrack] = None
     #: What your server may send. Nothing (``SendFormat(None, None)``) when the first message says nothing of it.
     send: SendFormat = SendFormat()
+    #: What lets the same reader come back after a cut (``stream.resume_token``). A secret: never log it.
+    resume: Optional[str] = field(default=None, repr=False, compare=False)
 
     @staticmethod
     def parse(text: Union[str, bytes]) -> "Format":
@@ -415,7 +447,9 @@ class Format:
                              frame_ms=number(taken, "frame_ms", AUDIO_FRAME_MS)) if isinstance(taken, Mapping) else None,
             video=SendVideoTrack(format=str(shown.get("format") or "jpeg"),
                                  max_fps=number(shown, "max_fps", SEND_MAX_FPS)) if isinstance(shown, Mapping) else None)
+        token = raw.get("resume")
         return Format(
+            resume=token if isinstance(token, str) and token else None,
             send=granted,
             version=raw["v"],
             audio=AudioTrack(format=str(audio.get("format") or AUDIO_FORMAT), rate=number(audio, "rate", AUDIO_RATE),
@@ -525,8 +559,9 @@ class Stream:
     another task than the one that reads.
     """
 
-    def __init__(self, url: str, secret: str, *, open_timeout: float = 10.0) -> None:
+    def __init__(self, url: str, secret: str, *, open_timeout: float = 10.0, resume: Optional[str] = None) -> None:
         self._url, self._secret = _checked(url, secret)
+        self._resume: Optional[str] = None if resume is None else _checked(url, resume)[1]
         self._open_timeout = open_timeout
         self._socket: Any = None
         self._format: Optional[Format] = None
@@ -538,6 +573,11 @@ class Stream:
         self._flushes = 0
         #: True once Technas sent the frame that ends the stream: the call is over.
         self.ended = False
+        #: True once the stream was stopped, by a person of the call or by your bot: the loop ends, the call goes on
+        #: without your server, and connecting again raises ``StreamStopped``.
+        self.stopped = False
+        #: Who stopped it: ``"person"``, ``"bot"``, or ``None``.
+        self.stopped_by: Optional[str] = None
         #: The WebSocket close code once the connection is closed (1000 after the end of a call), else ``None``.
         self.close_code: Optional[int] = None
 
@@ -552,6 +592,13 @@ class Stream:
             raise StreamError("invalid_request", "stream.format is known once the stream is open: read it inside "
                                                  "`async with connect(url, secret) as stream:`.")
         return self._format
+
+    @property
+    def resume_token(self) -> Optional[str]:
+        """What opens this stream again after a cut, for a reader in ANOTHER process: ``connect(url, secret,
+        resume=token)``. In the same process there is nothing to do. A secret, for the time of the call: never log
+        it. ``None`` before the stream is open, and with an older Technas."""
+        return self._format.resume if self._format is not None else self._resume
 
     async def open(self) -> "Stream":
         """Open the connection and read the format. ``async with`` does it for you."""
@@ -570,7 +617,8 @@ class Stream:
 
         secure = {"ssl": _tls()} if self._url.startswith("wss:") else {}
         try:
-            socket = await _Direct(self._url, additional_headers={"Authorization": f"Bearer {self._secret}"},
+            shown = self._resume or _RESUME.get((self._url, self._secret)) or self._secret
+            socket = await _Direct(self._url, additional_headers={"Authorization": f"Bearer {shown}"},
                                    user_agent_header=_USER_AGENT, open_timeout=self._open_timeout,
                                    max_size=4 * 1024 * 1024, **secure)
         except ssl.SSLCertVerificationError as error:
@@ -578,6 +626,11 @@ class Stream:
             raise _certificates(urlsplit(self._url).hostname or "the address", error) from None
         except InvalidStatus as error:
             status = getattr(getattr(error, "response", None), "status_code", 0)
+            if status == 409:
+                raise StreamTaken() from None
+            if status == 410:
+                self.stopped = True                  # by whom is not said here
+                raise StreamStopped() from None
             if status in (401, 403, 404):
                 raise StreamRefused() from None
             raise StreamError("unavailable", f"Technas did not open the stream (HTTP {status}).") from None
@@ -593,6 +646,8 @@ class Stream:
         except ConnectionClosed:
             code = self._closed()
             await self.close()
+            if self._stopped_by(code):
+                raise StreamStopped() from None
             if code == 1008:
                 raise StreamRefused(close_code=code) from None
             raise StreamError("closed", f"The stream closed before it said its format (code {code}).", code) from None
@@ -607,8 +662,20 @@ class Stream:
         except StreamError:
             await self.close()
             raise
+        if self._format.resume is not None:
+            _RESUME.pop((self._url, self._secret), None)
+            while len(_RESUME) >= _RESUME_MAX:                       # the oldest goes: its call is over
+                _RESUME.pop(next(iter(_RESUME)))
+            _RESUME[(self._url, self._secret)] = self._format.resume
         self._opened_at = asyncio.get_running_loop().time()
         return self
+
+    def _stopped_by(self, code: Optional[int]) -> bool:
+        """True when this close code says the stream was stopped: noted."""
+        if code not in (STOPPED_CLOSE, CLOSED_BY_BOT_CLOSE):
+            return False
+        self.stopped, self.stopped_by = True, "person" if code == STOPPED_CLOSE else "bot"
+        return True
 
     def _closed(self) -> int:
         """The close code of the connection (1006 when it broke without one), kept in ``close_code``."""
@@ -783,9 +850,12 @@ class Stream:
             except ConnectionClosed:
                 code = self._closed()
                 await self.close()
-                raise StreamError("closed", f"The stream closed before the end of the call (code {code}). One reader "
-                                            "at a time: a second connection to the same stream replaces the first.",
-                                  code) from None
+                if self._stopped_by(code):
+                    raise StopAsyncIteration from None      # not an error: a person, or the bot, chose it
+                raise StreamError("closed", f"The stream closed before the end of the call (code {code})."
+                                  + (" This reader connected again, and its new connection goes on." if
+                                     code == REPLACED_CLOSE else " Connect again from this process to go on: "
+                                     "connect(url, secret)."), code) from None
             if isinstance(message, str):
                 continue                    # the format came first; nothing else is text today
             try:
@@ -810,7 +880,7 @@ def _cut(pcm: bytes) -> List[bytes]:
             for index in range(count)]
 
 
-def connect(url: str, secret: str, *, open_timeout: float = 10.0) -> Stream:
+def connect(url: str, secret: str, *, open_timeout: float = 10.0, resume: Optional[str] = None) -> Stream:
     """Read the stream of a call: ``url`` and ``secret`` are those of ``call.stream`` (``@bot.on_call_start``).
 
         async with connect(url, secret) as stream:
@@ -818,14 +888,23 @@ def connect(url: str, secret: str, *, open_timeout: float = 10.0) -> Stream:
                 ...
 
     The loop ends when the call does. The secret is sent as ``Authorization: Bearer <secret>``; an address that
-    holds it is refused before any network. One reader at a time: a second connection replaces the first.
+    holds it is refused before any network.
+
+    One client per call. When it connects, Technas tells the caller that the call is sent out (a short sound, then a
+    sentence), and the first frame leaves after that sentence. The FIRST client keeps the place: another one that
+    shows the secret is refused (``StreamTaken``), even after the first left. After a cut, call ``connect(url,
+    secret)`` again from the same process: this package shows the resume token it received, and the caller is not told
+    twice. From another process, give ``resume=stream.resume_token``.
+
+    A person of the call can stop the stream: the loop ends, ``stream.stopped`` is true (``stream.stopped_by`` says
+    ``"person"`` or ``"bot"``), and connecting again raises ``StreamStopped``.
 
     Raises ``StreamRefused`` when Technas refuses the connection (unknown or finished stream, wrong secret),
     ``StreamError`` otherwise (``code``: ``unavailable``, ``closed``, ``invalid_frame``, ``not_installed``,
     ``certificates`` when this Python cannot check the certificate of the address: install ``certifi``).
     A reader too slow loses frames, the images first: Technas never holds the call for it.
     """
-    return Stream(url, secret, open_timeout=open_timeout)
+    return Stream(url, secret, open_timeout=open_timeout, resume=resume)
 
 
 # ── A stream replayed on this machine: write a reader without a real call ─────────────────────
@@ -898,6 +977,9 @@ class Replay:
         #: Readers accepted so far, and refused (wrong address or secret).
         self.connections = 0
         self.refused = 0
+        #: True once ``stop()`` was called: nobody reads this stream any more.
+        self.stopped = False
+        self._current: List[Any] = []
         #: Readers connected now: 0 or 1.
         self.reading = 0
         #: Frames of sound and images sent so far, to every reader.
@@ -953,6 +1035,12 @@ class Replay:
         if self.send_audio or self.send_video:
             offered["send"] = {"audio": self.send_audio, "video": self.send_video}
         return offered
+
+    async def stop(self, *, by_bot: bool = False) -> None:
+        """A person of the call stops the stream (``by_bot=True``: your bot does): the reader leaves, nobody returns."""
+        self.stopped = True
+        for reader in list(self._current):
+            await reader.close(CLOSED_BY_BOT_CLOSE if by_bot else STOPPED_CLOSE, "stopped")
 
     def __repr__(self) -> str:
         sent = (f", received_audio_frames={self.received_audio_frames}, received_images={self.received_images}, "
@@ -1045,7 +1133,9 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
     open for ``seconds``.
 
     As at Technas: the address is ``…/fonctions/flux/<id>``, the secret goes in ``Authorization: Bearer``, a wrong
-    one is answered 404, one reader at a time (a new one replaces the old), one text message then frames, the
+    one is answered 404; the first reader keeps the place, another that shows the secret is answered 409, and the
+    same one comes back with its resume token; after ``played.stop()`` (a person stops it) the reader is closed with
+    4003 and the address answers 410. One text message then frames, the
     end frame then a close 1000; a message too big closes the connection (1009): more than 1 KB for a reader that
     may send nothing and for any text, 5 + 3,200 bytes when only the sound is taken, 5 + 300,000 with the images.
     It listens on this machine only. Needs ``websockets`` (``technas[stream]``).
@@ -1080,7 +1170,8 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
         raise StreamError("invalid_request", "replay(microphone_off=(2, 3)): the seconds the microphone is muted "
                                              "and opened again, with audio=….")
     cuts = _instants(interrupted_at, float(seconds))
-    ident, secret = _random.token_urlsafe(32), _random.token_urlsafe(32)
+    ident, secret, token = (_random.token_urlsafe(32) for _ in range(3))
+    taken: List[bool] = []
     path = STREAM_PATH + ident
     shape = Format(1, AudioTrack() if pcm is not None else None, VideoTrack(fps=fps) if jpeg is not None else None,
                    SendFormat(AudioTrack() if send_audio else None, SendVideoTrack() if send_video else None))
@@ -1094,9 +1185,17 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
     def gate(connection: Any, request: Any) -> Any:
         given = request.headers.get("Authorization") or ""
         right = hmac.compare_digest(given.encode(), f"Bearer {secret}".encode())
-        if request.path != path or not right:
+        back = hmac.compare_digest(given.encode(), f"Bearer {token}".encode())
+        if request.path != path or not (right or back):
             played.refused += 1
             return connection.respond(404, "Not Found\n")       # the same for a wrong address and a wrong secret
+        if played.stopped:
+            played.refused += 1
+            return connection.respond(410, "Gone\n")
+        if right and taken:
+            played.refused += 1
+            return connection.respond(409, "Conflict\n")        # the first reader keeps the place
+        taken.append(True)
         return None
 
     async def listen(connection: Any) -> None:
@@ -1141,7 +1240,7 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
             pass
 
     async def play(connection: Any) -> None:
-        for former in current:                                   # one reader at a time: the new one replaces the old
+        for former in current:                                   # the same reader came back: its old connection ends
             await former.close(REPLACED_CLOSE, "replaced")
         current[:] = [connection]
         played.connections += 1
@@ -1150,7 +1249,7 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
         started = loop.time()
         heard = asyncio.ensure_future(listen(connection))
         try:
-            await connection.send(json.dumps(shape.to_wire()))
+            await connection.send(json.dumps({**shape.to_wire(), "resume": token}))
             for at_ms, frame in frames:
                 if speed > 0:
                     wait = started + at_ms / 1000 / speed - loop.time()
@@ -1182,6 +1281,7 @@ async def replay(*, audio: _Source = True, video: _Source = None, fps: int = DEF
         bound = next(iter(server.sockets)).getsockname()[1]
         where = f"[{host}]" if ":" in host else host
         played = Replay(f"ws://{where}:{bound}{path}", secret, shape, float(seconds))
+        played._current = current
         yield played
     finally:
         server.close()
