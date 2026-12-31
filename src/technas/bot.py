@@ -3764,7 +3764,7 @@ class Context:
 
     __slots__ = ("_stream_closed", "_limits", "_raw", "_secrets", "_lines", "_deadline", "_now", "_timezone", "state", "_state_before", "_sdk",
                  "_technas", "_later", "_later_refused", "_offers", "_concealed", "_callbacks", "_callback_refused", "_cancelled",
-                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_chat", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
+                 "_cancelled_all", "_cancel_refused", "_window", "_sends", "_send_refused", "_settings", "_profile", "_profile_before", "_db", "_proofs", "_files", "_identity", "_user", "_referral", "_account", "_bubbles", "_credits_declared", "_sales_declared", "_sales_stars", "_sales_chat", "_sales_test", "_sales_language", "_persona_given", "_preloaded", "_track", "_model",
                  "_can_update", "_updates", "_update_refused", "_update_ignored", "_trial", "_in_group", "_admin",
                  "_shows")
 
@@ -3856,6 +3856,7 @@ class Context:
         sales = event.get("sales")
         self._sales_stars: Optional[str] = str(sales.get("stars") or "") if isinstance(sales, Mapping) else None
         self._sales_chat: Optional[str] = str(sales.get("technas_chat") or "") if isinstance(sales, Mapping) else None
+        self._sales_test: bool = isinstance(sales, Mapping) and sales.get("technas_chat_test") is True
 
     @property
     def sales(self) -> "SalesView":
@@ -3864,7 +3865,8 @@ class Context:
         if self._sales_declared is None:
             raise BotError("ctx.sales needs bot.sell(Product(\"exam\", \"Mock exam\", stars=77), …) first.")
         from .sales import SalesView
-        return SalesView(self, self._sales_declared, self._sales_language, self._sales_stars, self._sales_chat)
+        return SalesView(self, self._sales_declared, self._sales_language, self._sales_stars, self._sales_chat,
+                         self._sales_test)
 
     @property
     def referral(self) -> "ReferralLink":
@@ -11662,6 +11664,7 @@ class Bot:
         context._credits_declared = self._credits_declared
         context._account = AccountLink(None, self._links_accounts)
         context._sales_declared, context._sales_language = self._sales(), self._language
+        context._sales_test = True
         context._sales_stars = context._sales_chat = "open"     # a local trial costs nothing: no switch is needed
         context._can_update = _plain(channel) == Channel.TECHNAS_CHAT.value
         return context

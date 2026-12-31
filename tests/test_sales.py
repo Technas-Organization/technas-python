@@ -244,6 +244,29 @@ def test_until_technas_chat_sells_nothing_changes_there():
     assert "500 FCFA / 0,99" in json.dumps(open_, ensure_ascii=False)
 
 
+def test_the_bot_knows_that_a_sale_in_technas_chat_is_a_test():
+    seen = []
+    bot = Bot("tutor", channels=[Channel.TECHNAS_CHAT])
+    bot.sell(Product("exam", "Exam", cfa=500), support="help@example.com", terms="https://example.com/terms")
+
+    @bot.on_paid
+    def paid(sale, ctx):
+        return Reply.text("ok")
+
+    @bot.on_message
+    def answer(message, ctx):
+        seen.append(ctx.sales.test)
+        return Reply.text("ok")
+
+    event = {"type": "technas_chat.message", "from": ME, "text": "buy", "channel": "technas_chat"}
+    for sales in ({"technas_chat": "open", "technas_chat_test": True}, {"technas_chat": "open"},
+                  {"technas_chat": "open", "technas_chat_test": "yes"}):
+        bot.handle({**event, "sales": {"stars": "stars_off", **sales}})
+    assert seen == [True, False, False]
+    bot.test_message("buy", channel=Channel.TECHNAS_CHAT)
+    assert seen[-1] is True
+
+
 def test_a_pack_paid_in_money_is_credited_once_and_taken_back_once():
     bot = chat_tutor()
     paid = bot.test_paid("credits_pack_100", sender=ME)

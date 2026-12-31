@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 0.102.0
+
+- **Sell in Technas Chat (chat.technas.fr), in CFA francs and euros.** The packs of your credits, `Pack(100, cfa=500, eur=0.99)`,
+  and your digital products, `Product("exam", "Exam", cfa=500, eur=0.99)`, are paid from the « Top up » button of the
+  private conversation with your bot. Credits are added once the payment is confirmed, once per payment, and a full refund
+  takes them back.
+- `@bot.on_paid` receives these sales too: `sale.amount` and `sale.currency` say the price. `sale.stars` is 0 for them.
+- **`ctx.sales.test`** is true when what this person buys there is a test: no money moves.
+- **Real payments are not open yet**, and the button is on the web only. Until then your testers alone see it, and a bot open
+  to everyone receives nothing for a test, so a test never gives real credits. Cards are not open to outside developers there:
+  give each pack a `cfa` price.
+- The buyer stays anonymous to you: a buyer reference, no name and no e-mail.
+- Nothing changes for a bot that is not on Technas Chat. technas-node 0.84.0 has the same.
+
 ## 0.101.0
 
 - **Your bot knows what happens to the live stream of a call.** `@bot.on_call_stream` receives a `CallStreamChange`:

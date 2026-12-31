@@ -452,7 +452,7 @@ def test_the_version_and_the_changelog_tell_it() -> None:
     import technas
 
     top = next(part for part in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("## ") if part.startswith("0.94.0\n"))
-    assert technas.__version__ == "0.101.0" and "technas-node 0.76.0" in top
+    assert technas.__version__ == "0.102.0" and "technas-node 0.76.0" in top
     for said in SAID + ("turn.reply.private", "turn.reply.group", "turn.updates", "tc-"):
         assert said in top, said
     assert "—" not in top

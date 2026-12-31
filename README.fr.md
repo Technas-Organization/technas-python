@@ -68,7 +68,7 @@ npm install -g technas                            # la même commande, par le pa
 Le script ne demande pas les droits root et n'envoie rien : il passe par pipx si vous l'avez, sinon
 il crée un virtualenv dans `~/.technas` et pose un lien dans `~/.local/bin`. [Lisez-le d'abord](install.sh)
 si vous voulez ; relancez-le pour mettre à jour. Une version précise : `pip install technas==X.Y.Z`, ou
-l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.101.0"`).
+l'étiquette (`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.102.0"`).
 
 Votre secret vient de la [console](https://console.technas.fr)
 (**Développeurs › Clés**) : `tps_test_…` pour le bac à sable (aucun argent réel, utilisateurs du
@@ -913,7 +913,10 @@ paiement est confirmé, une fois par paiement, et un remboursement entier le rep
 (`sale.amount`, `sale.currency` ; `sale.stars` vaut 0). Technas ouvre ceci compte par compte : d'ici là,
 `ctx.credits.checkout` donne un lien de paiement, comme avant. La carte n'y est pas ouverte aux autres développeurs pour l'instant :
 donnez un prix `cfa` à chaque pack, un pack qui n'a que `eur` n'y est pas montré. La personne y reste anonyme pour vous : la
-Console montre une référence d'acheteur, sans nom ni e-mail. Pour essayer : `bot.test_paid("credits_pack_100", sender="tc-…")`.
+Console montre une référence d'acheteur, sans nom ni e-mail. Sur le web seulement pour l'instant : l'app mobile ne montre aucun paiement. **Les vrais paiements
+ne sont pas encore ouverts.** D'ici là, vos testeurs sont seuls à voir le bouton, aucun argent ne bouge et `ctx.sales.test` est vrai :
+un bot en essai reçoit la vente avec `sale.test`, un bot ouvert à tous ne reçoit rien, donc un essai ne donne jamais de vrais
+crédits. Pour essayer : `bot.test_paid("credits_pack_100", sender="tc-…")`.
 
 **Hors du bot** : l'interrupteur, l'historique, le reçu (un PDF), le remboursement.
 

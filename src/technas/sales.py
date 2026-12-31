@@ -249,9 +249,11 @@ class SalesView:
     """``ctx.sales``: what the person of this turn may buy, here."""
 
     def __init__(self, ctx: Any, declared: Sales, language: Optional[str], stars: Optional[str],
-                 technas_chat: Optional[str] = None) -> None:
+                 technas_chat: Optional[str] = None, test: bool = False) -> None:
         self._ctx, self._declared, self._language, self._stars = ctx, declared, language, stars or "stars_off"
         self._technas_chat = technas_chat or ""
+        #: ``True``: what this person buys in Technas Chat is a test, no money moves. Only your testers see it.
+        self.test = test
 
     @property
     def channel(self) -> str:
