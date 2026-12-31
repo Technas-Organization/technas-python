@@ -66,7 +66,7 @@ npm install -g technas                            # the same command, from the N
 The script needs no root and sends nothing: it uses pipx when you have it, otherwise it creates a
 virtualenv in `~/.technas` and links the command in `~/.local/bin`. [Read it first](install.sh) if
 you like; run it again to update. A given version: `pip install technas==X.Y.Z`, or the tag
-(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.99.0"`).
+(`pip install "technas @ git+https://github.com/Technas-Organization/technas-python@v0.100.0"`).
 
 Your secret comes from the [console](https://console.technas.fr) (**Developers ›
 Keys**): `tps_test_…` for the sandbox (no real money, sandbox users), `tps_live_…` for production.
@@ -625,6 +625,8 @@ def answered(message: Message, ctx: Context) -> Optional[Reply]:
   `turn.reply.private` and `turn.reply.group` (each a `Reply`), `turn.reply.notice`, `turn.reply.silent`,
   `turn.reply.closes_group`, `turn.reply.kept`, `turn.updates`.
 - A group answers 30 turns per hour: `Limit.GROUP_TURNS_PER_HOUR`.
+- Silent buttons have limits of their own: 60 per hour and per person (`Limit.GROUP_TAPS_PER_PERSON_HOUR`), 20,000 per day
+  for your account (`Limit.GROUP_TAPS_PER_DAY`), fewer if the code of your bot is slow. They do not count as messages.
 
 ###### The call of a group: who is there, who speaks, whose turn it is (0.95.0)
 

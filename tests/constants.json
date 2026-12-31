@@ -1222,7 +1222,9 @@
    "ACCOUNT_MESSAGES_PER_MONTH": "account_messages_per_month",
    "BOT_MESSAGES_PER_USER_DAY": "bot_messages_per_user_day",
    "BOT_MESSAGES_PER_USER_MONTH": "bot_messages_per_user_month",
-   "GROUP_TURNS_PER_HOUR": "group_turns_per_hour"
+   "GROUP_TURNS_PER_HOUR": "group_turns_per_hour",
+   "GROUP_TAPS_PER_PERSON_HOUR": "group_taps_per_person_hour",
+   "GROUP_TAPS_PER_DAY": "group_taps_per_day"
   },
   "limits.LimitScope": {
    "USER": "user",
