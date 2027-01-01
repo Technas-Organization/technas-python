@@ -44,7 +44,7 @@ def answer(message: Message, ctx: Context) -> Reply:
 
 @bot.on_call_start
 def pick_up(call: CallStart, ctx: Context) -> Say:
-    return Say(f"Bonjour, ici la boutique. Appel {{call.id}}.")
+    return Say(f"Bonjour, vous êtes bien à la boutique. Appel {{call.id}}.")
 
 
 @bot.on_call_speech
@@ -143,7 +143,7 @@ def _call(name: str, arguments: Dict[str, Any], functions: Any = None) -> Tuple[
 
 def test_run_plays_a_voice_call_and_keeps_one_memory_with_the_written_messages(tmp_path):
     root = _folder(tmp_path)
-    assert _play(root, "--call-start")["response"] == {"dire": "Bonjour, ici la boutique. Appel essai."}
+    assert _play(root, "--call-start")["response"] == {"dire": "Bonjour, vous êtes bien à la boutique. Appel essai."}
     first = _play(root, "--call-speech", "Où est ma commande ?")
     assert first["response"] == {"dire": "Tour 1.", "etat": {"turns": 1}, "actions": [
         {"type": "texte", "texte": "Le suivi :"},
@@ -196,7 +196,7 @@ def test_run_draws_a_voice_call_as_a_conversation(tmp_path):
     root = _folder(tmp_path)
     kept = f"memory kept in {root / '.technas' / 'state.json'} for the next run (start over: --state '{{}}')"
     # The bot speaks first: nobody is shown before it.
-    assert _shown(root, "--call-start") == ["Bot (voice) › Bonjour, ici la boutique. Appel essai.", "ok · local"]
+    assert _shown(root, "--call-start") == ["Bot (voice) › Bonjour, vous êtes bien à la boutique. Appel essai.", "ok · local"]
     # What the caller said, what the voice answers, then each WhatsApp message asked for during the call.
     assert _shown(root, "--call-speech", "Où est ma commande ?") == [
         "Caller › Où est ma commande ?", "Bot (voice) › Tour 1.", "Bot › Le suivi :", "Bot › Suivre",
@@ -388,7 +388,7 @@ def test_the_event_builders_write_the_wire_for_invoke():
 
 def test_run_local_completes_an_event_as_the_server_does(tmp_path, monkeypatch):
     root = _folder(tmp_path)
-    assert run_local(root, {"type": "call.start"}).response == {"dire": "Bonjour, ici la boutique. Appel essai."}
+    assert run_local(root, {"type": "call.start"}).response == {"dire": "Bonjour, vous êtes bien à la boutique. Appel essai."}
     assert run_local(root, {"type": "call.speech"}).response["dire"] == "Tour 1."
     assert run_local(root, {"type": "call.end"}).response["actions"][0]["texte"] == "Merci pour votre appel : hangup, 0 tours."
     assert run_local(root, {"type": "ai.before_reply"}).response == {"passer": True}
@@ -536,7 +536,7 @@ def test_init_more_shows_a_call_the_four_steps_and_the_instructions_with_their_t
     done = subprocess.run([sys.executable, "test_bot.py"], cwd=str(root), capture_output=True, text=True, timeout=120)
     assert done.returncode == 0 and "27 tests passed" in done.stdout, done.stdout + done.stderr
     # The whole call, from the terminal, with no secret: the caller always hears something.
-    assert _play(root, "--call-start")["response"]["dire"].startswith("Bonjour, ici la boutique.")
+    assert _play(root, "--call-start")["response"]["dire"].startswith("Bonjour, vous êtes bien à la boutique.")
     assert _play(root, "--call-speech", "La commande 42")["response"]["fin"] == "humain"       # CLE_API is not set
     assert _play(root, "--call-speech", "au revoir")["response"] == {"dire": "Merci de votre appel, à bientôt.", "fin": "raccrocher"}
     assert _play(root, "--call-end", "--reason", "silence")["response"]["actions"][0]["texte"].startswith("Nous ne vous avons pas")
@@ -650,7 +650,7 @@ def test_the_example_of_the_guide_runs_as_written():
     scope: Dict[str, Any] = {}
     exec(compile(_guide.EXAMPLE_CALLS, "guide", "exec"), scope)
     bot = scope["bot"]
-    assert bot.test_call_start().say.sentence == "Bonjour, ici la boutique. Je vous écoute."
+    assert bot.test_call_start().say.sentence == "Bonjour, vous êtes bien à la boutique. Je vous écoute."
     assert bot.test_call_speech("au revoir").say.hangs_up and bot.test_call_speech("un conseiller").say.hands_off
     assert bot.test_call_speech("ma commande").say.links[0].url == "https://example.com/c/42"
     assert bot.test_call_end(duration=95).reply.texts == ("Merci pour votre appel (95 s).",)
@@ -685,7 +685,7 @@ def test_mcp_run_and_invoke_take_the_new_cases(tmp_path):
         assert not failed, text
         return json.loads(text)["response"]
 
-    assert run(call_start=True)["dire"].startswith("Bonjour, ici la boutique.")
+    assert run(call_start=True)["dire"].startswith("Bonjour, vous êtes bien à la boutique.")
     assert run(call_speech="au revoir", state={})["fin"] == "raccrocher"
     assert run(call_end=True, reason="bot")["actions"][0]["texte"].startswith("Merci pour votre appel : bot")
     assert run(before_reply="horaires")["actions"][0]["texte"].startswith("Ouvert de 8 h à 18 h")

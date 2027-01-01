@@ -22,7 +22,7 @@ def _bot(**options: Any) -> Bot:
     @bot.on_call_start
     def pick_up(call: CallStart, ctx: Context) -> Say:
         ctx.state["calls"] = ctx.state.get("calls", 0) + 1
-        return Say("Bonjour, ici la boutique. Je vous écoute.")
+        return Say("Bonjour, vous êtes bien à la boutique. Je vous écoute.")
 
     @bot.on_call_speech
     def listen(turn: CallTurn, ctx: Context) -> Say:
@@ -122,7 +122,7 @@ def test_say_has_no_choices_and_no_written_handoff():
 def test_handle_answers_the_three_call_events_in_the_wire_format():
     bot = _bot()
     assert bot.handle({"type": "call.start", "call": "k3J9xQ2mLp", **COMMON}) == {
-        "dire": "Bonjour, ici la boutique. Je vous écoute.", "etat": {"calls": 1}}
+        "dire": "Bonjour, vous êtes bien à la boutique. Je vous écoute.", "etat": {"calls": 1}}
     speech = {"type": "call.speech", "call": "k3J9xQ2mLp", "turn": 3, "elapsed": 42, **COMMON}
     assert bot.handle({**speech, "text": "Où est ma commande ?"}) == {
         "dire": "Votre commande part demain.",
@@ -488,7 +488,7 @@ def test_the_local_tries_return_typed_results():
     bot = _bot()
     start = bot.test_call_start(sender="22891111111", state={"calls": 2})
     assert isinstance(start, Spoken) and start.say.sentence.startswith("Bonjour") and start.state == {"calls": 3}
-    assert start.wire == {"dire": "Bonjour, ici la boutique. Je vous écoute.", "etat": {"calls": 3}}
+    assert start.wire == {"dire": "Bonjour, vous êtes bien à la boutique. Je vous écoute.", "etat": {"calls": 3}}
 
     spoken = bot.test_call_speech("Où est ma commande ?", turn=2, elapsed=12, state=start.state)
     assert isinstance(spoken, Spoken) and spoken.say.texts == ("Le suivi de votre commande :",) and spoken.logs == ("turn 2",)

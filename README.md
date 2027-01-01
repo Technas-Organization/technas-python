@@ -1136,7 +1136,7 @@ bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
 
 @bot.on_call_start
 def pick_up(call: CallStart, ctx: Context) -> Say:
-    return Say("Bonjour, ici la boutique. Je vous écoute.")              # the greeting: 3 to 400 characters
+    return Say("Bonjour, vous êtes bien à la boutique. Je vous écoute.")              # the greeting: 3 to 400 characters
 
 @bot.on_call_speech
 def listen(turn: CallTurn, ctx: Context) -> Say:                        # turn.text: what the caller just said
@@ -1468,7 +1468,7 @@ What is true today, said plainly:
   your code is called. Choose it with `Keypad(max_keys=1, sound=KeySound.SOFT)`: `KeySound.CLICK`
   (the default), `KeySound.SOFT`, `KeySound.RISING`, or `KeySound.NONE` for no sound.
 - **No jingle if you say so.** A call starts with a short jingle (2.5 seconds at least), and a soft
-  music covers a turn of your code that lasts. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
+  music covers a turn of your code that lasts. `Say("Bonjour, c'est Dodokpo.").without_sounds()`,
   returned by `@bot.on_call_start`, removes both for this call: it starts with your sentence, about
   1.5 seconds sooner. A slow turn is then silent: say a waiting sentence yourself.
 - **A menu with sub-menus, written once** ([guide in French](https://github.com/Technas-Organization/technas-python/blob/main/docs/un-menu-en-10-lignes.md), [example](https://github.com/Technas-Organization/technas-python/tree/main/examples/dodokpo_menu)). You write the tree and what each choice does; the same tree

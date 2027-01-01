@@ -1169,7 +1169,7 @@ bot = Bot("accueil", fallback="Un instant, je vous passe quelqu'un.")
 
 @bot.on_call_start
 def pick_up(call: CallStart, ctx: Context) -> Say:
-    return Say("Bonjour, ici la boutique. Je vous écoute.")              # l'accueil : 3 à 400 signes
+    return Say("Bonjour, vous êtes bien à la boutique. Je vous écoute.")              # l'accueil : 3 à 400 signes
 
 @bot.on_call_speech
 def listen(turn: CallTurn, ctx: Context) -> Say:                        # turn.text : ce que la personne vient de dire
@@ -1511,7 +1511,7 @@ Ce qui est vrai aujourd'hui, dit simplement :
   avant d'appeler votre code. `Keypad(max_keys=1, sound=KeySound.SOFT)` le choisit : `KeySound.CLICK`
   (par défaut), `KeySound.SOFT`, `KeySound.RISING`, ou `KeySound.NONE` pour aucun son.
 - **Pas de jingle si vous le dites.** Un appel commence par un court jingle (2,5 secondes au moins),
-  et une musique douce couvre un tour de votre code qui dure. `Say("Bonjour, ici Dodokpo.").without_sounds()`,
+  et une musique douce couvre un tour de votre code qui dure. `Say("Bonjour, c'est Dodokpo.").without_sounds()`,
   rendu par `@bot.on_call_start`, retire les deux pour cet appel : il commence par votre phrase,
   environ 1,5 seconde plus tôt. Un tour lent est alors silencieux : dites vous-même une phrase d'attente.
 - **Un menu avec des sous-menus, écrit une fois** ([le guide en 10 lignes](https://github.com/Technas-Organization/technas-python/blob/main/docs/un-menu-en-10-lignes.md), [l'exemple](https://github.com/Technas-Organization/technas-python/tree/main/examples/dodokpo_menu)). Vous écrivez l'arbre et ce que fait chaque choix ; le
