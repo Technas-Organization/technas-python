@@ -40,7 +40,7 @@ def horaires(jour: str) -> str:
 
 @bot.on_call_start
 def pick_up(call: CallStart, ctx: Context) -> Say:
-    return Say("Bonjour, ici la boutique. Je vous écoute.")
+    return Say("Bonjour, vous êtes bien à la boutique. Je vous écoute.")
 
 
 @bot.on_tool_call
@@ -243,7 +243,7 @@ def test_run_plays_a_tool_and_says_in_one_line_what_is_playable(tmp_path):
     code, out, _, _ = _run(["run", str(root), "--tool-call", "etat_commande", "--arg", "numero=0"])
     assert code == 0 and "Pas celle-ci." in out and out.splitlines()[-1] == DIM.format(root)
     code, out, _, _ = _run(["run", str(root), "--call-start"])
-    assert code == 0 and "Bonjour, ici la boutique. Je vous écoute." in out and out.splitlines()[-1] == DIM.format(root)
+    assert code == 0 and "Bonjour, vous êtes bien à la boutique. Je vous écoute." in out and out.splitlines()[-1] == DIM.format(root)
     # A turn of a call is not played: the sentence says why, the line says what is.
     code, out, err, _ = _run(["run", str(root), "--call-speech", "Où est ma commande ?"])
     assert code == 1 and out == "" and err.splitlines()[0] == (

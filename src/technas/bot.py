@@ -6987,7 +6987,7 @@ class Say:
 
             @bot.on_call_start
             def greet(call, ctx):
-                return Say("Bonjour, ici Dodokpo. Pour le test, faites le 1.").without_sounds()
+                return Say("Bonjour, c'est Dodokpo. Pour le test, faites le 1.").without_sounds()
 
         Without it, a short jingle plays when the call is picked up (2.5 seconds at least), then your greeting,
         and a soft music covers a turn of your code that lasts. With it, the call starts with your greeting, about
@@ -9291,7 +9291,7 @@ class Bot:
 
             @bot.on_call_start
             def pick_up(call: CallStart, ctx: Context) -> Say:
-                return Say("Bonjour, ici la boutique. Je vous écoute.")
+                return Say("Bonjour, vous êtes bien à la boutique. Je vous écoute.")
 
         3 to 400 characters, one sentence only (no ``.hangup()``, no message). Without this handler the
         greeting is the default one of Technas. Needs ``@bot.on_call_speech``, or ``Bot(…, calls=Calls.AI)``.

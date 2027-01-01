@@ -30,12 +30,12 @@ def _bot(greeting: Say, turn: Say = Say("Oui.")) -> Bot:
 
 
 def test_without_sounds_goes_on_the_wire_at_call_start():
-    spoken = _bot(Say("Bonjour, ici Dodokpo.").without_sounds()).test_call_start()
-    assert spoken.wire == {"dire": "Bonjour, ici Dodokpo.", "sans_sons": True}
+    spoken = _bot(Say("Bonjour, c'est Dodokpo.").without_sounds()).test_call_start()
+    assert spoken.wire == {"dire": "Bonjour, c'est Dodokpo.", "sans_sons": True}
 
 
 def test_without_it_nothing_changes():
-    assert _bot(Say("Bonjour, ici Dodokpo.")).test_call_start().wire == {"dire": "Bonjour, ici Dodokpo."}
+    assert _bot(Say("Bonjour, c'est Dodokpo.")).test_call_start().wire == {"dire": "Bonjour, c'est Dodokpo."}
 
 
 def test_it_is_kept_along_the_chain_with_the_other_choices():
@@ -48,7 +48,7 @@ def test_it_is_kept_along_the_chain_with_the_other_choices():
 
 @pytest.mark.parametrize("event", ["speech", "keys"])
 def test_during_the_call_it_is_refused(event):
-    bot = _bot(Say("Bonjour, ici Dodokpo."), Say("Oui.").without_sounds())
+    bot = _bot(Say("Bonjour, c'est Dodokpo."), Say("Oui.").without_sounds())
     with pytest.raises(ReplyError, match="on_call_start"):
         bot.test_call_speech("allô") if event == "speech" else bot.test_call_keys("1")
 
@@ -78,7 +78,7 @@ def test_the_copies_change_only_what_they_say():
 
 
 def test_the_key_sound_goes_in_the_manifest():
-    bot = _bot(Say("Bonjour, ici Dodokpo."))
+    bot = _bot(Say("Bonjour, c'est Dodokpo."))
     bot.keypad(Keypad(max_keys=1, sound=KeySound.SOFT))
     assert bot.manifest()["clavier"] == {"saisie_max": 1, "son": "touche_douce"}
 

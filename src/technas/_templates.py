@@ -255,7 +255,7 @@ NOT_READ = "Je n'arrive pas à lire ce fichier. Pouvez-vous le renvoyer ?"
 OPENING = f"Nous ouvrons du lundi au samedi, de {OPENS} h à {CLOSES} h."
 SORRY = "Je n'y arrive pas pour le moment."
 HANDED = "Un conseiller prend le relais."
-GREETING = (f"Bonjour, ici la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, "
+GREETING = (f"Bonjour, vous êtes bien à la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, "
             f"le {Key.ORDER} ; ou votre numéro de commande, puis dièse. Pour un conseiller, le {Key.ADVISER}.")
 NOT_HEARD = "Je n'ai pas compris. Dites le numéro de votre commande, ou demandez un conseiller."
 # What the voice says to ask for keys: the menu of the phone, read again.
@@ -1852,7 +1852,7 @@ bot.tool(Tool.DeliveryFees, {
 
 // The call starts: this function gives the first sentence the voice says, and nothing else (3 to 400
 // characters). Without it, the voice says the greeting of Technas.
-bot.onCallStart((call, ctx) => new Say("Bonjour, ici la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse."));
+bot.onCallStart((call, ctx) => new Say("Bonjour, vous êtes bien à la boutique. Dites-moi le numéro de votre commande. Au clavier : pour une commande, le 1 ; ou votre numéro de commande, puis dièse."));
 
 // The caller said something: this function gives what the voice answers. turn.text is what was said.
 // It must give back a Say (or simply a text) every time: a call is never left silent.

@@ -446,7 +446,7 @@ bot.instructions("Vouvoie toujours. Ne parle jamais de la concurrence.")    # AD
 
 @bot.on_call_start
 def pick_up(call: CallStart, ctx: Context) -> Say:
-    return Say("Bonjour, ici la boutique. Je vous écoute.")
+    return Say("Bonjour, vous êtes bien à la boutique. Je vous écoute.")
 
 @bot.on_call_speech
 def listen(turn: CallTurn, ctx: Context) -> Say:
