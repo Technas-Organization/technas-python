@@ -1785,6 +1785,7 @@ Content-Type: application/json
 | `202` `{"ok": true}` | pris : `@bot.on_callback` est appelé avec ce corps |
 | `400` | le corps n'est pas du JSON : l'adresse attend toujours |
 | `401` | une adresse signée (`signed=True`) sans sa bonne signature |
+| `403` | l'appel n'est pas arrivé jusqu'à Technas : Cloudflare refuse `urllib` de Python sans `User-Agent` à lui. Envoyez un nom à vous |
 | `404` | adresse inconnue, expirée, annulée ou déjà servie (la même réponse dans tous les cas) : ne pas réessayer |
 | `413` | le corps pèse plus de 16 Ko |
 | `429` | trop d'appels (10 par minute et par adresse) : attendre `Retry-After` |
@@ -1803,7 +1804,8 @@ import hashlib, hmac, json, urllib.request
 body = json.dumps({"lien": "https://example.com/d.pdf"}).encode()
 signature = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 urllib.request.urlopen(urllib.request.Request(url, data=body, method="POST", headers={
-    "Content-Type": "application/json", "X-Technas-Signature": signature}))
+    "Content-Type": "application/json", "X-Technas-Signature": signature,
+    "User-Agent": "my-server/1.0"}))
 ```
 
 En Node :
